@@ -1,0 +1,29 @@
+// Build settings that tie the app to RevBayes.
+//
+// RevBayes is compiled by scripts/build-revbayes.sh (run automatically as the
+// first build phase) into build/revbayes/librevbayes.a, and linked statically
+// together with Boost.
+//
+// To use a different RevBayes checkout or Boost installation on your machine,
+// create Config/Local.xcconfig (git-ignored) and set REVBAYES_DIR and/or
+// BOOST_PREFIX there.
+
+REVBAYES_DIR = $(HOME)/GitHub/revbayes
+BOOST_PREFIX = /opt/homebrew
+
+#include? "Local.xcconfig"
+
+REVBAYES_SRC = $(REVBAYES_DIR)/src
+REVBAYES_LIB = $(SRCROOT)/build/revbayes/librevbayes.a
+
+// RevBayes includes its headers by bare file name ("Workspace.h"), so every
+// source directory is searched, but only for quoted includes.
+USER_HEADER_SEARCH_PATHS = $(REVBAYES_SRC)/libs/** $(REVBAYES_SRC)/core/** $(REVBAYES_SRC)/revlanguage/**
+SYSTEM_HEADER_SEARCH_PATHS = $(BOOST_PREFIX)/include
+
+OTHER_LDFLAGS = $(inherited) $(REVBAYES_LIB)
+
+CLANG_CXX_LANGUAGE_STANDARD = c++23
+CLANG_CXX_LIBRARY = libc++
+MACOSX_DEPLOYMENT_TARGET = 14.0
+ENABLE_USER_SCRIPT_SANDBOXING = NO

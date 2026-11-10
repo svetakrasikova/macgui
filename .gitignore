@@ -22,3 +22,5 @@ profile
 DerivedData
 .idea/
 project.pbxproj
+# Per-machine build settings and RevBayes build products
+Config/Local.xcconfig

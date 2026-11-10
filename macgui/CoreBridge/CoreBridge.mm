@@ -11,6 +11,7 @@
 #import "CoreBridge.h"
 #import "macgui-Swift.h"
 
+#include <optional>
 #include <string>
 #include <vector>
 #include "ConstructorFunction.h"
@@ -38,7 +39,7 @@
 #include "RlAbstractCharacterData.h"
 #include "RlNonHomologousDiscreteCharacterData.h"
 #include "RlContinuousCharacterData.h"
-#include "json.hpp"
+#include "nlohmann-json.h"
 
 using json = nlohmann::json;
 
@@ -242,18 +243,19 @@ using json = nlohmann::json;
 - (void)startCore {
     
     NSLog(@"Initializing core...");
-    RevLanguageMain rl = RevLanguageMain(false);
+    // continue on error, do not echo commands, print the RevBayes header
+    RevLanguageMain rl = RevLanguageMain(true, false, false);
     CommandLineOutputStream* rev_output = new CommandLineOutputStream();
     RevLanguage::UserInterface::userInterface().setOutputStream( rev_output );
+    std::vector<std::string> expressions;
     std::vector<std::string> rb_args;
-    std::vector<std::string> source_files;
-    rl.startRevLanguageEnvironment(rb_args, source_files);
+    rl.startRevLanguageEnvironment(expressions, std::nullopt, rb_args);
 }
 
 - (int)sendParser:(NSString*)theCommand {
 
     std::string commandLine( [theCommand UTF8String] );
-    int result = RevLanguage::Parser::getParser().processCommand(commandLine, &RevLanguage::Workspace::userWorkspace());
+    int result = RevLanguage::Parser::getParser().processCommand(commandLine, RevLanguage::Workspace::userWorkspacePtr());
     return result;
     
 }
@@ -265,7 +267,7 @@ using json = nlohmann::json;
     const char* cmdAsCStr = [fileToRead UTF8String];
     std::string cmdAsStlStr = cmdAsCStr;
     std::string line = variableName + " = readCharacterData(\"" + cmdAsStlStr + "\",alwaysReturnAsVector=TRUE)";
-    int coreResult = RevLanguage::Parser::getParser().processCommand(line, &RevLanguage::Workspace::userWorkspace());
+    int coreResult = RevLanguage::Parser::getParser().processCommand(line, RevLanguage::Workspace::userWorkspacePtr());
     if (coreResult != 0)
         {
         [self eraseVariableFromCore:nsVariableName];

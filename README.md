@@ -36,6 +36,16 @@ This graphical method for specifying models has several advantages. First, it si
 
 ## How To Compile
 
+Requirements: Xcode, CMake and Boost (`brew install cmake boost`), and a checkout of the [RevBayes source](https://github.com/revbayes/revbayes).
+
+Open `macgui.xcodeproj` and build the `macgui` scheme. The first build phase runs `scripts/build-revbayes.sh`, which compiles RevBayes into a static library at `build/revbayes/librevbayes.a` (several minutes the first time, incremental afterwards). The RevBayes checkout itself is not modified.
+
+By default the RevBayes checkout is expected at `~/GitHub/revbayes` and Boost under `/opt/homebrew`. To change either, create `Config/Local.xcconfig` (ignored by git):
+
+```
+REVBAYES_DIR = /path/to/revbayes
+BOOST_PREFIX = /usr/local
+```
 
 ## Credits
 
