@@ -11,12 +11,16 @@
 #import "CoreBridge.h"
 #import "macgui-Swift.h"
 
+#include <iostream>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
 #include "ConstructorFunction.h"
 #include "RevLanguageMain.h"
 #include "RlCommandLineOutputStream.h"
+#include "RlUserInterfaceOutputStream.h"
+#include "RbException.h"
 #include "RlDistribution.h"
 #include "RlUserInterface.h"
 #include "CharacterState.h"
@@ -45,6 +49,43 @@
 using json = nlohmann::json;
 
 
+
+/**
+ * Receives what RevBayes prints for the user. The text is still written to
+ * standard output, and is also kept so that the GUI can show it.
+ */
+class CapturingOutputStream : public UserInterfaceOutputStream {
+
+    public:
+        void output(const std::string& o) const {
+            std::cout << o;
+            std::lock_guard<std::mutex> lock(mutex);
+            text += o;
+        }
+        void outputEndOfLine(void) const {
+            std::cout << std::endl;
+            std::lock_guard<std::mutex> lock(mutex);
+            text += "\n";
+        }
+        std::string take(void) {
+            std::lock_guard<std::mutex> lock(mutex);
+            std::string taken;
+            taken.swap(text);
+            return taken;
+        }
+
+    private:
+        mutable std::mutex      mutex;
+        mutable std::string     text;
+};
+
+static CapturingOutputStream* coreOutput = NULL;
+
+/// The core is a single interpreter: only one command may run at a time.
+static NSRecursiveLock* coreLock(void) {
+    static NSRecursiveLock* lock = [[NSRecursiveLock alloc] init];
+    return lock;
+}
 
 @implementation CoreBridge : NSObject
 
@@ -266,8 +307,8 @@ using json = nlohmann::json;
     NSLog(@"Initializing core...");
     // continue on error, do not echo commands, print the RevBayes header
     RevLanguageMain rl = RevLanguageMain(true, false, false);
-    CommandLineOutputStream* rev_output = new CommandLineOutputStream();
-    RevLanguage::UserInterface::userInterface().setOutputStream( rev_output );
+    coreOutput = new CapturingOutputStream();
+    RevLanguage::UserInterface::userInterface().setOutputStream( coreOutput );
     std::vector<std::string> expressions;
     std::vector<std::string> rb_args;
     rl.startRevLanguageEnvironment(expressions, std::nullopt, rb_args);
@@ -275,13 +316,80 @@ using json = nlohmann::json;
 
 - (int)sendParser:(NSString*)theCommand {
 
-    std::string commandLine( [theCommand UTF8String] );
-    int result = RevLanguage::Parser::getParser().processCommand(commandLine, RevLanguage::Workspace::userWorkspacePtr());
+    [self startCore];
+    [coreLock() lock];
+    int result = 1;
+    try
+        {
+        std::string commandLine( [theCommand UTF8String] );
+        result = RevLanguage::Parser::getParser().processCommand(commandLine, RevLanguage::Workspace::userWorkspacePtr());
+        }
+    catch (RbException& e)
+        {
+        RevLanguage::UserInterface::userInterface().output("Error: " + e.getMessage());
+        }
+    catch (std::exception& e)
+        {
+        RevLanguage::UserInterface::userInterface().output(std::string("Error: ") + e.what());
+        }
+    catch (...)
+        {
+        RevLanguage::UserInterface::userInterface().output("Error: unknown exception.");
+        }
+    [coreLock() unlock];
     return result;
     
 }
 
+- (int)sourceFile:(NSString*)path {
+
+    // The lines are given to the parser in turn, as when a script is typed
+    // in, so that the first error stops the script and is reported.
+    NSError* error = nil;
+    NSString* contents = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:&error];
+    if (contents == nil)
+        {
+        [self startCore];
+        RevLanguage::UserInterface::userInterface().output("Error: could not read the script " + std::string([path UTF8String]));
+        return 1;
+        }
+
+    // As RevBayes does for a script file: a statement that is not yet
+    // complete (an open loop, say) is extended with the following lines.
+    [coreLock() lock];
+    int result = 0;
+    NSString* command = @"";
+    for (NSString* line in [contents componentsSeparatedByString:@"\n"])
+        {
+        command = (result == 1 ? [NSString stringWithFormat:@"%@\n%@", command, line] : line);
+        result = [self sendParser:command];
+        if (result == 2)
+            break;
+        }
+    [coreLock() unlock];
+    if (result == 1)
+        RevLanguage::UserInterface::userInterface().output("Error: the script ends in the middle of a statement.");
+    return (result == 0 ? 0 : 1);
+}
+
+- (NSString*)takeOutput {
+
+    if (coreOutput == NULL)
+        return @"";
+    NSString* text = [NSString stringWithUTF8String:coreOutput->take().c_str()];
+    return (text != nil ? text : @"");
+}
+
 - (NSMutableArray*)readMatrixFrom:(NSString*)fileToRead {
+
+    [self startCore];
+    [coreLock() lock];
+    NSMutableArray* matrices = [self readMatrixWhileLockedFrom:fileToRead];
+    [coreLock() unlock];
+    return matrices;
+}
+
+- (NSMutableArray*)readMatrixWhileLockedFrom:(NSString*)fileToRead {
     
     std::string variableName = RevLanguage::Workspace::userWorkspace().generateUniqueVariableName();
     NSString* nsVariableName = [NSString stringWithCString:variableName.c_str() encoding:NSUTF8StringEncoding];

@@ -1,0 +1,400 @@
+//
+//  ModelRevGenerator.swift
+//  macgui
+//
+//  Turns the graph built in the Model Tool into Rev code.
+//
+
+import Cocoa
+
+/// Why a model could not be turned into Rev code.
+enum ModelRevError: Error, LocalizedError {
+
+    case emptyModel
+    case problems([String])
+
+    var errorDescription: String? {
+        switch self {
+        case .emptyModel:
+            return "The model is empty."
+        case .problems(let list):
+            return list.joined(separator: "\n")
+        }
+    }
+}
+
+/// The Rev code for a model, with what an analysis needs to know about it.
+struct ModelRevScript {
+
+    /// Reads the data, declares the variables and, if asked for, their moves.
+    var lines: [String] = []
+
+    /// The Rev name of a variable of the model, to hand to `model()`.
+    var anyVariable: String = ""
+
+    /// The Rev name of the tree to sample, if the model has a tree.
+    var treeVariable: String?
+
+    /// Random variables for which no move is known, so they will not be sampled.
+    var variablesWithoutMoves: [String] = []
+
+    /// The alignments the script reads, with the file each has to be written to.
+    var dataFiles: [(matrix: DataMatrix, url: URL)] = []
+
+    var text: String {
+        return lines.joined(separator: "\n") + "\n"
+    }
+}
+
+class ModelRevGenerator {
+
+    let model: Model
+
+    /// The directory the alignments are written to for RevBayes to read.
+    let dataDirectory: URL
+
+    /// Whether to propose a move for every random variable that is not observed.
+    let includeMoves: Bool
+
+    private var names: [ObjectIdentifier: String] = [:]
+    private var dataNames: [ObjectIdentifier: String] = [:]
+    private var problems: [String] = []
+    private var script = ModelRevScript()
+
+    static let treeTypes: Set<String> = ["Tree", "BranchLengthTree", "TimeTree"]
+
+    init(model: Model, dataDirectory: URL, includeMoves: Bool = true) {
+        self.model = model
+        self.dataDirectory = dataDirectory
+        self.includeMoves = includeMoves
+    }
+
+    // MARK: - Generating
+
+    func generate() throws -> ModelRevScript {
+
+        guard !model.nodes.isEmpty else { throw ModelRevError.emptyModel }
+
+        script = ModelRevScript()
+        problems = []
+        assignNames()
+        let ordered = nodesInDependencyOrder()
+
+        // data first, so that taxa and observed values can refer to it
+        var dataLines: [String] = []
+        for node in ordered {
+            for matrix in matrices(usedBy: node) where dataNames[ObjectIdentifier(matrix)] == nil {
+                let index = dataNames.count + 1
+                let dataName = "data_\(index)"
+                dataNames[ObjectIdentifier(matrix)] = dataName
+                let url = dataDirectory.appendingPathComponent("\(dataName).nex")
+                script.dataFiles.append((matrix, url))
+                dataLines.append("\(dataName) <- readDiscreteCharacterData(\(ModelRevGenerator.quoted(url.path)))")
+                dataLines.append("taxa_\(index) <- \(dataName).taxa()")
+            }
+        }
+
+        var body: [String] = []
+        for node in ordered {
+            body.append(contentsOf: declaration(of: node))
+        }
+
+        if !problems.isEmpty {
+            throw ModelRevError.problems(problems)
+        }
+
+        script.lines = dataLines
+        if !dataLines.isEmpty { script.lines.append("") }
+        if includeMoves {
+            script.lines.append("moves = VectorMoves()")
+            script.lines.append("")
+        }
+        script.lines.append(contentsOf: body)
+        // any variable identifies the model; a random variable reads best
+        let representative = ordered.first { $0.nodeType == .randomVariable } ?? ordered[0]
+        script.anyVariable = names[ObjectIdentifier(representative)] ?? ""
+        script.treeVariable = treeToSample(ordered)
+        return script
+    }
+
+    // MARK: - Names
+
+    /// Rev identifiers for the nodes: the names the user gave, made legal and unique.
+    private func assignNames() {
+        names = [:]
+        dataNames = [:]
+        var used = Set<String>(["moves", "monitors", "mymodel", "mymcmc"])
+        for node in model.nodes {
+            var name = ModelRevGenerator.identifier(from: node.parameterName ?? node.name)
+            let base = name
+            var n = 2
+            while used.contains(name) {
+                name = "\(base)_\(n)"
+                n += 1
+            }
+            used.insert(name)
+            names[ObjectIdentifier(node)] = name
+        }
+    }
+
+    class func identifier(from string: String) -> String {
+        var result = ""
+        for scalar in string.unicodeScalars {
+            if scalar.isASCII && (CharacterSet.alphanumerics.contains(scalar) || scalar == "_" || scalar == ".") {
+                result.unicodeScalars.append(scalar)
+            } else {
+                result += "_"
+            }
+        }
+        if result.isEmpty { result = "x" }
+        if let first = result.unicodeScalars.first, !(CharacterSet.letters.contains(first) && first.isASCII) {
+            result = "x_" + result
+        }
+        return result
+    }
+
+    class func quoted(_ string: String) -> String {
+        return "\"" + string.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
+    }
+
+    // MARK: - Graph
+
+    /// The nodes whose value a node is defined from.
+    private func parents(of node: ModelNode) -> [ModelNode] {
+        return node.distributionParameters.compactMap { $0 as? ModelNode }
+    }
+
+    /// Parents before children.
+    private func nodesInDependencyOrder() -> [ModelNode] {
+        var ordered: [ModelNode] = []
+        var state: [ObjectIdentifier: Int] = [:]    // 1 = being visited, 2 = done
+        func visit(_ node: ModelNode) {
+            let id = ObjectIdentifier(node)
+            if state[id] == 2 { return }
+            if state[id] == 1 {
+                problems.append("\(node.descriptiveName): the model has a cycle through this variable.")
+                return
+            }
+            state[id] = 1
+            for parent in parents(of: node) where model.nodes.contains(parent) {
+                visit(parent)
+            }
+            state[id] = 2
+            ordered.append(node)
+        }
+        for node in model.nodes {
+            visit(node)
+        }
+        return ordered
+    }
+
+    /// The plates a node is on, outermost first.
+    private func plates(of node: ModelNode) -> [Loop] {
+        guard let innermost = model.plates.first(where: { $0.contains(node: node) }) else { return [] }
+        var chain: [Loop] = [innermost]
+        while let outer = chain[0].outerLoop {
+            chain.insert(outer, at: 0)
+        }
+        return chain
+    }
+
+    /// How `node` is referred to from a statement inside `plates`: with an
+    /// index for every plate they share, and as a whole container otherwise.
+    private func reference(to node: ModelNode, from plates: [Loop]) -> String {
+        var text = names[ObjectIdentifier(node)] ?? "?"
+        for plate in self.plates(of: node) where plates.contains(where: { $0 === plate }) {
+            text += "[\(plate.index)]"
+        }
+        return text
+    }
+
+    private func matrices(usedBy node: ModelNode) -> [DataMatrix] {
+        var list: [DataMatrix] = []
+        if let matrix = (node.observedValue as? TypeBundle)?.value as? DataMatrix { list.append(matrix) }
+        if let matrix = (node.constantValue as? TypeBundle)?.value as? DataMatrix { list.append(matrix) }
+        for case let pair as MatrixTaxaPair in node.distributionParameters {
+            if let matrix = model.dataMatrices.first(where: { $0.matrixName == pair.matrixName }) {
+                list.append(matrix)
+            } else {
+                problems.append("\(node.descriptiveName): the alignment \(pair.matrixName) is no longer connected to the model.")
+            }
+        }
+        return list
+    }
+
+    // MARK: - Statements
+
+    private func declaration(of node: ModelNode) -> [String] {
+
+        let plates = self.plates(of: node)
+        let target = reference(to: node, from: plates)
+        var statements: [String] = []
+
+        switch node.nodeType {
+        case .constant?:
+            guard let value = constantValue(of: node) else {
+                problems.append("\(node.descriptiveName): the constant has no value.")
+                return []
+            }
+            statements.append("\(target) <- \(value)")
+
+        case .randomVariable?, .function?:
+            let isRandom = node.nodeType == .randomVariable
+            guard let distribution = node.distribution else {
+                problems.append("\(node.descriptiveName): no \(isRandom ? "distribution" : "function") has been chosen.")
+                return []
+            }
+            let arguments = self.arguments(of: node, distribution: distribution, plates: plates)
+            statements.append("\(target) \(isRandom ? "~" : ":=") \(distribution.revName)(\(arguments.joined(separator: ", ")))")
+
+            if isRandom {
+                if let observed = node.observedValue as? TypeBundle {
+                    if let matrix = observed.value as? DataMatrix, let dataName = dataNames[ObjectIdentifier(matrix)] {
+                        statements.append("\(target).clamp(\(dataName))")
+                    } else {
+                        statements.append("\(target).clamp(\(observed.valueString))")
+                    }
+                } else if includeMoves {
+                    let proposed = moves(for: node, target: target)
+                    if proposed.isEmpty {
+                        script.variablesWithoutMoves.append(names[ObjectIdentifier(node)] ?? target)
+                    }
+                    statements.append(contentsOf: proposed.map { "moves.append( \($0) )" })
+                }
+            }
+
+        default:
+            problems.append("\(node.descriptiveName): the kind of variable is unknown.")
+            return []
+        }
+
+        // wrap in the loops of the plates, innermost last
+        var lines = statements
+        for plate in plates.reversed() {
+            lines = ["for (\(plate.index) in 1:\(max(plate.upperRange, 1))) {"] + lines.map { "    " + $0 } + ["}"]
+        }
+        return lines + [""]
+    }
+
+    private func constantValue(of node: ModelNode) -> String? {
+        if let bundle = node.constantValue as? TypeBundle {
+            if let matrix = bundle.value as? DataMatrix {
+                return dataNames[ObjectIdentifier(matrix)]
+            }
+            return bundle.valueString.isEmpty ? nil : bundle.valueString
+        }
+        guard let number = node.constantValue as? NSNumber else { return nil }
+        switch node.node.type {
+        case "Integer", "Natural", "IntegerPos":
+            return String(number.intValue)
+        case "Bool":
+            return number.boolValue ? "TRUE" : "FALSE"
+        default:
+            // written with a decimal point so that Rev reads a real number
+            let value = number.doubleValue
+            return value == value.rounded() && abs(value) < 1e15 ? String(format: "%.1f", value) : "\(value)"
+        }
+    }
+
+    private func arguments(of node: ModelNode, distribution: Distribution, plates: [Loop]) -> [String] {
+
+        var arguments: [String] = []
+        var missing: [String] = []
+        for (index, parameter) in distribution.parameters.enumerated() {
+            let value: Any? = index < node.distributionParameters.count ? node.distributionParameters[index] : nil
+            var text: String?
+            if let parent = value as? ModelNode {
+                text = reference(to: parent, from: plates)
+            } else if let pair = value as? MatrixTaxaPair {
+                if let matrix = model.dataMatrices.first(where: { $0.matrixName == pair.matrixName }), let dataName = dataNames[ObjectIdentifier(matrix)] {
+                    text = "taxa_" + dataName.dropFirst("data_".count)
+                }
+            } else if let string = value as? String {
+                text = ModelRevGenerator.quoted(string)
+            } else if parameter.name == "type", parameter.type == "String",
+                      let matrix = (node.observedValue as? TypeBundle)?.value as? DataMatrix {
+                // the data type of the alignment the variable is clamped to
+                text = ModelRevGenerator.quoted(ModelRevGenerator.revDataType(of: matrix))
+            }
+            if let text = text {
+                arguments.append("\(parameter.name)=\(text)")
+            } else if !parameter.isOptional {
+                missing.append(parameter.name)
+            }
+        }
+        if !missing.isEmpty {
+            problems.append("\(node.descriptiveName): \(distribution.revName) needs a value for \(missing.joined(separator: ", ")).")
+        }
+        return arguments
+    }
+
+    class func revDataType(of matrix: DataMatrix) -> String {
+        switch matrix.dataType {
+        case .Protein: return "AA"
+        case .RNA: return "RNA"
+        case .Standard: return "Standard"
+        default: return "DNA"
+        }
+    }
+
+    // MARK: - Moves
+
+    /// Default proposals for a random variable, chosen from its type.
+    private func moves(for node: ModelNode, target: String) -> [String] {
+
+        let type = node.node.type
+        let dimension = (node.node as? PaletteVariable)?.dimension ?? 0
+
+        if ModelRevGenerator.treeTypes.contains(type) {
+            guard dimension == 0 else { return [] }
+            if type == "TimeTree" {
+                return ["mvNarrow(\(target), weight=10.0)", "mvFNPR(\(target), weight=5.0)",
+                        "mvNodeTimeSlideUniform(\(target), weight=10.0)", "mvSubtreeScale(\(target), weight=2.0)"]
+            }
+            var list = ["mvNNI(\(target), weight=10.0)", "mvSPR(\(target), weight=5.0)"]
+            if node.distribution?.revName != "dnUniformTopology" {
+                list.append("mvBranchLengthScale(\(target), weight=10.0)")
+            }
+            return list
+        }
+
+        switch (type, dimension) {
+        case ("RealPos", 0):
+            return ["mvScale(\(target), weight=1.0)"]
+        case ("Real", 0):
+            return ["mvSlide(\(target), weight=1.0)"]
+        case ("Probability", 0):
+            return ["mvBetaProbability(\(target), weight=1.0)"]
+        case ("Simplex", 0):
+            return ["mvBetaSimplex(\(target), weight=2.0)", "mvDirichletSimplex(\(target), weight=1.0)"]
+        case ("Natural", 0), ("Integer", 0):
+            return ["mvRandomIntegerWalk(\(target), weight=1.0)"]
+        case ("RealPos", 1):
+            return ["mvVectorScale(\(target), weight=1.0)"]
+        case ("Real", 1):
+            return ["mvVectorSlide(\(target), weight=1.0)"]
+        default:
+            return []
+        }
+    }
+
+    // MARK: - The tree to sample
+
+    /// The tree that the observed data evolved on, or failing that any tree.
+    private func treeToSample(_ ordered: [ModelNode]) -> String? {
+
+        func isTree(_ node: ModelNode) -> Bool {
+            let dimension = (node.node as? PaletteVariable)?.dimension ?? 0
+            return ModelRevGenerator.treeTypes.contains(node.node.type) && dimension == 0 && plates(of: node).isEmpty
+        }
+        for node in ordered where node.observedValue != nil {
+            if let tree = parents(of: node).first(where: isTree) {
+                return names[ObjectIdentifier(tree)]
+            }
+        }
+        if let tree = ordered.last(where: { isTree($0) && $0.nodeType != .constant }) {
+            return names[ObjectIdentifier(tree)]
+        }
+        return nil
+    }
+}

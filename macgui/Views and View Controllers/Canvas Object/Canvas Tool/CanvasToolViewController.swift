@@ -101,6 +101,19 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
     }
     
     
+    // MARK: - MCMC Tool Window
+    
+    private var _mcmcWindowController: MCMCWindowController? = nil
+    
+    /// Kept while the tool exists, so that a running analysis stays in view
+    /// when the window is closed and opened again.
+    var mcmcWindowController: MCMCWindowController? {
+        if _mcmcWindowController == nil, let mcmc = self.tool as? MCMC {
+            _mcmcWindowController = MCMCWindowController(tool: mcmc)
+        }
+        return _mcmcWindowController
+    }
+    
     // MARK: - Tree Inspector Window
     
     private var _treeInspectorWindowController: TreeInspectorWindowController? = nil
@@ -178,6 +191,8 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
         if let modelToolCanvas = _modelToolWindowController, let modelToolCanvasWindow = modelToolCanvas.window {
             modelToolCanvasWindow.close()
         }
+        
+        _mcmcWindowController?.window?.close()
         
         closePopover()
         invalidatePopoverTimers()
@@ -272,6 +287,8 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
                 case .parsimony?:
                     resetParsimonyWindowController()
                     parsimonyWindowController.showWindow(self)
+                case .mcmc?:
+                    mcmcWindowController?.showWindow(self)
                 default:
                     self.presentAsModalWindow(sheetViewController)
                 }
@@ -314,6 +331,8 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
             case .align:
                 return true
             case .treeset:
+                return true
+            case .mcmc:
                 return true
             case .parsimony:
                 return false
