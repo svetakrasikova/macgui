@@ -18,6 +18,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ aNotification: Notification) {
         UNUserNotificationCenter.current().delegate = self
+        addAnalysisMenu()
         coreBridge.startCore()
         // read what RevBayes offers for building models now, so that the first
         // Model Tool opens without a pause
@@ -26,6 +27,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ aNotification: Notification) {}
+
+    /// Check, Run and Stop act on the analysis of the front document window.
+    func addAnalysisMenu() {
+        guard let mainMenu = NSApp.mainMenu, mainMenu.item(withTitle: "Analysis") == nil else { return }
+        let menu = NSMenu(title: "Analysis")
+        menu.addItem(withTitle: "Check Analysis", action: #selector(MainWindowController.checkAnalysis(_:)), keyEquivalent: "k")
+        menu.addItem(withTitle: "Run Analysis", action: #selector(MainWindowController.runAnalysis(_:)), keyEquivalent: "r")
+        menu.addItem(withTitle: "Stop Analysis", action: #selector(MainWindowController.stopAnalysis(_:)), keyEquivalent: ".")
+        let item = NSMenuItem(title: "Analysis", action: nil, keyEquivalent: "")
+        item.submenu = menu
+        // before the Window and Help menus
+        mainMenu.insertItem(item, at: max(mainMenu.numberOfItems - 2, 1))
+    }
 
 
 }

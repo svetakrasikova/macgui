@@ -35,7 +35,14 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
     }
     
    
-    var progressSpinner: NSProgressIndicator?  
+    var progressSpinner: NSProgressIndicator?
+    
+    /// A bar along the bottom of the tool, shown while it works on a task
+    /// whose progress is known.
+    var progressBar: NSProgressIndicator?
+    
+    /// A warning mark in the corner of a tool whose state is not resolved.
+    var stateBadge: NSImageView?
     
     // MARK: - Tool Controller
     
@@ -191,6 +198,59 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
                                                      name: .didAddNewArrow,
                                                      object: nil)
         setUp()
+        NotificationCenter.default.addObserver(self, selector: #selector(toolStateMayHaveChanged(notification:)), name: .didUpdateDocument, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(toolStateMayHaveChanged(notification:)), name: .didAddNewArrow, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(toolStateMayHaveChanged(notification:)), name: .analysisRunDidChange, object: nil)
+    }
+    
+    // MARK: - State of the tool
+    
+    @objc func toolStateMayHaveChanged(notification: Notification) {
+        // many changes arrive together (every edit of a model posts one), so
+        // the state is worked out once they have settled
+        NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(updateStateBadge), object: nil)
+        perform(#selector(updateStateBadge), with: nil, afterDelay: 0.25)
+    }
+    
+    /// Show the warning mark if the tool is not ready to be run, with the reasons as its tooltip.
+    @objc func updateStateBadge() {
+        guard isViewLoaded, let tool = self.tool else { return }
+        let reasons = tool.unresolvedReasons
+        if stateBadge == nil {
+            let size: CGFloat = max(min(view.bounds.width, view.bounds.height) * 0.3, 12)
+            let badge = NSImageView(frame: NSRect(x: view.bounds.maxX - size - 1, y: view.bounds.maxY - size - 1, width: size, height: size))
+            badge.image = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: "Not ready")
+            badge.contentTintColor = .systemYellow
+            badge.imageScaling = .scaleProportionallyUpOrDown
+            badge.autoresizingMask = [.minXMargin, .minYMargin]
+            view.addSubview(badge, positioned: .above, relativeTo: imageView)
+            stateBadge = badge
+        }
+        stateBadge?.isHidden = reasons.isEmpty
+        stateBadge?.toolTip = reasons.isEmpty ? nil : "Not ready to run:\n" + reasons.map { "• " + $0 }.joined(separator: "\n")
+    }
+    
+    func showProgress(_ fraction: Double?) {
+        guard isViewLoaded else { return }
+        if progressBar == nil {
+            let bar = NSProgressIndicator(frame: NSRect(x: 3, y: 2, width: max(view.bounds.width - 6, 10), height: 8))
+            bar.style = .bar
+            bar.isIndeterminate = false
+            bar.minValue = 0
+            bar.maxValue = 1
+            bar.controlSize = .small
+            bar.autoresizingMask = [.width]
+            bar.isHidden = true
+            view.addSubview(bar, positioned: .above, relativeTo: imageView)
+            progressBar = bar
+        }
+        if let fraction = fraction {
+            progressBar?.doubleValue = fraction
+            progressBar?.isHidden = false
+            progressBar?.toolTip = String(format: "%.0f%% done", fraction * 100)
+        } else {
+            progressBar?.isHidden = true
+        }
     }
     
     override func viewWillDisappear() {
@@ -218,6 +278,7 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
         setPopOver()
         if tool!.isKind(of: Connectable.self){ unhideConnectors()}
         addProgressSpinner()
+        updateStateBadge()
     }
    
     
@@ -255,7 +316,8 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
     
     func addProgressSpinner() {
         let center = self.view.bounds.center()
-        let indicator = NSProgressIndicator(frame: NSRect(x: center.x - 5, y: center.y - 5, width: 10, height: 10))
+        let side = max(min(view.bounds.width, view.bounds.height) * 0.4, 12)
+        let indicator = NSProgressIndicator(frame: NSRect(x: center.x - side / 2, y: center.y - side / 2, width: side, height: side))
         indicator.style = .spinning
         indicator.isHidden = true
         self.view.addSubview(indicator, positioned: .above, relativeTo: imageView)

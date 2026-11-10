@@ -63,6 +63,10 @@ class MCMC: DataTool {
         }
     }
 
+    /// The seed of the random number generator, to make a run repeatable. Not
+    /// saved and not yet offered in the window: a run normally uses a new seed.
+    var seed: Int?
+
     /// What is recorded during the analysis: one setting of each kind.
     dynamic var monitors: [MonitorSetting] = MCMC.defaultMonitors() {
         didSet { settingsDidChange() }
@@ -219,7 +223,13 @@ class MCMC: DataTool {
     // MARK: - The script
 
     struct Script {
+        /// The whole analysis, as it would be run from the command line.
         var text: String
+        /// Everything up to and including the creation of the mcmc object. The
+        /// GUI runs this and then asks for the chain a segment at a time.
+        var setupText: String
+        /// The interval at which moves are tuned during burn-in.
+        var tuningInterval: Int
         var dataFiles: [(matrix: DataMatrix, url: URL)]
         var variablesWithoutMoves: [String]
         var hasTree: Bool
@@ -249,6 +259,9 @@ class MCMC: DataTool {
         var lines: [String] = []
         lines.append("# Written by the RevBayes GUI")
         lines.append("clear()")
+        if let seed = seed {
+            lines.append("seed(\(seed))")
+        }
         lines.append("")
         lines.append("# The model")
         lines.append(contentsOf: modelScript.lines)
@@ -269,12 +282,18 @@ class MCMC: DataTool {
         lines.append("")
         lines.append("# The analysis")
         lines.append("mymcmc = mcmc(mymodel, monitors, moves, nruns=\(max(runs, 1)), combine=\"none\")")
+        // the GUI reports progress itself, segment by segment; RevBayes' screen
+        // monitor would print its heading again for every segment
+        let setupText = lines.filter { !$0.contains("mnScreen(") }.joined(separator: "\n") + "\n"
+        let tuningInterval = max(burnin / 10, 1)
         if burnin > 0 {
-            lines.append("mymcmc.burnin(generations=\(burnin), tuningInterval=\(max(burnin / 10, 1)))")
+            lines.append("mymcmc.burnin(generations=\(burnin), tuningInterval=\(tuningInterval))")
         }
         lines.append("mymcmc.run(generations=\(length))")
 
         return Script(text: lines.joined(separator: "\n") + "\n",
+                      setupText: setupText,
+                      tuningInterval: tuningInterval,
                       dataFiles: modelScript.dataFiles,
                       variablesWithoutMoves: modelScript.variablesWithoutMoves,
                       hasTree: modelScript.treeVariable != nil)
@@ -305,57 +324,228 @@ class MCMC: DataTool {
         return (result == 0, revbayesBridge.takeOutput() ?? "")
     }
 
-    /// Start the analysis in the background. `completion` is called on the main thread.
-    func run(completion: ((Bool) -> Void)? = nil) {
+    enum RunOutcome: Equatable {
+        case finished
+        /// Stopped by the user; the samples taken so far are kept.
+        case stopped
+        case failed(String)
+    }
+
+    /// The most generations run in one segment. The length is otherwise chosen
+    /// so that a segment takes about a third of a second.
+    var longestSegment: Int = 100_000
+
+    private let cancelLock = NSLock()
+    private var cancelRequested = false
+
+    /// Ask a running analysis to stop. It stops at the end of the segment of
+    /// the chain it is on, which is a fraction of a second of work.
+    func cancel() {
+        cancelLock.lock()
+        cancelRequested = true
+        cancelLock.unlock()
+    }
+
+    private var isCancelled: Bool {
+        cancelLock.lock()
+        defer { cancelLock.unlock() }
+        return cancelRequested
+    }
+
+    /// Forget the samples of an earlier run, here and on the tools that collect them.
+    func clearResults() {
+        trees = []
+        parameterTraces = []
+        progress = 0.0
+        for connection in analysis.arrows where connection.from === self {
+            if let treeSet = connection.to as? TreeSet {
+                treeSet.removeTreeSource(hash: self.description.hashValue)
+            } else if let numbers = connection.to as? NumberSet {
+                numbers.traces = []
+            }
+        }
+    }
+
+    /// One command to the core. Returns whether it succeeded.
+    private func send(_ command: String) -> Bool {
+        return revbayesBridge.sendParser(command) == 0
+    }
+
+    /// Run the analysis in the background. `completion` is called on the main thread.
+    ///
+    /// The chain is run as a series of short segments. RevBayes continues the
+    /// chain from where it is each time ("Appending to previous MCMC
+    /// simulation"), so it is one chain with every generation sampled once.
+    /// It is not draw for draw the chain a single call would give, because
+    /// RevBayes rebuilds its random schedule of moves on each call. Between
+    /// segments the progress and the samples so far are passed on, and a
+    /// request to stop is honoured.
+    func run(completion: ((RunOutcome) -> Void)? = nil) {
 
         guard !isRunning else {
-            completion?(false)
+            completion?(.failed(MCMCError.alreadyRunning.localizedDescription))
             return
         }
 
-        let scriptFile: URL
+        let setupFile: URL
+        let script: Script
         do {
             let prepared = try prepareRun()
-            scriptFile = prepared.scriptFile
-            log = prepared.script.text + "\n"
-            if !prepared.script.variablesWithoutMoves.isEmpty {
-                log += "Warning: no move is known for \(prepared.script.variablesWithoutMoves.joined(separator: ", ")), so it will keep its starting value.\n\n"
+            script = prepared.script
+            setupFile = prepared.scriptFile.deletingLastPathComponent().appendingPathComponent("setup.Rev")
+            try script.setupText.write(to: setupFile, atomically: true, encoding: .utf8)
+            log = script.text + "\n"
+            if !script.variablesWithoutMoves.isEmpty {
+                log += "Warning: no move is used for \(script.variablesWithoutMoves.joined(separator: ", ")), so it will keep its starting value.\n\n"
             }
         } catch {
             log = "The analysis could not be started.\n\n\(error.localizedDescription)\n"
-            completion?(false)
+            completion?(.failed(error.localizedDescription))
             return
         }
 
+        cancelLock.lock()
+        cancelRequested = false
+        cancelLock.unlock()
         isRunning = true
         progress = 0.0
         delegate?.startProgressIndicator()
+        delegate?.showProgress(0.0)
         progressTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-            self?.updateProgress()
+            guard let self = self else { return }
+            self.log += self.revbayesBridge.takeOutput() ?? ""
         }
 
+        let burnin = max(self.burnin, 0)
+        let generations = max(self.generations, 1)
+        let total = Double(burnin + generations)
+
         DispatchQueue.global(qos: .userInitiated).async {
-            let (succeeded, output) = self.runInCore(scriptFile: scriptFile)
-            let trees = succeeded ? self.readSampledTrees() : []
-            let traces = succeeded ? self.readSampledParameters() : []
+            _ = self.revbayesBridge.takeOutput()
+            var outcome: RunOutcome = .finished
+            if self.revbayesBridge.sourceFile(setupFile.path) != 0 {
+                outcome = .failed("RevBayes could not set up the analysis.")
+            }
+
+            // the length of a segment is adjusted to take about a third of a second
+            var segment = 20
+            var lastResults = Date.distantPast
+            let reportEvery = self.monitor(.screen).isEnabled ? max(self.monitor(.screen).every, 1) : 0
+            func runSegments(of length: Int, done alreadyDone: Int, multipleOf unit: Int, phase: String, command: (Int, Int) -> String) {
+                var done = 0
+                var reported = 0
+                while done < length, outcome == .finished {
+                    if self.isCancelled {
+                        outcome = .stopped
+                        break
+                    }
+                    var n = min(max(segment / unit, 1) * unit, length - done)
+                    if n <= 0 { n = length - done }
+                    let started = Date()
+                    // RevBayes describes the run once, with the first segment
+                    if !self.send(command(n, done == 0 ? 1 : 0)) {
+                        outcome = .failed("RevBayes reported an error while the chain was running.")
+                        break
+                    }
+                    done += n
+                    let elapsed = max(Date().timeIntervalSince(started), 0.001)
+                    segment = min(max(Int(Double(n) * 0.33 / elapsed), 1), max(self.longestSegment, 1))
+
+                    let fraction = Double(alreadyDone + done) / total
+                    let sampling = alreadyDone > 0 || burnin == 0
+                    var trees: [Tree]?
+                    var traces: [ParameterTrace]?
+                    if sampling, Date().timeIntervalSince(lastResults) > 1.0, done < length {
+                        lastResults = Date()
+                        trees = self.readSampledTrees()
+                        traces = self.readSampledParameters()
+                    }
+                    var report: String?
+                    if reportEvery > 0, done / reportEvery > reported || done == length {
+                        reported = done / reportEvery
+                        report = "   \(phase): generation \(done) of \(length)\n"
+                    }
+                    DispatchQueue.main.async {
+                        self.progress = fraction
+                        self.delegate?.showProgress(fraction)
+                        if let report = report {
+                            self.log += (self.revbayesBridge.takeOutput() ?? "") + report
+                        }
+                        if let trees = trees, let traces = traces {
+                            self.deliver(trees: trees, traces: traces)
+                        }
+                    }
+                }
+            }
+
+            if outcome == .finished, burnin > 0 {
+                // whole tuning intervals, so that the moves are tuned as in one long burn-in
+                runSegments(of: burnin, done: 0, multipleOf: script.tuningInterval, phase: "Burn-in") {
+                    "mymcmc.burnin(generations=\($0), tuningInterval=\(script.tuningInterval), verbose=\($1))"
+                }
+            }
+            if outcome == .finished {
+                runSegments(of: generations, done: burnin, multipleOf: 1, phase: "Sampling") { "mymcmc.run(generations=\($0), verbose=\($1))" }
+            }
+
+            let output = self.revbayesBridge.takeOutput() ?? ""
+            let trees = self.readSampledTrees()
+            let traces = self.readSampledParameters()
             DispatchQueue.main.async {
                 self.progressTimer?.invalidate()
                 self.progressTimer = nil
                 self.log += output
-                self.log += succeeded ? "\nThe analysis is complete: \(trees.count) trees and \(traces.count) parameters were sampled.\n" : "\nThe analysis stopped with an error.\n"
-                self.progress = succeeded ? 1.0 : self.progress
+                switch outcome {
+                case .finished:
+                    self.progress = 1.0
+                    self.log += "\nThe analysis is complete: \(trees.count) trees and \(traces.count) parameters were sampled.\n"
+                case .stopped:
+                    self.log += "\nThe analysis was stopped. The \(trees.count) trees sampled so far are kept.\n"
+                case .failed:
+                    self.log += "\nThe analysis stopped with an error.\n"
+                }
                 self.isRunning = false
                 self.delegate?.endProgressIndicator()
-                if succeeded {
-                    self.trees = trees
-                    self.parameterTraces = traces
-                    self.sendTreesToConnectedTools()
-                    self.sendParametersToConnectedTools()
+                self.delegate?.showProgress(nil)
+                if case .failed = outcome {
+                    // the samples of a failed run are not passed on
+                } else {
+                    self.deliver(trees: trees, traces: traces)
                     NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
                 }
-                completion?(succeeded)
+                completion?(outcome)
             }
         }
+    }
+
+    /// Take the samples read from the files of the run and pass them on.
+    private func deliver(trees: [Tree], traces: [ParameterTrace]) {
+        self.trees = trees
+        self.parameterTraces = traces
+        sendTreesToConnectedTools()
+        sendParametersToConnectedTools()
+    }
+
+    /// What has to be put right before the tool can run. Empty if it is ready.
+    func settingsProblems() -> [String] {
+        guard let model = self.model else { return ["No Model Tool is connected to its inlet."] }
+        var problems: [String] = []
+        if generations < 1 { problems.append("The number of generations must be at least 1.") }
+        if runs < 1 { problems.append("The number of runs must be at least 1.") }
+        if !monitors.contains(where: { $0.isEnabled && $0.kind != .screen }) {
+            problems.append("No monitor is switched on, so nothing would be recorded.")
+        }
+        // the moves can only be judged if the model is complete; if it is
+        // not, the Model Tool reports that itself
+        guard model.isResolved else { return problems }
+        let variables = updateMoves()
+        if variables.isEmpty {
+            problems.append("The model has no random variable to sample.")
+        }
+        for variable in variables where !moves.contains(where: { $0.variable == variable.name && $0.isEnabled && $0.weight > 0 }) {
+            problems.append("No move is switched on for \(variable.name).")
+        }
+        return problems
     }
 
     /// Give the sampled trees to the Tree Set tools connected to the outlet,
@@ -373,23 +563,6 @@ class MCMC: DataTool {
         for connection in analysis.arrows where connection.type == .parameterSamples && connection.from === self {
             (connection.to as? NumberSet)?.traces = parameterTraces
         }
-    }
-
-    /// Show what RevBayes has printed so far and how far the chain has got.
-    private func updateProgress() {
-        log += revbayesBridge.takeOutput() ?? ""
-        // follow whichever file is being written
-        let followed: (ext: String, every: Int)
-        if monitor(.parameters).isEnabled {
-            followed = ("log", monitor(.parameters).every)
-        } else {
-            followed = ("trees", monitor(.trees).every)
-        }
-        guard let logFile = outputFiles(withExtension: followed.ext).first,
-              let contents = try? String(contentsOf: logFile, encoding: .utf8) else { return }
-        let samples = contents.split(separator: "\n").filter { !$0.hasPrefix("#") }.count - 1   // without the header
-        let expected = max(generations, 1) / max(followed.every, 1) + 1
-        progress = min(max(Double(samples) / Double(expected), 0.0), 1.0)
     }
 
     // MARK: - Results

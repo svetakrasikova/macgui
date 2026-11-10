@@ -45,7 +45,7 @@ class Parsimony: DataTool, ResolveStateOnExecution {
     }
     
     
-    func createTreesWithPaup (_ data: [DataMatrix], options: PaupOptions) throws {
+    func createTreesWithPaup (_ data: [DataMatrix], options: PaupOptions, finished: ((Bool) -> Void)? = nil) throws {
         
         let paup = RunPaup()
         
@@ -72,9 +72,10 @@ class Parsimony: DataTool, ResolveStateOnExecution {
                 }
                 DispatchQueue.main.async {
                     self.delegate?.endProgressIndicator()
-                    if !successfullyReadData {
+                    if !successfullyReadData, finished == nil {
                         self.runReadDataAlert(informativeText: "Tree data output from paup could not be read")
                     }
+                    finished?(successfullyReadData)
                 }
             }
             

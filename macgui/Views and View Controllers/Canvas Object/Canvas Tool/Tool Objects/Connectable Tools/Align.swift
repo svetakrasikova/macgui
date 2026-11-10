@@ -64,7 +64,7 @@ class Align: DataTool {
     }
     
     
-    func alignMatricesWithClustal (_ data: [DataMatrix], options: ClustalOmegaOptions) throws {
+    func alignMatricesWithClustal (_ data: [DataMatrix], options: ClustalOmegaOptions, finished: ((Bool) -> Void)? = nil) throws {
         
         let clustal = RunClustal()
         
@@ -91,9 +91,10 @@ class Align: DataTool {
                 }
                 DispatchQueue.main.async {
                     self.delegate?.endProgressIndicator()
-                    if !successfullyReadData {
+                    if !successfullyReadData, finished == nil {
                         self.runReadDataAlert(informativeText: "Data could not be read")
                     }
+                    finished?(successfullyReadData)
                 }
             }
             

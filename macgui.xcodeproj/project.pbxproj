@@ -193,6 +193,7 @@
 		C0FFEE000000000000000076 /* NumberSetWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000075 /* NumberSetWindowController.swift */; };
 		C0FFEE000000000000000082 /* TreeCloseUpWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000081 /* TreeCloseUpWindowController.swift */; };
 		C0FFEE000000000000000084 /* TreeViewerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000083 /* TreeViewerTests.swift */; };
+		C0FFEE000000000000000092 /* AnalysisRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000091 /* AnalysisRunner.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -402,6 +403,7 @@
 		C0FFEE000000000000000075 /* NumberSetWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NumberSetWindowController.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/MCMC Tool/NumberSetWindowController.swift"; sourceTree = SOURCE_ROOT; };
 		C0FFEE000000000000000081 /* TreeCloseUpWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TreeCloseUpWindowController.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreeCloseUpWindowController.swift"; sourceTree = SOURCE_ROOT; };
 		C0FFEE000000000000000083 /* TreeViewerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TreeViewerTests.swift; sourceTree = "<group>"; };
+		C0FFEE000000000000000091 /* AnalysisRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AnalysisRunner.swift; path = "macgui/Views and View Controllers/Document/AnalysisRunner.swift"; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -441,6 +443,7 @@
 				1419FD992445160500007232 /* PaletteVariableList.swift */,
 				14ADDC86245BB151000D49DB /* Distribution.swift */,
 				C0FFEE000000000000000011 /* RevBayesCatalog.swift */,
+				C0FFEE000000000000000091 /* AnalysisRunner.swift */,
 				C0FFEE000000000000000081 /* TreeCloseUpWindowController.swift */,
 				C0FFEE000000000000000071 /* MCMCSettings.swift */,
 				C0FFEE000000000000000073 /* NumberSet.swift */,
@@ -1153,6 +1156,7 @@
 				1410C3AD2404EBE50044EB48 /* ModelCanvasItemViewController.swift in Sources */,
 				14ADDC87245BB151000D49DB /* Distribution.swift in Sources */,
 				C0FFEE000000000000000012 /* RevBayesCatalog.swift in Sources */,
+				C0FFEE000000000000000092 /* AnalysisRunner.swift in Sources */,
 				C0FFEE000000000000000082 /* TreeCloseUpWindowController.swift in Sources */,
 				C0FFEE000000000000000072 /* MCMCSettings.swift in Sources */,
 				C0FFEE000000000000000074 /* NumberSet.swift in Sources */,

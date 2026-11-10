@@ -18,7 +18,6 @@ class MCMCWindowController: NSWindowController {
     private let movesTable = NSTableView()
     private let monitorsTable = NSTableView()
     private var sampledVariables: [SampledVariable] = []
-    private let runButton = NSButton(title: "Run", target: nil, action: nil)
     private let scriptButton = NSButton(title: "Show Rev Script", target: nil, action: nil)
     private let progressIndicator = NSProgressIndicator()
     private let statusLabel = NSTextField(labelWithString: "")
@@ -83,12 +82,9 @@ class MCMCWindowController: NSWindowController {
         grid.columnSpacing = 8
         grid.column(at: 0).xPlacement = .trailing
 
-        runButton.target = self
-        runButton.action = #selector(runClicked(_:))
-        runButton.keyEquivalent = "\r"
         scriptButton.target = self
         scriptButton.action = #selector(showScriptClicked(_:))
-        let buttons = NSStackView(views: [scriptButton, runButton])
+        let buttons = NSStackView(views: [scriptButton])
         buttons.orientation = .horizontal
         buttons.spacing = 8
 
@@ -139,7 +135,7 @@ class MCMCWindowController: NSWindowController {
 
         let tabView = NSTabView()
         tabView.delegate = self
-        for (title, view) in [("Run", content), ("Moves", buildMovesTab()), ("Monitors", buildMonitorsTab())] {
+        for (title, view) in [("Settings", content), ("Moves", buildMovesTab()), ("Monitors", buildMonitorsTab())] {
             let item = NSTabViewItem(identifier: title)
             item.label = title
             item.view = view
@@ -358,19 +354,6 @@ class MCMCWindowController: NSWindowController {
         }
     }
 
-    @objc private func runClicked(_ sender: NSButton) {
-        commitSettings()
-        statusLabel.stringValue = "Running…"
-        tool.run { [weak self] succeeded in
-            guard let self = self else { return }
-            if succeeded {
-                self.statusLabel.stringValue = "Done: \(self.tool.trees.count) trees sampled. Results are in \(self.tool.outputDirectory?.path ?? "")"
-            } else {
-                self.statusLabel.stringValue = "The analysis did not finish. See the message at the end of the log."
-            }
-        }
-    }
-
     // MARK: - Following the run
 
     private func observeTool() {
@@ -385,7 +368,13 @@ class MCMCWindowController: NSWindowController {
             },
             tool.observe(\MCMC.isRunning, options: [.initial, .new]) { [weak self] tool, _ in
                 guard let self = self else { return }
-                self.runButton.isEnabled = !tool.isRunning
+                if tool.isRunning {
+                    self.statusLabel.stringValue = "The analysis is running. Use Stop Analysis in the main window to end it early."
+                } else if tool.progress >= 1.0 {
+                    self.statusLabel.stringValue = "Done: \(tool.trees.count) trees and \(tool.parameterTraces.count) parameters sampled. Files are in \(tool.outputDirectory?.path ?? "")"
+                } else {
+                    self.statusLabel.stringValue = "The chain is run when the analysis is run (Run Analysis in the main window)."
+                }
                 self.scriptButton.isEnabled = !tool.isRunning
                 for field in [self.generationsField, self.burninField, self.runsField] {
                     field.isEnabled = !tool.isRunning

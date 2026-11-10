@@ -239,7 +239,7 @@ class MCMCToolTests: XCTestCase {
             let finished = expectation(description: "the analysis finishes")
             var succeeded = false
             mcmc.run { result in
-                succeeded = result
+                succeeded = result == .finished
                 finished.fulfill()
             }
             XCTAssertTrue(mcmc.isRunning)
@@ -461,5 +461,202 @@ class MCMCToolTests: XCTestCase {
         let choices = windowController.moveChoices(for: alphaMove)
         XCTAssertTrue(choices.contains("mvScale") && choices.contains("mvScaleBactrian"))
         XCTAssertFalse(choices.contains("mvNNI"))
+    }
+
+    // MARK: - Checking and running a whole analysis
+
+    /// The log of the parameters, without the comment lines.
+    func parameterLog() throws -> [Substring] {
+        let file = try XCTUnwrap(mcmc.outputFiles(withExtension: "log").first)
+        return try String(contentsOf: file, encoding: .utf8).split(separator: "\n").filter { !$0.hasPrefix("#") }
+    }
+
+    /// The GUI runs the chain a segment at a time so that it can show progress
+    /// and be stopped. Every generation must still be sampled once, in order.
+    func testAChainRunInSegmentsGivesTheSamplesOfOneLongRun() throws {
+        try buildGTRGamma()
+        mcmc.generations = 400
+        mcmc.burnin = 100
+        mcmc.sampleEvery = 20
+        mcmc.seed = 4711
+
+        // one long run, as from the command line
+        let prepared = try mcmc.prepareRun()
+        let whole = mcmc.runInCore(scriptFile: prepared.scriptFile)
+        XCTAssertTrue(whole.succeeded, whole.output)
+        let oneLongRun = try parameterLog()
+        XCTAssertEqual(oneLongRun.count, 22, "a header and generations 0, 20, ..., 400")
+
+        // the same analysis as the GUI runs it
+        mcmc.longestSegment = 60     // several segments, also on a fast machine
+        let finished = expectation(description: "the analysis finishes")
+        mcmc.run { outcome in
+            XCTAssertEqual(outcome, .finished)
+            finished.fulfill()
+        }
+        wait(for: [finished], timeout: 120)
+        let inSegments = try parameterLog()
+
+        XCTAssertEqual(inSegments.count, oneLongRun.count, "no sample is repeated or missing where two segments meet")
+        XCTAssertEqual(inSegments.map { $0.split(separator: "\t").first }, oneLongRun.map { $0.split(separator: "\t").first }, "the same generations are sampled")
+
+        // The values are not the same draw for draw: RevBayes rebuilds its
+        // random schedule of moves each time it is asked to continue, so the
+        // random numbers are used differently. It is the same chain, continued
+        // (RevBayes calls it "Appending to previous MCMC simulation"), and it
+        // explores the same region as the single run.
+        func posteriors(_ lines: [Substring]) -> [Double] {
+            return lines.dropFirst().compactMap { Double($0.split(separator: "\t")[1]) }
+        }
+        let a = posteriors(inSegments), b = posteriors(oneLongRun)
+        XCTAssertEqual(a.count, 21)
+        XCTAssertEqual(a.reduce(0, +) / 21, b.reduce(0, +) / 21, accuracy: 6.0, "the two chains sample the same posterior")
+        XCTAssertTrue(mcmc.log.contains("Sampling: generation 400 of 400"), "the log reports progress:\n\(mcmc.log.suffix(600))")
+        XCTAssertEqual(mcmc.log.components(separatedBy: "Running MCMC simulation").count - 1, 1, "RevBayes describes the run once, not for every segment")
+    }
+
+    func testCheckReportsWhatIsMissing() throws {
+        // nothing has been read in, the model is empty, and the MCMC Tool has nothing to sample
+        readData.alignedDataMatrices = []
+        var check = AnalysisCheck(analysis: analysis)
+        XCTAssertFalse(check.canRun)
+        XCTAssertTrue(check.errors.contains { $0.tool === readData && $0.message == "No data has been read in." })
+        XCTAssertTrue(check.errors.contains { $0.tool === model && $0.message == "The model is empty." })
+        XCTAssertFalse(readData.isResolved)
+
+        // an incomplete model is reported node by node
+        let alpha = try node("alpha", "RealPos", .randomVariable)
+        check = AnalysisCheck(analysis: analysis)
+        XCTAssertTrue(check.errors.contains { $0.tool === model && $0.message.contains("no distribution has been chosen") })
+        model.nodes.removeAll { $0 === alpha }
+    }
+
+    func testCheckOfACompleteAnalysis() throws {
+        try buildGTRGamma()
+        let treeSet = TreeSet(frameOnCanvas: frame, analysis: analysis)
+        let numbers = NumberSet(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools += [treeSet, numbers]
+
+        // the collectors are not connected yet
+        var check = AnalysisCheck(analysis: analysis)
+        XCTAssertTrue(check.errors.contains { $0.tool === treeSet && $0.message.contains("not connected to the rest") })
+        XCTAssertTrue(check.warnings.contains { $0.tool === mcmc }, "nothing collects the samples")
+
+        analysis.arrows.append(try XCTUnwrap(Connection(to: treeSet, from: mcmc, type: .treedata)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: numbers, from: mcmc, type: .parameterSamples)))
+        check = AnalysisCheck(analysis: analysis)
+        XCTAssertTrue(check.canRun, check.report)
+        XCTAssertTrue(check.issues.isEmpty, check.report)
+        func position(_ tool: ToolObject) -> Int { return check.executionOrder.firstIndex { $0 === tool } ?? -1 }
+        XCTAssertEqual(check.executionOrder.count, 5)
+        XCTAssertLessThan(position(readData), position(model))
+        XCTAssertLessThan(position(model), position(mcmc))
+        XCTAssertLessThan(position(mcmc), position(treeSet))
+        XCTAssertLessThan(position(mcmc), position(numbers))
+
+        // a move that is switched off leaves its variable without one
+        try XCTUnwrap(mcmc.moves.first { $0.variable == "alpha" }).isEnabled = false
+        XCTAssertEqual(mcmc.unresolvedReasons, ["No move is switched on for alpha."])
+        try XCTUnwrap(mcmc.moves.first { $0.variable == "alpha" }).isEnabled = true
+
+        // tools that cannot be run yet
+        let loop = Loop(frameOnCanvas: frame, analysis: analysis, index: "i")
+        analysis.tools.append(loop)
+        XCTAssertTrue(AnalysisCheck(analysis: analysis).errors.contains { $0.tool === loop && $0.message.contains("Loops are not supported") })
+    }
+
+    func testRunningAnAnalysisFillsTheCollectors() throws {
+        try buildGTRGamma()
+        let treeSet = TreeSet(frameOnCanvas: frame, analysis: analysis)
+        let numbers = NumberSet(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools += [treeSet, numbers]
+        analysis.arrows.append(try XCTUnwrap(Connection(to: treeSet, from: mcmc, type: .treedata)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: numbers, from: mcmc, type: .parameterSamples)))
+        mcmc.generations = 60
+        mcmc.burnin = 20
+        mcmc.sampleEvery = 10
+
+        let runner = AnalysisRunner(analysis: analysis)
+        for _ in 1...2 {    // the second run starts from empty collectors
+            var toolsRun: [String] = []
+            let observer = NotificationCenter.default.addObserver(forName: .analysisRunDidChange, object: runner, queue: nil) { _ in
+                if let tool = runner.currentTool, toolsRun.last != tool.name { toolsRun.append(tool.name) }
+            }
+            let finished = expectation(description: "the analysis finishes")
+            runner.start { outcome in
+                XCTAssertEqual(outcome, .finished)
+                finished.fulfill()
+            }
+            XCTAssertTrue(runner.isRunning)
+            wait(for: [finished], timeout: 120)
+            NotificationCenter.default.removeObserver(observer)
+
+            XCTAssertFalse(runner.isRunning)
+            XCTAssertEqual(toolsRun.count, 5, "every tool had its turn: \(toolsRun)")
+            XCTAssertLessThan(toolsRun.firstIndex(of: "model")!, toolsRun.firstIndex(of: "mcmc")!)
+            XCTAssertEqual(treeSet.trees.count, 7, "generations 0, 10, ..., 60")
+            XCTAssertEqual(numbers.traces.first { $0.name == "alpha" }?.values.count, 7)
+            XCTAssertEqual(mcmc.progress, 1.0)
+        }
+    }
+
+    func testAnAnalysisThatIsNotReadyIsNotRun() throws {
+        let runner = AnalysisRunner(analysis: analysis)     // the model is empty
+        let finished = expectation(description: "the run is refused")
+        runner.start { outcome in
+            guard case .notReady(let report) = outcome else { return XCTFail("\(outcome)") }
+            XCTAssertTrue(report.contains("Data Model Tool: The model is empty."), report)
+            finished.fulfill()
+        }
+        wait(for: [finished], timeout: 5)
+        XCTAssertFalse(runner.isRunning)
+        XCTAssertFalse(mcmc.isRunning)
+    }
+
+    func testALongRunCanBeStopped() throws {
+        try buildGTRGamma()
+        let treeSet = TreeSet(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools.append(treeSet)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: treeSet, from: mcmc, type: .treedata)))
+        mcmc.generations = 50_000_000      // far longer than the test may take
+        mcmc.burnin = 0
+        mcmc.sampleEvery = 10
+
+        let runner = AnalysisRunner(analysis: analysis)
+        let finished = expectation(description: "the analysis stops")
+        let started = Date()
+        runner.start { outcome in
+            XCTAssertEqual(outcome, .stopped)
+            finished.fulfill()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+            XCTAssertGreaterThan(self.mcmc.progress, 0)
+            XCTAssertFalse(treeSet.trees.isEmpty, "trees arrive while the chain is running")
+            runner.stop()
+        }
+        wait(for: [finished], timeout: 60)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 10, "it stops promptly")
+        XCTAssertFalse(mcmc.isRunning)
+        XCTAssertLessThan(mcmc.progress, 1.0)
+        XCTAssertFalse(mcmc.trees.isEmpty, "the samples taken before the stop are kept")
+        XCTAssertEqual(treeSet.trees.count, mcmc.trees.count)
+    }
+
+    func testMainWindowOffersCheckRunAndStop() throws {
+        let windowController = try XCTUnwrap(NSStoryboard(name: "Main", bundle: nil).instantiateController(withIdentifier: "Document Window Controller") as? MainWindowController)
+        let toolbar = try XCTUnwrap(windowController.window?.toolbar)
+        var actions: [String] = []
+        for item in toolbar.items {
+            guard let control = item.view as? NSControl, let action = control.action else { continue }
+            if let target = control.target as? NSObject {
+                XCTAssertTrue(target.responds(to: action), "\(type(of: target)) does not implement \(action)")
+            }
+            actions.append(NSStringFromSelector(action))
+        }
+        for expected in ["checkAnalysis:", "runAnalysis:", "stopAnalysis:"] {
+            XCTAssertTrue(actions.contains(expected), "the toolbar has no button for \(expected): \(actions)")
+        }
+        let menu = try XCTUnwrap(NSApp.mainMenu?.item(withTitle: "Analysis")?.submenu)
+        XCTAssertEqual(menu.items.map { $0.title }, ["Check Analysis", "Run Analysis", "Stop Analysis"])
     }
 }

@@ -45,6 +45,12 @@ class ToolObject: NSObject, NSCoding {
 protocol ToolObjectDelegate: AnyObject {
     func startProgressIndicator()
     func endProgressIndicator()
+    /// How far the tool has got with its work, from 0 to 1, or nil when it is not working.
+    func showProgress(_ fraction: Double?)
+}
+
+extension ToolObjectDelegate {
+    func showProgress(_ fraction: Double?) {}
 }
 
 

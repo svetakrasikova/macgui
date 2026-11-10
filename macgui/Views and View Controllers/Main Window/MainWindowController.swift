@@ -8,7 +8,7 @@
 
 import Cocoa
 
-class MainWindowController: NSWindowController, NSWindowDelegate {
+class MainWindowController: NSWindowController, NSWindowDelegate, NSUserInterfaceValidations {
     
 
     @IBOutlet weak var zoom: NSPopUpButton!
@@ -41,6 +41,83 @@ class MainWindowController: NSWindowController, NSWindowDelegate {
         showNotebookWindow()
     }
     
+    // MARK: - Checking and running the analysis
+    
+    /// The run in progress, if there is one.
+    private(set) var runner: AnalysisRunner?
+    
+    var canvasViewController: CanvasViewController? {
+        return (self.contentViewController as? MainSplitViewController)?.detailViewController.canvasViewController
+    }
+    
+    /// Select the tools the issues are about, so that they can be found on the canvas.
+    private func select(toolsOf issues: [AnalysisIssue]) {
+        guard let canvas = canvasViewController else { return }
+        for child in canvas.children {
+            guard let toolVC = child as? CanvasObjectViewController, let view = toolVC.view as? CanvasObjectView else { continue }
+            view.isSelected = issues.contains { $0.tool === toolVC.tool }
+        }
+    }
+    
+    private func show(title: String, text: String, style: NSAlert.Style) {
+        guard let window = self.window else { return }
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = text
+        alert.alertStyle = style
+        alert.beginSheetModal(for: window, completionHandler: nil)
+    }
+    
+    /// Report whether the analysis is ready to be run, and if not, why not.
+    @IBAction func checkAnalysis(_ sender: Any?) {
+        let check = AnalysisCheck(analysis: activeAnalysis)
+        select(toolsOf: check.errors)
+        if check.canRun {
+            let order = check.executionOrder.map { $0.descriptiveName }.joined(separator: " \u{2192} ")
+            show(title: "The analysis is ready to run.",
+                 text: "The tools will be run in this order:\n\(order)" + (check.warnings.isEmpty ? "" : "\n\n" + check.report),
+                 style: .informational)
+        } else {
+            show(title: "The analysis is not ready to run.", text: check.report + "\n\nThe tools concerned are selected on the canvas.", style: .warning)
+        }
+    }
+    
+    /// Check the analysis and run it, tool by tool.
+    @IBAction func runAnalysis(_ sender: Any?) {
+        guard runner?.isRunning != true else { return }
+        let analysis = activeAnalysis
+        let runner = AnalysisRunner(analysis: analysis)
+        self.runner = runner
+        runner.start { [weak self] outcome in
+            guard let self = self else { return }
+            switch outcome {
+            case .finished, .stopped:
+                break
+            case .notReady(let report):
+                self.select(toolsOf: AnalysisCheck(analysis: analysis).errors)
+                self.show(title: "The analysis is not ready to run.", text: report + "\n\nThe tools concerned are selected on the canvas.", style: .warning)
+            case .failed(let message):
+                self.show(title: "The analysis stopped with an error.", text: message, style: .critical)
+            }
+            self.window?.toolbar?.validateVisibleItems()
+        }
+    }
+    
+    /// Stop a running analysis after the step it is on.
+    @IBAction func stopAnalysis(_ sender: Any?) {
+        runner?.stop()
+    }
+    
+    /// Run is offered when nothing is running, and Stop when something is.
+    func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        let isRunning = runner?.isRunning == true
+        switch item.action {
+        case #selector(runAnalysis(_:)), #selector(checkAnalysis(_:)): return !isRunning
+        case #selector(stopAnalysis(_:)): return isRunning
+        default: return true
+        }
+    }
+    
     
     
     @objc func changeZoomTitle(notification: Notification){
@@ -50,10 +127,17 @@ class MainWindowController: NSWindowController, NSWindowDelegate {
         zoom.setTitle("\(title)%")
     }
     
+    /// Show the notebook of the analysis on the canvas. An analysis has one
+    /// notebook; if its window is already open it is brought to the front.
     func showNotebookWindow() {
+        let analysis = self.activeAnalysis
+        if let open = notebooks?.first(where: { ($0.contentViewController as? NotebookViewController)?.analysis === analysis }) {
+            open.showWindow(self)
+            return
+        }
         let notebookWC = NSStoryboard.loadWC(StoryBoardName.notebook) as! NotebookWindowController
         let notebookVC = notebookWC.contentViewController as! NotebookViewController
-        notebookVC.analysis = self.activeAnalysis
+        notebookVC.analysis = analysis
         notebooks?.append(notebookWC)
         notebookWC.showWindow(self)
     }
