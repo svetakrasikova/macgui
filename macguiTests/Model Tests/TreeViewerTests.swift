@@ -93,6 +93,35 @@ class TreeViewerTests: XCTestCase {
         XCTAssertEqual(carousel.scrollOffset, 0)
     }
 
+    func testTheNumberOfTheTreeInTheMiddleIsShown() throws {
+        letTheCarouselSettle()
+        let label = viewer.positionLabel
+        XCTAssertEqual(label.stringValue, "1/6")
+        XCTAssertFalse(label.isHidden)
+        XCTAssertEqual(label.textColor, .white)
+        XCTAssertTrue(label.superview === viewer.view)
+
+        // its right edge is over the right edge of the tree in the middle, and it is above the tree
+        let tree = try XCTUnwrap(carousel.currentItemView)
+        // (the page is smaller than the picture it is on: 148 of 625 points are clear or shadow above it, 25 of 300 beside it)
+        XCTAssertEqual(viewer.pageMargins.top * 625, 148, accuracy: 1.5)
+        XCTAssertEqual(viewer.pageMargins.right * 300, 25, accuracy: 1.5)
+        let pageRight = carousel.frame.midX + tree.frame.width / 2 - 25
+        let pageTop = carousel.frame.midY + tree.frame.height / 2 - 148
+        XCTAssertEqual(label.frame.maxX, pageRight, accuracy: 2)
+        XCTAssertEqual(label.frame.minY - pageTop, label.frame.height, accuracy: 2, "one line of the label's font above the page")
+        XCTAssertTrue(viewer.view.bounds.contains(label.frame), "\(label.frame) in \(viewer.view.bounds)")
+        print("POSITION label \(label.frame) tree \(tree.frame.size) carousel \(carousel.frame) view \(viewer.view.bounds) flipped \(viewer.view.isFlipped)")
+
+        // and it follows the carousel
+        let notch = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: -1, wheel2: 0, wheel3: 0))
+        carousel.scrollWheel(with: try XCTUnwrap(NSEvent(cgEvent: notch)))
+        carousel.scrollWheel(with: try XCTUnwrap(NSEvent(cgEvent: notch)))
+        letTheCarouselSettle()
+        XCTAssertEqual(label.stringValue, "\(carousel.currentItemIndex + 1)/6")
+        XCTAssertNotEqual(label.stringValue, "1/6")
+    }
+
     func testMouseWheelMovesOneTreeAtATime() throws {
         let notch = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: -1, wheel2: 0, wheel3: 0))
         carousel.scrollWheel(with: try XCTUnwrap(NSEvent(cgEvent: notch)))

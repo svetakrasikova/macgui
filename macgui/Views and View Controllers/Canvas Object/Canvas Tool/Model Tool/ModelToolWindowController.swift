@@ -105,10 +105,33 @@ class ModelToolWindowController: InspectorWindowController {
         panel.nameFieldLabel = "Export As:"
         panel.nameFieldStringValue = "model"
         panel.beginSheetModal(for: window) { response in
-            guard response == .OK, let chosen = panel.url else { return }
-            let folder = chosen.deletingPathExtension()
+            // the URL is used just as the panel gave it: that is the item the app was given leave to write
+            guard response == .OK, let folder = panel.url else { return }
+            let name = folder.deletingPathExtension().lastPathComponent
             do {
-                let file = try model.exportRev(toFolder: folder, name: folder.lastPathComponent)
+                let file = try model.exportRev(toFolder: folder, name: name)
+                NSWorkspace.shared.activateFileViewerSelecting([file])
+            } catch {
+                DispatchQueue.main.async { self.exportRevIntoChosenFolder(model: model, name: name, failure: error) }
+            }
+        }
+    }
+    
+    /// If the folder could not be made where the user named it, have them
+    /// choose a folder to put it in: the app may write freely inside a folder
+    /// that was chosen.
+    private func exportRevIntoChosenFolder(model: Model, name: String, failure: Error) {
+        guard let window = self.window else { return }
+        let panel = NSOpenPanel()
+        panel.message = "The folder could not be made there (\(failure.localizedDescription)) Choose the folder to put “\(name)” in."
+        panel.prompt = "Export Here"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.beginSheetModal(for: window) { response in
+            guard response == .OK, let parent = panel.url else { return }
+            do {
+                let file = try model.exportRev(toFolder: parent.appendingPathComponent(name), name: name)
                 NSWorkspace.shared.activateFileViewerSelecting([file])
             } catch {
                 DispatchQueue.main.async {

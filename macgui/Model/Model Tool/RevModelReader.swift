@@ -1012,21 +1012,37 @@ extension Model {
         return (lines.joined(separator: "\n") + "\n", script.dataFiles.map { ($0.matrix, $0.url.lastPathComponent) })
     }
 
-    /// Write the model to a folder: the script, and beside it a folder with
-    /// the alignments it reads. Returns the script file.
+    /// The model as a folder ready to be written: the script, and beside it
+    /// a folder with the alignments it reads.
+    func revExportFolder(name: String) throws -> FileWrapper {
+        let script = try revScript()
+        var contents: [String: FileWrapper] = [:]
+        contents["\(name).Rev"] = FileWrapper(regularFileWithContents: Data(script.text.utf8))
+        if !script.alignments.isEmpty {
+            // the alignments are written by the data matrix, to a file; collect them from a scratch folder
+            let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("rev-export-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: scratch) }
+            var files: [String: FileWrapper] = [:]
+            for (matrix, fileName) in script.alignments {
+                let file = scratch.appendingPathComponent(fileName)
+                try matrix.writeNexusFile(dataFileURL: file)
+                files[fileName] = FileWrapper(regularFileWithContents: try Data(contentsOf: file))
+            }
+            contents["data"] = FileWrapper(directoryWithFileWrappers: files)
+        }
+        return FileWrapper(directoryWithFileWrappers: contents)
+    }
+
+    /// Write the model as a folder at `folder`. Returns the script file.
+    ///
+    /// The folder is written in one piece, as a document is: in the sandbox
+    /// the app may write the item the user named in a save panel, but may not
+    /// make a folder there and fill it file by file.
     @discardableResult
     func exportRev(toFolder folder: URL, name: String) throws -> URL {
-        let script = try revScript()
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        if !script.alignments.isEmpty {
-            let dataFolder = folder.appendingPathComponent("data")
-            try FileManager.default.createDirectory(at: dataFolder, withIntermediateDirectories: true)
-            for (matrix, fileName) in script.alignments {
-                try matrix.writeNexusFile(dataFileURL: dataFolder.appendingPathComponent(fileName))
-            }
-        }
-        let file = folder.appendingPathComponent(name).appendingPathExtension("Rev")
-        try script.text.write(to: file, atomically: true, encoding: .utf8)
-        return file
+        let wrapper = try revExportFolder(name: name)
+        try wrapper.write(to: folder, options: .atomic, originalContentsURL: nil)
+        return folder.appendingPathComponent(name).appendingPathExtension("Rev")
     }
 }

@@ -17,6 +17,82 @@ class TreeInspectorViewController: NSViewController, iCarouselDelegate, iCarouse
 
     var trees: [Tree] = []
     
+    /// Which tree is in the middle, and how many there are: "12/500". It sits
+    /// just above the top right corner of the tree in the middle.
+    let positionLabel: NSTextField = {
+        let label = NSTextField(labelWithString: "")
+        label.textColor = .white
+        label.font = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .medium)
+        label.alignment = .right
+        label.isHidden = true
+        return label
+    }()
+    
+    /// The text for the tree in the middle: its number and the number of trees.
+    var positionText: String {
+        guard !trees.isEmpty else { return "" }
+        let current = min(max(Carousel?.currentItemIndex ?? 0, 0), trees.count - 1)
+        return "\(current + 1)/\(trees.count)"
+    }
+    
+    /// How much of the picture of a page is clear margin, as fractions of its
+    /// size: the page itself does not fill the picture.
+    private(set) lazy var pageMargins: (top: CGFloat, right: CGFloat) = {
+        guard let image = carouselViewBackgroundImage,
+              let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return (0, 0) }
+        let bitmap = NSBitmapImageRep(cgImage: cgImage)
+        let width = bitmap.pixelsWide, height = bitmap.pixelsHigh
+        guard width > 0, height > 0, bitmap.hasAlpha else { return (0, 0) }
+        func isClear(_ x: Int, _ y: Int) -> Bool {
+            // the faint shadow around the page is not the page
+            return (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) < 0.5
+        }
+        // rows are counted from the top
+        var top = 0
+        while top < height && (0..<width).allSatisfy({ isClear($0, top) }) { top += 1 }
+        var right = 0
+        while right < width && (top..<height).allSatisfy({ isClear(width - 1 - right, $0) }) { right += 1 }
+        guard top < height, right < width else { return (0, 0) }
+        return (CGFloat(top) / CGFloat(height), CGFloat(right) / CGFloat(width))
+    }()
+    
+    func updatePositionLabel() {
+        guard isViewLoaded, let carousel = Carousel else { return }
+        if positionLabel.superview == nil {
+            positionLabel.wantsLayer = true
+            view.addSubview(positionLabel, positioned: .above, relativeTo: carousel)
+        }
+        positionLabel.stringValue = positionText
+        positionLabel.isHidden = trees.isEmpty
+        positionLabel.sizeToFit()
+        
+        // the tree in the middle is centred in the carousel, at its own size;
+        // the page it is drawn on is smaller than that, with a clear margin around it
+        let treeSize = carousel.currentItemView?.frame.size ?? carouselViewBackgroundImage?.size ?? NSSize(width: 300, height: 625)
+        let margins = pageMargins
+        let centre = NSPoint(x: carousel.frame.midX, y: carousel.frame.midY)
+        let size = positionLabel.frame.size
+        // one line of the label's own font between it and the top edge of the page
+        let font = positionLabel.font ?? NSFont.systemFont(ofSize: 13)
+        let gap = (font.ascender - font.descender + font.leading).rounded(.up)
+        let x = centre.x + treeSize.width / 2 - margins.right * treeSize.width - size.width
+        let pageTop = treeSize.height / 2 - margins.top * treeSize.height     // above the centre
+        var y = view.isFlipped ? centre.y - pageTop - gap - size.height : centre.y + pageTop + gap
+        // if the window leaves no room above the tree, the label stays inside the window
+        y = min(max(y, view.bounds.minY + 2), view.bounds.maxY - size.height - 2)
+        positionLabel.frame = NSRect(x: x.rounded(), y: y.rounded(), width: size.width, height: size.height)
+    }
+    
+    @objc(carouselCurrentItemIndexDidChange:)
+    func carouselCurrentItemIndexDidChange(_ carousel: iCarousel) {
+        updatePositionLabel()
+    }
+    
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        updatePositionLabel()
+    }
+    
     /// The close-up that is open, if one is.
     private(set) var closeUpWindowController: TreeCloseUpWindowController?
     
@@ -89,7 +165,7 @@ class TreeInspectorViewController: NSViewController, iCarouselDelegate, iCarouse
         // a quick swipe coasts through several trees before it stops
         Carousel.decelerationRate = 0.95
         Carousel.bounces = true
-        
+        updatePositionLabel()
     }
     
     override func viewDidLoad() {
