@@ -31,7 +31,7 @@
                                             <font key="font" metaFont="system"/>
                                         </buttonCell>
                                         <connections>
-                                            <action selector="collapseExpandSidebar:" target="TZL-73-EW0" id="Z5N-AM-GB4"/>
+                                            <action selector="collapseLeftSidebar:" target="TZL-73-EW0" id="Z5N-AM-GB4"/>
                                         </connections>
                                     </button>
                                 </toolbarItem>
@@ -134,7 +134,7 @@
             <objects>
                 <splitViewController id="Rll-4Z-r3g" customClass="ModelToolViewController" customModule="macgui" customModuleProvider="target" sceneMemberID="viewController">
                     <splitViewItems>
-                        <splitViewItem canCollapse="YES" collapsed="YES" holdingPriority="260" id="fqJ-5c-Lec"/>
+                        <splitViewItem canCollapse="YES" holdingPriority="260" id="fqJ-5c-Lec"/>
                         <splitViewItem holdingPriority="199" id="v0f-7n-53H"/>
                         <splitViewItem canCollapse="YES" collapsed="YES" holdingPriority="260" id="NSZ-C3-gjD"/>
                     </splitViewItems>

@@ -158,4 +158,36 @@ class RevBayesCatalogTests: XCTestCase {
         controller.setDistributionParameters(distributionName: gamma.name)
         XCTAssertEqual(controller.parametersStack.filter { !$0.isHidden }.count, gamma.parameters.count)
     }
+
+    /// The Model Tool window opens with the palette showing the variable types.
+    func testModelToolWindowShowsPalette() throws {
+
+        let windowController = try XCTUnwrap(NSStoryboard.loadWC(StoryBoardName.modelTool) as? ModelToolWindowController)
+        windowController.parameters = PaletteCategory.paletteCategoryList(palettItemsList: RevBayesCatalog.shared.variables)
+        windowController.showWindow(nil)
+        defer { windowController.close() }
+
+        let splitViewController = try XCTUnwrap(windowController.contentViewController as? ModelToolViewController)
+        splitViewController.parameters = windowController.parameters
+        let palette = try XCTUnwrap(splitViewController.paletteViewController)
+        palette.delegate = splitViewController
+
+        XCTAssertFalse(try XCTUnwrap(windowController.leftSidebarItem).isCollapsed)
+        // two categories (Variables, Plates) plus every variable type and the plate
+        XCTAssertEqual(palette.outlineView.numberOfRows, 2 + RevBayesCatalog.shared.variables.count + 1)
+    }
+
+    /// Every toolbar button of the Model Tool window is wired to an action that exists.
+    func testModelToolToolbarActionsExist() throws {
+
+        let windowController = try XCTUnwrap(NSStoryboard.loadWC(StoryBoardName.modelTool) as? ModelToolWindowController)
+        let toolbar = try XCTUnwrap(windowController.window?.toolbar)
+        var actions: [String] = []
+        for item in toolbar.items {
+            guard let control = item.view as? NSControl, let action = control.action, let target = control.target as? NSObject else { continue }
+            XCTAssertTrue(target.responds(to: action), "\(type(of: target)) does not implement \(action)")
+            actions.append(NSStringFromSelector(action))
+        }
+        XCTAssertTrue(actions.contains("collapseLeftSidebar:"), "the palette button is not wired up: \(actions)")
+    }
 }

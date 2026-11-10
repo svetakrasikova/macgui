@@ -19,7 +19,13 @@ class ModelPaletteViewController: NSViewController {
     
     @IBOutlet weak var outlineView: NSOutlineView!
     
-    weak var delegate: ModelPaletteViewControllerDelegate?
+    /// The delegate supplies the palette's contents, and is set after the
+    /// outline view has first loaded, so the outline view is reloaded.
+    weak var delegate: ModelPaletteViewControllerDelegate? {
+        didSet {
+            reloadPalette()
+        }
+    }
     weak var model: Model?
    
     var parameters: [PaletteCategory] {
@@ -40,6 +46,15 @@ class ModelPaletteViewController: NSViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         registerForDragAndDrop()
+    }
+    
+    /// Show the current palette contents with the categories (Variables, Plates) open.
+    func reloadPalette() {
+        guard isViewLoaded else { return }
+        outlineView.reloadData()
+        for category in parameters {
+            outlineView.expandItem(category)
+        }
     }
     
 }
@@ -112,7 +127,9 @@ extension ModelPaletteViewController: NSOutlineViewDelegate {
                
                 if let variable = parameter as? PaletteVariable {
                     imageName = NumberList.dimensionImageName(dimension: variable.dimension)
-                    textField.stringValue = "\(parameter.type)"
+                    // Rev notation: RealPos is a scalar, RealPos[] a vector, RealPos[][] a matrix
+                    textField.stringValue = parameter.type + String(repeating: "[]", count: variable.dimension)
+                    view?.toolTip = ["Scalar", "Vector", "Matrix"][min(variable.dimension, 2)] + " of type \(parameter.type)"
                 } else {
                     textField.stringValue = parameter.type
                     imageName = "rectangle.dashed"
