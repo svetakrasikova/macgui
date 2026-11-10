@@ -53,8 +53,8 @@
                             <button translatesAutoresizingMaskIntoConstraints="NO" id="F5D-nF-dLg" userLabel="Info" customClass="ActionButton" customModule="macgui" customModuleProvider="target">
                                 <rect key="frame" x="40" y="2" width="8" height="8"/>
                                 <constraints>
-                                    <constraint firstAttribute="width" constant="8" id="Afa-qN-iYF"/>
-                                    <constraint firstAttribute="height" constant="8" id="IOT-fa-W6l"/>
+                                    <constraint firstAttribute="width" constant="10" id="Afa-qN-iYF"/>
+                                    <constraint firstAttribute="height" constant="10" id="IOT-fa-W6l"/>
                                 </constraints>
                                 <buttonCell key="cell" type="square" bezelStyle="shadowlessSquare" imagePosition="only" alignment="center" state="on" borderStyle="border" transparent="YES" imageScaling="proportionallyUpOrDown" inset="2" id="Vct-yr-NNe">
                                     <behavior key="behavior" pushIn="YES" lightByBackground="YES" lightByGray="YES"/>
@@ -65,8 +65,8 @@
                                 <rect key="frame" x="2" y="2" width="8" height="8"/>
                                 <constraints>
                                     <constraint firstAttribute="height" relation="greaterThanOrEqual" constant="8" id="AeD-z6-JfV"/>
-                                    <constraint firstAttribute="height" constant="13" id="Z8i-2b-9Qb"/>
-                                    <constraint firstAttribute="width" constant="13" id="fb1-Xv-xOz"/>
+                                    <constraint firstAttribute="height" constant="11" id="Z8i-2b-9Qb"/>
+                                    <constraint firstAttribute="width" constant="11" id="fb1-Xv-xOz"/>
                                     <constraint firstAttribute="width" relation="greaterThanOrEqual" constant="8" id="tzx-ur-Kko"/>
                                 </constraints>
                                 <buttonCell key="cell" type="square" bezelStyle="shadowlessSquare" imagePosition="only" alignment="center" state="on" borderStyle="border" transparent="YES" imageScaling="proportionallyUpOrDown" inset="2" id="djR-n2-6fL">
@@ -122,7 +122,7 @@
                             <constraint firstItem="ca7-dw-39x" firstAttribute="top" secondItem="TpE-bo-cSb" secondAttribute="top" constant="5" id="Gja-vc-g3y"/>
                             <constraint firstAttribute="bottom" secondItem="ca7-dw-39x" secondAttribute="bottom" constant="20" id="NOz-k0-OTU"/>
                             <constraint firstAttribute="trailing" secondItem="F5D-nF-dLg" secondAttribute="trailing" constant="2" id="Wv6-Dq-tbM"/>
-                            <constraint firstItem="F5D-nF-dLg" firstAttribute="top" secondItem="R8Z-Qm-Ijk" secondAttribute="bottom" constant="13" id="Y9r-fG-cV3"/>
+                            <constraint firstItem="F5D-nF-dLg" firstAttribute="top" secondItem="R8Z-Qm-Ijk" secondAttribute="bottom" constant="11" id="Y9r-fG-cV3"/>
                             <constraint firstAttribute="trailing" secondItem="Nwy-6C-qMO" secondAttribute="trailing" id="b2g-GD-tW4"/>
                             <constraint firstItem="Nwy-6C-qMO" firstAttribute="leading" secondItem="TpE-bo-cSb" secondAttribute="leading" id="k74-51-gF9"/>
                             <constraint firstItem="R8Z-Qm-Ijk" firstAttribute="top" secondItem="TpE-bo-cSb" secondAttribute="top" id="pr0-eN-NV1"/>

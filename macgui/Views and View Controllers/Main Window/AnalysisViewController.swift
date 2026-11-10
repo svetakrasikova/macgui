@@ -31,6 +31,9 @@ class AnalysisViewController: NSViewController {
     
     static let analysisBarHeight: CGFloat = 44
     
+    /// The side of the lab-notebook icon on the workspace.
+    static let notebookIconSize: CGFloat = 84
+    
     override func viewDidLoad() {
         super.viewDidLoad()
         registerForDragAndDrop()
@@ -117,8 +120,8 @@ class AnalysisViewController: NSViewController {
             separator.leadingAnchor.constraint(equalTo: bar.leadingAnchor),
             separator.trailingAnchor.constraint(equalTo: bar.trailingAnchor),
             separator.bottomAnchor.constraint(equalTo: bar.bottomAnchor),
-            notebook.widthAnchor.constraint(equalToConstant: 56),
-            notebook.heightAnchor.constraint(equalToConstant: 56),
+            notebook.widthAnchor.constraint(equalToConstant: AnalysisViewController.notebookIconSize),
+            notebook.heightAnchor.constraint(equalToConstant: AnalysisViewController.notebookIconSize),
             notebook.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -18),
             notebook.topAnchor.constraint(equalTo: bar.bottomAnchor, constant: 12),
         ])

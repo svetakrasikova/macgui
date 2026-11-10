@@ -182,7 +182,7 @@ class ActionButton: NSButton {
         textLayer.contentsScale = scaleFactor
         textLayer.font = "Hoefler Text" as CFTypeRef
         textLayer.foregroundColor = self.labelColor?.cgColor
-        textLayer.fontSize = 7
+        textLayer.fontSize = 7 * bounds.height / 8      // in proportion to the button
         textLayer.string = "i"
         textLayer.allowsFontSubpixelQuantization = true
         textLayer.position = bounds.center()

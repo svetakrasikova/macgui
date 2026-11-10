@@ -671,6 +671,8 @@ class MCMCToolTests: XCTestCase {
         // the notebook lies on the workspace of the analysis, not in the bar
         let notebook = try XCTUnwrap(analysisView.notebookButton)
         XCTAssertFalse(notebook.isDescendant(of: bar))
+        XCTAssertEqual(notebook.frame.width, 84, accuracy: 0.5, "one and a half times its earlier 56 points")
+        XCTAssertEqual(notebook.frame.height, 84, accuracy: 0.5)
         let notebookFrame = notebook.convert(notebook.bounds, to: nil)
         XCTAssertLessThanOrEqual(notebookFrame.maxY, barFrame.minY, "below the bar")
         XCTAssertTrue(canvasFrame.intersects(notebookFrame), "over the workspace")
@@ -698,7 +700,9 @@ class MCMCToolTests: XCTestCase {
         numbers.traces = [ParameterTrace(name: "alpha", runs: [Array(stride(from: 1.0, through: 100.0, by: 1.0))])]
         numbersView.updateStateBadge()
         XCTAssertFalse(numbersView.inspectorButton.isHidden, "the Numbers tool has samples to show")
-        XCTAssertEqual(numbersView.inspectorButton.frame.width, 13, accuracy: 0.5)
+        numbersView.view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(numbersView.inspectorButton.frame.width, 11, accuracy: 0.5)
+        XCTAssertEqual(numbersView.infoButton.frame.width, 10, accuracy: 0.5)
 
         let readDataView = try toolView(for: readData)
         XCTAssertFalse(readDataView.inspectorButton.isHidden, "the alignment can be inspected")
