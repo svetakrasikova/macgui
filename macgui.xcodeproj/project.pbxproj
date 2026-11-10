@@ -195,6 +195,8 @@
 		C0FFEE000000000000000084 /* TreeViewerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000083 /* TreeViewerTests.swift */; };
 		C0FFEE000000000000000092 /* AnalysisRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000091 /* AnalysisRunner.swift */; };
 		C0FFEE0000000000000000A2 /* NotebookTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE0000000000000000A1 /* NotebookTests.swift */; };
+		C0FFEE0000000000000000B2 /* AnalysisIssuesWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE0000000000000000B1 /* AnalysisIssuesWindowController.swift */; };
+		C0FFEE0000000000000000C2 /* MCMCEditors.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE0000000000000000C1 /* MCMCEditors.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -406,6 +408,8 @@
 		C0FFEE000000000000000083 /* TreeViewerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TreeViewerTests.swift; sourceTree = "<group>"; };
 		C0FFEE000000000000000091 /* AnalysisRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AnalysisRunner.swift; path = "macgui/Views and View Controllers/Document/AnalysisRunner.swift"; sourceTree = SOURCE_ROOT; };
 		C0FFEE0000000000000000A1 /* NotebookTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotebookTests.swift; sourceTree = "<group>"; };
+		C0FFEE0000000000000000B1 /* AnalysisIssuesWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AnalysisIssuesWindowController.swift; path = "macgui/Views and View Controllers/Document/AnalysisIssuesWindowController.swift"; sourceTree = SOURCE_ROOT; };
+		C0FFEE0000000000000000C1 /* MCMCEditors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MCMCEditors.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/MCMC Tool/MCMCEditors.swift"; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -445,6 +449,8 @@
 				1419FD992445160500007232 /* PaletteVariableList.swift */,
 				14ADDC86245BB151000D49DB /* Distribution.swift */,
 				C0FFEE000000000000000011 /* RevBayesCatalog.swift */,
+				C0FFEE0000000000000000C1 /* MCMCEditors.swift */,
+				C0FFEE0000000000000000B1 /* AnalysisIssuesWindowController.swift */,
 				C0FFEE000000000000000091 /* AnalysisRunner.swift */,
 				C0FFEE000000000000000081 /* TreeCloseUpWindowController.swift */,
 				C0FFEE000000000000000071 /* MCMCSettings.swift */,
@@ -1159,6 +1165,8 @@
 				1410C3AD2404EBE50044EB48 /* ModelCanvasItemViewController.swift in Sources */,
 				14ADDC87245BB151000D49DB /* Distribution.swift in Sources */,
 				C0FFEE000000000000000012 /* RevBayesCatalog.swift in Sources */,
+				C0FFEE0000000000000000C2 /* MCMCEditors.swift in Sources */,
+				C0FFEE0000000000000000B2 /* AnalysisIssuesWindowController.swift in Sources */,
 				C0FFEE000000000000000092 /* AnalysisRunner.swift in Sources */,
 				C0FFEE000000000000000082 /* TreeCloseUpWindowController.swift in Sources */,
 				C0FFEE000000000000000072 /* MCMCSettings.swift in Sources */,

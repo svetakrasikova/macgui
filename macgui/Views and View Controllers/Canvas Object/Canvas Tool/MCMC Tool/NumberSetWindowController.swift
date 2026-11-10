@@ -58,7 +58,10 @@ class NumberSetWindowController: NSWindowController, NSTableViewDataSource, NSTa
     private let table = NSTableView()
     private let plot = TracePlotView()
     private let statusLabel = NSTextField(labelWithString: "")
-    private var observer: NSKeyValueObservation?
+    private var observers: [NSKeyValueObservation] = []
+
+    /// The traces shown: those of the tool without their burn-in.
+    private var traces: [ParameterTrace] = []
 
     /// The columns of the table, with how each is computed.
     static let columns: [(id: String, title: String, width: CGFloat, value: (ParameterTrace) -> String)] = [
@@ -85,9 +88,10 @@ class NumberSetWindowController: NSWindowController, NSTableViewDataSource, NSTa
         window.minSize = NSSize(width: 480, height: 360)
         super.init(window: window)
         buildContent()
-        observer = tool.observe(\NumberSet.traces, options: [.initial, .new]) { [weak self] _, _ in
-            self?.reload()
-        }
+        observers = [
+            tool.observe(\NumberSet.traces, options: [.new]) { [weak self] _, _ in self?.reload() },
+            tool.observe(\NumberSet.burninFraction, options: [.initial, .new]) { [weak self] _, _ in self?.reload() },
+        ]
         window.center()
     }
 
@@ -113,6 +117,8 @@ class NumberSetWindowController: NSWindowController, NSTableViewDataSource, NSTa
         scrollView.borderType = .bezelBorder
 
         statusLabel.textColor = .secondaryLabelColor
+        statusLabel.lineBreakMode = .byTruncatingTail
+        statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let stack = NSStackView(views: [statusLabel, scrollView, plot])
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -140,27 +146,29 @@ class NumberSetWindowController: NSWindowController, NSTableViewDataSource, NSTa
 
     func reload() {
         let selected = table.selectedRow
+        traces = tool.summarizedTraces
         table.reloadData()
-        if tool.traces.isEmpty {
+        if traces.isEmpty {
             statusLabel.stringValue = "No samples yet. Connect an MCMC Tool to this tool and run the analysis."
             plot.trace = nil
         } else {
-            let runs = tool.traces.first?.runs.count ?? 0
-            statusLabel.stringValue = "\(tool.traces.count) parameters, \(tool.sampleCount) samples from \(runs) \(runs == 1 ? "run" : "runs")."
-            let row = selected >= 0 && selected < tool.traces.count ? selected : 0
+            let runs = traces.first?.runs.count ?? 0
+            let kept = traces.first?.values.count ?? 0
+            statusLabel.stringValue = "\(traces.count) parameters, \(kept) of \(tool.sampleCount) samples from \(runs) \(runs == 1 ? "run" : "runs") (the first \(String(format: "%.0f", tool.burninFraction * 100))% of each run is left out as burn-in; change it with the tool's information button)."
+            let row = selected >= 0 && selected < traces.count ? selected : 0
             table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-            plot.trace = tool.traces[row]
+            plot.trace = traces[row]
         }
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int {
-        return tool.traces.count
+        return traces.count
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        guard let id = tableColumn?.identifier.rawValue, row < tool.traces.count,
+        guard let id = tableColumn?.identifier.rawValue, row < traces.count,
               let column = NumberSetWindowController.columns.first(where: { $0.id == id }) else { return nil }
-        let field = NSTextField(labelWithString: column.value(tool.traces[row]))
+        let field = NSTextField(labelWithString: column.value(traces[row]))
         field.alignment = id == "name" ? .left : .right
         field.lineBreakMode = .byTruncatingTail
         return field
@@ -168,6 +176,6 @@ class NumberSetWindowController: NSWindowController, NSTableViewDataSource, NSTa
 
     func tableViewSelectionDidChange(_ notification: Notification) {
         let row = table.selectedRow
-        plot.trace = row >= 0 && row < tool.traces.count ? tool.traces[row] : nil
+        plot.trace = row >= 0 && row < traces.count ? traces[row] : nil
     }
 }

@@ -119,7 +119,7 @@ class MatrixViewController: NSViewController {
                 } else if index ==  1 {
                     setMatrixCell(cell: cell, backgroundColor: Appearance.headerBackgroundColor, textColor: Appearance.headerTextColor, stringValue: "Name")
                 } else {
-                    setMatrixCell(cell: cell, backgroundColor: Appearance.namesBackgroundColor, textColor: Appearance.namesTextColor, stringValue: taxaNames[index-2])
+                    setMatrixCell(cell: cell, backgroundColor: Appearance.namesBackgroundColor, textColor: Appearance.namesTextColor, stringValue: TreeSetView.displayName(taxaNames[index-2]))
                 }
             }
             

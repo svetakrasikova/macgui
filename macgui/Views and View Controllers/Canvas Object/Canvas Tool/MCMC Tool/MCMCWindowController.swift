@@ -19,6 +19,7 @@ class MCMCWindowController: NSWindowController {
     private let monitorsTable = NSTableView()
     private var sampledVariables: [SampledVariable] = []
     private let scriptButton = NSButton(title: "Show Rev Script", target: nil, action: nil)
+    private let folderLabel = NSTextField(labelWithString: "")
     private let progressIndicator = NSProgressIndicator()
     private let statusLabel = NSTextField(labelWithString: "")
     private let logView = NSTextView()
@@ -111,13 +112,23 @@ class MCMCWindowController: NSWindowController {
         top.orientation = .horizontal
         top.alignment = .bottom
 
-        let stack = NSStackView(views: [top, progressIndicator, statusLabel, scrollView])
+        // where the files of a run are kept
+        let chooseFolder = NSButton(title: "Choose\u{2026}", target: self, action: #selector(chooseFolderClicked(_:)))
+        let clearFolder = NSButton(title: "Use a Temporary Folder", target: self, action: #selector(clearFolderClicked(_:)))
+        let revealFolder = NSButton(title: "Show in Finder", target: self, action: #selector(revealFolderClicked(_:)))
+        folderLabel.lineBreakMode = .byTruncatingMiddle
+        folderLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let folderRow = NSStackView(views: [NSTextField(labelWithString: "Files of a run are kept in:"), folderLabel, NSView(), chooseFolder, clearFolder, revealFolder])
+        folderRow.orientation = .horizontal
+        folderRow.spacing = 8
+
+        let stack = NSStackView(views: [top, folderRow, progressIndicator, statusLabel, scrollView])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 12
         stack.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        for view in [top, progressIndicator, statusLabel, scrollView] as [NSView] {
+        for view in [top, folderRow, progressIndicator, statusLabel, scrollView] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             view.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32).isActive = true
         }
@@ -206,7 +217,9 @@ class MCMCWindowController: NSWindowController {
         add.toolTip = "Add another move for the variable of the selected row."
         let remove = NSButton(title: "Remove", target: self, action: #selector(removeMoveClicked(_:)))
         let reset = NSButton(title: "Reset to Defaults", target: self, action: #selector(resetMovesClicked(_:)))
-        let buttons = NSStackView(views: [add, remove, NSView(), reset])
+        let addJoint = NSButton(title: "Add Move on Several Variables\u{2026}", target: self, action: #selector(addJointMoveClicked(_:)))
+        addJoint.toolTip = "A move that changes several variables together, such as mvUpDownScale."
+        let buttons = NSStackView(views: [add, addJoint, remove, NSView(), reset])
         buttons.orientation = .horizontal
         buttons.translatesAutoresizingMaskIntoConstraints = false
         let view = tab([explanation, scrollView, buttons], stretching: scrollView)
@@ -223,9 +236,67 @@ class MCMCWindowController: NSWindowController {
         let explanation = NSTextField(wrappingLabelWithString: "What the analysis records while it runs. Parameters go to a Numbers tool and trees to a Tree Set tool, if one is connected to the matching outlet of the MCMC Tool.")
         explanation.textColor = .secondaryLabelColor
         explanation.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
-        let view = tab([explanation, scrollView], stretching: scrollView)
+        let addMonitor = NSButton(title: "Add Monitor\u{2026}", target: self, action: #selector(addMonitorClicked(_:)))
+        addMonitor.toolTip = "Add one of RevBayes' other monitors."
+        let removeMonitor = NSButton(title: "Remove", target: self, action: #selector(removeMonitorClicked(_:)))
+        removeMonitor.toolTip = "Remove the selected monitor. The first three can be switched off but not removed."
+        let buttons = NSStackView(views: [addMonitor, removeMonitor, NSView()])
+        buttons.orientation = .horizontal
+        buttons.translatesAutoresizingMaskIntoConstraints = false
+        let view = tab([explanation, scrollView, buttons], stretching: scrollView)
         explanation.widthAnchor.constraint(equalTo: scrollView.widthAnchor).isActive = true
+        buttons.widthAnchor.constraint(equalTo: scrollView.widthAnchor).isActive = true
         return view
+    }
+
+    // MARK: - Moves on several variables, and other monitors
+
+    private var editor: FormSheetController?
+
+    @objc private func addJointMoveClicked(_ sender: Any?) {
+        guard let window = self.window else { return }
+        reloadMoves()
+        let editor = JointMoveEditor(variables: sampledVariables)
+        self.editor = editor
+        editor.begin(on: window) { [weak self, weak editor] in
+            guard let self = self, let setting = editor?.setting else {
+                NSSound.beep()
+                return false
+            }
+            self.tool.jointMoves = self.tool.jointMoves + [setting]
+            self.movesTable.reloadData()
+            return true
+        }
+    }
+
+    @objc private func addMonitorClicked(_ sender: Any?) {
+        guard let window = self.window else { return }
+        let editor = CustomMonitorEditor(modelVariables: tool.modelVariables(), every: tool.monitor(.parameters).every)
+        self.editor = editor
+        editor.begin(on: window) { [weak self, weak editor] in
+            guard let self = self, let setting = editor?.setting else { return false }
+            guard setting.missingArguments.isEmpty else {
+                let alert = NSAlert()
+                alert.messageText = "\(setting.revName) needs a value for \(setting.missingArguments.joined(separator: ", "))."
+                alert.runModal()
+                return false
+            }
+            self.tool.customMonitors = self.tool.customMonitors + [setting]
+            self.monitorsTable.reloadData()
+            return true
+        }
+    }
+
+    @objc private func removeMonitorClicked(_ sender: Any?) {
+        let index = monitorsTable.selectedRow - tool.monitors.count
+        guard index >= 0, index < tool.customMonitors.count else {
+            NSSound.beep()
+            return
+        }
+        var monitors = tool.customMonitors
+        monitors.remove(at: index)
+        tool.customMonitors = monitors
+        monitorsTable.reloadData()
     }
 
     /// Read the model again, in case it changed since the window was opened.
@@ -277,6 +348,13 @@ class MCMCWindowController: NSWindowController {
 
     @objc private func removeMoveClicked(_ sender: NSButton) {
         let row = movesTable.selectedRow
+        if row >= tool.moves.count, row - tool.moves.count < tool.jointMoves.count {
+            var joint = tool.jointMoves
+            joint.remove(at: row - tool.moves.count)
+            tool.jointMoves = joint
+            movesTable.reloadData()
+            return
+        }
         guard row >= 0, row < tool.moves.count else { return }
         var moves = tool.moves
         moves.remove(at: row)
@@ -295,7 +373,21 @@ class MCMCWindowController: NSWindowController {
         let column = table.column(for: sender)
         guard row >= 0, column >= 0, let id = Column(rawValue: table.tableColumns[column].identifier.rawValue) else { return }
 
-        if table === movesTable, row < tool.moves.count {
+        if table === movesTable, row >= tool.moves.count, row - tool.moves.count < tool.jointMoves.count {
+            let setting = tool.jointMoves[row - tool.moves.count]
+            switch id {
+            case .enabled: setting.isEnabled = (sender as? NSButton)?.state == .on
+            case .weight: setting.weight = max(sender.doubleValue, 0)
+            default: break
+            }
+        } else if table === monitorsTable, row >= tool.monitors.count, row - tool.monitors.count < tool.customMonitors.count {
+            let setting = tool.customMonitors[row - tool.monitors.count]
+            switch id {
+            case .enabled: setting.isEnabled = (sender as? NSButton)?.state == .on
+            case .every: setting.every = max(sender.integerValue, 1)
+            default: break
+            }
+        } else if table === movesTable, row < tool.moves.count {
             let setting = tool.moves[row]
             switch id {
             case .enabled: setting.isEnabled = (sender as? NSButton)?.state == .on
@@ -317,7 +409,35 @@ class MCMCWindowController: NSWindowController {
 
     // MARK: - Settings
 
+    @objc private func chooseFolderClicked(_ sender: NSButton) {
+        guard let window = self.window else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Choose"
+        panel.message = "Each run is kept in a folder of its own inside the folder you choose."
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            self?.tool.setOutputFolder(url)
+            self?.showSettings()
+        }
+    }
+
+    @objc private func clearFolderClicked(_ sender: NSButton) {
+        tool.setOutputFolder(nil)
+        showSettings()
+    }
+
+    @objc private func revealFolderClicked(_ sender: NSButton) {
+        if let folder = tool.savedRunFolder ?? tool.outputDirectory ?? tool.outputFolder {
+            NSWorkspace.shared.activateFileViewerSelecting([folder])
+        }
+    }
+
     private func showSettings() {
+        folderLabel.stringValue = tool.outputFolder?.path ?? "a temporary folder"
+        folderLabel.toolTip = folderLabel.stringValue
         generationsField.integerValue = tool.generations
         burninField.integerValue = tool.burnin
         runsField.integerValue = tool.runs
@@ -393,12 +513,52 @@ extension MCMCWindowController: NSTableViewDataSource, NSTableViewDelegate, NSTa
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int {
-        return tableView === movesTable ? tool.moves.count : tool.monitors.count
+        return tableView === movesTable ? tool.moves.count + tool.jointMoves.count : tool.monitors.count + tool.customMonitors.count
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard let tableColumn = tableColumn, let id = Column(rawValue: tableColumn.identifier.rawValue) else { return nil }
         let isMoves = tableView === movesTable
+        func plainField(_ text: String, toolTip: String? = nil) -> NSTextField {
+            let field = NSTextField(labelWithString: text)
+            field.lineBreakMode = .byTruncatingTail
+            field.toolTip = toolTip ?? text
+            return field
+        }
+        func editableField(_ text: String) -> NSTextField {
+            let field = NSTextField(string: text)
+            field.alignment = .right
+            field.target = self
+            field.action = #selector(cellEdited(_:))
+            return field
+        }
+        func checkbox(_ on: Bool) -> NSButton {
+            let box = NSButton(checkboxWithTitle: "", target: self, action: #selector(cellEdited(_:)))
+            box.state = on ? .on : .off
+            return box
+        }
+        // rows after the ordinary ones: moves on several variables, and added monitors
+        if isMoves, row >= tool.moves.count {
+            guard row - tool.moves.count < tool.jointMoves.count else { return nil }
+            let joint = tool.jointMoves[row - tool.moves.count]
+            switch id {
+            case .enabled: return checkbox(joint.isEnabled)
+            case .variable: return plainField(joint.summary)
+            case .move: return plainField(joint.revName, toolTip: JointMoveSetting.kinds.first { $0.revName == joint.revName }?.explanation)
+            case .weight: return editableField(ModelRevGenerator.number(joint.weight))
+            default: return nil
+            }
+        }
+        if !isMoves, row >= tool.monitors.count {
+            guard row - tool.monitors.count < tool.customMonitors.count else { return nil }
+            let custom = tool.customMonitors[row - tool.monitors.count]
+            switch id {
+            case .enabled: return checkbox(custom.isEnabled)
+            case .monitor: return plainField(custom.summary, toolTip: custom.definition?.descriptiveString)
+            case .every: return editableField(String(custom.every))
+            default: return nil
+            }
+        }
         guard row < (isMoves ? tool.moves.count : tool.monitors.count) else { return nil }
         let move = isMoves ? tool.moves[row] : nil
         let monitor = isMoves ? nil : tool.monitors[row]

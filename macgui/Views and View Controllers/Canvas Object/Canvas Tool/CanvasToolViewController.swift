@@ -212,9 +212,33 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
         perform(#selector(updateStateBadge), with: nil, afterDelay: 0.25)
     }
     
+    /// Whether the tool holds something that its inspector (the magnifying
+    /// glass in its bottom left corner) can show.
+    var hasContentsToInspect: Bool {
+        switch self.tool {
+        case let numbers as NumberSet:
+            return !numbers.traces.isEmpty
+        case let tool as DataTool:
+            switch tool.dataToolType {
+            case .matrixData: return isDisplayDataTool() && !tool.dataMatrices.isEmpty
+            case .treeData: return !tool.trees.isEmpty
+            case .numberData: return !tool.numberData.isEmpty
+            default: return false
+            }
+        default:
+            return false
+        }
+    }
+    
     /// Show the warning mark if the tool is not ready to be run, with the reasons as its tooltip.
     @objc func updateStateBadge() {
         guard isViewLoaded, let tool = self.tool else { return }
+        let showInspector = hasContentsToInspect
+        if inspectorButton.isHidden == showInspector {
+            inspectorButton.isHidden = !showInspector
+            inspectorButton.needsLayout = true
+        }
+        inspectorButton.toolTip = "Inspect what the tool holds"
         let reasons = tool.unresolvedReasons
         if stateBadge == nil {
             let size: CGFloat = max(min(view.bounds.width, view.bounds.height) * 0.3, 12)
@@ -364,7 +388,7 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
                 case .mcmc?:
                     mcmcWindowController?.showWindow(self)
                 case .numberset?:
-                    numberSetWindowController?.showWindow(self)
+                    (tool as? NumberSet)?.editSettings(in: view.window)
                 default:
                     self.presentAsModalWindow(sheetViewController)
                 }
@@ -413,6 +437,8 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
             case .treeset:
                 return true
             case .mcmc:
+                return true
+            case .bootstrap, .simulate:
                 return true
             case .parsimony:
                 return false

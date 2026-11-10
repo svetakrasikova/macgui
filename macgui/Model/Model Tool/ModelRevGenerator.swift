@@ -44,6 +44,12 @@ struct ModelRevScript {
     /// The random variables that are not observed, and so are sampled.
     var sampledVariables: [SampledVariable] = []
 
+    /// The Rev name and the type of every variable of the model.
+    var variables: [(name: String, type: String)] = []
+
+    /// The random variables that hold character data (alignments).
+    var dataVariables: [String] = []
+
     var text: String {
         return lines.joined(separator: "\n") + "\n"
     }
@@ -68,6 +74,10 @@ class ModelRevGenerator {
 
     /// Whether to propose a move for every random variable that is not observed.
     let includeMoves: Bool
+
+    /// For simulation: observed variables are not clamped to their data, so
+    /// that RevBayes draws a value for them from the model.
+    var ignoreObservations: Bool = false
 
     /// The moves to use for a variable, by its Rev name, in place of the
     /// defaults. A variable that is missing here gets its default moves.
@@ -131,6 +141,7 @@ class ModelRevGenerator {
         let representative = ordered.first { $0.nodeType == .randomVariable } ?? ordered[0]
         script.anyVariable = names[ObjectIdentifier(representative)] ?? ""
         script.treeVariable = treeToSample(ordered)
+        script.variables = ordered.map { (names[ObjectIdentifier($0)] ?? "", $0.node.type) }
         return script
     }
 
@@ -225,10 +236,18 @@ class ModelRevGenerator {
         return text
     }
 
+    /// The alignment the model works with in place of `matrix`: the one of the
+    /// same name that is connected to the model now. This is how a bootstrap
+    /// replicate, or data that was read in again, takes the place of the
+    /// alignment a variable was clamped to.
+    private func current(_ matrix: DataMatrix) -> DataMatrix {
+        return model.dataMatrices.first { $0.matrixName == matrix.matrixName } ?? matrix
+    }
+
     private func matrices(usedBy node: ModelNode) -> [DataMatrix] {
         var list: [DataMatrix] = []
-        if let matrix = (node.observedValue as? TypeBundle)?.value as? DataMatrix { list.append(matrix) }
-        if let matrix = (node.constantValue as? TypeBundle)?.value as? DataMatrix { list.append(matrix) }
+        if let matrix = (node.observedValue as? TypeBundle)?.value as? DataMatrix { list.append(current(matrix)) }
+        if let matrix = (node.constantValue as? TypeBundle)?.value as? DataMatrix { list.append(current(matrix)) }
         for case let pair as MatrixTaxaPair in node.distributionParameters {
             if let matrix = model.dataMatrices.first(where: { $0.matrixName == pair.matrixName }) {
                 list.append(matrix)
@@ -264,9 +283,12 @@ class ModelRevGenerator {
             let arguments = self.arguments(of: node, distribution: distribution, plates: plates)
             statements.append("\(target) \(isRandom ? "~" : ":=") \(distribution.revName)(\(arguments.joined(separator: ", ")))")
 
-            if isRandom {
+            if isRandom, ModelRevGenerator.isCharacterData(node) {
+                script.dataVariables.append(names[ObjectIdentifier(node)] ?? target)
+            }
+            if isRandom, !ignoreObservations || node.observedValue == nil {
                 if let observed = node.observedValue as? TypeBundle {
-                    if let matrix = observed.value as? DataMatrix, let dataName = dataNames[ObjectIdentifier(matrix)] {
+                    if let matrix = observed.value as? DataMatrix, let dataName = dataNames[ObjectIdentifier(current(matrix))] {
                         statements.append("\(target).clamp(\(dataName))")
                     } else {
                         statements.append("\(target).clamp(\(observed.valueString))")
@@ -305,7 +327,7 @@ class ModelRevGenerator {
     private func constantValue(of node: ModelNode) -> String? {
         if let bundle = node.constantValue as? TypeBundle {
             if let matrix = bundle.value as? DataMatrix {
-                return dataNames[ObjectIdentifier(matrix)]
+                return dataNames[ObjectIdentifier(current(matrix))]
             }
             return bundle.valueString.isEmpty ? nil : bundle.valueString
         }
@@ -340,7 +362,13 @@ class ModelRevGenerator {
             } else if parameter.name == "type", parameter.type == "String",
                       let matrix = (node.observedValue as? TypeBundle)?.value as? DataMatrix {
                 // the data type of the alignment the variable is clamped to
-                text = ModelRevGenerator.quoted(ModelRevGenerator.revDataType(of: matrix))
+                text = ModelRevGenerator.quoted(ModelRevGenerator.revDataType(of: current(matrix)))
+            }
+            if text == nil, ignoreObservations, parameter.name == "nSites",
+               let matrix = (node.observedValue as? TypeBundle)?.value as? DataMatrix {
+                // simulate as many sites as the alignment the variable was clamped to
+                let sites = current(matrix).getNumCharacters().1
+                if sites > 0 { text = String(sites) }
             }
             if let text = text {
                 arguments.append("\(parameter.name)=\(text)")
@@ -352,6 +380,11 @@ class ModelRevGenerator {
             problems.append("\(node.descriptiveName): \(distribution.revName) needs a value for \(missing.joined(separator: ", ")).")
         }
         return arguments
+    }
+
+    class func isCharacterData(_ node: ModelNode) -> Bool {
+        let type = "AbstractHomologousDiscreteCharacterData"
+        return node.node.type == type || node.node.superclasses.contains(type)
     }
 
     class func revDataType(of matrix: DataMatrix) -> String {

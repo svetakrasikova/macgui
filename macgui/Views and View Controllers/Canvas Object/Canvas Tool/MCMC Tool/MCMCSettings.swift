@@ -41,6 +41,119 @@ class MoveSetting: NSObject, NSCoding {
     }
 }
 
+/// A proposal that updates several variables together, such as scaling some
+/// up and others down by the same factor.
+@objcMembers
+class JointMoveSetting: NSObject, NSCoding {
+
+    /// The moves of this kind that the GUI offers, and whether each variable is given a direction.
+    static let kinds: [(revName: String, hasDirection: Bool, explanation: String)] = [
+        ("mvUpDownScale", true, "Scales some variables up and others down by the same factor."),
+        ("mvUpDownSlide", true, "Slides some variables up and others down by the same amount."),
+        ("mvAVMVN", false, "Updates the variables together, learning their correlations as it goes."),
+    ]
+
+    var revName: String
+    var weight: Double
+    var isEnabled: Bool
+    /// The Rev names of the variables the move acts on.
+    var variables: [String]
+    /// For each variable, whether it goes up (true) or down. Unused by moves without a direction.
+    var directions: [Bool]
+
+    init(revName: String, weight: Double, variables: [String], directions: [Bool], isEnabled: Bool = true) {
+        self.revName = revName
+        self.weight = weight
+        self.variables = variables
+        self.directions = directions
+        self.isEnabled = isEnabled
+    }
+
+    var hasDirection: Bool {
+        return JointMoveSetting.kinds.first { $0.revName == revName }?.hasDirection ?? false
+    }
+
+    /// For a table: "alpha ↑, bl ↓".
+    var summary: String {
+        return zip(variables, directions).map { hasDirection ? "\($0) \($1 ? "\u{2191}" : "\u{2193}")" : $0 }.joined(separator: ", ")
+    }
+
+    func encode(with coder: NSCoder) {
+        coder.encode(revName, forKey: "revName")
+        coder.encode(weight, forKey: "weight")
+        coder.encode(isEnabled, forKey: "isEnabled")
+        coder.encode(variables, forKey: "variables")
+        coder.encode(directions.map { NSNumber(value: $0) }, forKey: "directions")
+    }
+
+    required init?(coder: NSCoder) {
+        revName = coder.decodeObject(forKey: "revName") as? String ?? ""
+        weight = coder.decodeDouble(forKey: "weight")
+        isEnabled = coder.decodeBool(forKey: "isEnabled")
+        variables = coder.decodeObject(forKey: "variables") as? [String] ?? []
+        directions = (coder.decodeObject(forKey: "directions") as? [NSNumber] ?? []).map { $0.boolValue }
+    }
+}
+
+/// A monitor from RevBayes' own list, besides the three the GUI always offers.
+@objcMembers
+class CustomMonitorSetting: NSObject, NSCoding {
+
+    /// Arguments the GUI fills in itself, so they are not asked for.
+    static let managedArguments: Set<String> = ["filename", "printgen", "append", "separator", "version"]
+
+    /// The Rev name of the monitor, e.g. "mnStochasticVariable".
+    var revName: String
+    var isEnabled: Bool
+    var every: Int
+    /// The other arguments, by name, as they are written in Rev (a variable
+    /// name, TRUE, a number; text for a String argument is quoted when the script is written).
+    var arguments: [String: String]
+
+    init(revName: String, every: Int, arguments: [String: String] = [:], isEnabled: Bool = true) {
+        self.revName = revName
+        self.every = every
+        self.arguments = arguments
+        self.isEnabled = isEnabled
+    }
+
+    /// The description of the monitor in RevBayes' list.
+    var definition: Distribution? {
+        return RevBayesCatalog.shared.monitors.first { $0.revName == revName }
+    }
+
+    /// The arguments to ask the user for, required ones first.
+    var editableParameters: [Parameter] {
+        let parameters = (definition?.parameters ?? []).filter { !CustomMonitorSetting.managedArguments.contains($0.name) }
+        return parameters.filter { !$0.isOptional } + parameters.filter { $0.isOptional }
+    }
+
+    /// For a table: "mnExtNewick(tree=psi)".
+    var summary: String {
+        let shown = editableParameters.compactMap { parameter in arguments[parameter.name].map { "\(parameter.name)=\($0)" } }
+        return "\(revName)(\(shown.joined(separator: ", ")))"
+    }
+
+    /// The required arguments that have no value yet.
+    var missingArguments: [String] {
+        return editableParameters.filter { !$0.isOptional && (arguments[$0.name] ?? "").isEmpty }.map { $0.name }
+    }
+
+    func encode(with coder: NSCoder) {
+        coder.encode(revName, forKey: "revName")
+        coder.encode(isEnabled, forKey: "isEnabled")
+        coder.encode(every, forKey: "every")
+        coder.encode(arguments, forKey: "arguments")
+    }
+
+    required init?(coder: NSCoder) {
+        revName = coder.decodeObject(forKey: "revName") as? String ?? ""
+        isEnabled = coder.decodeBool(forKey: "isEnabled")
+        every = max(coder.decodeInteger(forKey: "every"), 1)
+        arguments = coder.decodeObject(forKey: "arguments") as? [String: String] ?? [:]
+    }
+}
+
 /// Something the analysis records while it runs.
 @objcMembers
 class MonitorSetting: NSObject, NSCoding {
@@ -123,6 +236,12 @@ class ParameterTrace: NSObject, NSCoding {
     required init?(coder: NSCoder) {
         name = coder.decodeObject(forKey: "name") as? String ?? ""
         runs = coder.decodeObject(forKey: "runs") as? [[Double]] ?? []
+    }
+
+    /// The trace without the first part of each run.
+    func discardingBurnin(_ fraction: Double) -> ParameterTrace {
+        let fraction = min(max(fraction, 0.0), 1.0)
+        return ParameterTrace(name: name, runs: runs.map { Array($0.dropFirst(Int((Double($0.count) * fraction).rounded(.down)))) })
     }
 
     /// The samples of all runs together.

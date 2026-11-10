@@ -68,17 +68,34 @@ class MainWindowController: NSWindowController, NSWindowDelegate, NSUserInterfac
         alert.beginSheetModal(for: window, completionHandler: nil)
     }
     
+    /// The list of issues that is showing, if one is.
+    private(set) var issuesWindowController: AnalysisIssuesWindowController?
+    
+    /// Show the issues of a check as a list; clicking one selects its tool on the canvas.
+    func showIssues(of check: AnalysisCheck) {
+        guard let window = self.window else { return }
+        let controller = AnalysisIssuesWindowController(
+            title: check.canRun ? "The analysis can run, with warnings." : "The analysis is not ready to run.",
+            explanation: "Click an issue to select the tool it is about on the canvas.",
+            issues: check.issues)
+        controller.onSelect = { [weak self] tool in
+            self?.select(toolsOf: check.issues.filter { $0.tool === tool && tool != nil })
+        }
+        issuesWindowController = controller
+        if let sheet = controller.window {
+            window.beginSheet(sheet) { [weak self] _ in self?.issuesWindowController = nil }
+        }
+    }
+    
     /// Report whether the analysis is ready to be run, and if not, why not.
     @IBAction func checkAnalysis(_ sender: Any?) {
         let check = AnalysisCheck(analysis: activeAnalysis)
         select(toolsOf: check.errors)
-        if check.canRun {
+        if check.issues.isEmpty {
             let order = check.executionOrder.map { $0.descriptiveName }.joined(separator: " \u{2192} ")
-            show(title: "The analysis is ready to run.",
-                 text: "The tools will be run in this order:\n\(order)" + (check.warnings.isEmpty ? "" : "\n\n" + check.report),
-                 style: .informational)
+            show(title: "The analysis is ready to run.", text: "The tools will be run in this order:\n\(order)", style: .informational)
         } else {
-            show(title: "The analysis is not ready to run.", text: check.report + "\n\nThe tools concerned are selected on the canvas.", style: .warning)
+            showIssues(of: check)
         }
     }
     
@@ -93,9 +110,10 @@ class MainWindowController: NSWindowController, NSWindowDelegate, NSUserInterfac
             switch outcome {
             case .finished, .stopped:
                 break
-            case .notReady(let report):
-                self.select(toolsOf: AnalysisCheck(analysis: analysis).errors)
-                self.show(title: "The analysis is not ready to run.", text: report + "\n\nThe tools concerned are selected on the canvas.", style: .warning)
+            case .notReady:
+                let check = AnalysisCheck(analysis: analysis)
+                self.select(toolsOf: check.errors)
+                self.showIssues(of: check)
             case .failed(let message):
                 self.show(title: "The analysis stopped with an error.", text: message, style: .critical)
             }

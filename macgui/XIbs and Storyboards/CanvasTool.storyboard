@@ -65,8 +65,8 @@
                                 <rect key="frame" x="2" y="2" width="8" height="8"/>
                                 <constraints>
                                     <constraint firstAttribute="height" relation="greaterThanOrEqual" constant="8" id="AeD-z6-JfV"/>
-                                    <constraint firstAttribute="height" constant="8" id="Z8i-2b-9Qb"/>
-                                    <constraint firstAttribute="width" constant="8" id="fb1-Xv-xOz"/>
+                                    <constraint firstAttribute="height" constant="13" id="Z8i-2b-9Qb"/>
+                                    <constraint firstAttribute="width" constant="13" id="fb1-Xv-xOz"/>
                                     <constraint firstAttribute="width" relation="greaterThanOrEqual" constant="8" id="tzx-ur-Kko"/>
                                 </constraints>
                                 <buttonCell key="cell" type="square" bezelStyle="shadowlessSquare" imagePosition="only" alignment="center" state="on" borderStyle="border" transparent="YES" imageScaling="proportionallyUpOrDown" inset="2" id="djR-n2-6fL">
@@ -114,11 +114,11 @@
                         </subviews>
                         <constraints>
                             <constraint firstAttribute="trailing" secondItem="R8Z-Qm-Ijk" secondAttribute="trailing" id="0FD-zD-Ack"/>
-                            <constraint firstItem="eoV-RZ-Dr8" firstAttribute="leading" secondItem="TpE-bo-cSb" secondAttribute="leading" constant="2" id="0LP-Cf-wHf"/>
+                            <constraint firstItem="eoV-RZ-Dr8" firstAttribute="leading" secondItem="TpE-bo-cSb" secondAttribute="leading" constant="1" id="0LP-Cf-wHf"/>
                             <constraint firstAttribute="bottom" secondItem="F5D-nF-dLg" secondAttribute="bottom" constant="2" id="0TI-bM-6P1"/>
                             <constraint firstAttribute="bottom" secondItem="Nwy-6C-qMO" secondAttribute="bottom" id="5Is-Zv-WpK"/>
                             <constraint firstItem="ca7-dw-39x" firstAttribute="leading" secondItem="TpE-bo-cSb" secondAttribute="leading" id="73V-h4-3Ci"/>
-                            <constraint firstAttribute="bottom" secondItem="eoV-RZ-Dr8" secondAttribute="bottom" constant="2" id="7bQ-Mi-mCJ"/>
+                            <constraint firstAttribute="bottom" secondItem="eoV-RZ-Dr8" secondAttribute="bottom" constant="1" id="7bQ-Mi-mCJ"/>
                             <constraint firstItem="ca7-dw-39x" firstAttribute="top" secondItem="TpE-bo-cSb" secondAttribute="top" constant="5" id="Gja-vc-g3y"/>
                             <constraint firstAttribute="bottom" secondItem="ca7-dw-39x" secondAttribute="bottom" constant="20" id="NOz-k0-OTU"/>
                             <constraint firstAttribute="trailing" secondItem="F5D-nF-dLg" secondAttribute="trailing" constant="2" id="Wv6-Dq-tbM"/>

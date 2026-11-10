@@ -155,11 +155,17 @@ class DataTool: Connectable {
    
     
     
+    /// Whether the tool makes its data when the analysis is run, so that it
+    /// may have none yet when it is connected to the tool after it.
+    var producesDataWhenRun: Bool {
+        return self is Simulate || self is Align || self is Bootstrap
+    }
+    
     func connectAlignedData(from: DataTool) throws {
         let alignedMatrices =  from.dataMatrices.filter{$0.homologyEstablished == true}
         if !alignedMatrices.isEmpty {
             propagateAlignedData(data: alignedMatrices)
-        } else {
+        } else if !from.producesDataWhenRun {
             throw Connection.ConnectionError.NoAlignedData
         }
     }

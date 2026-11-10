@@ -171,13 +171,23 @@ class ActionButton: NSButton {
         shapeLayer.addSublayer(textLayer)
     }
    
+    /// The layer that shows the magnifying glass. There is one, however often the button is laid out.
+    private var magnifierLayer: CALayer?
+    
     private func addMagnifierImage() {
-        if !isHidden {
-            let imageLayer = CALayer()
+        guard !isHidden else { return }
+        let imageLayer = magnifierLayer ?? CALayer()
+        if magnifierLayer == nil {
             imageLayer.backgroundColor = NSColor.clear.cgColor
-            imageLayer.frame = bounds
-            imageLayer.contents = NSImage(named: "Magnifier")
+            imageLayer.contentsGravity = .resizeAspect
             shapeLayer.addSublayer(imageLayer)
+            magnifierLayer = imageLayer
+        }
+        let scale = (self.window?.backingScaleFactor ?? 2.0) * 4
+        imageLayer.frame = bounds
+        imageLayer.contentsScale = scale
+        if let image = NSImage(named: "Magnifier") {
+            imageLayer.contents = image.layerContents(forContentsScale: scale)
         }
     }
     

@@ -562,7 +562,9 @@ class MCMCToolTests: XCTestCase {
         // tools that cannot be run yet
         let loop = Loop(frameOnCanvas: frame, analysis: analysis, index: "i")
         analysis.tools.append(loop)
-        XCTAssertTrue(AnalysisCheck(analysis: analysis).errors.contains { $0.tool === loop && $0.message.contains("Loops are not supported") })
+        XCTAssertTrue(AnalysisCheck(analysis: analysis).errors.contains { $0.tool === loop && $0.message == "The loop has no tools in it." })
+        let simulate = Simulate(frameOnCanvas: frame, analysis: analysis)
+        XCTAssertEqual(simulate.unresolvedReasons, ["No Model Tool is connected to its inlet."])
     }
 
     func testRunningAnAnalysisFillsTheCollectors() throws {
@@ -642,21 +644,396 @@ class MCMCToolTests: XCTestCase {
         XCTAssertEqual(treeSet.trees.count, mcmc.trees.count)
     }
 
-    func testMainWindowOffersCheckRunAndStop() throws {
+    /// Check, Run and Stop are in a bar above the Analysis Workspace, not in
+    /// the window's toolbar, and act on the window's analysis.
+    func testBarAboveTheWorkspaceOffersCheckRunAndStop() throws {
         let windowController = try XCTUnwrap(NSStoryboard(name: "Main", bundle: nil).instantiateController(withIdentifier: "Document Window Controller") as? MainWindowController)
-        let toolbar = try XCTUnwrap(windowController.window?.toolbar)
-        var actions: [String] = []
-        for item in toolbar.items {
-            guard let control = item.view as? NSControl, let action = control.action else { continue }
-            if let target = control.target as? NSObject {
-                XCTAssertTrue(target.responds(to: action), "\(type(of: target)) does not implement \(action)")
-            }
-            actions.append(NSStringFromSelector(action))
+        windowController.showWindow(nil)
+        defer { windowController.close() }
+        let split = try XCTUnwrap(windowController.contentViewController as? MainSplitViewController)
+        let analysisView = split.detailViewController
+        _ = analysisView.view
+        analysisView.view.layoutSubtreeIfNeeded()
+
+        let bar = try XCTUnwrap(analysisView.analysisBar)
+        let canvas = try XCTUnwrap(analysisView.canvasViewController?.view)
+        let barFrame = bar.convert(bar.bounds, to: nil), canvasFrame = canvas.convert(canvas.bounds, to: nil)
+        XCTAssertEqual(barFrame.height, AnalysisViewController.analysisBarHeight)
+        XCTAssertGreaterThanOrEqual(barFrame.minY, canvasFrame.maxY - 0.5, "the bar is above the workspace, not over it")
+
+        let buttons = [analysisView.checkButton, analysisView.runButton, analysisView.stopButton].compactMap { $0 }
+        XCTAssertEqual(buttons.map { $0.title }, ["Check", "Run", "Stop"])
+        for button in buttons {
+            XCTAssertTrue(button.isDescendant(of: bar))
+            XCTAssertTrue(windowController.responds(to: try XCTUnwrap(button.action)))
         }
-        for expected in ["checkAnalysis:", "runAnalysis:", "stopAnalysis:"] {
-            XCTAssertTrue(actions.contains(expected), "the toolbar has no button for \(expected): \(actions)")
-        }
+        XCTAssertEqual(buttons.map { $0.isEnabled }, [true, true, false], "nothing is running")
+        XCTAssertTrue(try XCTUnwrap(analysisView.notebookButton).isDescendant(of: bar))
+
+        let toolbarActions = (windowController.window?.toolbar?.items ?? []).compactMap { ($0.view as? NSControl)?.action }.map { NSStringFromSelector($0) }
+        XCTAssertFalse(toolbarActions.contains("runAnalysis:"), "the window's toolbar no longer carries them")
         let menu = try XCTUnwrap(NSApp.mainMenu?.item(withTitle: "Analysis")?.submenu)
         XCTAssertEqual(menu.items.map { $0.title }, ["Check Analysis", "Run Analysis", "Stop Analysis"])
+    }
+
+    /// The magnifying glass on a tool is shown when the tool has something to
+    /// show, and the Numbers tool leaves its burn-in out of the summaries.
+    func testInspectorIconAndNumbersBurnin() throws {
+        XCTAssertNotNil(NSImage(named: "Magnifier"))
+        let numbers = NumberSet(frameOnCanvas: frame, analysis: analysis)
+        func toolView(for tool: ToolObject) throws -> CanvasToolViewController {
+            let controller = try XCTUnwrap(NSStoryboard.loadVC(.canvasTool) as? CanvasToolViewController)
+            controller.tool = tool
+            _ = controller.view
+            controller.updateStateBadge()
+            return controller
+        }
+        let numbersView = try toolView(for: numbers)
+        XCTAssertTrue(numbersView.inspectorButton.isHidden, "nothing to inspect yet")
+        numbers.traces = [ParameterTrace(name: "alpha", runs: [Array(stride(from: 1.0, through: 100.0, by: 1.0))])]
+        numbersView.updateStateBadge()
+        XCTAssertFalse(numbersView.inspectorButton.isHidden, "the Numbers tool has samples to show")
+        XCTAssertEqual(numbersView.inspectorButton.frame.width, 13, accuracy: 0.5)
+
+        let readDataView = try toolView(for: readData)
+        XCTAssertFalse(readDataView.inspectorButton.isHidden, "the alignment can be inspected")
+        let modelView = try toolView(for: model)
+        XCTAssertTrue(modelView.inspectorButton.isHidden)
+
+        // burn-in: the first tenth of each run by default
+        XCTAssertEqual(numbers.burninFraction, 0.1)
+        XCTAssertEqual(numbers.summarizedTraces[0].values.count, 90)
+        XCTAssertEqual(numbers.summarizedTraces[0].values.first, 11)
+        numbers.burninFraction = 0.5
+        XCTAssertEqual(numbers.summarizedTraces[0].mean, 75.5)
+        XCTAssertEqual(numbers.traces[0].values.count, 100, "the samples themselves are kept")
+        let data = try NSKeyedArchiver.archivedData(withRootObject: numbers, requiringSecureCoding: false)
+        let restored = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: data) as? NumberSet)
+        XCTAssertEqual(restored.burninFraction, 0.5)
+    }
+
+    // MARK: - Issues list, typed constants, run folder
+
+    func testIssuesAreListedAndClickingOneSelectsItsTool() throws {
+        let check = AnalysisCheck(analysis: analysis)      // the model is empty
+        XCTAssertFalse(check.canRun)
+        let controller = AnalysisIssuesWindowController(title: "The analysis is not ready to run.", explanation: "", issues: check.issues)
+        XCTAssertEqual(controller.numberOfRows(in: controller.table), check.issues.count)
+        XCTAssertTrue(controller.issues.first?.isError == true, "errors come first")
+        var selected: ToolObject?
+        controller.onSelect = { selected = $0 }
+        let row = try XCTUnwrap(controller.issues.firstIndex { $0.tool === model })
+        controller.table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        controller.tableViewSelectionDidChange(Notification(name: NSTableView.selectionDidChangeNotification))
+        XCTAssertTrue(selected === model)
+    }
+
+    func testVectorAndMatrixConstantsCanBeTyped() throws {
+        let alpha = try ModelConstantController.parseTypedConstant("1, 1, 1, 1", type: "RealPos", dimension: 1)
+        XCTAssertEqual(alpha.valueString, "[1.0, 1.0, 1.0, 1.0]")
+        XCTAssertEqual(alpha.dimension, 1)
+        XCTAssertEqual(try ModelConstantController.parseTypedConstant("[2 3  5]", type: "Natural", dimension: 1).valueString, "[2, 3, 5]")
+        XCTAssertEqual(try ModelConstantController.parseTypedConstant("v(0.5, 0.25, 0.25)", type: "Simplex", dimension: 1).valueString, "[0.5, 0.25, 0.25]")
+        XCTAssertEqual(try ModelConstantController.parseTypedConstant("1, 2; 3, 4", type: "Real", dimension: 2).valueString, "[[1.0, 2.0], [3.0, 4.0]]")
+        XCTAssertEqual(try ModelConstantController.parseTypedConstant("[[1,2],[3,4]]", type: "Real", dimension: 2).valueString, "[[1.0, 2.0], [3.0, 4.0]]")
+
+        func message(_ text: String, _ type: String, _ dimension: Int) -> String {
+            do { _ = try ModelConstantController.parseTypedConstant(text, type: type, dimension: dimension); return "" } catch { return error.localizedDescription }
+        }
+        XCTAssertEqual(message("1, x", "Real", 1), "\"x\" is not a number.")
+        XCTAssertEqual(message("1, -2", "RealPos", 1), "-2 is not a value of type RealPos.")
+        XCTAssertEqual(message("1.5", "Natural", 1), "1.5 is not a value of type Natural.")
+        XCTAssertTrue(message("0.5, 0.6", "Simplex", 1).contains("add up to 1"))
+        XCTAssertEqual(message("1, 2; 3", "Real", 2), "Every row of a matrix must have the same number of values.")
+        XCTAssertEqual(message("", "Real", 1), "Type at least one number.")
+    }
+
+    /// With typed vectors the Dirichlet priors need no plates, and the model still runs.
+    func testAModelWithTypedVectorConstantsRuns() throws {
+        try buildGTRGamma()
+        // replace the two plates of constants by typed vectors
+        for (name, count) in [("pi alpha", 4), ("er alpha", 6)] {
+            let node = try XCTUnwrap(model.nodes.first { $0.parameterName == name })
+            let vector = try XCTUnwrap(catalog.variables.first { $0.type == "RealPos" && $0.dimension == 1 })
+            node.node = vector
+            node.constantValue = try ModelConstantController.parseTypedConstant(Array(repeating: "1", count: count).joined(separator: ", "), type: "RealPos", dimension: 1)
+        }
+        model.plates.removeAll { $0.index == "i" || $0.index == "j" }
+        let text = try mcmc.script(outputDirectory: directory).text
+        XCTAssertTrue(text.contains("pi_alpha <- [1.0, 1.0, 1.0, 1.0]"), text)
+        XCTAssertFalse(text.contains("for (i in 1:4)"))
+
+        mcmc.generations = 20
+        mcmc.burnin = 0
+        mcmc.sampleEvery = 10
+        let prepared = try mcmc.prepareRun()
+        let result = mcmc.runInCore(scriptFile: prepared.scriptFile)
+        XCTAssertTrue(result.succeeded, result.output)
+    }
+
+    func testFilesOfARunAreCopiedToTheChosenFolder() throws {
+        try buildGTRGamma()
+        let chosen = directory.appendingPathComponent("My Runs")
+        try FileManager.default.createDirectory(at: chosen, withIntermediateDirectories: true)
+        mcmc.setOutputFolder(chosen)
+        XCTAssertEqual(mcmc.outputFolder?.standardizedFileURL.path, chosen.standardizedFileURL.path)
+        mcmc.generations = 20
+        mcmc.burnin = 0
+        mcmc.sampleEvery = 10
+
+        let finished = expectation(description: "the analysis finishes")
+        mcmc.run { _ in finished.fulfill() }
+        wait(for: [finished], timeout: 120)
+
+        let saved = try XCTUnwrap(mcmc.savedRunFolder)
+        XCTAssertEqual(saved.deletingLastPathComponent().standardizedFileURL.path, chosen.standardizedFileURL.path)
+        XCTAssertTrue(saved.lastPathComponent.hasPrefix("GTR+Gamma 20"), saved.lastPathComponent)
+        let files = try FileManager.default.contentsOfDirectory(atPath: saved.path).sorted()
+        XCTAssertEqual(files, ["analysis.Rev", "data_1.nex", "samples.log", "samples.trees"])
+
+        // the choice is saved with the document
+        let data = try NSKeyedArchiver.archivedData(withRootObject: analysis!, requiringSecureCoding: false)
+        let restored = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: data) as? Analysis)
+        XCTAssertEqual((restored.tools[2] as? MCMC)?.outputFolder?.standardizedFileURL.path, chosen.standardizedFileURL.path)
+    }
+
+    func testTaxonNamesInTheAlignmentViewerShowSpaces() {
+        XCTAssertEqual(TreeSetView.displayName("Homo_sapiens"), "Homo sapiens")
+    }
+
+    // MARK: - Moves on several variables, and other monitors
+
+    func testAMoveOnSeveralVariablesAndAnAddedMonitorRun() throws {
+        try buildGTRGamma()
+        mcmc.updateMoves()
+        mcmc.jointMoves = [JointMoveSetting(revName: "mvUpDownScale", weight: 3, variables: ["alpha", "bl", "gone"], directions: [true, false, true])]
+        mcmc.customMonitors = [CustomMonitorSetting(revName: "mnStochasticVariable", every: 10)]
+        XCTAssertEqual(mcmc.jointMoves[0].summary, "alpha \u{2191}, bl \u{2193}, gone \u{2191}")
+        XCTAssertEqual(mcmc.unresolvedReasons, [])
+
+        let text = try mcmc.script(outputDirectory: directory).text
+        for expected in ["joint_move_1 = mvUpDownScale(weight=3.0)",
+                         "joint_move_1.addVariable(alpha, up=TRUE)",
+                         "joint_move_1.addVariable(bl, up=FALSE)",
+                         "moves.append( joint_move_1 )",
+                         "samples_mnStochasticVariable_1.txt\", printgen=10) )"] {
+            XCTAssertTrue(text.contains(expected), "missing: \(expected)\n\(text)")
+        }
+        XCTAssertFalse(text.contains("addVariable(gone"), "a variable that is no longer in the model is left out")
+
+        mcmc.generations = 30
+        mcmc.burnin = 10
+        mcmc.sampleEvery = 10
+        let finished = expectation(description: "the analysis finishes")
+        mcmc.run { outcome in
+            XCTAssertEqual(outcome, .finished, self.mcmc.log)
+            finished.fulfill()
+        }
+        wait(for: [finished], timeout: 120)
+        let files = try FileManager.default.contentsOfDirectory(atPath: try XCTUnwrap(mcmc.outputDirectory).path)
+        XCTAssertTrue(files.contains("samples_mnStochasticVariable_1.txt"), "\(files)")
+        XCTAssertEqual(mcmc.parameterTraces.first { $0.name == "alpha" }?.values.count, 4, "the added monitor's file is not mistaken for the parameter log")
+
+        // a variable moved only by the joint move still counts as having a move
+        mcmc.moves = mcmc.moves.filter { $0.variable != "alpha" }
+        XCTAssertEqual(mcmc.unresolvedReasons, [])
+        mcmc.jointMoves = []
+        XCTAssertEqual(mcmc.unresolvedReasons, ["No move is switched on for alpha."])
+    }
+
+    func testAMonitorThatNeedsArgumentsAsksForThem() throws {
+        try buildGTRGamma()
+        let incomplete = CustomMonitorSetting(revName: "mnJointConditionalAncestralState", every: 10)
+        XCTAssertEqual(incomplete.missingArguments, ["tree", "type"])
+        mcmc.customMonitors = [incomplete]
+        XCTAssertTrue(mcmc.unresolvedReasons.contains("mnJointConditionalAncestralState needs a value for tree, type."))
+
+        incomplete.arguments = ["tree": "psi", "ctmc": "seq", "type": "DNA"]
+        XCTAssertEqual(mcmc.unresolvedReasons, [])
+        let text = try mcmc.script(outputDirectory: directory).text
+        XCTAssertTrue(text.contains("mnJointConditionalAncestralState(tree=psi, type=\"DNA\", ctmc=seq, filename="), text)
+
+        // the editor offers the variables of the model that fit each argument
+        let editor = CustomMonitorEditor(modelVariables: mcmc.modelVariables(), every: 10)
+        editor.kindPopup.selectItem(withTitle: "mnJointConditionalAncestralState")
+        editor.kindPopup.sendAction(editor.kindPopup.action, to: editor.kindPopup.target)
+        let tree = try XCTUnwrap(editor.argumentControls.first { $0.parameter.name == "tree" })
+        XCTAssertEqual(editor.candidates(for: tree.parameter).sorted(), ["psi", "topology"])
+        XCTAssertFalse(editor.kindPopup.itemTitles.contains("mnModel"), "the monitors that are always offered are not listed again")
+
+        // and saved with the document
+        mcmc.jointMoves = [JointMoveSetting(revName: "mvAVMVN", weight: 2, variables: ["alpha", "pi"], directions: [true, true])]
+        let data = try NSKeyedArchiver.archivedData(withRootObject: analysis!, requiringSecureCoding: false)
+        let restored = try XCTUnwrap((NSKeyedUnarchiver.unarchiveObject(with: data) as? Analysis)?.tools[2] as? MCMC)
+        XCTAssertEqual(restored.customMonitors.first?.arguments["tree"], "psi")
+        XCTAssertEqual(restored.jointMoves.first?.summary, "alpha, pi")
+    }
+
+    func testJointMoveEditor() throws {
+        try buildGTRGamma()
+        let editor = JointMoveEditor(variables: mcmc.updateMoves())
+        XCTAssertNil(editor.setting, "at least two variables have to be chosen")
+        XCTAssertEqual(editor.variableBoxes.map { $0.title }, ["pi", "er", "alpha", "topology", "bl"])
+        editor.variableBoxes[2].state = .on
+        editor.variableBoxes[4].state = .on
+        editor.directionPopups[4].selectItem(at: 1)
+        editor.weightField.stringValue = "4"
+        let setting = try XCTUnwrap(editor.setting)
+        XCTAssertEqual(setting.revName, "mvUpDownScale")
+        XCTAssertEqual(setting.weight, 4)
+        XCTAssertEqual(setting.summary, "alpha \u{2191}, bl \u{2193}")
+    }
+
+    // MARK: - Bootstrap and loops
+
+    /// A random number generator that gives the same numbers every time.
+    struct SeededGenerator: RandomNumberGenerator {
+        var state: UInt64
+        mutating func next() -> UInt64 {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return state
+        }
+    }
+
+    func testBootstrapResamplesTheSitesOfAnAlignment() throws {
+        let matrix = try XCTUnwrap(readData.alignedDataMatrices.first)
+        var generator: RandomNumberGenerator = SeededGenerator(state: 7)
+        let replicate = try Bootstrap.replicate(of: matrix, using: &generator)
+
+        XCTAssertEqual(replicate.matrixName, matrix.matrixName, "a model finds the replicate by the name of the alignment")
+        XCTAssertEqual(replicate.getActiveTaxaNames(), matrix.getActiveTaxaNames())
+        XCTAssertEqual(replicate.dataType, .DNA)
+        func columns(_ m: DataMatrix) -> [String] {
+            let rows = m.getActiveTaxaNames().map { Array(m.getTaxonData(name: $0)!.characterDataString()) }
+            return (0..<rows[0].count).map { site in String(rows.map { $0[site] }) }
+        }
+        let original = columns(matrix), resampled = columns(replicate)
+        XCTAssertEqual(resampled.count, original.count, "as many sites as the alignment")
+        XCTAssertTrue(resampled.allSatisfy { original.contains($0) }, "every site of the replicate is a site of the alignment")
+        XCTAssertNotEqual(resampled, original, "but not the same sites in the same order")
+
+        // the tool passes a replicate on to the tool after it
+        let bootstrap = Bootstrap(frameOnCanvas: frame, analysis: analysis)
+        let downstream = Model(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools += [bootstrap, downstream]
+        XCTAssertEqual(bootstrap.unresolvedReasons, ["No data is connected to its inlet."])
+        analysis.arrows.append(try XCTUnwrap(Connection(to: bootstrap, from: readData, type: .alignedData)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: downstream, from: bootstrap, type: .alignedData)))
+        XCTAssertEqual(bootstrap.unresolvedReasons, [])
+        XCTAssertTrue(downstream.alignedDataMatrices.first === matrix, "until it is run it passes the alignment on unchanged")
+        try bootstrap.resample()
+        XCTAssertFalse(downstream.alignedDataMatrices.first === matrix)
+        XCTAssertEqual(downstream.alignedDataMatrices.first?.numTaxa, 5)
+        XCTAssertTrue(readData.alignedDataMatrices.first === matrix, "the alignment that was read in is untouched")
+    }
+
+    /// Bootstrap, Model and MCMC in a loop of three passes: each pass analyses
+    /// a new replicate, and the collectors outside the loop gather all three.
+    func testALoopRunsItsToolsOncePerPass() throws {
+        // Read Data -> Bootstrap -> Model -> MCMC -> Tree Set, Numbers
+        let bootstrap = Bootstrap(frameOnCanvas: frame, analysis: analysis)
+        let treeSet = TreeSet(frameOnCanvas: frame, analysis: analysis)
+        let numbers = NumberSet(frameOnCanvas: frame, analysis: analysis)
+        let loop = Loop(frameOnCanvas: frame, analysis: analysis, index: "i")
+        loop.upperRange = 3
+        analysis.tools = [readData, bootstrap, model, mcmc, treeSet, numbers, loop]
+        analysis.arrows = [
+            try XCTUnwrap(Connection(to: bootstrap, from: readData, type: .alignedData)),
+            try XCTUnwrap(Connection(to: model, from: bootstrap, type: .alignedData)),
+            try XCTUnwrap(Connection(to: mcmc, from: model, type: .purple)),
+            try XCTUnwrap(Connection(to: treeSet, from: mcmc, type: .treedata)),
+            try XCTUnwrap(Connection(to: numbers, from: mcmc, type: .parameterSamples)),
+        ]
+        for tool in [bootstrap, model, mcmc] as [Connectable] {
+            loop.addEmbeddedNode(tool)
+        }
+        try buildGTRGamma()
+        mcmc.generations = 20
+        mcmc.burnin = 0
+        mcmc.sampleEvery = 10
+
+        let check = AnalysisCheck(analysis: analysis)
+        XCTAssertTrue(check.canRun, check.report)
+        XCTAssertEqual(check.schedule.map { "\($0.tool.name)\($0.pass.map { String($0) } ?? "")" },
+                       ["readdata", "bootstrap1", "model1", "mcmc1", "bootstrap2", "model2", "mcmc2", "bootstrap3", "model3", "mcmc3", "treeset", "numberset"])
+
+        var replicatesSeen: [String] = []
+        let runner = AnalysisRunner(analysis: analysis)
+        let observer = NotificationCenter.default.addObserver(forName: .analysisRunDidChange, object: runner, queue: nil) { _ in
+            if runner.currentTool === self.mcmc, let pass = runner.currentPass, replicatesSeen.count < pass.pass {
+                let matrix = self.model.alignedDataMatrices[0]
+                replicatesSeen.append(matrix.getTaxonData(name: "Human")!.characterDataString())
+            }
+        }
+        let finished = expectation(description: "the analysis finishes")
+        runner.start { outcome in
+            XCTAssertEqual(outcome, .finished, self.mcmc.log)
+            finished.fulfill()
+        }
+        wait(for: [finished], timeout: 180)
+        NotificationCenter.default.removeObserver(observer)
+
+        XCTAssertEqual(replicatesSeen.count, 3)
+        XCTAssertEqual(Set(replicatesSeen).count, 3, "each pass analysed a different replicate")
+        XCTAssertEqual(treeSet.trees.count, 9, "three trees from each of three passes")
+        let alpha = try XCTUnwrap(numbers.traces.first { $0.name == "alpha" })
+        XCTAssertEqual(alpha.runs.map { $0.count }, [3, 3, 3], "the parameters of each pass are kept as a run of their own")
+
+        // running again starts from empty collectors
+        let again = expectation(description: "the second run finishes")
+        runner.start { _ in again.fulfill() }
+        wait(for: [again], timeout: 180)
+        XCTAssertEqual(treeSet.trees.count, 9)
+    }
+
+    // MARK: - Simulate
+
+    /// The Simulate tool draws an alignment from the model connected to it.
+    func testSimulateDrawsAnAlignmentFromTheModel() throws {
+        try buildGTRGamma()
+        let simulate = Simulate(frameOnCanvas: frame, analysis: analysis)
+        let treeSearch = Parsimony(frameOnCanvas: frame, analysis: analysis)     // something to receive the alignment
+        analysis.tools += [simulate, treeSearch]
+        XCTAssertEqual(simulate.inlets.map { $0.type }, [.purple])
+        XCTAssertEqual(simulate.outlets.map { $0.type }, [.alignedData])
+        analysis.arrows.append(try XCTUnwrap(Connection(to: simulate, from: model, type: .purple)))
+        XCTAssertEqual(simulate.unresolvedReasons, [])
+
+        // the model is written without its data clamped, with as many sites as the alignment
+        let script = try simulate.script(outputDirectory: directory)
+        XCTAssertTrue(script.text.contains("seq ~ dnPhyloCTMC(tree=psi, Q=Q, siteRates=site_rates, nSites=40, type=\"DNA\")"), script.text)
+        XCTAssertFalse(script.text.contains(".clamp("), "the data are drawn, not observed")
+        XCTAssertFalse(script.text.contains("moves"), "nothing is sampled")
+        XCTAssertTrue(script.text.contains("writeNexus(filename="))
+
+        let first = try XCTUnwrap(simulate.simulateInCore().first)
+        XCTAssertEqual(first.numTaxa, 5)
+        XCTAssertEqual(first.getActiveTaxaNames().sorted(), ["Chimp", "Gibbon", "Gorilla", "Human", "Orangutan"])
+        XCTAssertEqual(first.getNumCharacters().1, 40)
+        XCTAssertEqual(first.dataType, .DNA)
+        let second = try XCTUnwrap(simulate.simulateInCore().first)
+        func sequences(_ m: DataMatrix) -> [String] { return m.getActiveTaxaNames().sorted().map { m.getTaxonData(name: $0)!.characterDataString() } }
+        XCTAssertNotEqual(sequences(first), sequences(second), "each simulation is a new draw")
+
+        // run as part of an analysis, it passes the alignment on
+        analysis.arrows.append(try XCTUnwrap(Connection(to: treeSearch, from: simulate, type: .alignedData)))
+        let finished = expectation(description: "the simulation finishes")
+        simulate.run { message in
+            XCTAssertNil(message)
+            finished.fulfill()
+        }
+        wait(for: [finished], timeout: 60)
+        XCTAssertEqual(treeSearch.alignedDataMatrices.first?.numTaxa, 5)
+        XCTAssertEqual(treeSearch.alignedDataMatrices.first?.matrixName, "simulated")
+    }
+
+    func testSimulateNeedsAModelWithCharacterData() throws {
+        let alpha = try node("alpha", "RealPos", .randomVariable)
+        let rate = try constant("rate", "RealPos", 1)
+        try define(alpha, "dnExponential", ["lambda": rate])
+        let simulate = Simulate(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools.append(simulate)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: simulate, from: model, type: .purple)))
+        XCTAssertEqual(simulate.unresolvedReasons, ["The model has no random variable of character data to simulate."])
     }
 }

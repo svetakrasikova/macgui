@@ -12,7 +12,7 @@ import Cocoa
 class MCMC: DataTool {
 
     enum Key: String {
-        case generations, burnin, runs, sampleEvery, moves, variablesWithMoves, monitors, parameterTraces
+        case generations, burnin, runs, sampleEvery, moves, variablesWithMoves, monitors, parameterTraces, outputFolderBookmark, jointMoves, customMonitors
     }
 
     enum MCMCError: Error, LocalizedError {
@@ -63,6 +63,56 @@ class MCMC: DataTool {
         }
     }
 
+    /// The folder the files of each run are copied to, as a bookmark that the
+    /// sandbox lets the app use again after a restart. Without one the files
+    /// stay in a temporary folder.
+    dynamic var outputFolderBookmark: Data? {
+        didSet { settingsDidChange() }
+    }
+
+    /// The folder chosen for the files of the runs, if there is one and it can still be reached.
+    var outputFolder: URL? {
+        guard let bookmark = outputFolderBookmark else { return nil }
+        var isStale = false
+        return try? URL(resolvingBookmarkData: bookmark, options: [.withSecurityScope], relativeTo: nil, bookmarkDataIsStale: &isStale)
+    }
+
+    func setOutputFolder(_ url: URL?) {
+        guard let url = url else {
+            outputFolderBookmark = nil
+            return
+        }
+        outputFolderBookmark = (try? url.bookmarkData(options: [.withSecurityScope], includingResourceValuesForKeys: nil, relativeTo: nil))
+            ?? (try? url.bookmarkData())
+    }
+
+    /// Where the files of the last run were copied to, if they were.
+    private(set) var savedRunFolder: URL?
+
+    /// Copy the files of the run (script, data, log, trees) into a new,
+    /// dated folder inside the chosen folder. Returns that folder.
+    @discardableResult
+    func copyRunFilesToOutputFolder() -> URL? {
+        guard let source = outputDirectory, let folder = outputFolder else { return nil }
+        let scoped = folder.startAccessingSecurityScopedResource()
+        defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        let name = (analysis.name.isEmpty ? "Analysis" : analysis.name).replacingOccurrences(of: "/", with: "-")
+        let destination = folder.appendingPathComponent("\(name) \(formatter.string(from: Date()))")
+        do {
+            try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+            for file in try FileManager.default.contentsOfDirectory(at: source, includingPropertiesForKeys: nil) where file.lastPathComponent != "setup.Rev" {
+                try FileManager.default.copyItem(at: file, to: destination.appendingPathComponent(file.lastPathComponent))
+            }
+            savedRunFolder = destination
+            return destination
+        } catch {
+            log += "\nThe files of the run could not be copied to \(folder.path): \(error.localizedDescription)\n"
+            return nil
+        }
+    }
+
     /// The seed of the random number generator, to make a run repeatable. Not
     /// saved and not yet offered in the window: a run normally uses a new seed.
     var seed: Int?
@@ -90,6 +140,23 @@ class MCMC: DataTool {
     /// The moves of the analysis. See `updateMoves()`.
     dynamic var moves: [MoveSetting] = [] {
         didSet { settingsDidChange() }
+    }
+
+    /// Moves that act on several variables at once.
+    dynamic var jointMoves: [JointMoveSetting] = [] {
+        didSet { settingsDidChange() }
+    }
+
+    /// Monitors from RevBayes' list, besides the three that are always offered.
+    dynamic var customMonitors: [CustomMonitorSetting] = [] {
+        didSet { settingsDidChange() }
+    }
+
+    /// The Rev name and type of every variable of the connected model.
+    func modelVariables() -> [(name: String, type: String)] {
+        guard let model = self.model else { return [] }
+        let generator = ModelRevGenerator(model: model, dataDirectory: FileManager.default.temporaryDirectory, includeMoves: false)
+        return (try? generator.generate().variables) ?? []
     }
 
     /// The variables that have been given their default moves. A variable in
@@ -144,6 +211,9 @@ class MCMC: DataTool {
             moves = aDecoder.decodeObject(forKey: Key.moves.rawValue) as? [MoveSetting] ?? []
             variablesWithMoves = aDecoder.decodeObject(forKey: Key.variablesWithMoves.rawValue) as? [String] ?? []
             parameterTraces = aDecoder.decodeObject(forKey: Key.parameterTraces.rawValue) as? [ParameterTrace] ?? []
+            outputFolderBookmark = aDecoder.decodeObject(forKey: Key.outputFolderBookmark.rawValue) as? Data
+            jointMoves = aDecoder.decodeObject(forKey: Key.jointMoves.rawValue) as? [JointMoveSetting] ?? []
+            customMonitors = aDecoder.decodeObject(forKey: Key.customMonitors.rawValue) as? [CustomMonitorSetting] ?? []
         }
         // a tool saved before parameters were sent on has only the tree outlet
         if !outlets.contains(where: { $0.type == .parameterSamples }) {
@@ -161,6 +231,9 @@ class MCMC: DataTool {
         coder.encode(moves, forKey: Key.moves.rawValue)
         coder.encode(variablesWithMoves, forKey: Key.variablesWithMoves.rawValue)
         coder.encode(parameterTraces, forKey: Key.parameterTraces.rawValue)
+        coder.encode(outputFolderBookmark, forKey: Key.outputFolderBookmark.rawValue)
+        coder.encode(jointMoves, forKey: Key.jointMoves.rawValue)
+        coder.encode(customMonitors, forKey: Key.customMonitors.rawValue)
     }
 
     // MARK: - Moves
@@ -265,6 +338,24 @@ class MCMC: DataTool {
         lines.append("")
         lines.append("# The model")
         lines.append(contentsOf: modelScript.lines)
+        // moves on several variables together; a variable that has left the model is left out
+        let sampled = Set(modelScript.sampledVariables.map { $0.name })
+        var jointLines: [String] = []
+        for (index, move) in jointMoves.enumerated() where move.isEnabled && move.weight > 0 {
+            let members = zip(move.variables, move.directions).filter { sampled.contains($0.0) }
+            guard members.count >= 2 else { continue }
+            let name = "joint_move_\(index + 1)"
+            jointLines.append("\(name) = \(move.revName)(weight=\(ModelRevGenerator.number(move.weight)))")
+            for (variable, up) in members {
+                jointLines.append(move.hasDirection ? "\(name).addVariable(\(variable), up=\(up ? "TRUE" : "FALSE"))" : "\(name).addVariable(\(variable))")
+            }
+            jointLines.append("moves.append( \(name) )")
+        }
+        if !jointLines.isEmpty {
+            lines.append("# Moves on several variables together")
+            lines.append(contentsOf: jointLines)
+            lines.append("")
+        }
         lines.append("mymodel = model(\(modelScript.anyVariable))")
         lines.append("")
         lines.append("# What is recorded")
@@ -278,6 +369,17 @@ class MCMC: DataTool {
         }
         if screen.isEnabled {
             lines.append("monitors.append( mnScreen(printgen=\(max(screen.every, 1))) )")
+        }
+        for (index, custom) in customMonitors.enumerated() where custom.isEnabled && custom.missingArguments.isEmpty {
+            var arguments: [String] = []
+            for parameter in custom.editableParameters {
+                guard let value = custom.arguments[parameter.name], !value.isEmpty else { continue }
+                arguments.append("\(parameter.name)=\(parameter.type == "String" ? ModelRevGenerator.quoted(value) : value)")
+            }
+            let name = "\(MCMC.outputPrefix)_\(custom.revName)_\(index + 1).txt"   // not .log: those are read as parameter samples
+            arguments.append("filename=\(ModelRevGenerator.quoted(outputDirectory.appendingPathComponent(name).path))")
+            arguments.append("printgen=\(max(custom.every, 1))")
+            lines.append("monitors.append( \(custom.revName)(\(arguments.joined(separator: ", "))) )")
         }
         lines.append("")
         lines.append("# The analysis")
@@ -352,8 +454,21 @@ class MCMC: DataTool {
         return cancelRequested
     }
 
+    /// The samples of earlier passes, when the tool is run repeatedly in a loop.
+    private var earlierTrees: [Tree] = []
+    private var earlierTraces: [ParameterTrace] = []
+
+    /// Keep the samples taken so far, so that the next run adds to them: for
+    /// the second and later passes of a loop.
+    func keepResultsForNextRun() {
+        earlierTrees = trees
+        earlierTraces = parameterTraces
+    }
+
     /// Forget the samples of an earlier run, here and on the tools that collect them.
     func clearResults() {
+        earlierTrees = []
+        earlierTraces = []
         trees = []
         parameterTraces = []
         progress = 0.0
@@ -507,6 +622,9 @@ class MCMC: DataTool {
                 self.isRunning = false
                 self.delegate?.endProgressIndicator()
                 self.delegate?.showProgress(nil)
+                if let saved = self.copyRunFilesToOutputFolder() {
+                    self.log += "The files of the run are in \(saved.path)\n"
+                }
                 if case .failed = outcome {
                     // the samples of a failed run are not passed on
                 } else {
@@ -520,8 +638,17 @@ class MCMC: DataTool {
 
     /// Take the samples read from the files of the run and pass them on.
     private func deliver(trees: [Tree], traces: [ParameterTrace]) {
-        self.trees = trees
-        self.parameterTraces = traces
+        self.trees = earlierTrees + trees
+        // each pass of a loop adds its runs to those of the passes before
+        var combined = earlierTraces.map { ParameterTrace(name: $0.name, runs: $0.runs) }
+        for trace in traces {
+            if let existing = combined.first(where: { $0.name == trace.name }) {
+                existing.runs.append(contentsOf: trace.runs)
+            } else {
+                combined.append(trace)
+            }
+        }
+        self.parameterTraces = combined
         sendTreesToConnectedTools()
         sendParametersToConnectedTools()
     }
@@ -535,6 +662,9 @@ class MCMC: DataTool {
         if !monitors.contains(where: { $0.isEnabled && $0.kind != .screen }) {
             problems.append("No monitor is switched on, so nothing would be recorded.")
         }
+        for custom in customMonitors where custom.isEnabled && !custom.missingArguments.isEmpty {
+            problems.append("\(custom.revName) needs a value for \(custom.missingArguments.joined(separator: ", ")).")
+        }
         // the moves can only be judged if the model is complete; if it is
         // not, the Model Tool reports that itself
         guard model.isResolved else { return problems }
@@ -542,7 +672,8 @@ class MCMC: DataTool {
         if variables.isEmpty {
             problems.append("The model has no random variable to sample.")
         }
-        for variable in variables where !moves.contains(where: { $0.variable == variable.name && $0.isEnabled && $0.weight > 0 }) {
+        let jointlyMoved = Set(jointMoves.filter { $0.isEnabled && $0.weight > 0 && $0.variables.count >= 2 }.flatMap { $0.variables })
+        for variable in variables where !jointlyMoved.contains(variable.name) && !moves.contains(where: { $0.variable == variable.name && $0.isEnabled && $0.weight > 0 }) {
             problems.append("No move is switched on for \(variable.name).")
         }
         return problems

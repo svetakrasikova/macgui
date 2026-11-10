@@ -30,16 +30,19 @@ extension ToolObject {
             }
         case let tool as MCMC:
             return tool.settingsProblems()
-        case is Align, is Parsimony:
+        case is Align, is Parsimony, is Bootstrap:
             // these produce their output when the analysis is run
             let connectable = self as! Connectable
             return connectable.connectedInlets.isEmpty ? ["No data is connected to its inlet."] : []
         case is TreeSet, is NumberSet:
             return []       // these wait for values
-        case is Loop:
-            return ["Loops are not supported yet when an analysis is run."]
-        case is Bootstrap, is Simulate:
-            return ["This tool is not implemented yet."]
+        case let loop as Loop:
+            var reasons: [String] = []
+            if loop.embeddedNodes.isEmpty { reasons.append("The loop has no tools in it.") }
+            if loop.upperRange < 1 { reasons.append("The loop has to be passed through at least once.") }
+            return reasons
+        case let tool as Simulate:
+            return tool.settingsProblems()
         default:
             return []
         }
@@ -67,24 +70,49 @@ struct AnalysisCheck {
     /// The tools in the order they are run: every tool after the tools it gets its input from.
     var executionOrder: [ToolObject] = []
 
+    /// One step of a run: a tool, and which pass of its loop this is (nil outside a loop).
+    struct Step {
+        var tool: ToolObject
+        var pass: Int?
+        var passes: Int?
+    }
+
+    /// The run, step by step: the tools of a loop are run together, once for each pass of the loop.
+    var schedule: [Step] = []
+
+    /// The outermost loop a tool is in, if it is in one.
+    static func outermostLoop(of tool: ToolObject, in analysis: Analysis) -> Loop? {
+        guard let connectable = tool as? Connectable,
+              var loop = analysis.tools.compactMap({ $0 as? Loop }).first(where: { $0.contains(node: connectable) }) else { return nil }
+        while let outer = loop.outerLoop {
+            loop = outer
+        }
+        return loop
+    }
+
     var errors: [AnalysisIssue] { return issues.filter { $0.isError } }
     var warnings: [AnalysisIssue] { return issues.filter { !$0.isError } }
     var canRun: Bool { return errors.isEmpty }
 
     init(analysis: Analysis) {
 
-        let tools = analysis.tools
-        guard !tools.isEmpty else {
+        let allTools = analysis.tools
+        guard !allTools.isEmpty else {
             issues.append(AnalysisIssue(tool: nil, message: "The analysis has no tools.", isError: true))
             return
         }
 
         // 1. the state of every tool
-        for tool in tools {
+        for tool in allTools {
             for reason in tool.unresolvedReasons {
                 issues.append(AnalysisIssue(tool: tool, message: reason, isError: true))
             }
         }
+
+        // Loops are not connected to anything: they hold the tools that are drawn inside them.
+        let loops = allTools.compactMap { $0 as? Loop }
+        let tools = allTools.filter { !($0 is Loop) }
+        guard !tools.isEmpty else { return }
 
         // 2. the tools form one connected graph
         var neighbours: [ObjectIdentifier: [ToolObject]] = [:]
@@ -140,6 +168,43 @@ struct AnalysisCheck {
         }
         if inCycle {
             issues.append(AnalysisIssue(tool: nil, message: "The connections form a cycle, so there is no order in which to run the tools.", isError: true))
+        }
+
+        // The schedule. The tools of a loop are run as a block, where the last
+        // of them falls in the order, so that everything they need has been
+        // run; the block is repeated for each pass. A loop inside another
+        // multiplies the passes.
+        func passes(of loop: Loop) -> Int {
+            var count = max(loop.upperRange, 1)
+            var current = loop
+            while let outer = current.outerLoop {
+                count *= max(outer.upperRange, 1)
+                current = outer
+            }
+            return count
+        }
+        func block(of tool: ToolObject) -> Loop? {
+            return AnalysisCheck.outermostLoop(of: tool, in: analysis)
+        }
+        var scheduled = Set<ObjectIdentifier>()
+        for (position, tool) in executionOrder.enumerated() {
+            guard let loop = block(of: tool) else {
+                schedule.append(Step(tool: tool, pass: nil, passes: nil))
+                continue
+            }
+            // wait for the last tool of the block
+            if executionOrder[(position + 1)...].contains(where: { block(of: $0) === loop }) || scheduled.contains(ObjectIdentifier(loop)) {
+                continue
+            }
+            scheduled.insert(ObjectIdentifier(loop))
+            let members = executionOrder.filter { block(of: $0) === loop }
+            let innermost = loops.filter { inner in members.contains { ($0 as? Connectable).map { inner.contains(node: $0) } ?? false } }
+            let count = innermost.map { passes(of: $0) }.max() ?? max(loop.upperRange, 1)
+            for pass in 1...count {
+                for member in members {
+                    schedule.append(Step(tool: member, pass: pass, passes: count))
+                }
+            }
         }
 
         // 4. results that nothing collects
@@ -220,8 +285,11 @@ class AnalysisRunner {
             }
         }
         NotificationCenter.default.post(name: .analysisRunDidChange, object: self)
-        run(check.executionOrder[...])
+        run(check.schedule[...])
     }
+
+    /// The pass of a loop that is being run, and how many there are, if the current tool is in a loop.
+    private(set) var currentPass: (pass: Int, of: Int)?
 
     /// Stop after the step the current tool is on.
     func stop() {
@@ -230,16 +298,22 @@ class AnalysisRunner {
         (currentTool as? MCMC)?.cancel()
     }
 
-    private func run(_ remaining: ArraySlice<ToolObject>) {
+    private func run(_ remaining: ArraySlice<AnalysisCheck.Step>) {
         if stopRequested {
             finish(.stopped)
             return
         }
-        guard let tool = remaining.first else {
+        guard let step = remaining.first else {
             finish(.finished)
             return
         }
+        let tool = step.tool
         currentTool = tool
+        currentPass = step.pass.map { ($0, step.passes ?? $0) }
+        // from the second pass of a loop on, a tool adds to what it has collected
+        if let pass = step.pass, pass > 1 {
+            (tool as? MCMC)?.keepResultsForNextRun()
+        }
         NotificationCenter.default.post(name: .analysisRunDidChange, object: self)
         execute(tool) { [weak self] outcome in
             guard let self = self else { return }
@@ -259,6 +333,7 @@ class AnalysisRunner {
         }
         isRunning = false
         currentTool = nil
+        currentPass = nil
         let completion = self.completion
         self.completion = nil
         NotificationCenter.default.post(name: .analysisRunDidChange, object: self)
@@ -275,6 +350,17 @@ class AnalysisRunner {
                 case .stopped: completion(.stopped)
                 case .failed(let message): completion(.failed(message))
                 }
+            }
+        case let simulate as Simulate:
+            simulate.run { message in
+                completion(message.map { .failed($0) } ?? .finished)
+            }
+        case let bootstrap as Bootstrap:
+            do {
+                try bootstrap.resample()
+                completion(.finished)
+            } catch {
+                completion(.failed(error.localizedDescription))
             }
         case let align as Align:
             do {
