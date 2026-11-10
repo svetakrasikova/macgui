@@ -188,6 +188,9 @@
 		C0FFEE000000000000000054 /* MCMC.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000053 /* MCMC.swift */; };
 		C0FFEE000000000000000056 /* MCMCWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000055 /* MCMCWindowController.swift */; };
 		C0FFEE000000000000000062 /* MCMCToolTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000061 /* MCMCToolTests.swift */; };
+		C0FFEE000000000000000072 /* MCMCSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000071 /* MCMCSettings.swift */; };
+		C0FFEE000000000000000074 /* NumberSet.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000073 /* NumberSet.swift */; };
+		C0FFEE000000000000000076 /* NumberSetWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000075 /* NumberSetWindowController.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -392,6 +395,9 @@
 		C0FFEE000000000000000053 /* MCMC.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MCMC.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/MCMC.swift"; sourceTree = SOURCE_ROOT; };
 		C0FFEE000000000000000055 /* MCMCWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MCMCWindowController.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/MCMC Tool/MCMCWindowController.swift"; sourceTree = SOURCE_ROOT; };
 		C0FFEE000000000000000061 /* MCMCToolTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCMCToolTests.swift; sourceTree = "<group>"; };
+		C0FFEE000000000000000071 /* MCMCSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MCMCSettings.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/MCMC Tool/MCMCSettings.swift"; sourceTree = SOURCE_ROOT; };
+		C0FFEE000000000000000073 /* NumberSet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NumberSet.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/NumberSet.swift"; sourceTree = SOURCE_ROOT; };
+		C0FFEE000000000000000075 /* NumberSetWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NumberSetWindowController.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/MCMC Tool/NumberSetWindowController.swift"; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -431,6 +437,9 @@
 				1419FD992445160500007232 /* PaletteVariableList.swift */,
 				14ADDC86245BB151000D49DB /* Distribution.swift */,
 				C0FFEE000000000000000011 /* RevBayesCatalog.swift */,
+				C0FFEE000000000000000071 /* MCMCSettings.swift */,
+				C0FFEE000000000000000073 /* NumberSet.swift */,
+				C0FFEE000000000000000075 /* NumberSetWindowController.swift */,
 				C0FFEE000000000000000051 /* ModelRevGenerator.swift */,
 				C0FFEE000000000000000053 /* MCMC.swift */,
 				C0FFEE000000000000000055 /* MCMCWindowController.swift */,
@@ -1138,6 +1147,9 @@
 				1410C3AD2404EBE50044EB48 /* ModelCanvasItemViewController.swift in Sources */,
 				14ADDC87245BB151000D49DB /* Distribution.swift in Sources */,
 				C0FFEE000000000000000012 /* RevBayesCatalog.swift in Sources */,
+				C0FFEE000000000000000072 /* MCMCSettings.swift in Sources */,
+				C0FFEE000000000000000074 /* NumberSet.swift in Sources */,
+				C0FFEE000000000000000076 /* NumberSetWindowController.swift in Sources */,
 				C0FFEE000000000000000052 /* ModelRevGenerator.swift in Sources */,
 				C0FFEE000000000000000054 /* MCMC.swift in Sources */,
 				C0FFEE000000000000000056 /* MCMCWindowController.swift in Sources */,

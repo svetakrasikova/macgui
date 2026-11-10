@@ -19,6 +19,7 @@ enum ToolType: String, CaseIterable {
     case loop
     case readnumbers
     case mcmc
+    case numberset
 }
 
 extension CanvasViewController {
@@ -46,6 +47,8 @@ extension CanvasViewController {
             return ReadNumbers(frameOnCanvas: frame, analysis: analysis)
         case .mcmc:
             return MCMC(frameOnCanvas: frame, analysis: analysis)
+        case .numberset:
+            return NumberSet(frameOnCanvas: frame, analysis: analysis)
         }
     }
 }
@@ -75,6 +78,8 @@ extension ToolObject {
             return "Loop Tool"
         case .mcmc:
             return "MCMC Tool"
+        case .numberset:
+            return "Numbers Tool"
             
         }
     }

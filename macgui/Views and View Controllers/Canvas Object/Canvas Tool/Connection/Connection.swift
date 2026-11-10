@@ -44,6 +44,11 @@ class Connection: NSObject, NSCoding {
         case .treedata:
             guard let to = to as? TreeSet, let from = from as? DataTool else { return }
             to.connectTreeData(from: from)
+        case .parameterSamples:
+            guard let to = to as? NumberSet, let from = from as? MCMC else { return }
+            to.traces = from.parameterTraces
+        case .purple:
+            break   // a Model Tool to an MCMC Tool: the model is read when the analysis is run
         default:
             print("No action defined for connection type", self.type)
         }

@@ -21,6 +21,12 @@ final class RevBayesCatalog {
     /// The functions that can define a deterministic variable.
     private(set) var functions: [Distribution] = []
 
+    /// The proposals RevBayes has for updating random variables during MCMC.
+    private(set) var moves: [Distribution] = []
+
+    /// The monitors RevBayes has for recording an analysis.
+    private(set) var monitors: [Distribution] = []
+
     /// False if the core could not be queried and the built-in examples are used instead.
     private(set) var isFromCore: Bool = false
 
@@ -30,6 +36,8 @@ final class RevBayesCatalog {
         let types: [PaletteVariable]
         let distributions: [Distribution]
         let functions: [Distribution]
+        let moves: [Distribution]?
+        let monitors: [Distribution]?
     }
 
     private init() {
@@ -54,6 +62,23 @@ final class RevBayesCatalog {
         return type == other || superclasses(of: type).contains(other)
     }
 
+    // MARK: - Moves
+
+    /// The Rev names of the moves that can update a variable of the given type
+    /// on their own: moves whose only required argument accepts the variable.
+    func moveNames(forType type: String, dimension: Int) -> [String] {
+        let superclasses = self.superclasses(of: type)
+        var names: [String] = []
+        for move in moves {
+            let required = move.parameters.filter { !$0.isOptional }
+            guard required.count == 1, let first = move.parameters.first, !first.isOptional else { continue }
+            if first.accepts(type: type, superclasses: superclasses, dimension: dimension), !names.contains(move.revName) {
+                names.append(move.revName)
+            }
+        }
+        return names
+    }
+
     // MARK: - Loading
 
     private func loadFromCore() -> Bool {
@@ -70,6 +95,8 @@ final class RevBayesCatalog {
             }
             distributions = RevBayesCatalog.sortedWithUniqueNames(catalog.distributions)
             functions = RevBayesCatalog.sortedWithUniqueNames(catalog.functions)
+            moves = (catalog.moves ?? []).sorted { $0.revName.localizedStandardCompare($1.revName) == .orderedAscending }
+            monitors = (catalog.monitors ?? []).sorted { $0.revName.localizedStandardCompare($1.revName) == .orderedAscending }
             isFromCore = true
             return true
         } catch {

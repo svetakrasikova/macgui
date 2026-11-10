@@ -257,10 +257,15 @@ class MCMCToolTests: XCTestCase {
         mcmc.burnin = 250
         mcmc.runs = 2
         mcmc.sampleEvery = 25
+        mcmc.monitor(.screen).isEnabled = false
+        mcmc.moves = [MoveSetting(variable: "alpha", revName: "mvScaleBactrian", weight: 2.5, isEnabled: false)]
         let data = try NSKeyedArchiver.archivedData(withRootObject: analysis!, requiringSecureCoding: false)
         let restored = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: data) as? Analysis)
         let restoredMCMC = try XCTUnwrap(restored.tools.last as? MCMC)
         XCTAssertEqual([restoredMCMC.generations, restoredMCMC.burnin, restoredMCMC.runs, restoredMCMC.sampleEvery], [5000, 250, 2, 25])
+        XCTAssertFalse(restoredMCMC.monitor(.screen).isEnabled)
+        XCTAssertEqual(restoredMCMC.monitor(.trees).every, 25)
+        XCTAssertEqual(restoredMCMC.moves.map { "\($0.variable) \($0.revName) \($0.weight) \($0.isEnabled)" }, ["alpha mvScaleBactrian 2.5 false"])
         XCTAssertTrue(restoredMCMC.model === restored.tools[1], "the restored tool is still connected to the restored model")
     }
 
@@ -280,6 +285,8 @@ class MCMCToolTests: XCTestCase {
         XCTAssertNotNil(NSImage(named: ToolType.mcmc.rawValue))
         XCTAssertEqual(mcmc.descriptiveName, "MCMC Tool")
         XCTAssertEqual(mcmc.inlets.map { $0.type }, [.purple])
+        XCTAssertTrue(ToolType.allCases.contains(.numberset))
+        XCTAssertNotNil(NSImage(named: ToolType.numberset.rawValue))
         XCTAssertEqual(model.outlets.map { $0.type }, [.purple], "the Model Tool's outlet fits the MCMC Tool's inlet")
 
         let windowController = MCMCWindowController(tool: mcmc)
@@ -289,5 +296,170 @@ class MCMCToolTests: XCTestCase {
         XCTAssertEqual(windowController.window?.title, "MCMC Tool")
         windowController.commitSettings()
         XCTAssertEqual(mcmc.generations, 10000)
+    }
+
+    // MARK: - Moves
+
+    func testDefaultMovesAreListedForEachSampledVariable() throws {
+        try buildGTRGamma()
+        let variables = mcmc.updateMoves()
+        XCTAssertEqual(variables.map { $0.name }, ["pi", "er", "alpha", "topology", "bl"])
+        XCTAssertEqual(mcmc.moves.map { "\($0.variable):\($0.revName)" },
+                       ["pi:mvBetaSimplex", "pi:mvDirichletSimplex", "er:mvBetaSimplex", "er:mvDirichletSimplex",
+                        "alpha:mvScale", "topology:mvNNI", "topology:mvSPR", "bl:mvScale"])
+        XCTAssertFalse(mcmc.moves.contains { $0.variable == "seq" }, "an observed variable is not moved")
+    }
+
+    func testMovesOfferedForAVariableComeFromRevBayes() {
+        let scale = catalog.moveNames(forType: "RealPos", dimension: 0)
+        XCTAssertTrue(scale.contains("mvScale"))
+        XCTAssertTrue(scale.contains("mvSlide"), "a move on Real also fits a RealPos")
+        XCTAssertFalse(scale.contains("mvNNI"))
+        XCTAssertFalse(scale.contains("mvVectorScale"), "a vector move does not fit a scalar")
+        XCTAssertTrue(catalog.moveNames(forType: "Simplex", dimension: 0).contains("mvBetaSimplex"))
+        XCTAssertTrue(catalog.moveNames(forType: "BranchLengthTree", dimension: 0).contains("mvNNI"))
+        XCTAssertFalse(catalog.moveNames(forType: "Real", dimension: 0).contains("mvUpDownScale"), "moves that need more than one variable are not offered")
+    }
+
+    func testEditedMovesAreUsedInTheScript() throws {
+        try buildGTRGamma()
+        mcmc.updateMoves()
+        let alphaMove = try XCTUnwrap(mcmc.moves.first { $0.variable == "alpha" })
+        alphaMove.revName = "mvScaleBactrian"
+        alphaMove.weight = 3
+        try XCTUnwrap(mcmc.moves.first { $0.revName == "mvSPR" }).isEnabled = false
+        mcmc.moves = mcmc.moves.filter { !($0.variable == "pi" && $0.revName == "mvDirichletSimplex") }
+
+        let text = try mcmc.script(outputDirectory: directory).text
+        XCTAssertTrue(text.contains("moves.append( mvScaleBactrian(alpha, weight=3.0) )"))
+        XCTAssertFalse(text.contains("mvScale(alpha"))
+        XCTAssertFalse(text.contains("mvSPR("), "a move that is switched off is left out")
+        XCTAssertFalse(text.contains("mvDirichletSimplex(pi"), "a removed move does not come back")
+        XCTAssertTrue(text.contains("mvDirichletSimplex(er"))
+    }
+
+    func testMovesFollowTheModel() throws {
+        try buildGTRGamma()
+        mcmc.updateMoves()
+        try XCTUnwrap(mcmc.moves.first { $0.variable == "alpha" }).weight = 7
+
+        // a new random variable gets default moves; the edited move is kept
+        let rate = try node("clock rate", "RealPos", .randomVariable)
+        try define(rate, "dnExponential", ["lambda": try XCTUnwrap(model.nodes.first { $0.parameterName == "alpha_rate" })])
+        mcmc.updateMoves()
+        XCTAssertEqual(mcmc.moves.filter { $0.variable == "clock_rate" }.map { $0.revName }, ["mvScale"])
+        XCTAssertEqual(mcmc.moves.first { $0.variable == "alpha" }?.weight, 7)
+
+        // the moves of a variable that is removed go with it
+        model.nodes.removeAll { $0 === rate }
+        mcmc.updateMoves()
+        XCTAssertFalse(mcmc.moves.contains { $0.variable == "clock_rate" })
+
+        mcmc.resetMoves()
+        XCTAssertEqual(mcmc.moves.first { $0.variable == "alpha" }?.weight, 1)
+    }
+
+    // MARK: - Monitors
+
+    func testMonitorsCanBeSwitchedOffAndGivenTheirOwnInterval() throws {
+        try buildGTRGamma()
+        mcmc.monitor(.parameters).every = 20
+        mcmc.monitor(.trees).every = 50
+        mcmc.monitor(.screen).isEnabled = false
+        var text = try mcmc.script(outputDirectory: directory).text
+        XCTAssertTrue(text.contains("samples.log\", printgen=20) )"))
+        XCTAssertTrue(text.contains("samples.trees\", printgen=50, psi) )"))
+        XCTAssertFalse(text.contains("mnScreen"))
+
+        mcmc.monitor(.trees).isEnabled = false
+        text = try mcmc.script(outputDirectory: directory).text
+        XCTAssertFalse(text.contains("mnFile"))
+    }
+
+    // MARK: - Parameters and the Numbers tool
+
+    func testParametersGoToTheNumbersTool() throws {
+        try buildGTRGamma()
+        let numbers = NumberSet(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools.append(numbers)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: numbers, from: mcmc, type: .parameterSamples)))
+        XCTAssertEqual(mcmc.outlets.map { $0.type }, [.treedata, .parameterSamples])
+        mcmc.generations = 40
+        mcmc.burnin = 0
+        mcmc.runs = 2
+        mcmc.sampleEvery = 10
+
+        let finished = expectation(description: "the analysis finishes")
+        mcmc.run { _ in finished.fulfill() }
+        wait(for: [finished], timeout: 120)
+
+        let names = numbers.traces.map { $0.name }
+        for expected in ["Posterior", "Likelihood", "Prior", "alpha", "pi[1]", "pi[4]", "er[6]", "bl[7]"] {
+            XCTAssertTrue(names.contains(expected), "no samples of \(expected) in \(names)")
+        }
+        XCTAssertFalse(names.contains("Iteration"))
+        let alpha = try XCTUnwrap(numbers.traces.first { $0.name == "alpha" })
+        XCTAssertEqual(alpha.runs.count, 2, "one series of samples per run")
+        XCTAssertEqual(alpha.runs.map { $0.count }, [5, 5], "generations 0, 10, ..., 40")
+        XCTAssertTrue(alpha.values.allSatisfy { $0 > 0 })
+        XCTAssertEqual(mcmc.trees.count, 10, "the trees of both runs")
+
+        // the samples are saved with the document
+        let data = try NSKeyedArchiver.archivedData(withRootObject: analysis!, requiringSecureCoding: false)
+        let restored = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: data) as? Analysis)
+        let restoredNumbers = try XCTUnwrap(restored.tools.last as? NumberSet)
+        XCTAssertEqual(restoredNumbers.traces.first { $0.name == "alpha" }?.values, alpha.values)
+
+        // the window of the Numbers tool shows them
+        let windowController = NumberSetWindowController(tool: numbers)
+        windowController.showWindow(nil)
+        defer { windowController.close() }
+        windowController.window?.layoutIfNeeded()
+        XCTAssertEqual(windowController.numberOfRows(in: NSTableView()), numbers.traces.count)
+    }
+
+    func testParameterSummaries() {
+        let trace = ParameterTrace(name: "x", runs: [[1, 2, 3, 4, 5], [6, 7, 8, 9, 10]])
+        XCTAssertEqual(trace.mean, 5.5)
+        XCTAssertEqual(trace.median, 5.5)
+        XCTAssertEqual(trace.standardDeviation, 3.0277, accuracy: 0.0001)
+        XCTAssertEqual(trace.hpd95.lower, 1)
+        XCTAssertEqual(trace.hpd95.upper, 10)
+
+        // the shortest interval with 95% of the samples leaves out the outlier
+        let skewed = ParameterTrace(name: "y", runs: [Array(repeating: 1.0, count: 19) + [100.0]])
+        XCTAssertEqual(skewed.hpd95.upper, 1)
+
+        // independent samples are worth about their number; a slowly moving chain much less
+        var state: UInt64 = 42
+        func random() -> Double {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return Double(state >> 11) / Double(1 << 53)
+        }
+        let independent = (0..<400).map { _ in random() }
+        XCTAssertGreaterThan(ParameterTrace.effectiveSampleSize(of: independent), 250)
+        var walk: [Double] = [0]
+        for _ in 1..<400 { walk.append(0.98 * walk.last! + 0.02 * (random() - 0.5)) }
+        XCTAssertLessThan(ParameterTrace.effectiveSampleSize(of: walk), 60)
+    }
+
+    func testLogFileParsing() {
+        let log = "# comment\nIteration\tPosterior\talpha\tname\n0\t-10.5\t0.5\ta\n10\t-9.5\t0.75\tb\n"
+        let columns = ParameterTrace.columns(inLog: log)
+        XCTAssertEqual(columns.map { $0.name }, ["Posterior", "alpha"], "the iteration and columns that are not numbers are left out")
+        XCTAssertEqual(columns[1].values, [0.5, 0.75])
+    }
+
+    func testMovesAndMonitorsTablesOfTheWindow() throws {
+        try buildGTRGamma()
+        let windowController = MCMCWindowController(tool: mcmc)
+        windowController.showWindow(nil)
+        defer { windowController.close() }
+        windowController.window?.layoutIfNeeded()
+        XCTAssertEqual(mcmc.moves.count, 8, "opening the window lists the default moves")
+        let alphaMove = try XCTUnwrap(mcmc.moves.first { $0.variable == "alpha" })
+        let choices = windowController.moveChoices(for: alphaMove)
+        XCTAssertTrue(choices.contains("mvScale") && choices.contains("mvScaleBactrian"))
+        XCTAssertFalse(choices.contains("mvNNI"))
     }
 }

@@ -1,0 +1,248 @@
+//
+//  MCMCSettings.swift
+//  macgui
+//
+//  The moves and monitors of an MCMC analysis, and the parameter samples it produces.
+//
+
+import Cocoa
+
+/// A proposal that updates one random variable of the model.
+@objcMembers
+class MoveSetting: NSObject, NSCoding {
+
+    /// The Rev name of the variable. A variable on a plate has one setting for all its elements.
+    var variable: String
+    /// The Rev name of the move, e.g. "mvScale".
+    var revName: String
+    /// How often the move is tried, relative to the other moves.
+    var weight: Double
+    var isEnabled: Bool
+
+    init(variable: String, revName: String, weight: Double, isEnabled: Bool = true) {
+        self.variable = variable
+        self.revName = revName
+        self.weight = weight
+        self.isEnabled = isEnabled
+    }
+
+    func encode(with coder: NSCoder) {
+        coder.encode(variable, forKey: "variable")
+        coder.encode(revName, forKey: "revName")
+        coder.encode(weight, forKey: "weight")
+        coder.encode(isEnabled, forKey: "isEnabled")
+    }
+
+    required init?(coder: NSCoder) {
+        variable = coder.decodeObject(forKey: "variable") as? String ?? ""
+        revName = coder.decodeObject(forKey: "revName") as? String ?? ""
+        weight = coder.decodeDouble(forKey: "weight")
+        isEnabled = coder.decodeBool(forKey: "isEnabled")
+    }
+}
+
+/// Something the analysis records while it runs.
+@objcMembers
+class MonitorSetting: NSObject, NSCoding {
+
+    enum Kind: String, CaseIterable {
+        /// Every parameter of the model, to a file. Feeds the Numbers tool.
+        case parameters
+        /// The tree, to a file. Feeds the Tree Set tool.
+        case trees
+        /// A progress line in the log of the MCMC window.
+        case screen
+
+        var revName: String {
+            switch self {
+            case .parameters: return "mnModel"
+            case .trees: return "mnFile"
+            case .screen: return "mnScreen"
+            }
+        }
+
+        var title: String {
+            switch self {
+            case .parameters: return "Parameters"
+            case .trees: return "Trees"
+            case .screen: return "Progress"
+            }
+        }
+
+        var explanation: String {
+            switch self {
+            case .parameters: return "Every parameter of the model, for the Numbers tool (mnModel)."
+            case .trees: return "The tree, for the Tree Set tool (mnFile)."
+            case .screen: return "A line in the log of this window (mnScreen)."
+            }
+        }
+    }
+
+    var kind: Kind
+    var isEnabled: Bool
+    /// A sample is recorded every this many generations.
+    var every: Int
+
+    init(kind: Kind, isEnabled: Bool = true, every: Int) {
+        self.kind = kind
+        self.isEnabled = isEnabled
+        self.every = every
+    }
+
+    func encode(with coder: NSCoder) {
+        coder.encode(kind.rawValue, forKey: "kind")
+        coder.encode(isEnabled, forKey: "isEnabled")
+        coder.encode(every, forKey: "every")
+    }
+
+    required init?(coder: NSCoder) {
+        guard let kind = Kind(rawValue: coder.decodeObject(forKey: "kind") as? String ?? "") else { return nil }
+        self.kind = kind
+        isEnabled = coder.decodeBool(forKey: "isEnabled")
+        every = max(coder.decodeInteger(forKey: "every"), 1)
+    }
+}
+
+/// The sampled values of one parameter, for each run of the analysis.
+@objcMembers
+class ParameterTrace: NSObject, NSCoding {
+
+    var name: String
+    var runs: [[Double]]
+
+    init(name: String, runs: [[Double]]) {
+        self.name = name
+        self.runs = runs
+    }
+
+    func encode(with coder: NSCoder) {
+        coder.encode(name, forKey: "name")
+        coder.encode(runs, forKey: "runs")
+    }
+
+    required init?(coder: NSCoder) {
+        name = coder.decodeObject(forKey: "name") as? String ?? ""
+        runs = coder.decodeObject(forKey: "runs") as? [[Double]] ?? []
+    }
+
+    /// The samples of all runs together.
+    var values: [Double] {
+        return runs.flatMap { $0 }
+    }
+
+    // MARK: - Summaries
+
+    var mean: Double {
+        let v = values
+        return v.isEmpty ? .nan : v.reduce(0, +) / Double(v.count)
+    }
+
+    var standardDeviation: Double {
+        let v = values
+        guard v.count > 1 else { return .nan }
+        let m = mean
+        return (v.reduce(0) { $0 + ($1 - m) * ($1 - m) } / Double(v.count - 1)).squareRoot()
+    }
+
+    var median: Double {
+        let v = values.sorted()
+        guard !v.isEmpty else { return .nan }
+        return v.count % 2 == 1 ? v[v.count / 2] : (v[v.count / 2 - 1] + v[v.count / 2]) / 2
+    }
+
+    /// The shortest interval that contains 95% of the samples.
+    var hpd95: (lower: Double, upper: Double) {
+        let v = values.sorted()
+        guard !v.isEmpty else { return (.nan, .nan) }
+        let inside = max(Int((0.95 * Double(v.count)).rounded(.up)), 1)
+        guard inside < v.count else { return (v[0], v[v.count - 1]) }
+        var best = 0
+        for start in 0...(v.count - inside) where v[start + inside - 1] - v[start] < v[best + inside - 1] - v[best] {
+            best = start
+        }
+        return (v[best], v[best + inside - 1])
+    }
+
+    /// The effective sample size: the number of independent samples the
+    /// autocorrelated chain is worth, summed over the runs.
+    var effectiveSampleSize: Double {
+        return runs.reduce(0) { $0 + ParameterTrace.effectiveSampleSize(of: $1) }
+    }
+
+    class func effectiveSampleSize(of samples: [Double]) -> Double {
+        let n = samples.count
+        guard n > 3 else { return Double(n) }
+        let mean = samples.reduce(0, +) / Double(n)
+        let centered = samples.map { $0 - mean }
+        let variance = centered.reduce(0) { $0 + $1 * $1 } / Double(n)
+        guard variance > 0 else { return Double(n) }
+
+        // sum the autocorrelations over pairs of lags while the pairs stay
+        // positive (Geyer's initial positive sequence)
+        func autocorrelation(_ lag: Int) -> Double {
+            var sum = 0.0
+            for i in 0..<(n - lag) {
+                sum += centered[i] * centered[i + lag]
+            }
+            return sum / Double(n) / variance
+        }
+        var sumOfPairs = 0.0
+        var lag = 0
+        while lag + 1 < n {
+            let pair = autocorrelation(lag) + autocorrelation(lag + 1)
+            if pair <= 0 { break }
+            sumOfPairs += pair
+            lag += 2
+        }
+        let autocorrelationTime = max(2 * sumOfPairs - 1, 1)
+        return min(Double(n) / autocorrelationTime, Double(n))
+    }
+
+    // MARK: - Reading
+
+    /// The parameter columns of a RevBayes log file (the table that mnModel writes).
+    class func columns(inLog contents: String) -> [(name: String, values: [Double])] {
+        var names: [String] = []
+        var columns: [[Double]] = []
+        var isNumeric: [Bool] = []
+        for line in contents.split(separator: "\n") where !line.hasPrefix("#") {
+            let fields = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+            if names.isEmpty {
+                names = fields
+                columns = Array(repeating: [], count: names.count)
+                isNumeric = Array(repeating: true, count: names.count)
+                continue
+            }
+            for (index, field) in fields.enumerated() where index < names.count {
+                if let value = Double(field) {
+                    columns[index].append(value)
+                } else {
+                    isNumeric[index] = false
+                }
+            }
+        }
+        var result: [(name: String, values: [Double])] = []
+        for (index, name) in names.enumerated() where isNumeric[index] && !columns[index].isEmpty {
+            if name == "Iteration" || name == "Replicate_ID" { continue }
+            result.append((name, columns[index]))
+        }
+        return result
+    }
+
+    /// Put the log files of the runs of one analysis together, parameter by parameter.
+    class func traces(fromLogs logs: [String]) -> [ParameterTrace] {
+        var traces: [ParameterTrace] = []
+        var index: [String: Int] = [:]
+        for log in logs {
+            for column in columns(inLog: log) {
+                if let i = index[column.name] {
+                    traces[i].runs.append(column.values)
+                } else {
+                    index[column.name] = traces.count
+                    traces.append(ParameterTrace(name: column.name, runs: [column.values]))
+                }
+            }
+        }
+        return traces
+    }
+}

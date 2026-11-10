@@ -28,6 +28,8 @@
 #include "RevObject.h"
 #include "RlDistribution.h"
 #include "RlFunction.h"
+#include "RlMonitor.h"
+#include "RlMove.h"
 #include "TypeSpec.h"
 #include "Workspace.h"
 #include "nlohmann-json.h"
@@ -290,7 +292,39 @@ namespace CoreIntrospection {
                 }
             }
 
+        // Moves and monitors. Their constructors are procedures; the parameters
+        // say which variables a move can be applied to.
+        json moves = json::array();
+        json monitors = json::array();
+        seen.clear();
+        for (RevLanguage::FunctionTable::iterator it = functionTable.begin(); it != functionTable.end(); it++)
+            {
+            RevLanguage::ConstructorFunction* constructor = dynamic_cast<RevLanguage::ConstructorFunction*>(it->second);
+            if (constructor == NULL)
+                continue;
+            RevLanguage::RevObject* object = constructor->getRevObject();
+            bool isMove = (dynamic_cast<RevLanguage::Move*>(object) != NULL);
+            bool isMonitor = (dynamic_cast<RevLanguage::Monitor*>(object) != NULL);
+            if (isMove == false && isMonitor == false)
+                continue;
+            std::string revName = constructor->getFunctionName();
+            if (it->first != revName)
+                continue;
+
+            json j;
+            j["name"] = revName;
+            j["revName"] = revName;
+            j["domain"] = (isMove ? "Move" : "Monitor");
+            j["domainDimension"] = 0;
+            j["descriptiveString"] = helpDescription(revName);
+            j["parameters"] = describeParameters(object->getParameterRules());
+            if (seen.insert(j.dump()).second == true)
+                (isMove ? moves : monitors).push_back(j);
+            }
+
         json catalog;
+        catalog["moves"] = moves;
+        catalog["monitors"] = monitors;
         catalog["types"] = registry.describe();
         catalog["distributions"] = distributions;
         catalog["functions"] = functions;

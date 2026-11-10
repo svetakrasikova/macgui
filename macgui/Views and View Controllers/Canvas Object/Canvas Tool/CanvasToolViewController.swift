@@ -114,6 +114,17 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
         return _mcmcWindowController
     }
     
+    // MARK: - Numbers Tool Window
+    
+    private var _numberSetWindowController: NumberSetWindowController? = nil
+    
+    var numberSetWindowController: NumberSetWindowController? {
+        if _numberSetWindowController == nil, let numberSet = self.tool as? NumberSet {
+            _numberSetWindowController = NumberSetWindowController(tool: numberSet)
+        }
+        return _numberSetWindowController
+    }
+    
     // MARK: - Tree Inspector Window
     
     private var _treeInspectorWindowController: TreeInspectorWindowController? = nil
@@ -193,6 +204,7 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
         }
         
         _mcmcWindowController?.window?.close()
+        _numberSetWindowController?.window?.close()
         
         closePopover()
         invalidatePopoverTimers()
@@ -289,6 +301,8 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
                     parsimonyWindowController.showWindow(self)
                 case .mcmc?:
                     mcmcWindowController?.showWindow(self)
+                case .numberset?:
+                    numberSetWindowController?.showWindow(self)
                 default:
                     self.presentAsModalWindow(sheetViewController)
                 }
@@ -305,6 +319,10 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
     }
     
     func inspectorButtonClicked() {
+        if self.tool is NumberSet {
+            numberSetWindowController?.showWindow(self)
+            return
+        }
         guard let tool = self.tool as? DataTool else { return }
         switch tool.dataToolType {
         case .treeData:

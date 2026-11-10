@@ -12,7 +12,7 @@ import Cocoa
 class MCMC: DataTool {
 
     enum Key: String {
-        case generations, burnin, runs, sampleEvery
+        case generations, burnin, runs, sampleEvery, moves, variablesWithMoves, monitors, parameterTraces
     }
 
     enum MCMCError: Error, LocalizedError {
@@ -50,9 +50,50 @@ class MCMC: DataTool {
         didSet { settingsDidChange() }
     }
 
-    /// A sample is written every this many generations.
-    dynamic var sampleEvery: Int = 10 {
+    /// How often the parameters and the trees are sampled. Each monitor can
+    /// also be given its own interval.
+    var sampleEvery: Int {
+        get {
+            return monitor(.parameters).every
+        }
+        set {
+            monitor(.parameters).every = max(newValue, 1)
+            monitor(.trees).every = max(newValue, 1)
+            settingsDidChange()
+        }
+    }
+
+    /// What is recorded during the analysis: one setting of each kind.
+    dynamic var monitors: [MonitorSetting] = MCMC.defaultMonitors() {
         didSet { settingsDidChange() }
+    }
+
+    class func defaultMonitors(every: Int = 10) -> [MonitorSetting] {
+        return [MonitorSetting(kind: .parameters, every: every),
+                MonitorSetting(kind: .trees, every: every),
+                MonitorSetting(kind: .screen, every: max(every * 10, 100))]
+    }
+
+    func monitor(_ kind: MonitorSetting.Kind) -> MonitorSetting {
+        if let setting = monitors.first(where: { $0.kind == kind }) {
+            return setting
+        }
+        let setting = MCMC.defaultMonitors().first { $0.kind == kind }!
+        monitors.append(setting)
+        return setting
+    }
+
+    /// The moves of the analysis. See `updateMoves()`.
+    dynamic var moves: [MoveSetting] = [] {
+        didSet { settingsDidChange() }
+    }
+
+    /// The variables that have been given their default moves. A variable in
+    /// this list without moves is one the user removed the moves of.
+    private var variablesWithMoves: [String] = []
+
+    func settingsChanged() {
+        settingsDidChange()
     }
 
     private func settingsDidChange() {
@@ -69,6 +110,9 @@ class MCMC: DataTool {
     /// The script that was run and what RevBayes printed.
     dynamic var log: String = ""
 
+    /// The parameters sampled by the last run (saved with the document).
+    dynamic var parameterTraces: [ParameterTrace] = []
+
     /// Where the files of the last run are.
     private(set) var outputDirectory: URL?
 
@@ -79,7 +123,7 @@ class MCMC: DataTool {
     init(frameOnCanvas: NSRect, analysis: Analysis) {
         super.init(name: ToolType.mcmc.rawValue, frameOnCanvas: frameOnCanvas, analysis: analysis)
         self.inlets = [Connector(type: .purple)]
-        self.outlets = [Connector(type: .treedata)]
+        self.outlets = [Connector(type: .treedata), Connector(type: .parameterSamples)]
     }
 
     required init?(coder aDecoder: NSCoder) {
@@ -88,7 +132,18 @@ class MCMC: DataTool {
             generations = aDecoder.decodeInteger(forKey: Key.generations.rawValue)
             burnin = aDecoder.decodeInteger(forKey: Key.burnin.rawValue)
             runs = aDecoder.decodeInteger(forKey: Key.runs.rawValue)
-            sampleEvery = aDecoder.decodeInteger(forKey: Key.sampleEvery.rawValue)
+            if let monitors = aDecoder.decodeObject(forKey: Key.monitors.rawValue) as? [MonitorSetting], !monitors.isEmpty {
+                self.monitors = monitors
+            } else {
+                self.monitors = MCMC.defaultMonitors(every: max(aDecoder.decodeInteger(forKey: Key.sampleEvery.rawValue), 1))
+            }
+            moves = aDecoder.decodeObject(forKey: Key.moves.rawValue) as? [MoveSetting] ?? []
+            variablesWithMoves = aDecoder.decodeObject(forKey: Key.variablesWithMoves.rawValue) as? [String] ?? []
+            parameterTraces = aDecoder.decodeObject(forKey: Key.parameterTraces.rawValue) as? [ParameterTrace] ?? []
+        }
+        // a tool saved before parameters were sent on has only the tree outlet
+        if !outlets.contains(where: { $0.type == .parameterSamples }) {
+            outlets.append(Connector(type: .parameterSamples))
         }
     }
 
@@ -98,6 +153,55 @@ class MCMC: DataTool {
         coder.encode(burnin, forKey: Key.burnin.rawValue)
         coder.encode(runs, forKey: Key.runs.rawValue)
         coder.encode(sampleEvery, forKey: Key.sampleEvery.rawValue)
+        coder.encode(monitors, forKey: Key.monitors.rawValue)
+        coder.encode(moves, forKey: Key.moves.rawValue)
+        coder.encode(variablesWithMoves, forKey: Key.variablesWithMoves.rawValue)
+        coder.encode(parameterTraces, forKey: Key.parameterTraces.rawValue)
+    }
+
+    // MARK: - Moves
+
+    /// The random variables of the connected model that the analysis samples.
+    func sampledVariables() -> [SampledVariable] {
+        guard let model = self.model else { return [] }
+        let generator = ModelRevGenerator(model: model, dataDirectory: FileManager.default.temporaryDirectory, includeMoves: false)
+        return (try? generator.generate().sampledVariables) ?? []
+    }
+
+    /// Bring the moves in line with the model: a variable that is new gets its
+    /// default moves, and the moves of a variable that is gone are dropped.
+    /// Moves the user changed or removed are left as they are.
+    @discardableResult
+    func updateMoves() -> [SampledVariable] {
+        let variables = sampledVariables()
+        guard model != nil, !variables.isEmpty || moves.isEmpty else { return variables }
+        let names = Set(variables.map { $0.name })
+        var updated = moves.filter { names.contains($0.variable) }
+        var known = variablesWithMoves.filter { names.contains($0) }
+        for variable in variables where !known.contains(variable.name) {
+            known.append(variable.name)
+            for move in variable.defaultMoves {
+                updated.append(MoveSetting(variable: variable.name, revName: move.revName, weight: move.weight))
+            }
+        }
+        // keep the moves in the order of the variables
+        let order = Dictionary(uniqueKeysWithValues: variables.enumerated().map { ($1.name, $0) })
+        updated = updated.enumerated().sorted {
+            let a = order[$0.element.variable] ?? 0, b = order[$1.element.variable] ?? 0
+            return a == b ? $0.offset < $1.offset : a < b
+        }.map { $0.element }
+        if updated.count != moves.count || known != variablesWithMoves || zip(updated, moves).contains(where: { $0 !== $1 }) {
+            variablesWithMoves = known
+            moves = updated
+        }
+        return variables
+    }
+
+    /// Discard the user's changes and give every variable its default moves.
+    func resetMoves() {
+        variablesWithMoves = []
+        moves = []
+        updateMoves()
     }
 
     // MARK: - The model
@@ -127,10 +231,16 @@ class MCMC: DataTool {
     func script(outputDirectory: URL) throws -> Script {
 
         guard let model = self.model else { throw MCMCError.noModel }
-        let modelScript = try ModelRevGenerator(model: model, dataDirectory: outputDirectory).generate()
+        updateMoves()
+        let generator = ModelRevGenerator(model: model, dataDirectory: outputDirectory)
+        var chosen: [String: [(revName: String, weight: Double)]] = [:]
+        for name in variablesWithMoves {
+            chosen[name] = moves.filter { $0.variable == name && $0.isEnabled && $0.weight > 0 }.map { ($0.revName, $0.weight) }
+        }
+        generator.chosenMoves = chosen
+        let modelScript = try generator.generate()
         guard modelScript.lines.contains(where: { $0.contains("moves.append(") }) else { throw MCMCError.nothingToSample }
 
-        let every = max(sampleEvery, 1)
         let length = max(generations, 1)
         func file(_ ext: String) -> String {
             return ModelRevGenerator.quoted(outputDirectory.appendingPathComponent("\(MCMC.outputPrefix).\(ext)").path)
@@ -146,11 +256,16 @@ class MCMC: DataTool {
         lines.append("")
         lines.append("# What is recorded")
         lines.append("monitors = VectorMonitors()")
-        lines.append("monitors.append( mnModel(filename=\(file("log")), printgen=\(every)) )")
-        if let tree = modelScript.treeVariable {
-            lines.append("monitors.append( mnFile(filename=\(file("trees")), printgen=\(every), \(tree)) )")
+        let parameters = monitor(.parameters), trees = monitor(.trees), screen = monitor(.screen)
+        if parameters.isEnabled {
+            lines.append("monitors.append( mnModel(filename=\(file("log")), printgen=\(max(parameters.every, 1))) )")
         }
-        lines.append("monitors.append( mnScreen(printgen=\(max(every, length / 20))) )")
+        if trees.isEnabled, let tree = modelScript.treeVariable {
+            lines.append("monitors.append( mnFile(filename=\(file("trees")), printgen=\(max(trees.every, 1)), \(tree)) )")
+        }
+        if screen.isEnabled {
+            lines.append("monitors.append( mnScreen(printgen=\(max(screen.every, 1))) )")
+        }
         lines.append("")
         lines.append("# The analysis")
         lines.append("mymcmc = mcmc(mymodel, monitors, moves, nruns=\(max(runs, 1)), combine=\"none\")")
@@ -222,17 +337,21 @@ class MCMC: DataTool {
         DispatchQueue.global(qos: .userInitiated).async {
             let (succeeded, output) = self.runInCore(scriptFile: scriptFile)
             let trees = succeeded ? self.readSampledTrees() : []
+            let traces = succeeded ? self.readSampledParameters() : []
             DispatchQueue.main.async {
                 self.progressTimer?.invalidate()
                 self.progressTimer = nil
                 self.log += output
-                self.log += succeeded ? "\nThe analysis is complete: \(trees.count) trees were sampled.\n" : "\nThe analysis stopped with an error.\n"
+                self.log += succeeded ? "\nThe analysis is complete: \(trees.count) trees and \(traces.count) parameters were sampled.\n" : "\nThe analysis stopped with an error.\n"
                 self.progress = succeeded ? 1.0 : self.progress
                 self.isRunning = false
                 self.delegate?.endProgressIndicator()
                 if succeeded {
                     self.trees = trees
+                    self.parameterTraces = traces
                     self.sendTreesToConnectedTools()
+                    self.sendParametersToConnectedTools()
+                    NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
                 }
                 completion?(succeeded)
             }
@@ -249,13 +368,27 @@ class MCMC: DataTool {
         }
     }
 
+    /// Give the sampled parameters to the Numbers tools connected to the outlet.
+    func sendParametersToConnectedTools() {
+        for connection in analysis.arrows where connection.type == .parameterSamples && connection.from === self {
+            (connection.to as? NumberSet)?.traces = parameterTraces
+        }
+    }
+
     /// Show what RevBayes has printed so far and how far the chain has got.
     private func updateProgress() {
         log += revbayesBridge.takeOutput() ?? ""
-        guard let logFile = outputFiles(withExtension: "log").first,
+        // follow whichever file is being written
+        let followed: (ext: String, every: Int)
+        if monitor(.parameters).isEnabled {
+            followed = ("log", monitor(.parameters).every)
+        } else {
+            followed = ("trees", monitor(.trees).every)
+        }
+        guard let logFile = outputFiles(withExtension: followed.ext).first,
               let contents = try? String(contentsOf: logFile, encoding: .utf8) else { return }
         let samples = contents.split(separator: "\n").filter { !$0.hasPrefix("#") }.count - 1   // without the header
-        let expected = max(generations, 1) / max(sampleEvery, 1) + 1
+        let expected = max(generations, 1) / max(followed.every, 1) + 1
         progress = min(max(Double(samples) / Double(expected), 0.0), 1.0)
     }
 
@@ -281,6 +414,12 @@ class MCMC: DataTool {
             }
         }
         return trees
+    }
+
+    /// The parameters sampled by the last run.
+    func readSampledParameters() -> [ParameterTrace] {
+        let logs = outputFiles(withExtension: "log").compactMap { try? String(contentsOf: $0, encoding: .utf8) }
+        return ParameterTrace.traces(fromLogs: logs)
     }
 
     /// RevBayes writes sampled trees as a table with the tree in the last

@@ -41,9 +41,22 @@ struct ModelRevScript {
     /// The alignments the script reads, with the file each has to be written to.
     var dataFiles: [(matrix: DataMatrix, url: URL)] = []
 
+    /// The random variables that are not observed, and so are sampled.
+    var sampledVariables: [SampledVariable] = []
+
     var text: String {
         return lines.joined(separator: "\n") + "\n"
     }
+}
+
+/// A random variable of the model whose value is sampled during MCMC.
+struct SampledVariable {
+    /// Its Rev name. A variable on a plate is named once, for all its elements.
+    var name: String
+    var type: String
+    var dimension: Int
+    /// The moves proposed for it when the user has not chosen any.
+    var defaultMoves: [(revName: String, weight: Double)]
 }
 
 class ModelRevGenerator {
@@ -55,6 +68,10 @@ class ModelRevGenerator {
 
     /// Whether to propose a move for every random variable that is not observed.
     let includeMoves: Bool
+
+    /// The moves to use for a variable, by its Rev name, in place of the
+    /// defaults. A variable that is missing here gets its default moves.
+    var chosenMoves: [String: [(revName: String, weight: Double)]]?
 
     private var names: [ObjectIdentifier: String] = [:]
     private var dataNames: [ObjectIdentifier: String] = [:]
@@ -254,12 +271,21 @@ class ModelRevGenerator {
                     } else {
                         statements.append("\(target).clamp(\(observed.valueString))")
                     }
-                } else if includeMoves {
-                    let proposed = moves(for: node, target: target)
-                    if proposed.isEmpty {
-                        script.variablesWithoutMoves.append(names[ObjectIdentifier(node)] ?? target)
+                } else {
+                    let name = names[ObjectIdentifier(node)] ?? target
+                    let defaults = ModelRevGenerator.defaultMoves(for: node)
+                    script.sampledVariables.append(SampledVariable(name: name, type: node.node.type,
+                                                                   dimension: (node.node as? PaletteVariable)?.dimension ?? 0,
+                                                                   defaultMoves: defaults))
+                    if includeMoves {
+                        let proposed = chosenMoves?[name] ?? defaults
+                        if proposed.isEmpty {
+                            script.variablesWithoutMoves.append(name)
+                        }
+                        statements.append(contentsOf: proposed.map {
+                            "moves.append( \($0.revName)(\(target), weight=\(ModelRevGenerator.number($0.weight))) )"
+                        })
                     }
-                    statements.append(contentsOf: proposed.map { "moves.append( \($0) )" })
                 }
             }
 
@@ -339,42 +365,37 @@ class ModelRevGenerator {
 
     // MARK: - Moves
 
+    class func number(_ value: Double) -> String {
+        return value == value.rounded() && abs(value) < 1e15 ? String(format: "%.1f", value) : "\(value)"
+    }
+
     /// Default proposals for a random variable, chosen from its type.
-    private func moves(for node: ModelNode, target: String) -> [String] {
+    class func defaultMoves(for node: ModelNode) -> [(revName: String, weight: Double)] {
 
         let type = node.node.type
         let dimension = (node.node as? PaletteVariable)?.dimension ?? 0
 
-        if ModelRevGenerator.treeTypes.contains(type) {
+        if treeTypes.contains(type) {
             guard dimension == 0 else { return [] }
             if type == "TimeTree" {
-                return ["mvNarrow(\(target), weight=10.0)", "mvFNPR(\(target), weight=5.0)",
-                        "mvNodeTimeSlideUniform(\(target), weight=10.0)", "mvSubtreeScale(\(target), weight=2.0)"]
+                return [("mvNarrow", 10.0), ("mvFNPR", 5.0), ("mvNodeTimeSlideUniform", 10.0), ("mvSubtreeScale", 2.0)]
             }
-            var list = ["mvNNI(\(target), weight=10.0)", "mvSPR(\(target), weight=5.0)"]
+            var list: [(revName: String, weight: Double)] = [("mvNNI", 10.0), ("mvSPR", 5.0)]
             if node.distribution?.revName != "dnUniformTopology" {
-                list.append("mvBranchLengthScale(\(target), weight=10.0)")
+                list.append(("mvBranchLengthScale", 10.0))
             }
             return list
         }
 
         switch (type, dimension) {
-        case ("RealPos", 0):
-            return ["mvScale(\(target), weight=1.0)"]
-        case ("Real", 0):
-            return ["mvSlide(\(target), weight=1.0)"]
-        case ("Probability", 0):
-            return ["mvBetaProbability(\(target), weight=1.0)"]
-        case ("Simplex", 0):
-            return ["mvBetaSimplex(\(target), weight=2.0)", "mvDirichletSimplex(\(target), weight=1.0)"]
-        case ("Natural", 0), ("Integer", 0):
-            return ["mvRandomIntegerWalk(\(target), weight=1.0)"]
-        case ("RealPos", 1):
-            return ["mvVectorScale(\(target), weight=1.0)"]
-        case ("Real", 1):
-            return ["mvVectorSlide(\(target), weight=1.0)"]
-        default:
-            return []
+        case ("RealPos", 0): return [("mvScale", 1.0)]
+        case ("Real", 0): return [("mvSlide", 1.0)]
+        case ("Probability", 0): return [("mvBetaProbability", 1.0)]
+        case ("Simplex", 0): return [("mvBetaSimplex", 2.0), ("mvDirichletSimplex", 1.0)]
+        case ("Natural", 0), ("Integer", 0): return [("mvRandomIntegerWalk", 1.0)]
+        case ("RealPos", 1): return [("mvVectorScale", 1.0)]
+        case ("Real", 1): return [("mvVectorSlide", 1.0)]
+        default: return []
         }
     }
 
