@@ -19,6 +19,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ aNotification: Notification) {
         UNUserNotificationCenter.current().delegate = self
         coreBridge.startCore()
+        // read what RevBayes offers for building models now, so that the first
+        // Model Tool opens without a pause
+        let catalog = RevBayesCatalog.shared
+        NSLog("Model catalog: %d variable types, %d distributions, %d functions%@", catalog.variables.count, catalog.distributions.count, catalog.functions.count, catalog.isFromCore ? " (from the RevBayes core)" : " (built-in examples; the core could not be queried)")
     }
 
     func applicationWillTerminate(_ aNotification: Notification) {}

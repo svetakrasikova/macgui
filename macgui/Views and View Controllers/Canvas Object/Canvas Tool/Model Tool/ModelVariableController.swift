@@ -32,8 +32,39 @@ class ModelVariableController: ModelPaletteItemController {
     
     var boxHeightConstraint = NSLayoutConstraint()
     
+    /// Rows added in code when a distribution has more parameters than the
+    /// five rows laid out in the storyboard.
+    private var extraParameterStackViews: [NSStackView] = []
+    
     var parametersStack: [NSStackView] {
-        return [param1StackView, param2StackView, param3StackView, param4StackView, param5StackView]
+        return [param1StackView, param2StackView, param3StackView, param4StackView, param5StackView] + extraParameterStackViews
+    }
+    
+    /// Make sure there is a row (label and popup) for each of `count` parameters.
+    func ensureParameterRows(_ count: Int) {
+        guard let templatePopup = param1StackView.subviews.compactMap({ $0 as? NSPopUpButton }).first else { return }
+        let templateLabel = param1StackView.subviews.compactMap({ $0 as? NSTextField }).first
+        while parametersStack.count < count {
+            let label = NSTextField(labelWithString: "")
+            label.font = templateLabel?.font
+            label.alignment = .right
+            label.lineBreakMode = .byClipping
+            label.setContentHuggingPriority(NSLayoutConstraint.Priority(251), for: .horizontal)
+            let popup = NSPopUpButton(frame: .zero, pullsDown: false)
+            popup.font = templatePopup.font
+            popup.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
+            let row = NSStackView(views: [label, popup])
+            row.orientation = .horizontal
+            row.alignment = .centerY
+            row.spacing = param1StackView.spacing
+            row.isHidden = true
+            distributionParametersStackView.addArrangedSubview(row)
+            NSLayoutConstraint.activate([
+                popup.widthAnchor.constraint(equalTo: templatePopup.widthAnchor),
+                popup.trailingAnchor.constraint(equalTo: templatePopup.trailingAnchor)
+            ])
+            extraParameterStackViews.append(row)
+        }
     }
     
     
@@ -87,6 +118,7 @@ class ModelVariableController: ModelPaletteItemController {
             }
         }
         
+        ensureParameterRows(parameters.count)
         for (index, parameter) in parameters.enumerated() {
             guard index < parametersStack.count else { return }
             let parameterStackView = parametersStack[index]
@@ -103,10 +135,15 @@ class ModelVariableController: ModelPaletteItemController {
     }
     
     func setParameterStackView(_ stackView: NSStackView, parameter: Parameter, index: Int) {
-        stackView.toolTip = parameter.descriptiveString
+        let typeDescription = parameter.acceptedTypes.isEmpty
+            ? parameter.type + String(repeating: "[]", count: parameter.dimension)
+            : parameter.acceptedTypes.joined(separator: " or ")
+        stackView.toolTip = parameter.descriptiveString + "\n\(typeDescription)" + (parameter.isOptional ? " (optional)" : "")
         for subview in stackView.subviews {
             if let label = subview as? NSTextField {
                 label.stringValue = parameter.name
+                // parameters with a default value in RevBayes may be left unset
+                label.textColor = parameter.isOptional ? .secondaryLabelColor : .labelColor
             } else if let popup = subview as? NSPopUpButton {
                 if let delegate = self.delegate as? ModelCanvasViewController, let model = delegate.model {
                     var selectionItemNames: [String] = []

@@ -218,7 +218,7 @@ class ModelCanvasViewController: GenericCanvasViewController {
     func getPalettVariableWithName(_ name: String, dimension: Int) -> PaletteVariable? {
         if let model = self.model {
             for item in model.palettItems {
-                guard let item = item as? PaletteVariable else {return nil}
+                guard let item = item as? PaletteVariable else { continue }
                 if item.type == name, item.dimension == dimension {
                     return item
                 }
@@ -273,7 +273,7 @@ extension ModelCanvasViewController: ModelVariableControllerDelegate {
         }
         var resultList: [Distribution] = []
         for function in functions {
-            if function.domain == modelNode.node.type || modelNode.node.superclasses.contains(function.domain) {
+            if function.canDefine(modelNode.node) {
                 resultList.append(function)
             }
         }
@@ -288,7 +288,7 @@ extension ModelCanvasViewController: ModelVariableControllerDelegate {
         }
         var resultList: [Distribution] = []
         for distribution in distributions {
-            if distribution.domain == modelNode.node.type || modelNode.node.superclasses.contains(distribution.domain) {
+            if distribution.canDefine(modelNode.node) {
                 resultList.append(distribution)
             }
         }

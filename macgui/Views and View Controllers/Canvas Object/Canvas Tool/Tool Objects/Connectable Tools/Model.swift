@@ -77,117 +77,34 @@ class Model: DataTool {
         self.inlets = [green, olive]
         self.outlets = [purple]
         
-        do {
-//            try initPalettItemsFromCore()
-            try initMockupPaletteItems()
-            try initMockupDistributions()
-            try initMockupFunctions()
-        } catch DataToolError.readError {
-            print("Error reading json data from the core. Model Tool palette items could not be loaded.")
-        } catch ReadDataError.dataDecodingError {
-            print("Error decoding Model Tool items from json.")
-        } catch {
-            print("Error. Model Tool palette items could not be loaded.")
-        }
+        loadCatalog()
     }
     
     required init?(coder aDecoder: NSCoder) {
         super.init(coder: aDecoder)
-        palettItems = aDecoder.decodeObject(forKey: Key.palettItems.rawValue) as? [PalettItem] ?? []
-        distributions = aDecoder.decodeObject(forKey: Key.distributions.rawValue) as? [Distribution] ?? []
-        functions = aDecoder.decodeObject(forKey: Key.functions.rawValue) as? [Distribution] ?? []
         nodes = aDecoder.decodeObject(forKey: Key.nodes.rawValue) as? [ModelNode] ?? []
         edges = aDecoder.decodeObject(forKey: Key.edges.rawValue) as? [Connection] ?? []
         plates = aDecoder.decodeObject(forKey: Key.plates.rawValue) as? [Plate] ?? []
         errors = aDecoder.decodeObject(forKey: Key.errors.rawValue) as? [Error] ?? []
+        loadCatalog()
         
     }
     
     override func encode(with coder: NSCoder) {
         super.encode(with: coder)
-        coder.encode(palettItems, forKey: Key.palettItems.rawValue)
-        coder.encode(distributions, forKey: Key.distributions.rawValue)
-        coder.encode(functions, forKey: Key.functions.rawValue)
         coder.encode(nodes, forKey: Key.nodes.rawValue)
         coder.encode(edges, forKey: Key.edges.rawValue)
         coder.encode(plates, forKey: Key.plates.rawValue)
         coder.encode(errors, forKey: Key.errors.rawValue)
     }
     
-    func initPalettItemsFromCore() throws {
-    
-        let variables = PaletteVariableList()
-        guard let jsonVariableStringArray = revbayesBridge.getVariablesFromCore() as? [String]
-        else {
-            throw DataToolError.readError
-        }
-        let variableDataArray: [Data] = JsonCoreBridge(jsonArray: jsonVariableStringArray).encodeJsonStringArray()
-
-        for data in variableDataArray {
-        
-            do {
-                let newVariable = try JSONDecoder().decode(PaletteVariable.self, from: data)
-                variables.addVariableToList(variable: newVariable)
-            } catch  {
-                throw ReadDataError.dataDecodingError
-            }
-        }
-        
-        palettItems += variables.variables
-    }
-    
-    func initMockupDistributions() throws {
-        let jsonDistributionStringArray: [String] = TestDataConstants.mockDistributions
-
-        let distributionsDataArray: [Data] = JsonCoreBridge(jsonArray: jsonDistributionStringArray).encodeJsonStringArray()
-        
-        for data in distributionsDataArray {
-            
-            do {
-                let newDistribution = try JSONDecoder().decode(Distribution.self, from: data)
-                self.distributions.append(newDistribution)
-                
-            } catch ReadDataError.dataDecodingError {
-                throw ReadDataError.dataDecodingError
-            }
-        }
-    }
-    
-    func initMockupFunctions() throws {
-        let jsonDistributionStringArray: [String] = TestDataConstants.mockFunctions
-
-        let distributionsDataArray: [Data] = JsonCoreBridge(jsonArray: jsonDistributionStringArray).encodeJsonStringArray()
-        
-        for data in distributionsDataArray {
-            
-            do {
-                let newDistribution = try JSONDecoder().decode(Distribution.self, from: data)
-                self.functions.append(newDistribution)
-                
-            } catch ReadDataError.dataDecodingError {
-                throw ReadDataError.dataDecodingError
-            }
-        }
-    }
-    
-    
-    func initMockupPaletteItems() throws {
-        let variables = PaletteVariableList()
-        let jsonPaletteItemsStringArray: [String] = TestDataConstants.mockPaletteItems
-
-        let paletteItemsDataArray: [Data] = JsonCoreBridge(jsonArray: jsonPaletteItemsStringArray).encodeJsonStringArray()
-        
-        for data in paletteItemsDataArray {
-            
-            do {
-                let newVariable = try JSONDecoder().decode(PaletteVariable.self, from: data)
-                variables.addVariableToList(variable: newVariable)
-                
-            } catch ReadDataError.dataDecodingError {
-                throw ReadDataError.dataDecodingError
-            }
-        }
-        palettItems += variables.variables
+    /// The palette, distributions and functions are not document data: they
+    /// describe what the RevBayes core offers, so they are read from the core.
+    func loadCatalog() {
+        let catalog = RevBayesCatalog.shared
+        palettItems = catalog.variables
+        distributions = catalog.distributions
+        functions = catalog.functions
     }
     
     func isValid() -> Bool? {
@@ -268,16 +185,12 @@ class Model: DataTool {
         for connection in edges {
             if targetNode == connection.to, let incomingNode = connection.from as? ModelNode {
                 guard let variable = incomingNode.node as? PaletteVariable else { return [] }
-                if variable.type == parameter.type || variable.superclasses.contains(parameter.type) {
-                    if sharePlate(n1: targetNode, n2: incomingNode) || isUnembeddedNode(node: incomingNode) {
-                        if variable.dimension == parameter.dimension {
-                            matchingNodes.append(incomingNode)
-                        }
-                    } else {
-                        if incomingNode.loopEmbedLevel == parameter.dimension {
-                            matchingNodes.append(incomingNode)
-                        }
-                    }
+                // A node on a plate that the target is not on is seen from outside
+                // as a container with one more dimension per plate.
+                let sameScope = sharePlate(n1: targetNode, n2: incomingNode) || isUnembeddedNode(node: incomingNode)
+                let dimension = sameScope ? variable.dimension : incomingNode.loopEmbedLevel
+                if parameter.accepts(type: variable.type, superclasses: variable.superclasses, dimension: dimension) {
+                    matchingNodes.append(incomingNode)
                 }
             }
             

@@ -40,6 +40,7 @@
 #include "RlNonHomologousDiscreteCharacterData.h"
 #include "RlContinuousCharacterData.h"
 #include "nlohmann-json.h"
+#include "CoreIntrospection.hpp"
 
 using json = nlohmann::json;
 
@@ -96,6 +97,21 @@ using json = nlohmann::json;
         }
     NSLog(@"%@", variables);
     return variables;
+}
+
+- (NSString*)getModelCatalog {
+
+    [self startCore];
+    try
+        {
+        std::string catalog = CoreIntrospection::modelCatalog();
+        return [NSString stringWithUTF8String:catalog.c_str()];
+        }
+    catch (...)
+        {
+        NSLog(@"Could not read the model catalog from the RevBayes core.");
+        return @"";
+        }
 }
 
 - (NSMutableArray*)getPalletItems {
@@ -242,6 +258,11 @@ using json = nlohmann::json;
 
 - (void)startCore {
     
+    static bool isStarted = false;
+    if (isStarted == true)
+        return;
+    isStarted = true;
+
     NSLog(@"Initializing core...");
     // continue on error, do not echo commands, print the RevBayes header
     RevLanguageMain rl = RevLanguageMain(true, false, false);

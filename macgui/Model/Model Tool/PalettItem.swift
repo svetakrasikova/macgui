@@ -47,6 +47,7 @@ class PalettItem: NSObject, Codable, NSCoding {
     
     func encode(with coder: NSCoder) {
         coder.encode(type, forKey: Key.type.rawValue)
+        coder.encode(superclasses, forKey: Key.superclasses.rawValue)
     }
     
     required init?(coder: NSCoder) {

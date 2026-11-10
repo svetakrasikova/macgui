@@ -68,14 +68,15 @@ class ModelNodeChecker: NSObject {
     
     func checkDistributionParameters() -> Error? {
         guard let distribution = node.distribution else { return nil }
-        let paramCount = node.distributionParameters.filter({ $0 is ModelNode }).count
-        let paramDiff = distribution.parameters.count - paramCount
-        
-        if (distribution.parameters.count - paramCount == 0) {
-            return nil
-        } else {
-            return ModelNodeError.distributionParametersUndefined(node, paramDiff)
+        // Parameters for which RevBayes has a default value may be left unset.
+        var undefined = 0
+        for (index, parameter) in distribution.parameters.enumerated() where !parameter.isOptional {
+            let value: Any? = index < node.distributionParameters.count ? node.distributionParameters[index] : nil
+            if !(value is ModelNode || value is MatrixTaxaPair || value is String) {
+                undefined += 1
+            }
         }
+        return undefined == 0 ? nil : ModelNodeError.distributionParametersUndefined(node, undefined)
     }
     
     

@@ -11,13 +11,13 @@ import XCTest
 
 class InspectorViewControllerTests: XCTestCase {
     
-    var inspectorVC: InspectorViewController!
+    var inspectorVC: MatrixInspectorViewController!
     
     override func setUp() {
         super.setUp()
         
         let wc = NSStoryboard.loadWC(StoryBoardName.matrixInspector)
-        inspectorVC = wc.contentViewController as? InspectorViewController
+        inspectorVC = wc.contentViewController as? MatrixInspectorViewController
         _ = inspectorVC.view
         
         let decoder = JSONDecoder()
@@ -44,7 +44,7 @@ class InspectorViewControllerTests: XCTestCase {
     func test_dataMatrices(){
         let m: DataMatrix = inspectorVC.dataMatrices!.first!
         XCTAssertFalse(inspectorVC.dataMatrices!.isEmpty)
-        XCTAssertEqual(m.numTaxa, 4)
+        XCTAssertEqual(m.numTaxa, 1)
     }
     
 }

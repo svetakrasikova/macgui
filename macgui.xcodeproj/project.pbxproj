@@ -3,7 +3,7 @@
 	archiveVersion = 1;
 	classes = {
 	};
-	objectVersion = 50;
+	objectVersion = 54;
 	objects = {
 
 /* Begin PBXBuildFile section */
@@ -180,6 +180,8 @@
 		14F89EE3276954470065F251 /* ModelNodeChecker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14F89EE2276954470065F251 /* ModelNodeChecker.swift */; };
 		14F95D6623569913009884D2 /* InfoToolViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14F95D6523569913009884D2 /* InfoToolViewController.swift */; };
 		14F95D6C23569A70009884D2 /* CoreBridge.mm in Sources */ = {isa = PBXBuildFile; fileRef = 14F95D6A23569A70009884D2 /* CoreBridge.mm */; };
+		C0FFEE000000000000000012 /* RevBayesCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000011 /* RevBayesCatalog.swift */; };
+		C0FFEE000000000000000022 /* RevBayesCatalogTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000021 /* RevBayesCatalogTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -375,6 +377,9 @@
 		14F95D6B23569A70009884D2 /* CoreBridge.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = CoreBridge.h; sourceTree = "<group>"; };
 		14F95D6D23569A87009884D2 /* macgui-Bridging-Header.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = "macgui-Bridging-Header.h"; sourceTree = "<group>"; };
 		C0FFEE000000000000000001 /* macgui.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = macgui.xcconfig; path = Config/macgui.xcconfig; sourceTree = SOURCE_ROOT; };
+		C0FFEE000000000000000011 /* RevBayesCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RevBayesCatalog.swift; sourceTree = "<group>"; };
+		C0FFEE000000000000000013 /* CoreIntrospection.hpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.h; path = CoreIntrospection.hpp; sourceTree = "<group>"; };
+		C0FFEE000000000000000021 /* RevBayesCatalogTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RevBayesCatalogTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -413,6 +418,7 @@
 				1419FD982445160500007232 /* PaletteVariable.swift */,
 				1419FD992445160500007232 /* PaletteVariableList.swift */,
 				14ADDC86245BB151000D49DB /* Distribution.swift */,
+				C0FFEE000000000000000011 /* RevBayesCatalog.swift */,
 				14ADDC88245BB62A000D49DB /* Parameter.swift */,
 			);
 			path = "Model Tool";
@@ -486,6 +492,7 @@
 			isa = PBXGroup;
 			children = (
 				144BE141239B07BA0001B2EF /* DataMatrixTests.swift */,
+				C0FFEE000000000000000021 /* RevBayesCatalogTests.swift */,
 			);
 			path = "Model Tests";
 			sourceTree = "<group>";
@@ -908,6 +915,7 @@
 				144BE14323A03E780001B2EF /* JsonCoreBridge.swift */,
 				14F95D6A23569A70009884D2 /* CoreBridge.mm */,
 				14F95D6B23569A70009884D2 /* CoreBridge.h */,
+				C0FFEE000000000000000013 /* CoreIntrospection.hpp */,
 			);
 			path = CoreBridge;
 			sourceTree = "<group>";
@@ -1111,6 +1119,7 @@
 				141461672684DAF4006CEE54 /* ModelStochasticVariableController.swift in Sources */,
 				1410C3AD2404EBE50044EB48 /* ModelCanvasItemViewController.swift in Sources */,
 				14ADDC87245BB151000D49DB /* Distribution.swift in Sources */,
+				C0FFEE000000000000000012 /* RevBayesCatalog.swift in Sources */,
 				14E8A53F253B93B300864375 /* TreeSource.swift in Sources */,
 				14A663C02319C54C0034EA53 /* NotebookWindowController.swift in Sources */,
 				14F95D6C23569A70009884D2 /* CoreBridge.mm in Sources */,
@@ -1210,6 +1219,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				144BE142239B07BA0001B2EF /* DataMatrixTests.swift in Sources */,
+				C0FFEE000000000000000022 /* RevBayesCatalogTests.swift in Sources */,
 				14640BAB2383331500358042 /* InspectorViewControllerTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -1350,9 +1360,10 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = macgui/macgui.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				DEVELOPMENT_TEAM = P3X4F8B2U7;
+				DEVELOPMENT_TEAM = S6XY2P2G3D;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
 				GCC_NO_COMMON_BLOCKS = YES;
@@ -1379,6 +1390,7 @@
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
 				DEVELOPMENT_TEAM = P3X4F8B2U7;
+				"DEVELOPMENT_TEAM[sdk=macosx*]" = S6XY2P2G3D;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
 				GCC_NO_COMMON_BLOCKS = YES;

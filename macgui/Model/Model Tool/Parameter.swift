@@ -15,6 +15,8 @@ class Parameter: NSObject, NSCoding, Codable {
         case type = "type"
         case dimension = "dimension"
         case descriptiveString = "descriptiveString"
+        case isOptional = "isOptional"
+        case acceptedTypes = "acceptedTypes"
     }
     
     private enum CodingKeys: String, CodingKey {
@@ -22,6 +24,14 @@ class Parameter: NSObject, NSCoding, Codable {
         case type
         case dimension
         case descriptiveString
+        case isOptional
+        case acceptedTypes
+    }
+    
+    /// A type that RevBayes accepts for the parameter.
+    private struct AcceptedType: Codable {
+        let type: String
+        let dimension: Int
     }
     
     enum ParameterError: Error {
@@ -33,6 +43,31 @@ class Parameter: NSObject, NSCoding, Codable {
     var type: String
     var dimension: Int
     var descriptiveString: String
+    
+    /// Whether RevBayes has a default value for the parameter.
+    var isOptional: Bool = false
+    
+    /// The types RevBayes accepts besides the primary one, in Rev notation
+    /// (e.g. "RealPos[]"). Empty if only `type` and `dimension` are accepted.
+    var acceptedTypes: [String] = []
+    
+    /// Whether a variable of the given type and dimension can be used for the parameter.
+    func accepts(type variableType: String, superclasses: [String], dimension variableDimension: Int) -> Bool {
+        var candidates = acceptedTypes
+        if candidates.isEmpty {
+            candidates = [type + String(repeating: "[]", count: dimension)]
+        }
+        let suffix = String(repeating: "[]", count: variableDimension)
+        for candidate in candidates {
+            if candidate == variableType + suffix {
+                return true
+            }
+            if superclasses.contains(where: { candidate == $0 + suffix }) {
+                return true
+            }
+        }
+        return false
+    }
     
     init(name: String, type: String, dimension: Int, description: String) {
         
@@ -49,6 +84,8 @@ class Parameter: NSObject, NSCoding, Codable {
         coder.encode(type, forKey: Key.type.rawValue)
         coder.encode(dimension, forKey: Key.dimension.rawValue)
         coder.encode(descriptiveString, forKey: Key.descriptiveString.rawValue)
+        coder.encode(isOptional, forKey: Key.isOptional.rawValue)
+        coder.encode(acceptedTypes, forKey: Key.acceptedTypes.rawValue)
     }
     
     required init?(coder: NSCoder) {
@@ -56,6 +93,17 @@ class Parameter: NSObject, NSCoding, Codable {
         type = coder.decodeObject(forKey: Key.type.rawValue) as! String
         dimension = coder.decodeInteger(forKey: Key.dimension.rawValue)
         descriptiveString = coder.decodeObject(forKey: Key.descriptiveString.rawValue) as! String
+        isOptional = coder.decodeBool(forKey: Key.isOptional.rawValue)
+        acceptedTypes = coder.decodeObject(forKey: Key.acceptedTypes.rawValue) as? [String] ?? []
+    }
+    
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(name, forKey: .name)
+        try container.encode(type, forKey: .type)
+        try container.encode(dimension, forKey: .dimension)
+        try container.encode(descriptiveString, forKey: .descriptiveString)
+        try container.encode(isOptional, forKey: .isOptional)
     }
     
     required init (from decoder: Decoder) throws {
@@ -65,6 +113,9 @@ class Parameter: NSObject, NSCoding, Codable {
                self.type = try container.decode(String.self,    forKey: .type)
                self.dimension = try container.decode(Int.self,  forKey: .dimension)
                self.descriptiveString  = try container.decode(String.self,    forKey: .descriptiveString)
+               self.isOptional = try container.decodeIfPresent(Bool.self, forKey: .isOptional) ?? false
+               let accepted = try container.decodeIfPresent([AcceptedType].self, forKey: .acceptedTypes) ?? []
+               self.acceptedTypes = accepted.map { $0.type + String(repeating: "[]", count: $0.dimension) }
                
            }
            catch {
