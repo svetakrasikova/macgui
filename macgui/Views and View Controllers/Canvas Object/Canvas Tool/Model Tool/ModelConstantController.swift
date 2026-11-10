@@ -247,9 +247,21 @@ class ModelConstantController: ModelPaletteItemController {
         }
     }
     
-    @IBAction override func saveClicked(_ sender: NSButton) {
-        guard commitTypedValues() else { return }
-        super.saveClicked(sender)
+    override func applyPendingChanges() -> Bool {
+        return commitTypedValues()
+    }
+    
+    /// Values typed for a vector or matrix are not on the node until Save;
+    /// neither is a number that is still being typed.
+    override var hasPendingEdits: Bool {
+        if super.hasPendingEdits { return true }
+        guard let node = modelNode, isViewLoaded else { return false }
+        if let field = typedValueField {
+            let typed = field.stringValue.trimmingCharacters(in: .whitespaces)
+            let held = (node.constantValue as? TypeBundle).map { ModelConstantController.editableText(of: $0) } ?? ""
+            return typed != held
+        }
+        return false
     }
     
     func displayValueSelector(hideTextField: Bool) {

@@ -97,7 +97,9 @@ class ModelVariableController: ModelPaletteItemController {
     }
     
     override func viewWillAppear() {
+        // show what the node has first, so that the editor opens without changes
         resetDistribution()
+        super.viewWillAppear()
     }
     
     func setUpDistribution() {
@@ -264,7 +266,34 @@ class ModelVariableController: ModelPaletteItemController {
         
     }
     
-    @IBAction override func saveClicked(_ sender: NSButton) {
+    /// The name a parameter's value has in its menu.
+    private func menuTitle(of value: Any?) -> String {
+        switch value {
+        case let node as ModelNode: return node.parameterName ?? "Unknown"
+        case let pair as MatrixTaxaPair: return pair.matrixName
+        case let text as String: return text
+        default: return "<no selection>"
+        }
+    }
+    
+    /// The distribution chosen in the menu, or a parameter chosen in one of
+    /// the parameter menus, is not on the node until Save.
+    override var hasPendingEdits: Bool {
+        if super.hasPendingEdits { return true }
+        guard let modelNode = self.modelNode, isViewLoaded else { return false }
+        guard let chosen = distributionPopup.selectedItem?.title, distributionNames.contains(chosen) else { return false }
+        if chosen != modelNode.distribution?.name { return true }
+        for (index, _) in parameters.enumerated() where index < parametersStack.count {
+            // only a menu that has been filled with the variables to choose from says anything
+            guard let popup = parametersStack[index].subviews.compactMap({ $0 as? NSPopUpButton }).first,
+                  popup.numberOfItems > 1, popup.itemTitles.first == "<no selection>" else { continue }
+            let current = index < modelNode.distributionParameters.count ? menuTitle(of: modelNode.distributionParameters[index]) : "<no selection>"
+            if popup.selectedItem?.title != current { return true }
+        }
+        return false
+    }
+    
+    override func applyPendingChanges() -> Bool {
         
         if let delegate = self.delegate as? ModelCanvasViewController, let modelNode = self.modelNode, let selectedDistribution = distributions.first(where: { $0.name == distributionPopup.selectedItem?.title}) {
             // the choices made before, if the same distribution is kept
@@ -274,7 +303,7 @@ class ModelVariableController: ModelPaletteItemController {
             let numberOfParam = selectedDistribution.parameters.count
             modelNode.distributionParameters = Array(repeating: 0, count: numberOfParam)
             for (index, _) in parameters.enumerated() {
-                guard index < parametersStack.count else { return }
+                guard index < parametersStack.count else { return true }
                 let parameterStackView = parametersStack[index]
                 for subview in parameterStackView.subviews {
                     if let parameterPopup = subview as? NSPopUpButton {
@@ -304,7 +333,7 @@ class ModelVariableController: ModelPaletteItemController {
             }
             
         }
-        dismiss(self)
+        return true
     }
     
 }

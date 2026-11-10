@@ -200,6 +200,7 @@
 		C0FFEE0000000000000000D2 /* NumberSetSummary.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE0000000000000000D1 /* NumberSetSummary.swift */; };
 		C0FFEE0000000000000000D4 /* TreeSetSummary.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE0000000000000000D3 /* TreeSetSummary.swift */; };
 		C0FFEE0000000000000000D6 /* SummaryToolTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE0000000000000000D5 /* SummaryToolTests.swift */; };
+		C0FFEE0000000000000000E2 /* EditorChangeTracker.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE0000000000000000E1 /* EditorChangeTracker.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -416,6 +417,7 @@
 		C0FFEE0000000000000000D1 /* NumberSetSummary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NumberSetSummary.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/NumberSetSummary.swift"; sourceTree = SOURCE_ROOT; };
 		C0FFEE0000000000000000D3 /* TreeSetSummary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TreeSetSummary.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/TreeSetSummary.swift"; sourceTree = SOURCE_ROOT; };
 		C0FFEE0000000000000000D5 /* SummaryToolTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SummaryToolTests.swift; sourceTree = "<group>"; };
+		C0FFEE0000000000000000E1 /* EditorChangeTracker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = EditorChangeTracker.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/Model Tool/EditorChangeTracker.swift"; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -455,6 +457,7 @@
 				1419FD992445160500007232 /* PaletteVariableList.swift */,
 				14ADDC86245BB151000D49DB /* Distribution.swift */,
 				C0FFEE000000000000000011 /* RevBayesCatalog.swift */,
+				C0FFEE0000000000000000E1 /* EditorChangeTracker.swift */,
 				C0FFEE0000000000000000D1 /* NumberSetSummary.swift */,
 				C0FFEE0000000000000000D3 /* TreeSetSummary.swift */,
 				C0FFEE0000000000000000C1 /* MCMCEditors.swift */,
@@ -1174,6 +1177,7 @@
 				1410C3AD2404EBE50044EB48 /* ModelCanvasItemViewController.swift in Sources */,
 				14ADDC87245BB151000D49DB /* Distribution.swift in Sources */,
 				C0FFEE000000000000000012 /* RevBayesCatalog.swift in Sources */,
+				C0FFEE0000000000000000E2 /* EditorChangeTracker.swift in Sources */,
 				C0FFEE0000000000000000D2 /* NumberSetSummary.swift in Sources */,
 				C0FFEE0000000000000000D4 /* TreeSetSummary.swift in Sources */,
 				C0FFEE0000000000000000C2 /* MCMCEditors.swift in Sources */,

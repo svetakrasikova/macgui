@@ -1156,6 +1156,178 @@ class MCMCToolTests: XCTestCase {
         XCTAssertEqual(controller.valueTextField.stringValue, "4")
         XCTAssertEqual((controller.valueTextField.formatter as? NumberFormatter)?.allowsFloats, false)
     }
+
+    /// When RevBayes cannot build the model, the run says what RevBayes reported and where.
+    func testAFailedRunSaysWhatRevBayesReported() throws {
+        try buildGTRGamma()
+        // no rate categories: RevBayes cannot discretize the gamma distribution
+        try XCTUnwrap(model.nodes.first { $0.parameterName == "num_cats" }).constantValue = 0
+        mcmc.generations = 10
+        mcmc.burnin = 0
+
+        let finished = expectation(description: "the run fails")
+        var message = ""
+        mcmc.run { outcome in
+            if case .failed(let text) = outcome { message = text }
+            finished.fulfill()
+        }
+        wait(for: [finished], timeout: 60)
+        XCTAssertTrue(message.hasPrefix("RevBayes could not set up the analysis."), message)
+        XCTAssertTrue(message.contains("Error:"), "RevBayes' own message is passed on: \(message)")
+        // RevBayes works the rates out only when they are first needed, so it is the statement that uses them that fails
+        XCTAssertTrue(message.contains("The statement that failed: seq ~ dnPhyloCTMC(tree=psi, Q=Q, siteRates=site_rates, type=\"DNA\")"), message)
+        XCTAssertTrue(mcmc.log.contains("The statement that failed"), "and it is in the log of the tool")
+        XCTAssertFalse(mcmc.isRunning)
+    }
+
+    /// Discarding the changes made in a node's editor puts the node back as it was.
+    func testCancellingANodeEditorKeepsItsValues() throws {
+        let rate = try constant("rate", "RealPos", 10)
+        let editor = try XCTUnwrap(NSStoryboard.loadVC(.constantController) as? ModelConstantController)
+        editor.modelNode = rate
+        _ = editor.view
+        editor.rememberValues()
+        rate.constantValue = 3.5            // edited in the field
+        rate.parameterName = "renamed"
+        editor.restoreRememberedValues()    // Cancel, then Discard
+        XCTAssertEqual(rate.constantValue as? Double, 10, "the value it had, not 0")
+        XCTAssertEqual(rate.parameterName, "rate")
+
+        try buildGTRGamma()
+        let alpha = try XCTUnwrap(model.nodes.first { $0.parameterName == "alpha" })
+        let variableEditor = try XCTUnwrap(NSStoryboard.loadVC(.variableController) as? ModelStochasticVariableController)
+        variableEditor.modelNode = alpha
+        _ = variableEditor.view
+        variableEditor.rememberValues()
+        alpha.distribution = nil
+        alpha.distributionParameters = []
+        variableEditor.restoreRememberedValues()
+        XCTAssertEqual(alpha.distribution?.revName, "dnExponential")
+        XCTAssertTrue(alpha.distributionParameters.first is ModelNode)
+    }
+
+    // MARK: - Done, or Discard and Save, in the editors of the model
+
+    /// The titles of the buttons an editor offers.
+    func buttons(_ tracker: EditorChangeTracker) -> [String] {
+        tracker.refresh()
+        return [tracker.discardButton, tracker.saveButton].compactMap { $0 }.filter { !$0.isHidden }.map { $0.title }
+    }
+
+    func testAConstantEditorOffersDoneUntilSomethingChanges() throws {
+        let rate = try constant("rate", "RealPos", 10)
+        let editor = try XCTUnwrap(NSStoryboard.loadVC(.constantController) as? ModelConstantController)
+        editor.modelNode = rate
+        _ = editor.view
+        editor.viewWillAppear()
+        let tracker = editor.changeTracker
+        XCTAssertNotNil(tracker.saveButton)
+        XCTAssertNotNil(tracker.discardButton)
+        XCTAssertEqual(buttons(tracker), ["Done"], "nothing has been changed")
+        XCTAssertFalse(editor.hasChanges)
+
+        // the value is changed: now there is something to save or discard
+        rate.constantValue = 3.5
+        XCTAssertTrue(editor.hasChanges)
+        XCTAssertEqual(buttons(tracker), ["Discard", "Save"])
+
+        // changed back: nothing to save after all
+        rate.constantValue = 10.0
+        XCTAssertEqual(buttons(tracker), ["Done"])
+
+        // the name counts too, and Discard puts both back
+        rate.constantValue = 2.0
+        rate.parameterName = "speed"
+        XCTAssertEqual(buttons(tracker), ["Discard", "Save"])
+        tracker.discard(nil)
+        XCTAssertEqual(rate.constantValue as? Double, 10)
+        XCTAssertEqual(rate.parameterName, "rate")
+    }
+
+    func testAVectorConstantEditorTracksTheTypedValues() throws {
+        let vector = try XCTUnwrap(catalog.variables.first { $0.type == "RealPos" && $0.dimension == 1 })
+        let node = ModelNode(name: vector.type, frameOnCanvas: frame, analysis: analysis, node: vector)
+        node.nodeType = .constant
+        node.parameterName = "alpha"
+        node.constantValue = try ModelConstantController.parseTypedConstant("1, 1", type: "RealPos", dimension: 1)
+        model.nodes.append(node)
+        let editor = try XCTUnwrap(NSStoryboard.loadVC(.constantController) as? ModelConstantController)
+        editor.modelNode = node
+        _ = editor.view
+        editor.viewWillAppear()
+        XCTAssertEqual(buttons(editor.changeTracker), ["Done"])
+
+        editor.typedValueField?.stringValue = "1, 1, 1, 1"
+        XCTAssertEqual(buttons(editor.changeTracker), ["Discard", "Save"], "typed values are a change before they are saved")
+        editor.typedValueField?.stringValue = "1.0, 1.0"
+        XCTAssertEqual(buttons(editor.changeTracker), ["Done"], "the same values as before are not")
+
+        // Save puts the typed values on the node; values that cannot be read keep the editor open
+        editor.typedValueField?.stringValue = "2, 3"
+        XCTAssertTrue(editor.applyPendingChanges())
+        XCTAssertEqual((node.constantValue as? TypeBundle)?.valueString, "[2.0, 3.0]")
+    }
+
+    func testAVariableEditorTracksTheMenus() throws {
+        try buildGTRGamma()
+        let alpha = try XCTUnwrap(model.nodes.first { $0.parameterName == "alpha" })
+        let rateNode = try XCTUnwrap(model.nodes.first { $0.parameterName == "alpha_rate" })
+
+        final class Lists: ModelVariableControllerDelegate {
+            func getDistributionsForParameter(_ modelNode: ModelNode) -> [Distribution] {
+                return RevBayesCatalog.shared.distributions.filter { $0.canDefine(modelNode.node) }
+            }
+            func getFunctionsForParameter(_ modelNode: ModelNode) -> [Distribution] { return [] }
+        }
+        let lists = Lists()
+        let editor = try XCTUnwrap(NSStoryboard.loadVC(.variableController) as? ModelStochasticVariableController)
+        editor.modelNode = alpha
+        editor.delegate = lists
+        _ = editor.view
+        editor.viewWillAppear()
+        let tracker = editor.changeTracker
+        XCTAssertEqual(buttons(tracker), ["Done"], "the editor opens showing what the node has")
+
+        // another distribution is chosen in the menu, but not saved
+        let gamma = try XCTUnwrap(editor.distributionPopup.itemTitles.first { $0 == "dnGamma" })
+        editor.distributionPopup.selectItem(withTitle: gamma)
+        XCTAssertEqual(buttons(tracker), ["Discard", "Save"])
+        XCTAssertEqual(alpha.distribution?.revName, "dnExponential", "the node is unchanged until Save")
+
+        // back to the one it has
+        editor.distributionPopup.selectItem(withTitle: try XCTUnwrap(alpha.distribution?.name))
+        XCTAssertEqual(buttons(tracker), ["Done"])
+
+        // Discard after a change leaves the node as it was
+        editor.distributionPopup.selectItem(withTitle: gamma)
+        tracker.discard(nil)
+        XCTAssertEqual(alpha.distribution?.revName, "dnExponential")
+        XCTAssertTrue(alpha.distributionParameters.first as? ModelNode === rateNode)
+    }
+
+    func testAPlateEditorDiscardsItsChanges() throws {
+        let plate = Plate(frameOnCanvas: frame, analysis: analysis, index: "i")
+        plate.upperRange = 4
+        model.plates.append(plate)
+        let editor = try XCTUnwrap(NSStoryboard.loadVC(.plateController) as? ModelPlateController)
+        editor.loop = plate
+        _ = editor.view
+        editor.viewWillAppear()
+        let tracker = editor.changeTracker
+        XCTAssertNotNil(tracker.discardButton, "the editor's Cancel button is found although it only closed the window")
+        XCTAssertEqual(buttons(tracker), ["Done"])
+
+        plate.upperRange = 6        // as the Value field does
+        XCTAssertEqual(buttons(tracker), ["Discard", "Save"])
+        plate.upperRange = 4
+        XCTAssertEqual(buttons(tracker), ["Done"])
+
+        plate.upperRange = 9
+        plate.index = "k"
+        tracker.discard(nil)
+        XCTAssertEqual(plate.upperRange, 4, "Discard puts the plate back; it used to keep the changes")
+        XCTAssertEqual(plate.index, "i")
+    }
 }
 
 extension ModelNode {

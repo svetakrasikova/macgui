@@ -364,7 +364,12 @@ static NSRecursiveLock* coreLock(void) {
         command = (result == 1 ? [NSString stringWithFormat:@"%@\n%@", command, line] : line);
         result = [self sendParser:command];
         if (result == 2)
+            {
+            // say which statement RevBayes could not carry out
+            NSString* statement = [command stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+            RevLanguage::UserInterface::userInterface().output("The statement that failed: " + std::string([statement UTF8String]));
             break;
+            }
         }
     [coreLock() unlock];
     if (result == 1)

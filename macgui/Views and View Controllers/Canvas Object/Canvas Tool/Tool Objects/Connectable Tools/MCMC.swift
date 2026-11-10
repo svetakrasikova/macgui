@@ -538,8 +538,10 @@ class MCMC: DataTool {
         DispatchQueue.global(qos: .userInitiated).async {
             _ = self.revbayesBridge.takeOutput()
             var outcome: RunOutcome = .finished
+            var setupOutput = ""
             if self.revbayesBridge.sourceFile(setupFile.path) != 0 {
-                outcome = .failed("RevBayes could not set up the analysis.")
+                setupOutput = self.revbayesBridge.takeOutput() ?? ""
+                outcome = .failed("RevBayes could not set up the analysis.\n\n" + MCMC.errorReport(in: setupOutput))
             }
 
             // the length of a segment is adjusted to take about a third of a second
@@ -559,7 +561,9 @@ class MCMC: DataTool {
                     let started = Date()
                     // RevBayes describes the run once, with the first segment
                     if !self.send(command(n, done == 0 ? 1 : 0)) {
-                        outcome = .failed("RevBayes reported an error while the chain was running.")
+                        let output = self.revbayesBridge.takeOutput() ?? ""
+                        setupOutput += output
+                        outcome = .failed("RevBayes reported an error while the chain was running.\n\n" + MCMC.errorReport(in: output))
                         break
                     }
                     done += n
@@ -603,7 +607,7 @@ class MCMC: DataTool {
                 runSegments(of: generations, done: burnin, multipleOf: 1, phase: "Sampling") { "mymcmc.run(generations=\($0), verbose=\($1))" }
             }
 
-            let output = self.revbayesBridge.takeOutput() ?? ""
+            let output = setupOutput + (self.revbayesBridge.takeOutput() ?? "")
             let trees = self.readSampledTrees()
             let traces = self.readSampledParameters()
             DispatchQueue.main.async {
@@ -634,6 +638,26 @@ class MCMC: DataTool {
                 completion?(outcome)
             }
         }
+    }
+
+    /// What RevBayes said went wrong, taken from what it printed: its error
+    /// message and the statement it could not carry out.
+    class func errorReport(in output: String) -> String {
+        var lines: [String] = []
+        var inError = false
+        for line in output.components(separatedBy: "\n") {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("Error") || trimmed.hasPrefix("The statement that failed") {
+                inError = true
+            } else if trimmed.isEmpty {
+                inError = false
+            }
+            if inError && !trimmed.isEmpty {
+                lines.append(trimmed)
+            }
+        }
+        let report = lines.joined(separator: "\n").replacingOccurrences(of: "Error:\t", with: "Error: ")
+        return report.isEmpty ? "RevBayes gave no reason. The log of the MCMC Tool has what it printed." : report
     }
 
     /// Take the samples read from the files of the run and pass them on.
