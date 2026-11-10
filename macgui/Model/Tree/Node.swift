@@ -63,7 +63,7 @@ class Node: NSObject, NSCoding {
         index = coder.decodeInteger(forKey: Key.index.rawValue)
         branchLength = coder.decodeDouble(forKey: Key.branchLength.rawValue)
         name = coder.decodeObject(forKey: Key.name.rawValue) as? String ?? ""
-        point = coder.decodePoint(forKey: Key.name.rawValue)
+        point = coder.decodePoint(forKey: Key.point.rawValue)
         depthFromTip = coder.decodeInteger(forKey: Key.depthFromTip.rawValue)
     }
     

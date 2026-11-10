@@ -126,6 +126,7 @@
 @property (nonatomic, assign, getter = isDragging) BOOL dragging;
 @property (nonatomic, assign) BOOL didDrag;
 @property (nonatomic, assign) NSTimeInterval toggleTime;
+@property (nonatomic, assign) BOOL swipeAlongCarousel;
 
 NSComparisonResult compareViewDepth(UIView *view1, UIView *view2, iCarousel *self);
 
@@ -793,6 +794,12 @@ NSComparisonResult compareViewDepth(UIView *view1, UIView *view2, iCarousel *sel
     UIView *containerView = [[UIView alloc] initWithFrame:frame];
     
 #ifdef ICAROUSEL_MACOS
+
+    //the container is placed, faded and drawn in perspective through its
+    //layer. Without this the layer does not exist until the first display
+    //pass, so a new item was drawn once, untransformed, at the centre of the
+    //carousel before it took its place (added for the RevBayes GUI)
+    containerView.wantsLayer = YES;
 
     //clipping works differently on Mac OS
     [containerView setBoundsSize:view.frame.size];
@@ -2297,6 +2304,132 @@ NSComparisonResult compareViewDepth(UIView *view1, UIView *view2, iCarousel *sel
     }
 }
 
+
+#pragma mark -
+#pragma mark Scroll wheel and trackpad (added for the RevBayes GUI)
+
+// A two-finger swipe on a trackpad drags the carousel, and letting go lets it
+// coast to a stop or bounce back at either end, as a mouse drag does. A mouse
+// wheel, which has no beginning or end, moves one item per notch.
+- (void)scrollWheel:(NSEvent *)theEvent
+{
+    if (!_scrollEnabled)
+    {
+        [super scrollWheel:theEvent];
+        return;
+    }
+
+    // the system's own momentum events are ignored: the carousel decelerates itself
+    if ([theEvent momentumPhase] != NSEventPhaseNone)
+    {
+        return;
+    }
+
+    CGFloat deltaX = [theEvent scrollingDeltaX];
+    CGFloat deltaY = [theEvent scrollingDeltaY];
+    NSEventPhase phase = [theEvent phase];
+
+    if (phase == NSEventPhaseNone)
+    {
+        // a mouse wheel
+        CGFloat delta = (fabs(deltaX) > fabs(deltaY))? deltaX: deltaY;
+        if (delta != 0.0 && !_scrolling)
+        {
+            NSInteger index = self.currentItemIndex + ((delta < 0.0)? 1: -1);
+            if (!_wrapEnabled)
+            {
+                index = MAX(0, MIN(index, _numberOfItems - 1));
+            }
+            [self scrollToItemAtIndex:index animated:YES];
+        }
+        return;
+    }
+
+    if (phase & NSEventPhaseBegan)
+    {
+        _didDrag = NO;
+        _startVelocity = 0.0;
+        _startTime = [theEvent timestamp];
+        _swipeAlongCarousel = NO;
+    }
+
+    if (phase & (NSEventPhaseBegan | NSEventPhaseChanged))
+    {
+        CGFloat translation = _vertical? deltaY: deltaX;
+        CGFloat perpendicular = _vertical? deltaX: deltaY;
+        if (!_swipeAlongCarousel)
+        {
+            // decide once per gesture whether it runs along the carousel
+            if (fabs(translation) < fabs(perpendicular) || translation == 0.0)
+            {
+                return;
+            }
+            _swipeAlongCarousel = YES;
+        }
+
+        _didDrag = YES;
+        if (!_dragging)
+        {
+            _dragging = YES;
+            [_delegate carouselWillBeginDragging:self];
+        }
+        _scrolling = NO;
+        _decelerating = NO;
+
+        CGFloat factor = 1.0;
+        if (!_wrapEnabled && _bounces)
+        {
+            factor = 1.0 - MIN(fabs(_scrollOffset - [self clampedOffset:_scrollOffset]), _bounceDistance) / _bounceDistance;
+        }
+
+        NSTimeInterval thisTime = [theEvent timestamp];
+        NSTimeInterval elapsed = thisTime - _startTime;
+        if (elapsed > 0.0)
+        {
+            _startVelocity = -(translation / elapsed) * factor * _scrollSpeed / _itemWidth;
+        }
+        _startTime = thisTime;
+
+        _scrollOffset -= translation * factor * _offsetMultiplier / _itemWidth;
+        [self pushAnimationState:NO];
+        [self didScroll];
+        [self popAnimationState];
+    }
+
+    if ((phase & (NSEventPhaseEnded | NSEventPhaseCancelled)) && _dragging)
+    {
+        // the fingers have left the trackpad: coast, or settle on an item
+        _dragging = NO;
+        if ([self shouldDecelerate])
+        {
+            _didDrag = NO;
+            [self startDecelerating];
+        }
+
+        [self pushAnimationState:YES];
+        [_delegate carouselDidEndDragging:self willDecelerate:_decelerating];
+        [self popAnimationState];
+
+        if (!_decelerating && !_autoscroll)
+        {
+            if ([self shouldScroll])
+            {
+                NSInteger direction = (int)(_startVelocity / fabs(_startVelocity));
+                [self scrollToItemAtIndex:self.currentItemIndex + direction animated:YES];
+            }
+            else
+            {
+                [self scrollToItemAtIndex:self.currentItemIndex animated:YES];
+            }
+        }
+        else
+        {
+            [self pushAnimationState:YES];
+            [_delegate carouselWillBeginDecelerating:self];
+            [self popAnimationState];
+        }
+    }
+}
 
 #pragma mark -
 #pragma mark Keyboard control

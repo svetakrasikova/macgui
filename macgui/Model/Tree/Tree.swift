@@ -43,9 +43,24 @@ class Tree: NSObject, NSCoding {
     
     //    MARK: - Coordinates
     
+    /// Whether the nodes have been given their places since the tree was
+    /// created or read from a file. Not saved: a tree is laid out again when
+    /// it is first drawn after a document is opened.
+    private var isLaidOut: Bool = false
+    
+    /// Give the nodes their places for drawing, unless that has been done.
+    func layOutIfNeeded() {
+        if !isLaidOut {
+            setCoordinates()
+        }
+    }
+    
     func setCoordinates() {
         
+        let tSequence = self.tSequence
         guard !tSequence.isEmpty else { return }
+        isLaidOut = true
+        nodeCoordinates = []
         
         for node in tSequence {
             if node.isLeaf {
@@ -57,7 +72,7 @@ class Tree: NSObject, NSCoding {
             
         }
         
-        let depthOfRoot = root.depthFromTip
+        let depthOfRoot = max(root.depthFromTip, 1)
         
         
         for node in tSequence {
@@ -78,17 +93,10 @@ class Tree: NSObject, NSCoding {
                 
             } else {
                 
-                var xMin: CGFloat = 1000000000.0;
-                var xMax: CGFloat = 0.0;
-                
-                for d in node.descendants {
-//                    if i == 0, node === root, drawMonophyleticWrOutgroup {
-//                        continue
-//                    }
-                    if d.point.x < xMin { xMin = d.point.x }
-                    else if d.point.x > xMax { xMax = d.point.x }
-                    
-                }
+                // midway between the leftmost and the rightmost descendant
+                let xs = node.descendants.map { $0.point.x }
+                let xMin: CGFloat = xs.min() ?? 0.0
+                let xMax: CGFloat = xs.max() ?? 0.0
                 
                 node.point.x = xMin + (xMax - xMin)*0.5
             }
@@ -99,7 +107,7 @@ class Tree: NSObject, NSCoding {
         }
         
         for node in tSequence {
-            node.point.x = node.point.x/maximumX
+            node.point.x = maximumX > 0 ? node.point.x/maximumX : 0.5
             let point: NSPoint = NSPoint(x: node.point.x, y: node.point.y)
             self.nodeCoordinates.append(point)
         }

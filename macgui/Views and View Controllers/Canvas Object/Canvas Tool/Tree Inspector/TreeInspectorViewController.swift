@@ -16,6 +16,27 @@ class TreeInspectorViewController: NSViewController, iCarouselDelegate, iCarouse
     let carouselViewBackgroundImage = NSImage(named: "page300x625")
 
     var trees: [Tree] = []
+    
+    /// The close-up windows that are open, so that they are not released.
+    private var closeUpWindowControllers: [TreeCloseUpWindowController] = []
+    
+    func treeSetViewWasDoubleClicked(_ view: TreeSetView) {
+        showCloseUp(of: view.tree)
+    }
+    
+    /// Open a window with a large view of one tree, which can be zoomed and scrolled.
+    @discardableResult
+    func showCloseUp(of tree: Tree) -> TreeCloseUpWindowController {
+        closeUpWindowControllers.removeAll { $0.window?.isVisible != true }
+        var title = "Tree"
+        if let index = trees.firstIndex(where: { $0 === tree }) {
+            title = "Tree \(index + 1) of \(trees.count)"
+        }
+        let controller = TreeCloseUpWindowController(tree: tree, title: title)
+        closeUpWindowControllers.append(controller)
+        controller.showWindow(self)
+        return controller
+    }
 
     
 //    MARK: - iCarouselDataSource
@@ -26,6 +47,12 @@ class TreeInspectorViewController: NSViewController, iCarouselDelegate, iCarouse
     
     func carousel(_ carousel: iCarousel, viewForItemAt index: Int, reusing view: NSView?) -> NSView {
 
+        // a view that has scrolled out of sight is used again for the next tree
+        if let treeView = view as? TreeSetView {
+            treeView.tree = trees[index]
+            treeView.needsDisplay = true
+            return treeView
+        }
         let treeView = TreeSetView(image: carouselViewBackgroundImage!, tree: trees[index])
         treeView.delegate = self
         return treeView
@@ -38,6 +65,9 @@ class TreeInspectorViewController: NSViewController, iCarouselDelegate, iCarouse
         self.trees = trees
         Carousel.reloadData()
         Carousel.type = .coverFlow2
+        // a quick swipe coasts through several trees before it stops
+        Carousel.decelerationRate = 0.95
+        Carousel.bounces = true
         
     }
     
@@ -72,9 +102,7 @@ class TreeInspectorViewController: NSViewController, iCarouselDelegate, iCarouse
     
     func nodesWithCoordinates(tree: Tree) -> [Node]? {
         
-        if tree.nodeCoordinates.isEmpty {
-            tree.setCoordinates()
-        }
+        tree.layOutIfNeeded()
         return tree.tSequence
     }
 

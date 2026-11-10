@@ -20,6 +20,25 @@ class TreeSetView: NSView {
     
     let backgroundImage: NSImage
     
+    /// A close-up fills its own view with the tree, on a plain white page,
+    /// instead of drawing it on the picture of a page used in the carousel.
+    private(set) var isCloseUp: Bool = false
+    
+    /// A view of any size that shows one tree on its own.
+    convenience init(closeUpOf tree: Tree, frame: NSRect) {
+        self.init(image: NSImage(size: frame.size), tree: tree)
+        self.isCloseUp = true
+        self.frame = frame
+    }
+    
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount == 2, !isCloseUp, let delegate = delegate {
+            delegate.treeSetViewWasDoubleClicked(self)
+        } else {
+            super.mouseDown(with: event)
+        }
+    }
+    
     enum Attributes: String {
         case fontSize, lineWidth, treeArea, labelArea, labelAttributes, color, biggestNameRect
     }
@@ -70,6 +89,14 @@ class TreeSetView: NSView {
         
         super.draw(dirtyRect)
    
+        if isCloseUp {
+            NSColor.white.setFill()
+            bounds.fill()
+            tree.layOutIfNeeded()
+            drawTree(nodesWithCoordinates: tree.tSequence, treeAttributes: self.treeAttributes)
+            return
+        }
+        
         backgroundImage.draw(in: bounds, from: NSRect(origin: NSZeroPoint, size: backgroundImage.size), operation: NSCompositingOperation.sourceOver, fraction: 1.0)
         
         if let delegate = self.delegate, let nodes = delegate.nodesWithCoordinates(tree: self.tree) {
@@ -83,6 +110,11 @@ protocol TreeSetViewDelegate: AnyObject {
     
     func biggestNameRect(attributes: [NSAttributedString.Key: Any], tree: Tree) -> NSRect
     func nodesWithCoordinates(tree: Tree) -> [Node]?
+    func treeSetViewWasDoubleClicked(_ view: TreeSetView)
+}
+
+extension TreeSetViewDelegate {
+    func treeSetViewWasDoubleClicked(_ view: TreeSetView) {}
 }
 
 extension TreeSetView {
@@ -100,9 +132,10 @@ extension TreeSetView {
     func getPrintableAreaRect(biggestNameRect: NSRect) -> NSRect {
         
         let gap = biggestNameRect.size.height * 0.5
-        let printableW = 0.84 * bounds.size.width
-        let printableH = 0.53 * bounds.size.height
-        let bottomBuffer: CGFloat = 25.0;
+        // in the carousel the tree has to fit the blank part of the page picture
+        let printableW = (isCloseUp ? 0.94 : 0.84) * bounds.size.width
+        let printableH = (isCloseUp ? 0.92 : 0.53) * bounds.size.height
+        let bottomBuffer: CGFloat = isCloseUp ? 0.0 : 25.0;
         let sideMargin = printableW * 0.04
         let drawableArea = NSMakeRect((bounds.size.width-printableW)*0.5,(bounds.size.height-printableH)*0.5,printableW, printableH)
         var treeArea = drawableArea;
@@ -114,8 +147,24 @@ extension TreeSetView {
     }
     
     
+    /// Font sizes already worked out, by view width, number of labels and kind
+    /// of view. Finding one takes many text measurements, and it is asked for
+    /// every time a tree is drawn.
+    private static var fontSizes: [String: CGFloat] = [:]
+    
     func chooseFontSize(for width: CGFloat, numberOfLabels: Int) -> CGFloat {
-        for i in (1...100).reversed(){
+        let key = "\(Int(width.rounded()))/\(numberOfLabels)/\(isCloseUp)"
+        if let size = TreeSetView.fontSizes[key] {
+            return size
+        }
+        let size = measureFontSize(for: width, numberOfLabels: numberOfLabels)
+        TreeSetView.fontSizes[key] = size
+        return size
+    }
+    
+    private func measureFontSize(for width: CGFloat, numberOfLabels: Int) -> CGFloat {
+        // a close-up is sized to its tree, so its labels can be a readable size
+        for i in (1...(isCloseUp ? 64 : 100)).reversed(){
             let s: CGFloat = (CGFloat(i)+1) * 0.2
             let attributes: [NSAttributedString.Key: Any] = [
                 .font: NSFont.systemFont(ofSize: s)]

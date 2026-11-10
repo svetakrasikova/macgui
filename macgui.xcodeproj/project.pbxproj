@@ -191,6 +191,8 @@
 		C0FFEE000000000000000072 /* MCMCSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000071 /* MCMCSettings.swift */; };
 		C0FFEE000000000000000074 /* NumberSet.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000073 /* NumberSet.swift */; };
 		C0FFEE000000000000000076 /* NumberSetWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000075 /* NumberSetWindowController.swift */; };
+		C0FFEE000000000000000082 /* TreeCloseUpWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000081 /* TreeCloseUpWindowController.swift */; };
+		C0FFEE000000000000000084 /* TreeViewerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000083 /* TreeViewerTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -398,6 +400,8 @@
 		C0FFEE000000000000000071 /* MCMCSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MCMCSettings.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/MCMC Tool/MCMCSettings.swift"; sourceTree = SOURCE_ROOT; };
 		C0FFEE000000000000000073 /* NumberSet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NumberSet.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/NumberSet.swift"; sourceTree = SOURCE_ROOT; };
 		C0FFEE000000000000000075 /* NumberSetWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NumberSetWindowController.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/MCMC Tool/NumberSetWindowController.swift"; sourceTree = SOURCE_ROOT; };
+		C0FFEE000000000000000081 /* TreeCloseUpWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TreeCloseUpWindowController.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreeCloseUpWindowController.swift"; sourceTree = SOURCE_ROOT; };
+		C0FFEE000000000000000083 /* TreeViewerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TreeViewerTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -437,6 +441,7 @@
 				1419FD992445160500007232 /* PaletteVariableList.swift */,
 				14ADDC86245BB151000D49DB /* Distribution.swift */,
 				C0FFEE000000000000000011 /* RevBayesCatalog.swift */,
+				C0FFEE000000000000000081 /* TreeCloseUpWindowController.swift */,
 				C0FFEE000000000000000071 /* MCMCSettings.swift */,
 				C0FFEE000000000000000073 /* NumberSet.swift */,
 				C0FFEE000000000000000075 /* NumberSetWindowController.swift */,
@@ -516,6 +521,7 @@
 			isa = PBXGroup;
 			children = (
 				144BE141239B07BA0001B2EF /* DataMatrixTests.swift */,
+				C0FFEE000000000000000083 /* TreeViewerTests.swift */,
 				C0FFEE000000000000000061 /* MCMCToolTests.swift */,
 				C0FFEE000000000000000041 /* ModelPlateTests.swift */,
 				C0FFEE000000000000000031 /* AnalysisArchivingTests.swift */,
@@ -1147,6 +1153,7 @@
 				1410C3AD2404EBE50044EB48 /* ModelCanvasItemViewController.swift in Sources */,
 				14ADDC87245BB151000D49DB /* Distribution.swift in Sources */,
 				C0FFEE000000000000000012 /* RevBayesCatalog.swift in Sources */,
+				C0FFEE000000000000000082 /* TreeCloseUpWindowController.swift in Sources */,
 				C0FFEE000000000000000072 /* MCMCSettings.swift in Sources */,
 				C0FFEE000000000000000074 /* NumberSet.swift in Sources */,
 				C0FFEE000000000000000076 /* NumberSetWindowController.swift in Sources */,
@@ -1252,6 +1259,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				144BE142239B07BA0001B2EF /* DataMatrixTests.swift in Sources */,
+				C0FFEE000000000000000084 /* TreeViewerTests.swift in Sources */,
 				C0FFEE000000000000000062 /* MCMCToolTests.swift in Sources */,
 				C0FFEE000000000000000042 /* ModelPlateTests.swift in Sources */,
 				C0FFEE000000000000000032 /* AnalysisArchivingTests.swift in Sources */,
