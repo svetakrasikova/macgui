@@ -31,12 +31,10 @@ class TreeSetView: NSView {
         self.frame = frame
     }
     
-    override func mouseDown(with event: NSEvent) {
-        if event.clickCount == 2, !isCloseUp, let delegate = delegate {
-            delegate.treeSetViewWasDoubleClicked(self)
-        } else {
-            super.mouseDown(with: event)
-        }
+    /// The name of a tip as it is shown. NEXUS files cannot have spaces in
+    /// unquoted names, so by convention an underscore stands for a space.
+    class func displayName(_ taxonName: String) -> String {
+        return taxonName.replacingOccurrences(of: "_", with: " ")
     }
     
     enum Attributes: String {
@@ -110,11 +108,6 @@ protocol TreeSetViewDelegate: AnyObject {
     
     func biggestNameRect(attributes: [NSAttributedString.Key: Any], tree: Tree) -> NSRect
     func nodesWithCoordinates(tree: Tree) -> [Node]?
-    func treeSetViewWasDoubleClicked(_ view: TreeSetView)
-}
-
-extension TreeSetViewDelegate {
-    func treeSetViewWasDoubleClicked(_ view: TreeSetView) {}
 }
 
 extension TreeSetView {
@@ -133,8 +126,8 @@ extension TreeSetView {
         
         let gap = biggestNameRect.size.height * 0.5
         // in the carousel the tree has to fit the blank part of the page picture
-        let printableW = (isCloseUp ? 0.94 : 0.84) * bounds.size.width
-        let printableH = (isCloseUp ? 0.92 : 0.53) * bounds.size.height
+        let printableW = (isCloseUp ? 0.92 : 0.84) * bounds.size.width
+        let printableH = (isCloseUp ? 0.90 : 0.53) * bounds.size.height
         let bottomBuffer: CGFloat = isCloseUp ? 0.0 : 25.0;
         let sideMargin = printableW * 0.04
         let drawableArea = NSMakeRect((bounds.size.width-printableW)*0.5,(bounds.size.height-printableH)*0.5,printableW, printableH)
@@ -195,7 +188,7 @@ extension TreeSetView {
         var biggestNameRect: NSRect = NSZeroRect
         for node in self.tree.tSequence {
             if node.isLeaf {
-                let taxonName = node.name
+                let taxonName = TreeSetView.displayName(node.name)
                 let attributedString = NSAttributedString(string: taxonName, attributes: attributes)
                 let textSize = attributedString.boundingRect(with: NSMakeSize(1e10, 1e10), options: [.usesLineFragmentOrigin], context: nil)
                 if textSize.size.width > biggestNameRect.size.width {
@@ -274,7 +267,7 @@ extension TreeSetView {
                 drawPoint.x += biggestNameRect.size.height * 0.5
                 
                 NSGraphicsContext.saveGraphicsState()
-                let taxonName = node.name
+                let taxonName = TreeSetView.displayName(node.name)
                 let attrString = NSAttributedString(string: taxonName, attributes: labelAttributes)
                 let xform = NSAffineTransform()
                 xform.translateX(by: drawPoint.x, yBy: drawPoint.y)

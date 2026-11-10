@@ -142,6 +142,10 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly, getter = isDecelerating) BOOL decelerating;
 @property (nonatomic, readonly, getter = isScrolling) BOOL scrolling;
 
+// The number of clicks of the mouse event that last selected an item: 2 for a
+// double-click (added for the RevBayes GUI; Mac only).
+@property (nonatomic, readonly) NSInteger lastClickCount;
+
 - (void)scrollByOffset:(CGFloat)offset duration:(NSTimeInterval)duration;
 - (void)scrollToOffset:(CGFloat)offset duration:(NSTimeInterval)duration;
 - (void)scrollByNumberOfItems:(NSInteger)itemCount duration:(NSTimeInterval)duration;

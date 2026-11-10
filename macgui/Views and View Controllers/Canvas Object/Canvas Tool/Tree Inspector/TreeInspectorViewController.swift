@@ -17,24 +17,45 @@ class TreeInspectorViewController: NSViewController, iCarouselDelegate, iCarouse
 
     var trees: [Tree] = []
     
-    /// The close-up windows that are open, so that they are not released.
-    private var closeUpWindowControllers: [TreeCloseUpWindowController] = []
+    /// The close-up that is open, if one is.
+    private(set) var closeUpWindowController: TreeCloseUpWindowController?
     
-    func treeSetViewWasDoubleClicked(_ view: TreeSetView) {
-        showCloseUp(of: view.tree)
+    /// The carousel reports clicks on its trees itself: the trees are drawn in
+    /// perspective, so a click does not reach the view of a tree directly.
+    @objc(carousel:didSelectItemAtIndex:)
+    func carousel(_ carousel: iCarousel, didSelectItemAt index: Int) {
+        if carousel.lastClickCount == 2, index >= 0, index < trees.count {
+            showCloseUp(of: trees[index])
+        }
     }
     
-    /// Open a window with a large view of one tree, which can be zoomed and scrolled.
+    /// Show a large view of one tree, which can be zoomed and scrolled. It is
+    /// a sheet on the tree viewer and has to be dismissed before going on.
     @discardableResult
     func showCloseUp(of tree: Tree) -> TreeCloseUpWindowController {
-        closeUpWindowControllers.removeAll { $0.window?.isVisible != true }
+        // one close-up at a time; asking again for the tree that is showing changes nothing
+        if let open = closeUpWindowController {
+            if open.tree === tree { return open }
+            open.dismiss(nil)
+        }
         var title = "Tree"
         if let index = trees.firstIndex(where: { $0 === tree }) {
             title = "Tree \(index + 1) of \(trees.count)"
         }
         let controller = TreeCloseUpWindowController(tree: tree, title: title)
-        closeUpWindowControllers.append(controller)
-        controller.showWindow(self)
+        closeUpWindowController = controller
+        if let parent = view.window, let sheet = controller.window {
+            // nearly as large as the viewer
+            let size = NSSize(width: max(parent.frame.width - 40, 480), height: max(parent.frame.height - 80, 360))
+            sheet.setContentSize(size)
+            controller.fillWindow()     // at its final size before it appears
+            controller.treeView.display()  // and already drawn, so that the sheet opens showing this tree
+            parent.beginSheet(sheet) { [weak self] _ in
+                self?.closeUpWindowController = nil
+            }
+        } else {
+            controller.showWindow(self)
+        }
         return controller
     }
 
@@ -63,8 +84,8 @@ class TreeInspectorViewController: NSViewController, iCarouselDelegate, iCarouse
         super.viewWillAppear()
         guard let inspectorWC = view.window?.windowController as? TreeInspectorWindowController, let trees = inspectorWC.trees else { return }
         self.trees = trees
-        Carousel.reloadData()
         Carousel.type = .coverFlow2
+        Carousel.reloadData()
         // a quick swipe coasts through several trees before it stops
         Carousel.decelerationRate = 0.95
         Carousel.bounces = true
@@ -85,7 +106,7 @@ class TreeInspectorViewController: NSViewController, iCarouselDelegate, iCarouse
         
         for node in tree.tSequence {
             if node.isLeaf {
-                let taxonName = node.name
+                let taxonName = TreeSetView.displayName(node.name)
                 let attributedString = NSAttributedString(string: taxonName, attributes: attributes)
                 let textSize = attributedString.boundingRect(with: NSMakeSize(1e10, 1e10), options: [.usesLineFragmentOrigin], context: nil)
                 if textSize.size.width > biggestNameRect.size.width {

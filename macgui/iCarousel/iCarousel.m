@@ -127,11 +127,58 @@
 @property (nonatomic, assign) BOOL didDrag;
 @property (nonatomic, assign) NSTimeInterval toggleTime;
 @property (nonatomic, assign) BOOL swipeAlongCarousel;
+@property (nonatomic, assign) NSInteger lastClickCount;
 
 NSComparisonResult compareViewDepth(UIView *view1, UIView *view2, iCarousel *self);
 
 @end
 
+
+#ifdef ICAROUSEL_MACOS
+
+//An item is placed by putting the origin of its container at the centre of
+//the carousel and anchoring the container's layer at its own centre. AppKit
+//owns the geometry of a view's layer, though, and puts the anchor point back
+//at the corner whenever it lays the views out, which it does at moments of
+//its own choosing (when items are added during a fast scroll, for instance).
+//Until the carousel next positioned its items, an item was then drawn up and
+//to the right of its place, and a click on it missed. This layer keeps its
+//anchor point at the centre whatever it is told (added for the RevBayes GUI).
+
+@interface iCarouselContainerLayer : CALayer
+@end
+
+@implementation iCarouselContainerLayer
+
+- (instancetype)init
+{
+    if ((self = [super init]))
+    {
+        [super setAnchorPoint:CGPointMake(0.5, 0.5)];
+    }
+    return self;
+}
+
+- (void)setAnchorPoint:(__unused CGPoint)anchorPoint
+{
+    [super setAnchorPoint:CGPointMake(0.5, 0.5)];
+}
+
+@end
+
+@interface iCarouselContainerView : NSView
+@end
+
+@implementation iCarouselContainerView
+
+- (CALayer *)makeBackingLayer
+{
+    return [iCarouselContainerLayer layer];
+}
+
+@end
+
+#endif
 
 @implementation iCarousel
 
@@ -791,7 +838,11 @@ NSComparisonResult compareViewDepth(UIView *view1, UIView *view2, iCarousel *sel
     CGRect frame = view.bounds;
     frame.size.width = _vertical? frame.size.width: _itemWidth;
     frame.size.height = _vertical? _itemWidth: frame.size.height;
+#ifdef ICAROUSEL_MACOS
+    UIView *containerView = [[iCarouselContainerView alloc] initWithFrame:frame];
+#else
     UIView *containerView = [[UIView alloc] initWithFrame:frame];
+#endif
     
 #ifdef ICAROUSEL_MACOS
 
@@ -841,10 +892,19 @@ NSComparisonResult compareViewDepth(UIView *view1, UIView *view2, iCarousel *sel
 
 #else
     
-    //center view
-    [view.superview setFrameOrigin:NSMakePoint(self.bounds.size.width/2.0 + _contentOffset.width,
-                                               self.bounds.size.height/2.0 + _contentOffset.height)];
+    //center view. The frame of the container is centred on the middle of the
+    //carousel, and its layer is anchored at its own centre (see
+    //iCarouselContainerLayer), so the layer is in the same place whether the
+    //carousel or AppKit positioned it last. (The original code put the origin
+    //of the frame at the middle and relied on the anchor point alone, which
+    //AppKit undoes; changed for the RevBayes GUI.)
+    CGPoint carouselCenter = CGPointMake(self.bounds.size.width/2.0 + _contentOffset.width,
+                                         self.bounds.size.height/2.0 + _contentOffset.height);
+    CGSize containerSize = view.superview.frame.size;
+    [view.superview setFrameOrigin:NSMakePoint(carouselCenter.x - containerSize.width/2.0,
+                                               carouselCenter.y - containerSize.height/2.0)];
     view.superview.layer.anchorPoint = CGPointMake(0.5, 0.5);
+    view.superview.layer.position = carouselCenter;
   
     //account for retina
     view.superview.layer.rasterizationScale = view.window.screen.backingScaleFactor;
@@ -2258,6 +2318,7 @@ NSComparisonResult compareViewDepth(UIView *view1, UIView *view2, iCarousel *sel
         NSInteger index = itemView? [self indexOfItemView: itemView]: NSNotFound;
         if (index != NSNotFound)
         {
+            _lastClickCount = [theEvent clickCount];
             if (_centerItemWhenSelected && index != self.currentItemIndex)
             {
                 [self scrollToItemAtIndex:index animated:YES];

@@ -12,7 +12,7 @@ class Analysis: NSObject, NSCoding, NSCopying {
 
     
     enum Key: String {
-        case name, tools, arrows, notes
+        case name, tools, arrows, notes, notebook
     }
     @objc dynamic var name: String = "" {
         didSet{
@@ -26,9 +26,36 @@ class Analysis: NSObject, NSCoding, NSCopying {
     }
     @objc dynamic var arrows: [Connection] = []
 
+    /// The text of the notebook, without its formatting and pictures.
     var notes: String? {
         didSet {
              NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
+        }
+    }
+    
+    /// The notebook of the analysis: formatted text with pictures, as RTFD data.
+    var notebook: Data? {
+        didSet {
+            NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
+        }
+    }
+    
+    /// The contents of the notebook. A notebook written before pictures and
+    /// formatting were kept is read from its plain text.
+    var notebookContents: NSAttributedString {
+        if let data = notebook, let contents = NSAttributedString(rtfd: data, documentAttributes: nil) {
+            return contents
+        }
+        return NSAttributedString(string: notes ?? "", attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.textColor])
+    }
+    
+    func setNotebookContents(_ contents: NSAttributedString) {
+        let data = contents.rtfd(from: NSRange(location: 0, length: contents.length), documentAttributes: [.documentType: NSAttributedString.DocumentType.rtfd])
+        if data != notebook {
+            notebook = data
+        }
+        if contents.string != (notes ?? "") {
+            notes = contents.string
         }
     }
     
@@ -46,6 +73,7 @@ class Analysis: NSObject, NSCoding, NSCopying {
         tools = aDecoder.decodeObject(forKey: Key.tools.rawValue) as! [ToolObject]
         arrows = aDecoder.decodeObject(forKey: Key.arrows.rawValue) as! [Connection]
         notes = aDecoder.decodeObject(forKey: Key.notes.rawValue) as? String
+        notebook = aDecoder.decodeObject(forKey: Key.notebook.rawValue) as? Data
     }
     
     func encode(with aCoder: NSCoder) {
@@ -54,6 +82,9 @@ class Analysis: NSObject, NSCoding, NSCopying {
         aCoder.encode(arrows, forKey: Key.arrows.rawValue)
         if let notes = notes {
             aCoder.encode(notes, forKey: Key.notes.rawValue)
+        }
+        if let notebook = notebook {
+            aCoder.encode(notebook, forKey: Key.notebook.rawValue)
         }
     }
     
@@ -67,6 +98,7 @@ class Analysis: NSObject, NSCoding, NSCopying {
         copy.tools = tools
         copy.arrows = arrows
         copy.notes = notes
+        copy.notebook = notebook
         return copy
     }
 

@@ -19,10 +19,43 @@ class AnalysisViewController: NSViewController {
     @IBOutlet weak var toolView: NSCollectionView!
     
     
+    /// The lab notebook of the analysis, in the corner of the canvas.
+    private(set) var notebookButton: NSButton?
+    
     override func viewDidLoad() {
         super.viewDidLoad()
         registerForDragAndDrop()
+        addNotebookButton()
+    }
     
+    private func addNotebookButton() {
+        let button = NSButton(image: NSImage(named: "Notebook") ?? NSImage(), target: self, action: #selector(notebookClicked(_:)))
+        button.isBordered = false
+        button.imageScaling = .scaleProportionallyUpOrDown
+        button.toolTip = "Open the notebook of this analysis"
+        button.setAccessibilityLabel("Notebook")
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.wantsLayer = true
+        button.shadow = {
+            let shadow = NSShadow()
+            shadow.shadowBlurRadius = 4
+            shadow.shadowOffset = NSSize(width: 0, height: -1)
+            shadow.shadowColor = NSColor.black.withAlphaComponent(0.35)
+            return shadow
+        }()
+        // above the canvas, in the top right corner
+        view.addSubview(button, positioned: .above, relativeTo: nil)
+        NSLayoutConstraint.activate([
+            button.widthAnchor.constraint(equalToConstant: 56),
+            button.heightAnchor.constraint(equalToConstant: 56),
+            button.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -18),
+            button.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 12),
+        ])
+        notebookButton = button
+    }
+    
+    @objc func notebookClicked(_ sender: Any?) {
+        (view.window?.windowController as? MainWindowController)?.showNotebookWindow()
     }
 
     func registerForDragAndDrop() {

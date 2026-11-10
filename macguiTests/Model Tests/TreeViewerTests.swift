@@ -42,6 +42,8 @@ class TreeViewerTests: XCTestCase {
         repeat {
             RunLoop.current.run(until: Date().addingTimeInterval(0.05))
         } while (carousel.isScrolling || carousel.isDecelerating || carousel.isDragging) && Date() < deadline
+        // the tree that comes to the front finishes turning to face the viewer a moment later
+        RunLoop.current.run(until: Date().addingTimeInterval(0.7))
     }
 
     func testSwipingScrollsThroughTheTrees() throws {
@@ -101,44 +103,58 @@ class TreeViewerTests: XCTestCase {
     func testDoubleClickOpensAZoomableCloseUp() throws {
         let tree = viewer.trees[2]
         let closeUp = viewer.showCloseUp(of: tree)
-        defer { closeUp.close() }
+        defer { closeUp.dismiss(nil) }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
         XCTAssertEqual(closeUp.window?.title, "Tree 3 of 6")
         XCTAssertEqual(closeUp.window?.isVisible, true)
+        XCTAssertTrue(closeUp.window?.sheetParent === windowController.window, "it is a sheet on the viewer, to be dismissed before going on")
         XCTAssertTrue(closeUp.tree === tree)
         XCTAssertTrue(closeUp.treeView.isCloseUp)
         XCTAssertTrue(closeUp.scrollView.allowsMagnification)
-        XCTAssertGreaterThanOrEqual(closeUp.treeView.frame.width, 700)
 
-        // it opens showing the whole tree, and zooms in and out from there
-        let fitted = closeUp.magnification
-        let visible = closeUp.scrollView.documentVisibleRect
-        XCTAssertGreaterThanOrEqual(visible.width + 1, closeUp.treeView.frame.width)
-        closeUp.zoomIn(nil)
-        XCTAssertEqual(closeUp.magnification, fitted * 1.25, accuracy: 0.001)
-        closeUp.zoomToActualSize(nil)
+        // the tree fills the window from the moment it appears, on white
         XCTAssertEqual(closeUp.magnification, 1.0, accuracy: 0.001)
+        XCTAssertEqual(closeUp.treeView.frame.size, closeUp.scrollView.frame.size)
+        XCTAssertGreaterThan(closeUp.treeView.frame.width, 400)
+        XCTAssertEqual(closeUp.scrollView.backgroundColor, .white)
+        XCTAssertEqual(closeUp.window?.backgroundColor, .white)
+
+        // zooming magnifies the drawing; Fit shows the whole tree again
+        closeUp.zoomIn(nil)
+        XCTAssertEqual(closeUp.magnification, 1.25, accuracy: 0.001)
         closeUp.zoomOut(nil)
-        XCTAssertEqual(closeUp.magnification, 0.8, accuracy: 0.001)
+        closeUp.zoomOut(nil)
+        XCTAssertEqual(closeUp.magnification, 1.0, accuracy: 0.001, "it does not zoom out past the whole tree")
+        closeUp.zoomIn(nil)
+        closeUp.zoomToFit(nil)
+        XCTAssertEqual(closeUp.magnification, 1.0, accuracy: 0.001)
+
+        // the tree is drawn in the middle of the white page
+        let bitmap = try XCTUnwrap(closeUp.treeView.bitmapImageRepForCachingDisplay(in: closeUp.treeView.bounds))
+        closeUp.treeView.cacheDisplay(in: closeUp.treeView.bounds, to: bitmap)
+        var minX = bitmap.pixelsWide, maxX = 0, minY = bitmap.pixelsHigh, maxY = 0
+        for y in stride(from: 0, to: bitmap.pixelsHigh, by: 2) {
+            for x in stride(from: 0, to: bitmap.pixelsWide, by: 2) {
+                guard let colour = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
+                if colour.redComponent < 0.5 && colour.alphaComponent > 0.5 {
+                    minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y)
+                }
+            }
+        }
+        let corner = try XCTUnwrap(bitmap.colorAt(x: 2, y: 2)?.usingColorSpace(.deviceRGB))
+        XCTAssertEqual(corner.redComponent, 1.0, accuracy: 0.02, "the page is white")
+        XCTAssertLessThan(maxX, bitmap.pixelsWide, "something was drawn")
+        let width = Double(bitmap.pixelsWide), height = Double(bitmap.pixelsHigh)
+        XCTAssertEqual(Double(minX + maxX) / 2 / width, 0.5, accuracy: 0.08, "the tree is centred left to right")
+        XCTAssertEqual(Double(minY + maxY) / 2 / height, 0.5, accuracy: 0.08, "and top to bottom")
+        XCTAssertGreaterThan(Double(maxX - minX) / width, 0.7, "and fills most of the width")
+        XCTAssertGreaterThan(Double(maxY - minY) / height, 0.7, "and most of the height")
 
         // the tree draws at that size without the page picture of the carousel
         let image = NSImage(size: closeUp.treeView.bounds.size)
         image.lockFocus()
         closeUp.treeView.draw(closeUp.treeView.bounds)
         image.unlockFocus()
-
-        // a double-click on a tree in the viewer is what opens it
-        let treeView = TreeSetView(image: NSImage(size: NSSize(width: 100, height: 200)), tree: tree)
-        final class Spy: TreeSetViewDelegate {
-            var doubleClicked: TreeSetView?
-            func biggestNameRect(attributes: [NSAttributedString.Key: Any], tree: Tree) -> NSRect { return .zero }
-            func nodesWithCoordinates(tree: Tree) -> [Node]? { return nil }
-            func treeSetViewWasDoubleClicked(_ view: TreeSetView) { doubleClicked = view }
-        }
-        let spy = Spy()
-        treeView.delegate = spy
-        let click = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 2, pressure: 1))
-        treeView.mouseDown(with: click)
-        XCTAssertTrue(spy.doubleClicked === treeView)
     }
 
     func testTheApplicationIsNamedRevBayes() throws {
@@ -180,5 +196,83 @@ class TreeViewerTests: XCTestCase {
         tree.setCoordinates()
         XCTAssertEqual(tree.tSequence.map { $0.point }, before)
         XCTAssertEqual(tree.nodeCoordinates.count, tree.tSequence.count)
+    }
+
+    /// A real double-click: the mouse events go to the carousel, which finds
+    /// the tree under the pointer and tells the viewer.
+    func testDoubleClickingATreeInTheCarouselOpensItsCloseUp() throws {
+        letTheCarouselSettle()
+        let window = try XCTUnwrap(carousel.window)
+        let centre = carousel.convert(NSPoint(x: carousel.bounds.midX, y: carousel.bounds.midY), to: nil)
+        func mouse(_ type: NSEvent.EventType, clicks: Int) throws -> NSEvent {
+            return try XCTUnwrap(NSEvent.mouseEvent(with: type, location: centre, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: clicks, pressure: 1))
+        }
+        // the tree in front faces the viewer, in the middle of the carousel
+        let front = try XCTUnwrap(carousel.itemView(at: carousel.currentItemIndex)?.superview?.layer)
+        XCTAssertEqual(front.frame.width, front.bounds.width, accuracy: 3.0, "it is not turned to the side")
+        XCTAssertEqual(front.frame.midX, carousel.bounds.midX, accuracy: 0.5)
+
+        // one click selects and opens nothing
+        carousel.mouseDown(with: try mouse(.leftMouseDown, clicks: 1))
+        carousel.mouseUp(with: try mouse(.leftMouseUp, clicks: 1))
+        XCTAssertNil(viewer.closeUpWindowController)
+
+        // as the window delivers them: to the view under the pointer, which
+        // may be the tree itself now that the trees are where they are drawn
+        var closeUpsOpened = 0
+        let observer = NotificationCenter.default.addObserver(forName: NSWindow.willBeginSheetNotification, object: window, queue: nil) { _ in closeUpsOpened += 1 }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        let target = window.contentView?.hitTest(centre) ?? carousel
+        target.mouseDown(with: try mouse(.leftMouseDown, clicks: 2))
+        target.mouseUp(with: try mouse(.leftMouseUp, clicks: 2))
+        let closeUp = try XCTUnwrap(viewer.closeUpWindowController, "a double-click on the tree in front opens its close-up (click count seen by the carousel: \(carousel.lastClickCount))")
+        XCTAssertTrue(closeUp.tree === viewer.trees[carousel.currentItemIndex])
+        XCTAssertEqual(closeUpsOpened, 1, "the double-click opens the close-up once, not once for each of two routes")
+
+        // Done ends the sheet
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        closeUp.dismiss(nil)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        XCTAssertNil(viewer.closeUpWindowController)
+        XCTAssertNil(window.attachedSheet)
+    }
+
+    /// AppKit lays the views of the carousel out when it sees fit, and used to
+    /// move each tree's anchor point to its corner as it did. The trees have
+    /// to stay where the carousel put them, in perspective, afterwards.
+    func testTreesStayInPlaceAfterAppKitLaysThemOut() throws {
+        carousel.scrollToItem(at: 2, animated: false)
+        letTheCarouselSettle()
+        carousel.window?.contentView?.needsLayout = true
+        carousel.window?.contentView?.layoutSubtreeIfNeeded()
+        carousel.window?.displayIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+
+        for case let view as NSView in carousel.visibleItemViews {
+            let layer = try XCTUnwrap(view.superview?.layer)
+            XCTAssertEqual(layer.anchorPoint, CGPoint(x: 0.5, y: 0.5), "a tree is anchored at its centre")
+            XCTAssertEqual(layer.position.x, carousel.bounds.midX, accuracy: 0.5, "and placed from the centre of the carousel")
+        }
+        let front = try XCTUnwrap(carousel.itemView(at: 2)?.superview?.layer)
+        XCTAssertNotNil(front.hitTest(NSPoint(x: carousel.bounds.midX, y: carousel.bounds.midY)), "the tree in front is under the middle of the carousel")
+        let side = try XCTUnwrap(carousel.itemView(at: 4)?.superview?.layer)
+        XCTAssertFalse(CATransform3DIsIdentity(side.transform), "a tree at the side is still in perspective")
+    }
+
+    /// NEXUS names use an underscore for a space; the tree shows the space.
+    func testUnderscoresInTaxonNamesAreShownAsSpaces() throws {
+        XCTAssertEqual(TreeSetView.displayName("Homo_sapiens"), "Homo sapiens")
+        XCTAssertEqual(TreeSetView.displayName("Pan_troglodytes_verus"), "Pan troglodytes verus")
+        XCTAssertEqual(TreeSetView.displayName("Gorilla"), "Gorilla")
+
+        // the names of the tree itself are not changed, only how they are drawn
+        let tree = try Tree(newickString: "((Homo_sapiens:1,Pan_troglodytes:1):1,Gorilla_gorilla:1);")
+        let view = TreeSetView(closeUpOf: tree, frame: NSRect(x: 0, y: 0, width: 600, height: 400))
+        let image = NSImage(size: view.bounds.size)
+        image.lockFocus()
+        view.draw(view.bounds)
+        image.unlockFocus()
+        XCTAssertEqual(tree.tSequence.filter { $0.isLeaf }.map { $0.name }.sorted(), ["Gorilla_gorilla", "Homo_sapiens", "Pan_troglodytes"])
     }
 }
