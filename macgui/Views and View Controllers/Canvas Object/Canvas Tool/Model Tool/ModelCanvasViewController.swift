@@ -212,6 +212,17 @@ class ModelCanvasViewController: GenericCanvasViewController {
         resettingCanvasView = false
     }
     
+    /// Arrange the graph tidily: each variable below those it depends on,
+    /// evenly spaced, with as few crossing arrows as can be found, and the
+    /// plates redrawn around their members.
+    @discardableResult
+    func neatenGraph() -> ModelGraphLayout.Result? {
+        guard let model = self.model, !model.nodes.isEmpty else { return nil }
+        let result = model.applyTidyLayout(canvas: canvasView.bounds.size)
+        resetCanvasView()
+        return result
+    }
+    
     func getPalettVariableWithName(_ name: String, dimension: Int) -> PaletteVariable? {
         if let model = self.model {
             for item in model.palettItems {

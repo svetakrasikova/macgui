@@ -260,12 +260,21 @@ namespace CoreIntrospection {
             // procedures (readTrees, mcmc, constructors, ...) do not define model variables
             if (function == NULL || dynamic_cast<RevLanguage::Procedure*>(function) != NULL)
                 continue;
-            if (function->isProcedure() == true || function->isInternal() == true)
+
+            // The arithmetic and comparison operators are functions too, kept
+            // in the table under an internal name (_add for +). They are
+            // offered under that name; the GUI writes them as operators.
+            static const std::set<std::string> operatorNames = { "_add", "_sub", "_mul", "_div", "_uminus",
+                                                                 "_lt", "_le", "_eq", "_ne", "_ge", "_gt",
+                                                                 "[]" };    // the element of a vector
+            bool isOperator = (operatorNames.count(it->first) > 0);
+
+            if (isOperator == false && (function->isProcedure() == true || function->isInternal() == true))
                 continue;
 
-            // skip aliases, and internal functions such as operators and type conversions
-            std::string revName = function->getFunctionName();
-            if (it->first != revName || revName.empty() == true || isalpha((unsigned char)revName[0]) == 0)
+            // skip aliases, and internal functions such as type conversions
+            std::string revName = (isOperator == true ? it->first : function->getFunctionName());
+            if (isOperator == false && (it->first != revName || revName.empty() == true || isalpha((unsigned char)revName[0]) == 0))
                 continue;
             if (std::string("dpqr").find(revName[0]) != std::string::npos && distributionFunctionNames.count(revName.substr(1)) > 0)
                 continue;
@@ -284,6 +293,17 @@ namespace CoreIntrospection {
             j["domainDimension"] = domainDimension;
             j["descriptiveString"] = helpDescription(revName);
             j["parameters"] = describeParameters(function->getArgumentRules());
+
+            // operators on text (joining strings) are not part of a model
+            if (isOperator == true)
+                {
+                bool onText = (domain == "String");
+                for (json::iterator p = j["parameters"].begin(); p != j["parameters"].end(); p++)
+                    if ((*p)["type"] == "String")
+                        onText = true;
+                if (onText == true)
+                    continue;
+                }
 
             if (seen.insert(j.dump()).second == true)
                 {

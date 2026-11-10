@@ -1,0 +1,1032 @@
+//
+//  RevModelReader.swift
+//  macgui
+//
+//  Builds the graph of a model from a Rev script: the reverse of
+//  ModelRevGenerator.
+//
+//  A graph holds less than the Rev language can say. What can be shown is:
+//
+//      x <- 1.0                   a constant
+//      x ~ dnSomething(...)       a random variable
+//      x := fnSomething(...)      a variable defined by a function
+//      for (i in 1:n) { x[i] ... } a plate
+//      x.clamp(data)              an observed variable
+//
+//  Statements about the analysis (moves, monitors, running the MCMC) belong
+//  to the MCMC Tool and are passed over. Whatever else cannot be placed is
+//  reported, with its line, so that nothing is lost without the user knowing.
+//
+
+import Cocoa
+
+/// What was made of a Rev script.
+struct RevModelImport {
+
+    /// A statement of the script that is not in the graph.
+    struct Note {
+        var line: Int
+        var text: String
+        var reason: String
+    }
+
+    var nodes: [ModelNode] = []
+    var plates: [Plate] = []
+    var edges: [Connection] = []
+
+    /// The statements that could not be placed in the graph.
+    var notes: [Note] = []
+
+    /// The number of statements about the analysis (moves, monitors, MCMC) that were passed over.
+    var analysisStatements = 0
+
+    /// The number of other statements that say nothing about the model (handling files, printing, values the model does not use).
+    var otherStatements = 0
+
+    /// A few lines telling the user what was read and what was not.
+    var summary: String {
+        var lines: [String] = []
+        let variables = nodes.count == 1 ? "1 variable" : "\(nodes.count) variables"
+        let platesText = plates.isEmpty ? "" : (plates.count == 1 ? " and 1 plate" : " and \(plates.count) plates")
+        lines.append("Read \(variables)\(platesText).")
+        if analysisStatements > 0 {
+            lines.append("\(analysisStatements) statement\(analysisStatements == 1 ? "" : "s") about moves, monitors and running the analysis \(analysisStatements == 1 ? "was" : "were") passed over: those are set in the MCMC Tool.")
+        }
+        if otherStatements > 0 {
+            lines.append("\(otherStatements) other statement\(otherStatements == 1 ? "" : "s") that the model does not depend on \(otherStatements == 1 ? "was" : "were") passed over.")
+        }
+        if !notes.isEmpty {
+            lines.append("\(notes.count) statement\(notes.count == 1 ? "" : "s") could not be placed in the graph.")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// The statements that were not placed, one to a paragraph.
+    var notesText: String {
+        return notes.map { "Line \($0.line):  \($0.text)\n    \($0.reason)" }.joined(separator: "\n\n")
+    }
+}
+
+class RevModelReader {
+
+    // MARK: - What the script has defined so far
+
+    /// A value the script has worked out that is not (or not yet) a variable of the model.
+    private enum Value {
+        case number(Double, isInteger: Bool)
+        case vector([Double], isInteger: Bool, isSimplex: Bool)
+        case string(String)
+        case bool(Bool)
+        /// An alignment that was read; nil if no alignment is connected to stand for it.
+        case data(DataMatrix?)
+        case taxa(DataMatrix?)
+    }
+
+    /// A `for` loop being read. Its plate is made when the first variable is put on it.
+    private class LoopFrame {
+        let index: String
+        let upper: Int
+        let outer: LoopFrame?
+        var plate: Plate?
+        /// Set if the loop runs over the branches of a tree of the taxa of an alignment.
+        var branchesOf: (matrix: DataMatrix, rooted: Bool)?
+        init(index: String, upper: Int, outer: LoopFrame?) {
+            self.index = index
+            self.upper = upper
+            self.outer = outer
+        }
+    }
+
+    /// A number or vector that was assigned with `<-`. It becomes a constant
+    /// of the model when a variable uses it, and takes its type from that use.
+    private struct Pending {
+        var value: Value
+        var frames: [LoopFrame]
+        var line: Int
+    }
+
+    private let analysis: Analysis
+    private let matrices: [DataMatrix]
+    private let catalog = RevBayesCatalog.shared
+
+    private var result = RevModelImport()
+    private var values: [String: Value] = [:]
+    private var pending: [String: Pending] = [:]
+    private var nodes: [String: ModelNode] = [:]
+    private var framesOfNode: [ObjectIdentifier: [LoopFrame]] = [:]
+    private var lineOfNode: [ObjectIdentifier: Int] = [:]
+    /// Names whose definition was reported as not placed; uses of them are not reported again.
+    private var failedNames = Set<String>()
+    /// A value that could not be held is reported only if the model turns out to need it.
+    private var deferred: [String: RevModelImport.Note] = [:]
+    private var frames: [LoopFrame] = []
+    private var dataRead = 0
+    private var usedIndices = Set<String>()
+
+    private var currentLine = 0
+    private var currentText = ""
+
+    static let nodeSize = NSSize(width: 50, height: 50)
+
+    /// - Parameter matrices: the alignments connected to the Model Tool; the
+    ///   data the script reads is taken to be these.
+    init(analysis: Analysis, matrices: [DataMatrix]) {
+        self.analysis = analysis
+        self.matrices = matrices
+    }
+
+    // MARK: - Reading
+
+    func read(_ text: String) -> RevModelImport {
+        result = RevModelImport()
+        process(RevParser.parse(text))
+        // in the order of the script
+        let ordered = nodes.values.sorted { (lineOfNode[ObjectIdentifier($0)] ?? 0) < (lineOfNode[ObjectIdentifier($1)] ?? 0) }
+        for (index, node) in ordered.enumerated() {
+            node.frameOnCanvas = NSRect(origin: NSPoint(x: 40 + CGFloat(index) * 60, y: 400), size: RevModelReader.nodeSize)
+        }
+        result.nodes = ordered
+        result.edges = result.edges.filter { edge in ordered.contains { $0 === edge.from } && ordered.contains { $0 === edge.to } }
+        let allPlates = result.plates
+        result.plates = allPlates.filter { plate in !plate.embeddedNodes.isEmpty || allPlates.contains { $0.outerLoop === plate } }
+        result.notes.sort { $0.line < $1.line }
+        return result
+    }
+
+    private func note(_ reason: String) {
+        if !result.notes.contains(where: { $0.line == currentLine && $0.reason == reason }) {
+            result.notes.append(RevModelImport.Note(line: currentLine, text: currentText, reason: reason))
+        }
+    }
+
+    private func process(_ statements: [RevStatement]) {
+        for statement in statements {
+            currentLine = statement.line
+            currentText = statement.text
+            switch statement.kind {
+            case .other(let reason):
+                note(reason)
+            case .loop(let index, let range, let body):
+                loop(index: index, range: range, body: body)
+            case .assignment(let target, let op, let value):
+                assignment(target: target, op: op, value: value)
+            case .expression(let expression):
+                self.expression(expression)
+            }
+        }
+    }
+
+    // MARK: - Loops
+
+    private func loop(index: String, range: RevExpr, body: [RevStatement]) {
+        var upper: Int?
+        if case .binary(":", let low, let high) = range,
+           case .number(let first, _)? = evaluate(low), case .number(let last, _)? = evaluate(high),
+           first == first.rounded(), last == last.rounded() {
+            // a plate has no order, so n:1 is the same plate as 1:n
+            if first == 1 && last >= 1 { upper = Int(last) } else if last == 1 && first >= 1 { upper = Int(first) }
+        }
+        guard let size = upper else {
+            // what the loop would have defined is not there; say so once, here
+            for statement in body {
+                if case .assignment(let target, _, _) = statement.kind {
+                    var base = target
+                    while case .index(let inner, _) = base { base = inner }
+                    if case .name(let name) = base { failedNames.insert(name) }
+                }
+            }
+            if RevModelReader.mentionsOnlyAnalysis(body) {
+                result.analysisStatements += 1
+            } else if needsData(range) {
+                note("The size of the loop comes from the data. Connect an alignment to the Model Tool, then read the script again.")
+            } else {
+                note("The loop does not run from 1 to a number that is known, so it cannot be drawn as a plate.")
+            }
+            return
+        }
+        let frame = LoopFrame(index: index, upper: size, outer: frames.last)
+        // a loop over the branches of the data's tree is a plate that says so
+        if let matrix = boundMatrix, RevModelReader.names(in: range).contains(where: { dataDerived.contains($0) }) {
+            if size == Tree.numBranches(numLeaves: matrix.numTaxa, rooted: false) {
+                frame.branchesOf = (matrix, false)
+            } else if size == Tree.numBranches(numLeaves: matrix.numTaxa, rooted: true) {
+                frame.branchesOf = (matrix, true)
+            }
+        }
+        frames.append(frame)
+        values[index] = nil
+        process(body)
+        frames.removeLast()
+    }
+
+    /// Whether a loop holds nothing but statements about the analysis.
+    private static func mentionsOnlyAnalysis(_ body: [RevStatement]) -> Bool {
+        return !body.isEmpty && body.allSatisfy { statement in
+            switch statement.kind {
+            case .expression(let expression): return isAnalysis(expression)
+            case .assignment(_, _, let value): return isAnalysis(value)
+            case .loop(_, _, let inner): return mentionsOnlyAnalysis(inner)
+            case .other: return false
+            }
+        }
+    }
+
+    private func needsData(_ expression: RevExpr) -> Bool {
+        switch expression {
+        case .name(let name):
+            return values[name] == nil && pending[name] == nil && dataDependent.contains(name)
+        case .binary(_, let a, let b): return needsData(a) || needsData(b)
+        case .unary(_, let a): return needsData(a)
+        case .call(let callee, let arguments): return needsData(callee) || arguments.contains { needsData($0.value) }
+        case .member(let base, _):
+            if case .name(let name) = base, let value = values[name] {
+                if case .data(nil) = value { return true }
+                if case .taxa(nil) = value { return true }
+            }
+            return needsData(base)
+        default: return false
+        }
+    }
+
+    /// Names that could not be worked out because no alignment is connected.
+    private var dataDependent = Set<String>()
+
+    /// Names whose value was worked out from an alignment (the alignment itself, its taxa, their number, ...).
+    private var dataDerived = Set<String>()
+    /// The alignment the script's data was last matched to.
+    private var boundMatrix: DataMatrix?
+
+    /// Every name an expression mentions.
+    private static func names(in expression: RevExpr) -> [String] {
+        switch expression {
+        case .name(let name): return [name]
+        case .index(let a, let b), .binary(_, let a, let b): return names(in: a) + names(in: b)
+        case .member(let a, _), .unary(_, let a): return names(in: a)
+        case .call(let callee, let arguments): return names(in: callee) + arguments.flatMap { names(in: $0.value) }
+        case .vector(let elements): return elements.flatMap { names(in: $0) }
+        default: return []
+        }
+    }
+
+    /// The name of one element of a vector, x[1], if that is what the expression is.
+    private func elementKey(_ expression: RevExpr) -> String? {
+        var suffix = ""
+        var base = expression
+        while case .index(let inner, let index) = base {
+            guard case .number(let value, _)? = evaluate(index), value == value.rounded(), value >= 1 else { return nil }
+            suffix = "[\(Int(value))]" + suffix
+            base = inner
+        }
+        guard case .name(let name) = base, !suffix.isEmpty else { return nil }
+        return name + suffix
+    }
+
+    /// The plate of a loop, made when it is first needed.
+    private func plate(for frame: LoopFrame) -> Plate {
+        if let plate = frame.plate { return plate }
+        // an index is a single letter, and no two plates share one
+        var index = frame.index
+        if index.count != 1 || usedIndices.contains(index) {
+            index = ["i", "j", "k", "l", "m", "n", "u", "v", "w", "x", "y", "z", "a", "b", "c", "d", "e", "f", "g", "h", "o", "p", "q", "r", "s", "t"]
+                .first { !usedIndices.contains($0) } ?? frame.index
+        }
+        usedIndices.insert(index)
+        let plate = Plate(frameOnCanvas: NSRect(x: 0, y: 0, width: 100, height: 100), analysis: analysis, index: index)
+        if let outer = frame.outer {
+            plate.outerLoop = self.plate(for: outer)
+        }
+        if let (matrix, rooted) = frame.branchesOf {
+            plate.rangeType = Plate.IteratorRange.numberBranches.rawValue
+            plate.assignedMatrix = matrix
+            plate.numBranchesFunc = (rooted ? Plate.NumBrFunction.rooted : Plate.NumBrFunction.unrooted).rawValue
+        }
+        plate.upperRange = frame.upper
+        frame.plate = plate
+        result.plates.append(plate)
+        return plate
+    }
+
+    // MARK: - Values
+
+    private static let dataReaders: Set<String> = ["readDiscreteCharacterData", "readCharacterData", "readContinuousCharacterData", "readCharacterDataDelimited"]
+
+    /// The value of an expression, if it can be worked out while reading.
+    private func evaluate(_ expression: RevExpr) -> Value? {
+        switch expression {
+        case .number(let value, let isInteger):
+            return .number(value, isInteger: isInteger)
+        case .string(let text):
+            return .string(text)
+        case .bool(let flag):
+            return .bool(flag)
+        case .name(let name):
+            if frames.contains(where: { $0.index == name }) { return nil }
+            return values[name]
+        case .unary("-", let inner):
+            if case .number(let value, let isInteger)? = evaluate(inner) { return .number(-value, isInteger: isInteger) }
+            return nil
+        case .binary(let op, let left, let right):
+            guard case .number(let a, let aInteger)? = evaluate(left), case .number(let b, let bInteger)? = evaluate(right) else { return nil }
+            let integers = aInteger && bInteger
+            switch op {
+            case "+": return .number(a + b, isInteger: integers)
+            case "-": return .number(a - b, isInteger: integers)
+            case "*": return .number(a * b, isInteger: integers)
+            case "/": return b == 0 ? nil : .number(a / b, isInteger: false)
+            case "^": return .number(pow(a, b), isInteger: integers && b >= 0)
+            default: return nil
+            }
+        case .vector(let elements):
+            return vector(elements, isSimplex: false)
+        case .call(.name(let function), let arguments):
+            let plain = arguments.map { $0.value }
+            switch function {
+            case "v":
+                return vector(plain, isSimplex: false)
+            case "simplex":
+                guard case .vector(let numbers, _, _)? = vector(plain, isSimplex: false) else { return nil }
+                let total = numbers.reduce(0, +)
+                guard total > 0 else { return nil }
+                return .vector(numbers.map { $0 / total }, isInteger: false, isSimplex: true)
+            case "rep":
+                guard plain.count == 2, case .number(let value, let isInteger)? = evaluate(plain[0]),
+                      case .number(let count, _)? = evaluate(plain[1]), count >= 1, count <= 100000, count == count.rounded() else { return nil }
+                return .vector(Array(repeating: value, count: Int(count)), isInteger: isInteger, isSimplex: false)
+            case "abs", "sqrt", "ln", "log", "exp", "floor", "ceil", "round":
+                guard plain.count == 1, case .number(let value, let isInteger)? = evaluate(plain[0]) else { return nil }
+                switch function {
+                case "abs": return .number(abs(value), isInteger: isInteger)
+                case "sqrt": return value < 0 ? nil : .number(value.squareRoot(), isInteger: false)
+                case "ln", "log": return value <= 0 ? nil : .number(Foundation.log(value), isInteger: false)
+                case "exp": return .number(Foundation.exp(value), isInteger: false)
+                case "floor": return .number(value.rounded(.down), isInteger: true)
+                case "ceil": return .number(value.rounded(.up), isInteger: true)
+                default: return .number(value.rounded(), isInteger: true)
+                }
+            default:
+                if RevModelReader.dataReaders.contains(function) {
+                    return .data(matrixRead(file: plain.first))
+                }
+                return nil
+            }
+        case .index(let base, let index):
+            if let key = elementKey(expression), let value = values[key] { return value }
+            if case .vector(let numbers, let isInteger, _)? = evaluate(base), case .number(let position, _)? = evaluate(index),
+               position == position.rounded(), position >= 1, Int(position) <= numbers.count {
+                return .number(numbers[Int(position) - 1], isInteger: isInteger)
+            }
+            return nil
+        case .call(.member(.name(let name), "size"), let arguments) where arguments.isEmpty && nodes[name] != nil:
+            // the size of a variable of the graph: of its plate, or of a vector that was written out
+            guard let node = nodes[name] else { return nil }
+            let own = framesOfNode[ObjectIdentifier(node)] ?? []
+            if own.count == 1 { return .number(Double(own[0].upper), isInteger: true) }
+            if own.isEmpty, let bundle = node.constantValue as? TypeBundle, let list = bundle.value as? [Any], bundle.dimension == 1 {
+                return .number(Double(list.count), isInteger: true)
+            }
+            return nil
+        case .call(.member(let base, let method), let arguments):
+            guard arguments.isEmpty, let value = evaluate(base) else { return nil }
+            switch (value, method) {
+            case (.data(let matrix), "taxa"), (.data(let matrix), "names"):
+                return .taxa(matrix)
+            case (.data(let matrix?), "ntaxa"), (.taxa(let matrix?), "size"), (.data(let matrix?), "size"):
+                return .number(Double(matrix.numTaxa), isInteger: true)
+            case (.data(let matrix?), "nchar"):
+                let sites = matrix.getNumCharacters().1
+                return sites > 0 ? .number(Double(sites), isInteger: true) : nil
+            case (.vector(let numbers, _, _), "size"):
+                return .number(Double(numbers.count), isInteger: true)
+            default:
+                return nil
+            }
+        default:
+            return nil
+        }
+    }
+
+    private func vector(_ elements: [RevExpr], isSimplex: Bool) -> Value? {
+        var numbers: [Double] = []
+        var integers = true
+        for element in elements {
+            guard case .number(let value, let isInteger)? = evaluate(element) else { return nil }
+            numbers.append(value)
+            integers = integers && isInteger
+        }
+        return numbers.isEmpty ? nil : .vector(numbers, isInteger: integers, isSimplex: isSimplex)
+    }
+
+    /// The connected alignment that stands for one the script reads: the one
+    /// named like the file, or else the next in order.
+    private func matrixRead(file: RevExpr?) -> DataMatrix? {
+        defer { dataRead += 1 }
+        guard !matrices.isEmpty else { return nil }
+        var found = dataRead < matrices.count ? matrices[dataRead] : matrices[0]
+        if case .string(let path)? = file {
+            let stem = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent.lowercased()
+            if let match = matrices.first(where: { $0.matrixName.lowercased() == stem || URL(fileURLWithPath: $0.matrixName).deletingPathExtension().lastPathComponent.lowercased() == stem }) {
+                found = match
+            }
+        }
+        if boundMatrix == nil { boundMatrix = found }
+        return found
+    }
+
+    // MARK: - Statements about the analysis
+
+    private static let analysisNames: Set<String> = ["moves", "monitors", "mymodel", "mymcmc", "mymcmcmc", "mcmc", "mcmcmc", "model",
+                                                     "VectorMoves", "VectorMonitors", "source", "print", "q", "quit", "clear", "seed",
+                                                     "setOption", "write", "readTreeTrace", "readTrace", "mapTree", "mccTree", "consensusTree",
+                                                     "powerPosterior", "steppingStoneSampler", "pathSampler", "getwd", "setwd", "printSeed",
+                                                     "readStochasticVariableTrace", "posteriorPredictiveSimulation", "readAncestralStateTrace",
+                                                     "ancestralStateTree", "system", "ls", "str", "type", "structure", "license", "help", "exists"]
+
+    /// Whether an expression is about running the analysis rather than about the model.
+    private static func isAnalysis(_ expression: RevExpr) -> Bool {
+        switch expression {
+        case .name(let name):
+            return analysisNames.contains(name) || name.hasPrefix("mv") || name.hasPrefix("mn")
+        case .call(let callee, _):
+            return isAnalysis(callee)
+        case .member(let base, _), .index(let base, _):
+            return isAnalysis(base)
+        default:
+            return false
+        }
+    }
+
+    // MARK: - Assignments
+
+    /// The name a statement assigns to, and the loops whose index it is assigned by.
+    private func target(_ expression: RevExpr) -> (name: String, frames: [LoopFrame])? {
+        // one element, x[1]: a variable of its own
+        if let key = elementKey(expression) { return (key, []) }
+        var indices: [String] = []
+        var base = expression
+        while case .index(let inner, let index) = base {
+            guard case .name(let name) = index, frames.contains(where: { $0.index == name }) else { return nil }
+            indices.insert(name, at: 0)
+            base = inner
+        }
+        guard case .name(let name) = base else { return nil }
+        // the indices have to be those of the loops the statement is in, outermost first
+        guard indices == frames.suffix(indices.count).map({ $0.index }), indices.count == frames.count || indices.isEmpty else { return nil }
+        return (name, indices.isEmpty ? [] : frames)
+    }
+
+    private func assignment(target expression: RevExpr, op: String, value: RevExpr) {
+
+        if (op == "<-" || op == "=") && (RevModelReader.isAnalysis(value) || RevModelReader.isAnalysis(expression)) {
+            result.analysisStatements += 1
+            return
+        }
+        guard let (name, targetFrames) = target(expression) else {
+            note("Only a whole variable, or the element of a variable in a loop over that element, can be shown in the graph.")
+            return
+        }
+        if !frames.isEmpty && targetFrames.isEmpty && op != "<-" && op != "=" {
+            note("The variable is defined inside a loop but not by the loop's index.")
+            failedNames.insert(name)
+            return
+        }
+
+        switch op {
+        case "<-", "=":
+            if let found = evaluate(value) {
+                values[name] = found
+                if RevModelReader.names(in: value).contains(where: { dataDerived.contains($0) }) { dataDerived.insert(name) }
+                switch found {
+                case .data, .taxa: dataDerived.insert(name)
+                default: break
+                }
+                if case .call(.member(let base, _), _) = value, case .name(let source) = base, dataDerived.contains(source) { dataDerived.insert(name) }
+                switch found {
+                case .number, .vector, .bool:
+                    pending[name] = Pending(value: found, frames: targetFrames, line: currentLine)
+                default:
+                    break
+                }
+                if case .data(nil) = found { dataDependent.insert(name) }
+                if case .taxa(nil) = found { dataDependent.insert(name) }
+                return
+            }
+            if needsData(value) {
+                dataDependent.insert(name)
+                failedNames.insert(name)
+                return      // reported where the value is needed
+            }
+            // a function gives the same model whether assigned with <- or :=
+            // (only when it is worked out from the model; arithmetic on other things is the script's own business)
+            if let (function, arguments) = functionCall(value), arguments.allSatisfy({ dependsOnlyOnTheModel($0.value) }) {
+                if define(name: name, frames: targetFrames, kind: .function, callee: function, arguments: arguments) == nil {
+                    failedNames.insert(name)
+                }
+                return
+            }
+            failedNames.insert(name)
+            deferred[name] = RevModelImport.Note(line: currentLine, text: currentText,
+                                                 reason: "The model uses \(name), but its value is not one the Model Tool can hold as a constant.")
+            result.otherStatements += 1
+
+        case "~":
+            guard case .call(.name(let distribution), let arguments) = value else {
+                failedNames.insert(name)
+                note("A random variable has to be drawn from a distribution.")
+                return
+            }
+            if define(name: name, frames: targetFrames, kind: .randomVariable, callee: distribution, arguments: arguments) == nil {
+                failedNames.insert(name)
+            }
+
+        default:    // :=
+            guard let (function, arguments) = functionCall(value) else {
+                failedNames.insert(name)
+                if case .call(.name(let function), _) = value {
+                    note("RevBayes offers no function called \(function) for models.")
+                } else {
+                    note("The variable is worked out by an expression the Model Tool cannot show: it can show functions and arithmetic, but not the methods or single elements of other variables.")
+                }
+                return
+            }
+            if define(name: name, frames: targetFrames, kind: .function, callee: function, arguments: arguments) == nil {
+                failedNames.insert(name)
+            }
+        }
+    }
+
+    // MARK: - Statements on their own
+
+    private func expression(_ expression: RevExpr) {
+        if RevModelReader.isAnalysis(expression) {
+            result.analysisStatements += 1
+            return
+        }
+        guard case .call(.member(let base, let method), let arguments) = expression else {
+            result.otherStatements += 1
+            return
+        }
+        var baseName: String?
+        if case .name(let plain) = base { baseName = plain } else { baseName = elementKey(base) }
+        guard let name = baseName, let node = nodes[name] else {
+            var root = base
+            while true {
+                if case .index(let inner, _) = root { root = inner } else if case .member(let inner, _) = root { root = inner } else { break }
+            }
+            if case .name(let name) = root, nodes[name] != nil {
+                note("The statement is about a single element or a part of \(name), which the graph cannot show.")
+            } else {
+                result.otherStatements += 1
+            }
+            return
+        }
+        switch method {
+        case "clamp":
+            guard arguments.count == 1, let value = evaluate(arguments[0].value) else {
+                note("The observed value could not be worked out.")
+                return
+            }
+            switch value {
+            case .data(let matrix?):
+                node.observedValue = TypeBundle(dataMatrix: matrix)
+            case .data(nil):
+                note("The variable is observed, but no alignment is connected to the Model Tool. Connect one, then read the script again or set the observed value by hand.")
+            case .number(let number, let isInteger):
+                let text = isInteger ? String(Int(number)) : ModelRevGenerator.number(number)
+                node.observedValue = TypeBundle(value: isInteger ? NSNumber(value: Int(number)) : NSNumber(value: number),
+                                                type: node.node.type, dimension: 0, valueString: text)
+            default:
+                note("The observed value is not one the Model Tool can hold.")
+            }
+        case "setValue", "redraw", "unclamp":
+            note("Starting values are not part of the graph.")
+        default:
+            note("The statement does not define a variable of the model.")
+        }
+    }
+
+    // MARK: - Variables
+
+    private static let operatorFunctions: [String: String] = ["+": "_add", "-": "_sub", "*": "_mul", "/": "_div", "^": "power",
+                                                              "<": "_lt", "<=": "_le", "==": "_eq", "!=": "_ne", ">=": "_ge", ">": "_gt"]
+
+    /// The function an expression calls, and its arguments: a function by
+    /// name, or an operator, which RevBayes keeps as a function of two values.
+    private func functionCall(_ expression: RevExpr) -> (callee: String, arguments: [RevArgument])? {
+        switch expression {
+        case .call(.name(let function), let arguments):
+            return candidates(named: function, in: catalog.functions).isEmpty ? nil : (function, arguments)
+        case .binary(let op, let left, let right):
+            guard let function = RevModelReader.operatorFunctions[op], !candidates(named: function, in: catalog.functions).isEmpty else { return nil }
+            // joining text is not arithmetic
+            for side in [left, right] {
+                if case .string? = evaluate(side) { return nil }
+            }
+            return (function, [RevArgument(label: nil, value: left), RevArgument(label: nil, value: right)])
+        case .index(let base, let index):
+            return candidates(named: "[]", in: catalog.functions).isEmpty ? nil : ("[]", [RevArgument(label: nil, value: base), RevArgument(label: nil, value: index)])
+        case .unary("-", let inner):
+            return candidates(named: "_uminus", in: catalog.functions).isEmpty ? nil : ("_uminus", [RevArgument(label: nil, value: inner)])
+        default:
+            return nil
+        }
+    }
+
+    /// Whether everything an expression mentions is a variable of the graph,
+    /// a number, or a function of those.
+    private func dependsOnlyOnTheModel(_ expression: RevExpr) -> Bool {
+        switch expression {
+        case .number, .bool, .string:
+            return true
+        case .name(let name):
+            if frames.contains(where: { $0.index == name }) { return false }
+            return nodes[name] != nil || pending[name] != nil
+        case .index(let base, let index):
+            if let key = elementKey(expression), nodes[key] != nil || pending[key] != nil { return true }
+            if case .name(let i) = index, frames.contains(where: { $0.index == i }) { return dependsOnlyOnTheModel(base) }
+            if case .number? = evaluate(index) { return dependsOnlyOnTheModel(base) }
+            return false
+        case .unary(_, let inner):
+            return dependsOnlyOnTheModel(inner)
+        case .binary(_, let left, let right):
+            return dependsOnlyOnTheModel(left) && dependsOnlyOnTheModel(right)
+        case .vector(let elements):
+            return elements.allSatisfy { dependsOnlyOnTheModel($0) }
+        case .call(.name, let arguments):
+            return arguments.allSatisfy { dependsOnlyOnTheModel($0.value) }
+        default:
+            return false
+        }
+    }
+
+    private func candidates(named name: String, in list: [Distribution]) -> [Distribution] {
+        return list.filter { $0.revName == name || $0.aliases.contains(name) }
+    }
+
+    /// Which parameter each argument is for: those given by name, then the
+    /// others in order. Nil if the arguments do not fit.
+    private func bind(_ arguments: [RevArgument], to parameters: [Parameter]) -> [Int: RevExpr]? {
+        var bound: [Int: RevExpr] = [:]
+        for argument in arguments {
+            guard let label = argument.label else { continue }
+            guard let index = parameters.firstIndex(where: { $0.name == label }), bound[index] == nil else { return nil }
+            bound[index] = argument.value
+        }
+        var next = 0
+        for argument in arguments where argument.label == nil {
+            while bound[next] != nil { next += 1 }
+            guard next < parameters.count else { return nil }
+            bound[next] = argument.value
+        }
+        return bound
+    }
+
+    /// How well arguments suit a distribution or function, to choose among those of one name.
+    private func score(_ bound: [Int: RevExpr], _ candidate: Distribution, from here: [LoopFrame]) -> Int {
+        var score = 0
+        for (index, parameter) in candidate.parameters.enumerated() {
+            guard let argument = bound[index] else {
+                if !parameter.isOptional { score -= 3 }
+                continue
+            }
+            var base = argument
+            while case .index(let inner, _) = base { base = inner }
+            if case .name(let name) = base, let node = nodes[name], let variable = node.node as? PaletteVariable {
+                let own = framesOfNode[ObjectIdentifier(node)] ?? []
+                let shared = own.filter { frame in here.contains { $0 === frame } }.count
+                let dimension = variable.dimension + own.count - shared
+                if parameter.type == variable.type && parameter.dimension == dimension {
+                    score += 3      // exactly the type asked for
+                } else {
+                    score += parameter.accepts(type: variable.type, superclasses: variable.superclasses, dimension: dimension) ? 2 : -2
+                }
+            } else if let value = evaluate(argument) {
+                switch value {
+                case .number(let number, let isInteger):
+                    score += parameter.dimension == 0 && RevModelReader.fits(number, isInteger: isInteger, type: parameter.type) ? 1 : -1
+                case .vector: score += parameter.dimension >= 1 || parameter.type == "Simplex" ? 1 : -1
+                case .string: score += parameter.type == "String" ? 2 : -2
+                case .bool: score += parameter.type == "Bool" ? 2 : -2
+                default: break
+                }
+            }
+        }
+        return score
+    }
+
+    private func unusedName(_ wanted: String) -> String {
+        var name = wanted
+        var n = 2
+        while nodes[name] != nil || pending[name] != nil || values[name] != nil {
+            name = "\(wanted)_\(n)"
+            n += 1
+        }
+        return name
+    }
+
+    private func variable(type: String, dimension: Int) -> PaletteVariable? {
+        return catalog.variables.first { $0.type == type && $0.dimension == dimension }
+    }
+
+    private func register(_ node: ModelNode, name: String, frames nodeFrames: [LoopFrame], line: Int) {
+        if let old = nodes[name] {
+            // defined again: the later definition stands
+            result.edges.removeAll { $0.from === old || $0.to === old }
+            result.plates.forEach { $0.removeEmbeddedNode(old) }
+            for other in nodes.values { other.removeNodeFromParameters(old) }
+        }
+        node.parameterName = name
+        nodes[name] = node
+        pending[name] = nil
+        values[name] = nil
+        failedNames.remove(name)
+        framesOfNode[ObjectIdentifier(node)] = nodeFrames
+        lineOfNode[ObjectIdentifier(node)] = line
+        if let innermost = nodeFrames.last {
+            let plate = self.plate(for: innermost)
+            plate.addEmbeddedNode(node)
+            node.updateLoopEmbedLevel(loopIndexPath: plate.indexPath())
+        }
+    }
+
+    /// Make the random variable or function variable a statement defines.
+    private func define(name: String, frames nodeFrames: [LoopFrame], kind: PaletteVariable.VariableType, callee: String, arguments: [RevArgument]) -> ModelNode? {
+
+        let list = kind == .function ? catalog.functions : catalog.distributions
+        let named = candidates(named: callee, in: list)
+        guard !named.isEmpty else {
+            note("RevBayes offers no \(kind == .function ? "function" : "distribution") called \(callee) for models.")
+            return nil
+        }
+        var best: (candidate: Distribution, bound: [Int: RevExpr], score: Int)?
+        for candidate in named {
+            guard let bound = bind(arguments, to: candidate.parameters) else { continue }
+            let value = score(bound, candidate, from: nodeFrames)
+            if best == nil || value > best!.score { best = (candidate, bound, value) }
+        }
+        guard let chosen = best else {
+            note("The arguments do not fit \(callee).")
+            return nil
+        }
+        let dimension = chosen.candidate.domainDimension ?? 0
+        guard let variable = self.variable(type: chosen.candidate.domain, dimension: dimension) else {
+            note("The Model Tool has no variable of type \(chosen.candidate.domain)\(String(repeating: "[]", count: dimension)), which \(callee) gives.")
+            return nil
+        }
+
+        let node = ModelNode(name: variable.type, frameOnCanvas: NSRect(origin: .zero, size: RevModelReader.nodeSize), analysis: analysis, node: variable)
+        node.nodeType = kind
+        node.distribution = chosen.candidate
+        let line = currentLine
+
+        var parameters: [Any] = Array(repeating: 0, count: chosen.candidate.parameters.count)
+        var parents: [ModelNode] = []
+        for (index, parameter) in chosen.candidate.parameters.enumerated() {
+            guard let argument = chosen.bound[index] else { continue }
+            if let value = resolve(argument, for: parameter, owner: name, frames: nodeFrames) {
+                parameters[index] = value
+                if let parent = value as? ModelNode, !parents.contains(parent) { parents.append(parent) }
+            }
+        }
+        register(node, name: name, frames: nodeFrames, line: line)
+        node.distributionParameters = parameters
+        for parent in parents {
+            if let edge = Connection(to: node, from: parent, type: .modelParameter) {
+                result.edges.append(edge)
+            }
+        }
+        return node
+    }
+
+    /// What goes in a parameter for an argument: a variable of the graph, the
+    /// taxa of an alignment, or a string. Numbers become constants.
+    private func resolve(_ argument: RevExpr, for parameter: Parameter, owner: String, frames ownerFrames: [LoopFrame]) -> Any? {
+
+        if case .string(let text) = argument { return text }
+
+        // one element that is a variable of its own
+        if let key = elementKey(argument) {
+            if pending[key] != nil, let node = materialize(key, for: parameter) { return node }
+            if let node = nodes[key] { return node }
+        }
+
+        // a variable, perhaps by the index of a loop
+        var base = argument
+        var indices: [RevExpr] = []
+        while case .index(let inner, let index) = base {
+            indices.insert(index, at: 0)
+            base = inner
+        }
+        let indexNames = indices.map { index -> String? in
+            if case .name(let n) = index, ownerFrames.contains(where: { $0.index == n }) { return n }
+            return nil
+        }
+        // (an element picked out by a number is dealt with below, as a function of the vector)
+        let byNumber = indexNames.contains(where: { $0 == nil }) && !indices.contains { index in
+            if case .name(let n) = index { return frames.contains { $0.index == n } }
+            return false
+        }
+        if case .name(let name) = base, !byNumber, evaluate(argument) == nil || pending[name] != nil {
+            if failedNames.contains(name) {
+                if let waiting = deferred.removeValue(forKey: name) {
+                    result.notes.append(waiting)
+                    result.otherStatements -= 1
+                }
+                return nil
+            }
+            if frames.contains(where: { $0.index == name }) {
+                note("The index of a loop cannot be used as a value for \(parameter.name).")
+                return nil
+            }
+            guard !indexNames.contains(where: { $0 == nil }) else {
+                note("A single element of \(name) is used for \(parameter.name). The graph can use a whole variable, or the element for the index of a shared plate.")
+                return nil
+            }
+            if pending[name] != nil, let node = materialize(name, for: parameter) {
+                return node
+            }
+            if let node = nodes[name] {
+                let own = framesOfNode[ObjectIdentifier(node)] ?? []
+                // an index has to be that of a plate both variables are on
+                for case let index? in indexNames where !own.contains(where: { $0.index == index }) {
+                    note("\(name) is not on the plate with index \(index).")
+                    return nil
+                }
+                return node
+            }
+            if let value = values[name] {
+                return plainValue(value, for: parameter)
+            }
+            note(dataDependent.contains(name)
+                 ? "\(name) comes from the data. Connect an alignment to the Model Tool, then read the script again."
+                 : (nodes.keys.contains { $0.hasPrefix(name + "[") } || pending.keys.contains { $0.hasPrefix(name + "[") })
+                 ? "\(name) is built one element at a time in the script. The graph can use its elements, but not all of them together as \(name)."
+                 : "\(name), given for \(parameter.name), is not defined in the script before this line.")
+            return nil
+        }
+
+        if let value = evaluate(argument) {
+            switch value {
+            case .number, .vector, .bool:
+                // a number written in place becomes a constant of its own
+                let name = unusedName("\(owner)_\(parameter.name)")
+                pending[name] = Pending(value: value, frames: [], line: currentLine)
+                return materialize(name, for: parameter)
+            default:
+                return plainValue(value, for: parameter)
+            }
+        }
+
+        // a function written in place becomes a variable of its own
+        if let (function, arguments) = functionCall(argument) {
+            return define(name: unusedName("\(owner)_\(parameter.name)"), frames: ownerFrames, kind: .function, callee: function, arguments: arguments)
+        }
+        note(needsData(argument)
+             ? "The value for \(parameter.name) comes from the data. Connect an alignment to the Model Tool, then read the script again."
+             : "The value given for \(parameter.name) is an expression the Model Tool cannot hold.")
+        return nil
+    }
+
+    private func plainValue(_ value: Value, for parameter: Parameter) -> Any? {
+        switch value {
+        case .string(let text):
+            return text
+        case .taxa(let matrix?):
+            return MatrixTaxaPair(matrixName: matrix.matrixName, taxaList: matrix.taxonNames)
+        case .taxa(nil), .data(nil):
+            note("The value for \(parameter.name) comes from the data. Connect an alignment to the Model Tool, then read the script again.")
+            return nil
+        default:
+            note("The value given for \(parameter.name) is not one the Model Tool can hold.")
+            return nil
+        }
+    }
+
+    // MARK: - Constants
+
+    static let numericTypes: Set<String> = ["Real", "RealPos", "Probability", "Integer", "Natural", "IntegerPos"]
+
+    private static func fits(_ value: Double, isInteger: Bool, type: String) -> Bool {
+        switch type {
+        case "Real": return true
+        case "RealPos": return value >= 0
+        case "Probability": return value >= 0 && value <= 1
+        case "Integer": return isInteger
+        case "Natural": return isInteger && value >= 0
+        case "IntegerPos": return isInteger && value >= 1
+        default: return false
+        }
+    }
+
+    /// Make a constant of the model from a number or vector the script
+    /// assigned, of the type the parameter it is used for asks for.
+    private func materialize(_ name: String, for parameter: Parameter) -> ModelNode? {
+        guard let waiting = pending[name] else { return nil }
+        let node: ModelNode
+
+        switch waiting.value {
+        case .number(let value, let isInteger):
+            var types = [parameter.type]
+            types += isInteger ? ["Natural", "Integer"] : []
+            types += ["RealPos", "Real"]
+            guard let type = types.first(where: { RevModelReader.fits(value, isInteger: isInteger, type: $0) && variable(type: $0, dimension: 0) != nil }),
+                  let variable = self.variable(type: type, dimension: 0) else {
+                note("The Model Tool has no constant that can hold the value of \(name).")
+                return nil
+            }
+            node = ModelNode(name: variable.type, frameOnCanvas: NSRect(origin: .zero, size: RevModelReader.nodeSize), analysis: analysis, node: variable)
+            let integerType = ["Integer", "Natural", "IntegerPos"].contains(type)
+            node.constantValue = integerType ? NSNumber(value: Int(value)) : NSNumber(value: value)
+
+        case .vector(let numbers, let isInteger, let isSimplex):
+            if isSimplex || parameter.type == "Simplex", abs(numbers.reduce(0, +) - 1) < 1e-6, numbers.allSatisfy({ $0 >= 0 }),
+               let variable = self.variable(type: "Simplex", dimension: 0) {
+                node = ModelNode(name: variable.type, frameOnCanvas: NSRect(origin: .zero, size: RevModelReader.nodeSize), analysis: analysis, node: variable)
+                let text = "simplex(" + numbers.map { ModelRevGenerator.number($0) }.joined(separator: ", ") + ")"
+                node.constantValue = TypeBundle(value: numbers.map { NSNumber(value: $0) }, type: "Simplex", dimension: 1, valueString: text)
+                break
+            }
+            var types = [parameter.type]
+            types += isInteger ? ["Natural", "Integer"] : []
+            types += ["RealPos", "Real"]
+            let text = "[" + numbers.map { isInteger ? String(Int($0)) : ModelRevGenerator.number($0) }.joined(separator: ", ") + "]"
+            var made: (PaletteVariable, TypeBundle)?
+            for type in types where numbers.allSatisfy({ RevModelReader.fits($0, isInteger: isInteger, type: type) }) {
+                if let variable = self.variable(type: type, dimension: 1),
+                   let bundle = try? ModelConstantController.parseTypedConstant(text, type: type, dimension: 1) {
+                    made = (variable, bundle)
+                    break
+                }
+            }
+            guard let (variable, bundle) = made else {
+                note("The Model Tool has no constant that can hold the values of \(name).")
+                return nil
+            }
+            node = ModelNode(name: variable.type, frameOnCanvas: NSRect(origin: .zero, size: RevModelReader.nodeSize), analysis: analysis, node: variable)
+            node.constantValue = bundle
+
+        case .bool(let flag):
+            guard let variable = self.variable(type: "Bool", dimension: 0) else {
+                note("The Model Tool has no constant that can hold TRUE or FALSE, the value of \(name).")
+                return nil
+            }
+            node = ModelNode(name: variable.type, frameOnCanvas: NSRect(origin: .zero, size: RevModelReader.nodeSize), analysis: analysis, node: variable)
+            node.constantValue = NSNumber(value: flag)
+
+        default:
+            return nil
+        }
+
+        node.nodeType = .constant
+        register(node, name: name, frames: waiting.frames, line: waiting.line)
+        return node
+    }
+}
+
+// MARK: - Reading and writing the model of a Model Tool
+
+extension Model {
+
+    /// Replace the graph by the one a Rev script describes, tidily arranged.
+    @discardableResult
+    func readRev(_ text: String, canvas: NSSize = NSSize(width: 800, height: 800)) -> RevModelImport {
+        let imported = RevModelReader(analysis: analysis, matrices: dataMatrices).read(text)
+        guard !imported.nodes.isEmpty else { return imported }
+        edges = []
+        plates = imported.plates
+        nodes = imported.nodes
+        edges = imported.edges
+        applyTidyLayout(canvas: canvas)
+        return imported
+    }
+
+    /// The model as a Rev script that reads its alignments from `dataFolder`,
+    /// a folder beside the script. The alignments still have to be written
+    /// (see `exportRev`).
+    func revScript(dataFolder: String = "data") throws -> (text: String, alignments: [(matrix: DataMatrix, fileName: String)]) {
+        let placeholder = URL(fileURLWithPath: "/__model_data__")
+        let script = try ModelRevGenerator(model: self, dataDirectory: placeholder, includeMoves: false).generate()
+        var lines = ["# Model written by the RevBayes Model Tool", ""]
+        lines += script.lines.map { $0.replacingOccurrences(of: placeholder.path + "/", with: dataFolder + "/") }
+        while lines.last == "" { lines.removeLast() }
+        lines += ["", "mymodel = model(\(script.anyVariable))"]
+        return (lines.joined(separator: "\n") + "\n", script.dataFiles.map { ($0.matrix, $0.url.lastPathComponent) })
+    }
+
+    /// Write the model to a folder: the script, and beside it a folder with
+    /// the alignments it reads. Returns the script file.
+    @discardableResult
+    func exportRev(toFolder folder: URL, name: String) throws -> URL {
+        let script = try revScript()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        if !script.alignments.isEmpty {
+            let dataFolder = folder.appendingPathComponent("data")
+            try FileManager.default.createDirectory(at: dataFolder, withIntermediateDirectories: true)
+            for (matrix, fileName) in script.alignments {
+                try matrix.writeNexusFile(dataFileURL: dataFolder.appendingPathComponent(fileName))
+            }
+        }
+        let file = folder.appendingPathComponent(name).appendingPathExtension("Rev")
+        try script.text.write(to: file, atomically: true, encoding: .utf8)
+        return file
+    }
+}

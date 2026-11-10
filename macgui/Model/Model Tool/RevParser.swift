@@ -1,0 +1,387 @@
+//
+//  RevParser.swift
+//  macgui
+//
+//  Reads the text of a Rev script into statements and expressions. Only the
+//  shape of the language is dealt with here; what the statements mean for a
+//  model is the business of RevModelReader.
+//
+
+import Foundation
+
+/// An expression of the Rev language.
+indirect enum RevExpr {
+    case number(Double, isInteger: Bool)
+    case string(String)
+    case bool(Bool)
+    case name(String)
+    /// `base[index]`
+    case index(RevExpr, RevExpr)
+    /// `base.member`
+    case member(RevExpr, String)
+    /// `callee(arguments)`
+    case call(RevExpr, [RevArgument])
+    case unary(String, RevExpr)
+    case binary(String, RevExpr, RevExpr)
+    /// `[a, b, c]`
+    case vector([RevExpr])
+}
+
+struct RevArgument {
+    var label: String?
+    var value: RevExpr
+}
+
+/// A statement of a Rev script.
+struct RevStatement {
+
+    enum Kind {
+        /// `target <- value`, `target ~ value`, `target := value`, `target = value`
+        case assignment(target: RevExpr, op: String, value: RevExpr)
+        /// `for (index in range) { body }`
+        case loop(index: String, range: RevExpr, body: [RevStatement])
+        /// An expression on its own, such as `x.clamp(data)`.
+        case expression(RevExpr)
+        /// Something that could not be read, or is not dealt with (if, while, function definitions).
+        case other(reason: String)
+    }
+
+    var kind: Kind
+    /// The line the statement starts on, counted from 1.
+    var line: Int
+    /// The statement as it is written in the script (its first line, for a loop).
+    var text: String
+}
+
+struct RevParser {
+
+    // MARK: - Tokens
+
+    private enum Token: Equatable {
+        case number(String)
+        case string(String)
+        case name(String)
+        case symbol(String)
+        case newline
+    }
+
+    private struct Located {
+        var token: Token
+        var line: Int
+    }
+
+    private struct ParseError: Error {
+        var reason: String
+    }
+
+    private var tokens: [Located] = []
+    private var position = 0
+    private var sourceLines: [String] = []
+
+    private static let symbols = ["<-&", "<-", ":=", "==", "!=", "<=", ">=", "&&", "||", "++", "--", "+=", "-=", "*=", "/=", "->",
+                                  "~", "=", "+", "-", "*", "/", "^", "%", "(", ")", "[", "]", "{", "}", ",", ";", ":", ".", "!", "<", ">", "&", "|"]
+
+    private static func tokenize(_ text: String) -> [Located] {
+        var result: [Located] = []
+        let characters = Array(text)
+        var i = 0
+        var line = 1
+        var depth = 0       // inside ( ) or [ ] a statement runs on over line ends
+        func isNameStart(_ c: Character) -> Bool { return c.isASCII && (c.isLetter || c == "_") }
+        func isNamePart(_ c: Character) -> Bool { return c.isASCII && (c.isLetter || c.isNumber || c == "_") }
+
+        while i < characters.count {
+            let c = characters[i]
+            if c == "\n" {
+                if depth == 0 { result.append(Located(token: .newline, line: line)) }
+                line += 1
+                i += 1
+            } else if c == " " || c == "\t" || c == "\r" {
+                i += 1
+            } else if c == "#" {
+                while i < characters.count && characters[i] != "\n" { i += 1 }
+            } else if c == "\"" {
+                var value = ""
+                i += 1
+                while i < characters.count && characters[i] != "\"" {
+                    if characters[i] == "\\" && i + 1 < characters.count {
+                        i += 1
+                    }
+                    if characters[i] == "\n" { line += 1 }
+                    value.append(characters[i])
+                    i += 1
+                }
+                i += 1
+                result.append(Located(token: .string(value), line: line))
+            } else if c.isNumber || (c == "." && i + 1 < characters.count && characters[i + 1].isNumber) {
+                var value = ""
+                while i < characters.count && (characters[i].isNumber || characters[i] == ".") {
+                    value.append(characters[i])
+                    i += 1
+                }
+                if i < characters.count && (characters[i] == "e" || characters[i] == "E") {
+                    var j = i + 1
+                    if j < characters.count && (characters[j] == "+" || characters[j] == "-") { j += 1 }
+                    if j < characters.count && characters[j].isNumber {
+                        while i < j { value.append(characters[i]); i += 1 }
+                        while i < characters.count && characters[i].isNumber { value.append(characters[i]); i += 1 }
+                    }
+                }
+                result.append(Located(token: .number(value), line: line))
+            } else if isNameStart(c) {
+                var value = ""
+                while i < characters.count && isNamePart(characters[i]) {
+                    value.append(characters[i])
+                    i += 1
+                }
+                result.append(Located(token: .name(value), line: line))
+            } else {
+                var matched: String?
+                for symbol in symbols {
+                    let end = i + symbol.count
+                    if end <= characters.count && String(characters[i..<end]) == symbol {
+                        matched = symbol
+                        break
+                    }
+                }
+                if let symbol = matched {
+                    if symbol == "(" || symbol == "[" { depth += 1 }
+                    if symbol == ")" || symbol == "]" { depth = max(depth - 1, 0) }
+                    if symbol == "{" || symbol == "}" { depth = 0 }
+                    result.append(Located(token: .symbol(symbol), line: line))
+                    i += symbol.count
+                } else {
+                    result.append(Located(token: .symbol(String(c)), line: line))
+                    i += 1
+                }
+            }
+        }
+        result.append(Located(token: .newline, line: line))
+        return result
+    }
+
+    // MARK: - Statements
+
+    /// The statements of a script.
+    static func parse(_ text: String) -> [RevStatement] {
+        var parser = RevParser()
+        parser.tokens = tokenize(text)
+        parser.sourceLines = text.components(separatedBy: "\n")
+        var statements: [RevStatement] = []
+        while parser.position < parser.tokens.count {
+            if let statement = parser.statement() {
+                statements.append(statement)
+            }
+        }
+        return statements
+    }
+
+    private var current: Token? {
+        return position < tokens.count ? tokens[position].token : nil
+    }
+
+    private var currentLine: Int {
+        return position < tokens.count ? tokens[position].line : (tokens.last?.line ?? 1)
+    }
+
+    private func isSymbol(_ symbol: String) -> Bool {
+        return current == .symbol(symbol)
+    }
+
+    private mutating func accept(_ symbol: String) -> Bool {
+        if isSymbol(symbol) {
+            position += 1
+            return true
+        }
+        return false
+    }
+
+    private mutating func expect(_ symbol: String) throws {
+        if !accept(symbol) { throw ParseError(reason: "A \"\(symbol)\" was expected.") }
+    }
+
+    private mutating func skipNewlines() {
+        while current == .newline || isSymbol(";") { position += 1 }
+    }
+
+    private func source(line: Int) -> String {
+        guard line >= 1 && line <= sourceLines.count else { return "" }
+        return sourceLines[line - 1].trimmingCharacters(in: .whitespaces)
+    }
+
+    /// The next statement, or nil at a closing brace or the end.
+    private mutating func statement() -> RevStatement? {
+        skipNewlines()
+        guard let token = current else { return nil }
+        let line = currentLine
+        let text = source(line: line)
+
+        if token == .symbol("}") {
+            position += 1       // a brace without its opening: pass over it
+            return nil
+        }
+
+        do {
+            if token == .name("for") {
+                position += 1
+                try expect("(")
+                guard case .name(let index)? = current else { throw ParseError(reason: "The loop has no index.") }
+                position += 1
+                guard current == .name("in") else { throw ParseError(reason: "The loop has no range.") }
+                position += 1
+                let range = try expression()
+                try expect(")")
+                let body = try block()
+                return RevStatement(kind: .loop(index: index, range: range, body: body), line: line, text: text)
+            }
+            if token == .name("if") || token == .name("while") {
+                position += 1
+                try expect("(")
+                _ = try expression()
+                try expect(")")
+                _ = try block()
+                skipNewlines()
+                while current == .name("else") {
+                    position += 1
+                    if current == .name("if") {
+                        position += 1
+                        try expect("(")
+                        _ = try expression()
+                        try expect(")")
+                    }
+                    _ = try block()
+                    let mark = position
+                    skipNewlines()
+                    if current != .name("else") { position = mark }
+                }
+                let word = token == .name("if") ? "Conditions (if)" : "Loops with a condition (while)"
+                return RevStatement(kind: .other(reason: "\(word) cannot be shown in a model graph."), line: line, text: text)
+            }
+            if token == .name("function") {
+                while let t = current, t != .symbol("{"), t != .newline { _ = t; position += 1 }
+                if isSymbol("{") { _ = try block() }
+                return RevStatement(kind: .other(reason: "Functions written in the script cannot be shown in a model graph."), line: line, text: text)
+            }
+
+            let left = try expression()
+            for op in ["<-&", "<-", ":=", "~", "="] where isSymbol(op) {
+                position += 1
+                let value = try expression()
+                try endOfStatement()
+                return RevStatement(kind: .assignment(target: left, op: op == "<-&" ? "<-" : op, value: value), line: line, text: text)
+            }
+            try endOfStatement()
+            return RevStatement(kind: .expression(left), line: line, text: text)
+        } catch {
+            // pass over the rest of the line and carry on with the next
+            while let t = current, t != .newline { _ = t; position += 1 }
+            let reason = (error as? ParseError)?.reason ?? "The statement could not be read."
+            return RevStatement(kind: .other(reason: reason), line: line, text: text)
+        }
+    }
+
+    private mutating func endOfStatement() throws {
+        if current == nil || current == .newline || isSymbol(";") || isSymbol("}") { return }
+        throw ParseError(reason: "The statement could not be read.")
+    }
+
+    private mutating func block() throws -> [RevStatement] {
+        skipNewlines()
+        var body: [RevStatement] = []
+        if accept("{") {
+            while true {
+                skipNewlines()
+                if current == nil { throw ParseError(reason: "A \"}\" is missing.") }
+                if accept("}") { break }
+                if let statement = statement() { body.append(statement) }
+            }
+        } else if let statement = statement() {
+            body.append(statement)
+        }
+        return body
+    }
+
+    // MARK: - Expressions
+
+    private static let precedence: [String: Int] = ["||": 1, "|": 1, "&&": 2, "&": 2,
+                                                    "==": 3, "!=": 3, "<": 3, ">": 3, "<=": 3, ">=": 3,
+                                                    "+": 4, "-": 4, "*": 5, "/": 5, "%": 5, ":": 6, "^": 8]
+
+    private mutating func expression(minimum: Int = 1) throws -> RevExpr {
+        var left = try unary()
+        while case .symbol(let op)? = current, let level = RevParser.precedence[op], level >= minimum {
+            position += 1
+            // ^ groups to the right, the others to the left
+            let right = try expression(minimum: op == "^" ? level : level + 1)
+            left = .binary(op, left, right)
+        }
+        return left
+    }
+
+    private mutating func unary() throws -> RevExpr {
+        if accept("-") { return .unary("-", try expression(minimum: 7)) }
+        if accept("+") { return try expression(minimum: 7) }
+        if accept("!") { return .unary("!", try expression(minimum: 7)) }
+        return try postfix()
+    }
+
+    private mutating func postfix() throws -> RevExpr {
+        var value = try primary()
+        while true {
+            if accept("(") {
+                var arguments: [RevArgument] = []
+                if !accept(")") {
+                    repeat {
+                        var label: String?
+                        if case .name(let name)? = current, position + 1 < tokens.count, tokens[position + 1].token == .symbol("=") {
+                            label = name
+                            position += 2
+                        }
+                        arguments.append(RevArgument(label: label, value: try expression()))
+                    } while accept(",")
+                    try expect(")")
+                }
+                value = .call(value, arguments)
+            } else if accept("[") {
+                let index = try expression()
+                try expect("]")
+                value = .index(value, index)
+            } else if isSymbol("."), position + 1 < tokens.count, case .name(let member) = tokens[position + 1].token {
+                position += 2
+                value = .member(value, member)
+            } else {
+                return value
+            }
+        }
+    }
+
+    private mutating func primary() throws -> RevExpr {
+        guard let token = current else { throw ParseError(reason: "The statement ends too soon.") }
+        position += 1
+        switch token {
+        case .number(let text):
+            guard let value = Double(text) else { throw ParseError(reason: "\"\(text)\" is not a number.") }
+            return .number(value, isInteger: !text.contains(".") && !text.lowercased().contains("e"))
+        case .string(let text):
+            return .string(text)
+        case .name(let name):
+            if name == "TRUE" || name == "true" { return .bool(true) }
+            if name == "FALSE" || name == "false" { return .bool(false) }
+            return .name(name)
+        case .symbol("("):
+            let inner = try expression()
+            try expect(")")
+            return inner
+        case .symbol("["):
+            var elements: [RevExpr] = []
+            if !accept("]") {
+                repeat { elements.append(try expression()) } while accept(",")
+                try expect("]")
+            }
+            return .vector(elements)
+        default:
+            position -= 1
+            throw ParseError(reason: "The statement could not be read.")
+        }
+    }
+}

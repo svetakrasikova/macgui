@@ -165,7 +165,18 @@ class ModelRevGenerator {
         }
     }
 
-    class func identifier(from string: String) -> String {
+    class func identifier(from whole: String) -> String {
+        // a variable can be one element of a vector: x[1] keeps its index
+        var string = whole
+        var element = ""
+        while let range = string.range(of: "\\[[0-9]+\\]$", options: .regularExpression), range.lowerBound > string.startIndex {
+            element = string[range] + element
+            string.removeSubrange(range)
+        }
+        return plainIdentifier(from: string) + element
+    }
+
+    private class func plainIdentifier(from string: String) -> String {
         var result = ""
         for scalar in string.unicodeScalars {
             if scalar.isASCII && (CharacterSet.alphanumerics.contains(scalar) || scalar == "_" || scalar == ".") {
@@ -281,7 +292,17 @@ class ModelRevGenerator {
                 return []
             }
             let arguments = self.arguments(of: node, distribution: distribution, plates: plates)
+            if let symbol = distribution.operatorSymbol {
+                // an operator is written between its operands, which are given without their names
+                let operands = arguments.map { String($0[$0.index(after: $0.firstIndex(of: "=") ?? $0.startIndex)...]) }
+                if operands.count == distribution.parameters.count, symbol == "[]", operands.count == 2 {
+                    statements.append("\(target) := \(operands[0])[\(operands[1])]")
+                } else if operands.count == distribution.parameters.count {
+                    statements.append(operands.count == 1 ? "\(target) := \(symbol)\(operands[0])" : "\(target) := \(operands[0]) \(symbol) \(operands[1])")
+                }
+            } else {
             statements.append("\(target) \(isRandom ? "~" : ":=") \(distribution.revName)(\(arguments.joined(separator: ", ")))")
+            }
 
             if isRandom, ModelRevGenerator.isCharacterData(node) {
                 script.dataVariables.append(names[ObjectIdentifier(node)] ?? target)

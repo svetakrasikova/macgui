@@ -138,6 +138,50 @@ class MCMCToolTests: XCTestCase {
 
     // MARK: - Tests
 
+    /// The Neaten button: the GTR+Gamma graph, with every node dropped in the
+    /// same place, is arranged with parents above children, nothing
+    /// overlapping, no crossing arrows, and each plate around its own node.
+    func testNeateningTheGTRGammaGraph() throws {
+        try buildGTRGamma()
+        let canvas = NSSize(width: 800, height: 800)
+        let result = model.applyTidyLayout(canvas: canvas)
+
+        XCTAssertEqual(result.crossings, 0)
+        for (a, first) in model.nodes.enumerated() {
+            XCTAssertTrue(NSRect(origin: .zero, size: canvas).contains(first.frameOnCanvas), "\(first.parameterName ?? "") is off the canvas")
+            for second in model.nodes[(a + 1)...] {
+                XCTAssertFalse(first.frameOnCanvas.insetBy(dx: -8, dy: -8).intersects(second.frameOnCanvas),
+                               "\(first.parameterName ?? "") and \(second.parameterName ?? "") overlap")
+            }
+        }
+        for edge in model.edges {
+            XCTAssertGreaterThan(edge.from.frameOnCanvas.midY, edge.to.frameOnCanvas.midY, "an arrow points upwards")
+        }
+        XCTAssertEqual(model.plates.count, 3)
+        for plate in model.plates {
+            XCTAssertTrue(NSRect(origin: .zero, size: canvas).contains(plate.frameOnCanvas))
+            for node in model.nodes {
+                if plate.embeddedNodes.contains(node) {
+                    XCTAssertTrue(plate.frameOnCanvas.contains(node.frameOnCanvas), "\(node.parameterName ?? "") is not inside its plate")
+                } else {
+                    XCTAssertFalse(plate.frameOnCanvas.intersects(node.frameOnCanvas), "\(node.parameterName ?? "") lies on a plate it is not on")
+                }
+            }
+        }
+        for (a, first) in model.plates.enumerated() {
+            for second in model.plates[(a + 1)...] {
+                XCTAssertFalse(first.frameOnCanvas.intersects(second.frameOnCanvas), "two plates overlap")
+            }
+        }
+        // the data are at the bottom, and the model still generates the same Rev code
+        let seq = try XCTUnwrap(model.nodes.first { $0.parameterName == "seq" })
+        XCTAssertEqual(seq.frameOnCanvas.midY, model.nodes.map { $0.frameOnCanvas.midY }.min())
+        XCTAssertTrue(try ModelRevGenerator(model: model, dataDirectory: directory).generate().text.contains("dnPhyloCTMC"))
+        for node in model.nodes.sorted(by: { $0.frameOnCanvas.midY > $1.frameOnCanvas.midY || ($0.frameOnCanvas.midY == $1.frameOnCanvas.midY && $0.frameOnCanvas.midX < $1.frameOnCanvas.midX) }) {
+            print("LAYOUT", node.parameterName ?? "", Int(node.frameOnCanvas.midX), Int(node.frameOnCanvas.midY))
+        }
+    }
+
     func testRevCodeForGTRGamma() throws {
         try buildGTRGamma()
         let script = try ModelRevGenerator(model: model, dataDirectory: directory).generate()

@@ -1,0 +1,415 @@
+//
+//  RevImportTests.swift
+//  macguiTests
+//
+//  Reading a Rev script into the graph of the Model Tool, and writing the
+//  graph out as a Rev script.
+//
+
+import XCTest
+@testable import macgui
+
+class RevImportTests: XCTestCase {
+
+    var analysis: Analysis!
+    var model: Model!
+    var matrix: DataMatrix!
+    var directory: URL!
+
+    override func setUpWithError() throws {
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent("rev-import-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let dataFile = directory.appendingPathComponent("primates.nex")
+        try MCMCToolTests.alignment.write(to: dataFile, atomically: true, encoding: .utf8)
+        analysis = Analysis(name: "Rev import")
+        let frame = NSRect(x: 0, y: 0, width: 50, height: 50)
+        let readData = ReadData(frameOnCanvas: frame, analysis: analysis)
+        matrix = try XCTUnwrap(try readData.readMatrixDataTask(dataFile).first)
+        model = Model(frameOnCanvas: frame, analysis: analysis)
+        model.alignedDataMatrices = [matrix]
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    func node(_ name: String) throws -> ModelNode {
+        return try XCTUnwrap(model.nodes.first { $0.parameterName == name }, "no variable called \(name)")
+    }
+
+    func parents(_ name: String) throws -> Set<String> {
+        return Set(try node(name).distributionParameters.compactMap { ($0 as? ModelNode)?.parameterName })
+    }
+
+    // MARK: - The parser
+
+    func testParsingStatements() {
+        let statements = RevParser.parse("""
+        # a comment
+        x <- 2 * (3 + 4)   # another
+        y ~ dnExponential( lambda = x,
+                           offset = 0.0 )
+        for (i in 1:10) {
+            z[i] := fnSomething(y, "text")
+        }
+        z[1].clamp(3); w = v(1, 2, 3)
+        if (x > 2) { q() } else { print("no") }
+        """)
+        XCTAssertEqual(statements.count, 6)
+        guard case .assignment(.name("x"), "<-", .binary("*", _, _)) = statements[0].kind else { return XCTFail("x") }
+        XCTAssertEqual(statements[0].line, 2)
+        guard case .assignment(.name("y"), "~", .call(.name("dnExponential"), let arguments)) = statements[1].kind else { return XCTFail("y") }
+        XCTAssertEqual(arguments.map { $0.label }, ["lambda", "offset"])
+        guard case .loop("i", .binary(":", _, _), let body) = statements[2].kind else { return XCTFail("loop") }
+        XCTAssertEqual(body.count, 1)
+        XCTAssertEqual(body[0].line, 6)
+        guard case .expression(.call(.member(.index(.name("z"), _), "clamp"), _)) = statements[3].kind else { return XCTFail("clamp") }
+        guard case .assignment(.name("w"), "=", .call(.name("v"), _)) = statements[4].kind else { return XCTFail("w") }
+        guard case .other = statements[5].kind else { return XCTFail("if") }
+    }
+
+    // MARK: - A script as the tutorials write them
+
+    static let jukesCantor = """
+    ################################################################################
+    # RevBayes Example: Bayesian inference of phylogeny using a Jukes-Cantor model
+    ################################################################################
+
+    ### Read in sequence data for the gene
+    data <- readDiscreteCharacterData("data/primates_and_galeopterus_cytb.nex")
+
+    # Get some useful variables from the data. We need these later on.
+    num_taxa <- data.ntaxa()
+    num_branches <- 2 * num_taxa - 3
+    taxa <- data.taxa()
+
+    moves    = VectorMoves()
+    monitors = VectorMonitors()
+
+    #### specify the Jukes-Cantor substitution model applied uniformly to all sites ###
+    Q <- fnJC(4)
+
+    # Prior distribution on the tree topology
+    topology ~ dnUniformTopology(taxa)
+    moves.append( mvNNI(topology, weight=num_taxa/2.0) )
+    moves.append( mvSPR(topology, weight=num_taxa/10.0) )
+
+    # Branch length prior
+    for (i in 1:num_branches) {
+        bl[i] ~ dnExponential(10.0)
+        moves.append( mvScale(bl[i]) )
+    }
+
+    TL := sum(bl)
+
+    psi := treeAssembly(topology, bl)
+
+    # the sequence evolution model
+    seq ~ dnPhyloCTMC(tree=psi, Q=Q, type="DNA")
+
+    # attach the data
+    seq.clamp(data)
+
+    mymodel = model(Q)
+
+    monitors.append( mnModel(filename="output/primates_cytb_JC.log", printgen=10) )
+    monitors.append( mnFile(filename="output/primates_cytb_JC.trees", printgen=10, psi) )
+    monitors.append( mnScreen(printgen=100, TL) )
+
+    mymcmc = mcmc(mymodel, monitors, moves)
+    mymcmc.run(generations=20000)
+
+    q()
+    """
+
+    func testReadingTheJukesCantorTutorial() throws {
+        let imported = model.readRev(RevImportTests.jukesCantor)
+        print(imported.summary)
+        print(imported.notesText)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        XCTAssertGreaterThanOrEqual(imported.analysisStatements, 10)
+
+        XCTAssertEqual(Set(model.nodes.compactMap { $0.parameterName }),
+                       ["Q", "Q_num_states", "topology", "bl", "bl_lambda", "TL", "psi", "seq"])
+        XCTAssertEqual(try node("Q").nodeType, .function)
+        XCTAssertEqual(try node("Q").distribution?.revName, "fnJC")
+        XCTAssertEqual(try node("topology").nodeType, .randomVariable)
+        XCTAssertTrue(try node("topology").distributionParameters.contains { ($0 as? MatrixTaxaPair)?.taxaList.count == 5 })
+        XCTAssertEqual(try node("psi").distribution?.revName, "fnTreeAssembly", "treeAssembly is another name for fnTreeAssembly")
+        XCTAssertEqual(try parents("psi"), ["topology", "bl"])
+        XCTAssertEqual(try parents("seq"), ["psi", "Q"])
+        XCTAssertEqual(try parents("TL"), ["bl"])
+        XCTAssertEqual(try parents("bl"), ["bl_lambda"])
+        XCTAssertEqual((try node("bl_lambda").constantValue as? NSNumber)?.doubleValue, 10)
+        XCTAssertEqual(try node("bl_lambda").node.type, "RealPos")
+        XCTAssertNotNil((try node("seq").observedValue as? TypeBundle)?.value as? DataMatrix)
+
+        // the branch lengths are on a plate of 2n - 3 = 7
+        XCTAssertEqual(model.plates.count, 1)
+        XCTAssertEqual(model.plates[0].upperRange, 7)
+        XCTAssertEqual(model.plates[0].index, "i")
+        XCTAssertEqual(model.plates[0].embeddedNodes.count, 1)
+        XCTAssertTrue(model.plates[0].contains(node: try node("bl")))
+
+        // every parameter has its arrow, and the graph has been laid out
+        XCTAssertEqual(model.edges.count, 7)
+        XCTAssertGreaterThan(try node("psi").frameOnCanvas.midY, try node("seq").frameOnCanvas.midY)
+        XCTAssertTrue(model.plates[0].frameOnCanvas.contains(try node("bl").frameOnCanvas))
+
+        // and the model that was read is one RevBayes accepts
+        let text = try ModelRevGenerator(model: model, dataDirectory: directory).generate().text
+        XCTAssertTrue(text.contains("for (i in 1:7) {"))
+        XCTAssertTrue(text.contains("bl[i] ~ dnExponential(lambda=bl_lambda)"))
+        XCTAssertTrue(text.contains("psi := fnTreeAssembly(topology=topology, brlens=bl)"))
+        XCTAssertTrue(text.contains("seq.clamp(data_1)"))
+    }
+
+    func testWithoutAnAlignmentTheUserIsToldWhatIsMissing() throws {
+        model.alignedDataMatrices = []
+        let imported = model.readRev(RevImportTests.jukesCantor)
+        print(imported.notesText)
+        XCTAssertNotNil(model.nodes.first { $0.parameterName == "Q" }, "what does not need the data is still read")
+        XCTAssertFalse(imported.notes.isEmpty)
+        XCTAssertTrue(imported.notes.allSatisfy { $0.reason.contains("alignment") }, imported.notesText)
+        XCTAssertTrue(imported.notes.contains { $0.line == 25 }, "the loop over the branches is reported by its line")
+    }
+
+    // MARK: - What cannot be drawn is reported
+
+    func testStatementsThatCannotBePlacedAreReported() throws {
+        let imported = model.readRev("""
+        rate ~ dnExponential(1.0)
+        speed := rate.someMethod()
+        scale ~ dnGamma(2.0, 4.0)
+        scale.setValue(1.0)
+        rates[1] ~ dnExponential(1.0)
+        thing ~ dnNoSuchDistribution(1)
+        other ~ dnNormal(mean=speed, sd=1.0)
+        """)
+        print(imported.notesText)
+        XCTAssertEqual(Set(model.nodes.compactMap { $0.parameterName }).intersection(["rate", "scale", "other"]), ["rate", "scale", "other"])
+        XCTAssertEqual(imported.notes.map { $0.line }, [2, 4, 6])
+        XCTAssertEqual(try node("rates[1]").nodeType, .randomVariable, "one element of a vector is a variable of its own")
+        XCTAssertTrue(imported.notes[0].reason.contains("expression"))
+        XCTAssertTrue(imported.notes[2].reason.contains("dnNoSuchDistribution"))
+        XCTAssertEqual(imported.notes[0].text, "speed := rate.someMethod()")
+        XCTAssertEqual(try parents("scale").count, 2, "numbers written in place become constants")
+    }
+
+    func testAnEmptyOrAnalysisOnlyScriptLeavesTheModelAlone() throws {
+        model.readRev("x ~ dnExponential(1.0)")
+        XCTAssertEqual(model.nodes.count, 2)
+        let imported = model.readRev("moves = VectorMoves()\nmymcmc.run(generations=100)\n")
+        XCTAssertTrue(imported.nodes.isEmpty)
+        XCTAssertEqual(imported.analysisStatements, 2)
+        XCTAssertEqual(model.nodes.count, 2, "the graph is replaced only if the script holds a model")
+    }
+
+    func testStatementsTheModelDoesNotUseAreNotReported() throws {
+        let imported = model.readRev("""
+        out_file <- "output/" + "run"
+        trees <- readTrees("data/some.trees")
+        trees.size()
+        rates ~ dnDirichlet(v(1, 1, 1))
+        Q := fnFreeK(rates, rescaled=FALSE)
+        age := tmrca(trees, 1.0)
+        """)
+        print(imported.summary)
+        XCTAssertEqual(try node("Q").distribution?.revName, "fnFreeK")
+        XCTAssertTrue(try node("Q").distributionParameters.contains { (($0 as? ModelNode)?.constantValue as? NSNumber)?.boolValue == false && ($0 as? ModelNode)?.node.type == "Bool" },
+                      "FALSE becomes a constant")
+        // the trees are reported, because a variable of the model needs them; the file name is not
+        XCTAssertEqual(imported.notes.map { $0.line }, [2])
+        XCTAssertTrue(imported.notes[0].reason.contains("trees"))
+        XCTAssertEqual(imported.otherStatements, 2)
+        // the variable that is missing its tree is in the graph, and the model says what it still needs
+        XCTAssertThrowsError(try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate()) { error in
+            XCTAssertTrue(error.localizedDescription.contains("tmrca needs a value for tree"), error.localizedDescription)
+        }
+    }
+
+    // MARK: - Arithmetic
+
+    func testArithmeticBecomesOperatorVariables() throws {
+        let script = """
+        rate ~ dnExponential(1.0)
+        speed := rate * 2
+        diff := 1.0 - rate
+        neg := -diff
+        root := rate ^ 0.5
+        big := (rate + speed) * rate
+        scale ~ dnExponential(rate / 10.0)
+        half <- 1 / 2
+        """
+        let imported = model.readRev(script)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        XCTAssertEqual(try node("speed").nodeType, .function)
+        XCTAssertEqual(try node("speed").distribution?.revName, "_mul")
+        XCTAssertEqual(try node("speed").distribution?.displayName, "a * b")
+        XCTAssertEqual(try node("speed").node.type, "RealPos", "a positive number times a positive number")
+        XCTAssertEqual(try parents("speed"), ["rate", "speed_second"])
+        XCTAssertEqual((try node("speed_second").constantValue as? NSNumber)?.doubleValue, 2)
+        XCTAssertEqual(try node("diff").distribution?.revName, "_sub")
+        XCTAssertEqual(try node("neg").distribution?.revName, "_uminus")
+        XCTAssertEqual(try node("root").distribution?.revName, "power")
+        XCTAssertEqual(try parents("big"), ["big_first", "rate"], "the part in brackets is a variable of its own")
+        XCTAssertEqual(try parents("big_first"), ["rate", "speed"])
+        XCTAssertEqual(try node("scale_lambda").distribution?.revName, "_div")
+        XCTAssertNil(model.nodes.first { $0.parameterName == "half" }, "arithmetic on plain numbers is worked out, not drawn")
+
+        let written = try model.revScript().text
+        print(written)
+        for line in ["speed := rate * speed_second", "diff := diff_first - rate", "neg := -diff", "big_first := rate + speed",
+                     "big := big_first * rate", "scale_lambda := rate / scale_lambda_second", "scale ~ dnExponential(lambda=scale_lambda)"] {
+            XCTAssertTrue(written.contains(line), "missing: " + line)
+        }
+        XCTAssertTrue(written.contains("root := power("))
+
+        // and back again
+        let second = Model(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)
+        XCTAssertTrue(second.readRev(written).notes.isEmpty)
+        XCTAssertEqual(try second.revScript().text, written)
+
+        // RevBayes takes the script as it was written
+        let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
+        _ = bridge.takeOutput()
+        for line in written.components(separatedBy: "\n") where !line.isEmpty && !line.hasPrefix("#") {
+            bridge.sendParser(line)
+        }
+        let output = bridge.takeOutput() ?? ""
+        XCTAssertFalse(output.lowercased().contains("error"), output)
+    }
+
+    // MARK: - Single elements
+
+    func testSingleElementsOfVectors() throws {
+        let script = """
+        rates ~ dnDirichlet(v(1, 1, 1))
+        first := rates[1]
+        scaled := rates[2] * 10.0
+        mu[1] ~ dnExponential(1.0)
+        mu[2] ~ dnExponential(mu[1])
+        mu[2].clamp(0.5)
+        total := mu[1] + mu[2]
+        both := sum(mu)
+        """
+        let imported = model.readRev(script)
+        print(imported.notesText)
+        XCTAssertEqual(try node("first").distribution?.revName, "[]")
+        XCTAssertEqual(try parents("first"), ["rates", "first_index"])
+        XCTAssertEqual((try node("first_index").constantValue as? NSNumber)?.intValue, 1)
+        XCTAssertEqual(try parents("scaled"), ["scaled_first", "scaled_second"])
+        XCTAssertEqual(try node("scaled_first").distribution?.revName, "[]")
+        XCTAssertEqual(try node("mu[1]").nodeType, .randomVariable)
+        XCTAssertEqual(try parents("mu[2]"), ["mu[1]"])
+        XCTAssertNotNil(try node("mu[2]").observedValue)
+        XCTAssertEqual(try parents("total"), ["mu[1]", "mu[2]"])
+        // the elements cannot be used all together
+        XCTAssertEqual(imported.notes.map { $0.line }, [8])
+        XCTAssertTrue(imported.notes[0].reason.contains("one element at a time"))
+
+        model.nodes.removeAll { $0.parameterName == "both" }
+        model.edges.removeAll { ($0.to as? ModelNode)?.parameterName == "both" }
+        let written = try model.revScript().text
+        print(written)
+        for line in ["first := rates[first_index]", "scaled_first := rates[scaled_first_index]", "mu[1] ~ dnExponential(",
+                     "mu[2] ~ dnExponential(lambda=mu[1])", "mu[2].clamp(0.5)", "total := mu[1] + mu[2]"] {
+            XCTAssertTrue(written.contains(line), "missing: " + line)
+        }
+        let second = Model(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)
+        XCTAssertTrue(second.readRev(written).notes.isEmpty)
+        XCTAssertEqual(try second.revScript().text, written)
+
+        let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
+        _ = bridge.takeOutput()
+        for line in written.components(separatedBy: "\n") where !line.isEmpty && !line.hasPrefix("#") {
+            bridge.sendParser(line)
+        }
+        let output = bridge.takeOutput() ?? ""
+        XCTAssertFalse(output.lowercased().contains("error"), output)
+    }
+
+    // MARK: - Loops
+
+    func testLoopRanges() throws {
+        let imported = model.readRev("""
+        data <- readDiscreteCharacterData("data/primates.nex")
+        n_branches <- 2 * data.ntaxa() - 3
+        for (i in n_branches:1) {
+            bl[i] ~ dnExponential(10.0)
+        }
+        for (j in 1:bl.size()) {
+            w[j] ~ dnNormal(0.0, 1.0)
+        }
+        weights <- v(1, 2, 3, 4)
+        for (k in 1:weights.size()) {
+            z[k] ~ dnExponential(1.0)
+        }
+        for (m in 2:5) {
+            y[m] ~ dnExponential(1.0)
+        }
+        """)
+        print(imported.notesText)
+        func plate(of name: String) throws -> Plate {
+            return try XCTUnwrap(model.plates.first { $0.contains(node: try! node(name)) })
+        }
+        XCTAssertEqual(try plate(of: "bl").upperRange, 7, "a loop counted downwards is the same plate")
+        XCTAssertEqual(try plate(of: "bl").rangeType, Plate.IteratorRange.numberBranches.rawValue, "the plate knows it is over the branches")
+        XCTAssertEqual(try plate(of: "bl").numBranchesFunc, Plate.NumBrFunction.unrooted.rawValue)
+        XCTAssertEqual(try plate(of: "w").upperRange, 7, "the size of a variable on a plate")
+        XCTAssertEqual(try plate(of: "w").rangeType, Plate.IteratorRange.number.rawValue)
+        XCTAssertEqual(try plate(of: "z").upperRange, 4, "the size of a vector of numbers")
+        XCTAssertEqual(imported.notes.map { $0.line }, [13], "a loop that does not start at 1 is not a plate")
+        XCTAssertTrue(try model.revScript().text.contains("for (i in 1:7) {"))
+    }
+
+    // MARK: - Vectors, nested plates, positional arguments
+
+    func testVectorsAndNestedPlates() throws {
+        let imported = model.readRev("""
+        alpha <- v(1, 1, 1, 1)
+        pi ~ dnDirichlet(alpha)
+        er ~ dnDirichlet(v(1,1,1,1,1,1))
+        Q := fnGTR(er, pi)
+        for (i in 1:3) {
+            for (j in 1:2) {
+                m[i][j] ~ dnNormal(0.0, 1.0)
+            }
+        }
+        """)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        XCTAssertEqual(try parents("pi"), ["alpha"])
+        XCTAssertEqual((try node("alpha").node as? PaletteVariable)?.dimension, 1)
+        XCTAssertEqual(try parents("Q"), ["er", "pi"])
+        XCTAssertEqual(model.plates.count, 2)
+        let inner = try XCTUnwrap(model.plates.first { $0.contains(node: try! node("m")) })
+        XCTAssertEqual(inner.upperRange, 2)
+        XCTAssertEqual((inner.outerLoop as? Plate)?.upperRange, 3)
+        let outer = try XCTUnwrap(inner.outerLoop)
+        XCTAssertTrue(outer.frameOnCanvas.contains(inner.frameOnCanvas), "the outer plate is drawn around the inner one")
+        let text = try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate().text
+        XCTAssertTrue(text.contains("m[i][j] ~ dnNormal("), text)
+    }
+
+    // MARK: - Out and back
+
+    func testExportingAndReadingBackGivesTheSameModel() throws {
+        model.readRev(RevImportTests.jukesCantor)
+        let file = try model.exportRev(toFolder: directory.appendingPathComponent("jc"), name: "jc")
+        let written = try String(contentsOf: file, encoding: .utf8)
+        print(written)
+        XCTAssertTrue(written.contains("data_1 <- readDiscreteCharacterData(\"data/data_1.nex\")"))
+        XCTAssertTrue(written.contains("mymodel = model("))
+        XCTAssertFalse(written.contains("moves"), "the moves belong to the MCMC Tool")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: directory.appendingPathComponent("jc/data/data_1.nex").path))
+
+        let second = Model(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)
+        second.alignedDataMatrices = [matrix]
+        let imported = second.readRev(written)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        XCTAssertEqual(try second.revScript().text, written, "reading a script the Model Tool wrote gives the model it was written from")
+        XCTAssertEqual(second.nodes.count, model.nodes.count)
+        XCTAssertEqual(second.plates.count, model.plates.count)
+        XCTAssertEqual(second.edges.count, model.edges.count)
+    }
+}

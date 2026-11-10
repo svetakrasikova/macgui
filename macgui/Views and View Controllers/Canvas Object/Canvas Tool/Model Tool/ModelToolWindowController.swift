@@ -30,6 +30,94 @@ class ModelToolWindowController: InspectorWindowController {
         picker.show(relativeTo: .zero, of: sender, preferredEdge: .minY)
     }
     
+    /// Tidy the graph of the model.
+    @IBAction func neatenGraph(_ sender: Any?) {
+        (contentViewController as? ModelToolViewController)?.canvasViewController?.neatenGraph()
+    }
+    
+    // MARK: - Rev scripts
+    
+    /// Read a Rev script and draw the model it describes.
+    @IBAction func importRev(_ sender: Any?) {
+        guard let model = self.tool as? Model, let window = self.window else { return }
+        let panel = NSOpenPanel()
+        panel.message = "Choose a Rev script. The model it describes is drawn in the Model Tool."
+        panel.prompt = "Import"
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.beginSheetModal(for: window) { response in
+            guard response == .OK, let url = panel.url else { return }
+            guard let data = try? Data(contentsOf: url),
+                  let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
+                NSAlert.runInfoAlert(message: "The file could not be read.", infoText: url.lastPathComponent)
+                return
+            }
+            DispatchQueue.main.async { self.importRev(text: text, named: url.lastPathComponent, into: model) }
+        }
+    }
+    
+    func importRev(text: String, named name: String, into model: Model) {
+        if !model.nodes.isEmpty {
+            let alert = NSAlert()
+            alert.messageText = "Replace the model with the one in \(name)?"
+            alert.informativeText = "The variables and plates that are in the Model Tool now will be removed."
+            alert.addButton(withTitle: "Replace")
+            alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
+        let canvas = (contentViewController as? ModelToolViewController)?.canvasViewController
+        let imported = model.readRev(text, canvas: canvas?.canvasView.bounds.size ?? NSSize(width: 800, height: 800))
+        if !imported.nodes.isEmpty {
+            canvas?.resetCanvasView()
+        }
+        
+        let alert = NSAlert()
+        alert.messageText = imported.nodes.isEmpty ? "No model was found in \(name)." : "The model was read from \(name)."
+        alert.informativeText = imported.nodes.isEmpty && imported.notes.isEmpty ? "The script defines no variables." : imported.summary
+        if !imported.notes.isEmpty {
+            let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 520, height: 220))
+            scroll.hasVerticalScroller = true
+            scroll.borderType = .bezelBorder
+            let textView = NSTextView(frame: scroll.bounds)
+            textView.isEditable = false
+            textView.autoresizingMask = [.width]
+            textView.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
+            textView.textContainerInset = NSSize(width: 4, height: 6)
+            textView.string = imported.notesText
+            scroll.documentView = textView
+            alert.accessoryView = scroll
+        }
+        alert.runModal()
+    }
+    
+    /// Write the model as a Rev script, in a folder with the alignments it reads.
+    @IBAction func exportRev(_ sender: Any?) {
+        guard let model = self.tool as? Model, let window = self.window else { return }
+        do {
+            _ = try model.revScript()
+        } catch {
+            NSAlert.runInfoAlert(message: "The model cannot be written as a Rev script yet.", infoText: error.localizedDescription)
+            return
+        }
+        let panel = NSSavePanel()
+        panel.message = "A folder of this name is made, holding the Rev script and the alignments it reads."
+        panel.prompt = "Export"
+        panel.nameFieldLabel = "Export As:"
+        panel.nameFieldStringValue = "model"
+        panel.beginSheetModal(for: window) { response in
+            guard response == .OK, let chosen = panel.url else { return }
+            let folder = chosen.deletingPathExtension()
+            do {
+                let file = try model.exportRev(toFolder: folder, name: folder.lastPathComponent)
+                NSWorkspace.shared.activateFileViewerSelecting([file])
+            } catch {
+                DispatchQueue.main.async {
+                    NSAlert.runInfoAlert(message: "The model could not be exported.", infoText: error.localizedDescription)
+                }
+            }
+        }
+    }
+    
     @IBAction func checkModelClicked(_ sender: NSButton) {
         // validate the model tool, show the succeed message like in Xcode build or fail message, possibly highlight the problematic nodes, add a button to see the log of active issues
         guard let model = self.tool as? Model else { return }

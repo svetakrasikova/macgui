@@ -117,9 +117,12 @@ final class RevBayesCatalog {
             return list.filter { count[$0.name]! > 1 }
         }
 
+        for d in list where d.operatorSymbol != nil {
+            d.name = d.displayName
+        }
         for d in duplicated(list) {
             let signature = d.parameters.map { $0.name + ": " + $0.type + String(repeating: "[]", count: $0.dimension) }.joined(separator: ", ")
-            d.name = "\(d.revName) (\(signature))"
+            d.name = "\(d.displayName) (\(signature))"
         }
         for d in duplicated(list) {
             d.name += " \u{2192} " + d.domain + String(repeating: "[]", count: d.domainDimension ?? 0)

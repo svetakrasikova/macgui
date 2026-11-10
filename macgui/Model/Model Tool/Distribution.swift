@@ -27,6 +27,7 @@ class Distribution: NSObject, Codable, NSCoding {
         case parameters
         case revName
         case domainDimension
+        case aliases
     }
     
     enum DistributionError: Error {
@@ -46,6 +47,25 @@ class Distribution: NSObject, Codable, NSCoding {
     /// The dimension of the variable that is produced: 0 for a scalar, 1 for a
     /// vector, ... Nil if unknown, in which case any dimension is assumed to fit.
     var domainDimension: Int?
+    
+    /// Other names RevBayes knows the distribution or function by (treeAssembly for fnTreeAssembly, say).
+    var aliases: [String] = []
+    
+    /// The operators that RevBayes keeps as functions under an internal name.
+    static let operatorSymbols: [String: String] = ["_add": "+", "_sub": "-", "_mul": "*", "_div": "/", "_uminus": "-",
+                                                    "_lt": "<", "_le": "<=", "_eq": "==", "_ne": "!=", "_ge": ">=", "_gt": ">", "[]": "[]"]
+    
+    /// The symbol, if this is an operator rather than a function called by name.
+    var operatorSymbol: String? {
+        return Distribution.operatorSymbols[revName]
+    }
+    
+    /// What the user reads for the function: its Rev name, or for an operator how it is written.
+    var displayName: String {
+        guard let symbol = operatorSymbol else { return revName }
+        if symbol == "[]" { return "a[i]  (one element)" }
+        return parameters.count == 1 ? "\(symbol) a" : "a \(symbol) b"
+    }
     
     /// Whether the distribution (or function) can define the given variable:
     /// it has to produce the variable's type, or a more specific one, in the
@@ -69,6 +89,7 @@ class Distribution: NSObject, Codable, NSCoding {
         coder.encode(parameters, forKey: Key.parameters.rawValue)
         coder.encode(revName, forKey: Key.revName.rawValue)
         coder.encode(domainDimension as NSNumber?, forKey: Key.domainDimension.rawValue)
+        coder.encode(aliases, forKey: "aliases")
 
     }
 
@@ -79,6 +100,7 @@ class Distribution: NSObject, Codable, NSCoding {
         parameters = coder.decodeObject(forKey: Key.parameters.rawValue) as! [Parameter]
         revName = coder.decodeObject(forKey: Key.revName.rawValue) as? String ?? name
         domainDimension = (coder.decodeObject(forKey: Key.domainDimension.rawValue) as? NSNumber)?.intValue
+        aliases = coder.decodeObject(forKey: "aliases") as? [String] ?? []
     }
     
     required init (from decoder: Decoder) throws {
@@ -90,6 +112,7 @@ class Distribution: NSObject, Codable, NSCoding {
             self.parameters = try container.decode([Parameter].self,    forKey: .parameters)
             self.revName = try container.decodeIfPresent(String.self, forKey: .revName) ?? self.name
             self.domainDimension = try container.decodeIfPresent(Int.self, forKey: .domainDimension)
+            self.aliases = (try? container.decodeIfPresent([String].self, forKey: .aliases)) ?? []
             
         }
         catch {
