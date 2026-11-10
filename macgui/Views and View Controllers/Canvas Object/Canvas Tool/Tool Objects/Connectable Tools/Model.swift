@@ -98,6 +98,21 @@ class Model: DataTool {
         coder.encode(errors, forKey: Key.errors.rawValue)
     }
     
+    /// A variable that is a parameter of another is connected to it by an
+    /// edge. Should an edge be missing while the parameter is still set, it is
+    /// put back, so that the arrow is drawn and the choice is not lost when
+    /// the variable is next edited.
+    func restoreMissingEdges() {
+        for node in nodes {
+            for case let parent as ModelNode in node.distributionParameters where nodes.contains(parent) {
+                if !edges.contains(where: { $0.from === parent && $0.to === node }),
+                   let edge = Connection(to: node, from: parent, type: .modelParameter) {
+                    edges.append(edge)
+                }
+            }
+        }
+    }
+    
     /// The palette, distributions and functions are not document data: they
     /// describe what the RevBayes core offers, so they are read from the core.
     func loadCatalog() {

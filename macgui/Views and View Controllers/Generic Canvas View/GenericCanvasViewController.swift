@@ -180,7 +180,18 @@ class GenericCanvasViewController: NSViewController, NSWindowDelegate {
         }
     }
     
+    /// Whether a press of the Delete key was made in this canvas: on the
+    /// canvas itself or on one of the objects on it. The notification of the
+    /// key reaches every canvas that is open (the main one and each Model
+    /// Tool's), and only the one it was pressed in may delete its selection.
+    func isDeleteKeyPressedHere(_ notification: NSNotification) -> Bool {
+        guard let sender = notification.object as? NSViewController else { return false }
+        return sender === self || children.contains { $0 === sender }
+    }
+    
     @objc func deleteSelectedCanvasObjects(notification: NSNotification){
+        
+        guard isDeleteKeyPressedHere(notification) else { return }
         
         var numConnectionsToDelete = 0
         for childController in children {

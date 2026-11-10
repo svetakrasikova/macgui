@@ -94,8 +94,22 @@ class ActionButton: NSButton {
     }
     
     override func mouseEntered(with event: NSEvent) {
+        // only for the button's own tracking area: the pointer is over the button itself
+        guard event.trackingArea?.owner === self || event.trackingArea == nil && isPointerInside else { return }
         mouseIsInside = true
         buttonState = .highlighted
+    }
+    
+    /// Whether the pointer is over the button now.
+    var isPointerInside: Bool {
+        guard let window = self.window else { return false }
+        return bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
+    }
+    
+    /// The pointer has left the tool the button is on, so it is not over the button either.
+    func pointerLeftTool() {
+        mouseIsInside = false
+        buttonState = .idle
     }
     
     override func mouseExited(with event: NSEvent) {
@@ -133,7 +147,12 @@ class ActionButton: NSButton {
     }
    
     override func updateTrackingAreas() {
-        self.addTrackingArea(NSTrackingArea(rect: self.bounds, options: [.mouseEnteredAndExited, .mouseMoved, .activeInKeyWindow], owner: self, userInfo: nil))
+        super.updateTrackingAreas()
+        // one tracking area, the size of the button
+        for area in trackingAreas where area.owner === self {
+            removeTrackingArea(area)
+        }
+        self.addTrackingArea(NSTrackingArea(rect: self.bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow], owner: self, userInfo: nil))
     }
     override func makeBackingLayer() -> CALayer {
         return shapeLayer

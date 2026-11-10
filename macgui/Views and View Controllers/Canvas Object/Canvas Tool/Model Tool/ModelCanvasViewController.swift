@@ -70,10 +70,6 @@ class ModelCanvasViewController: GenericCanvasViewController {
                                                selector: #selector(deleteSelectedCanvasObjects(notification:)),
                                                name: .didSelectDeleteKey,
                                                object: nil)
-        NotificationCenter.default.addObserver(self,
-                                               selector: #selector(deleteSelectedCanvasObjects(notification:)),
-                                               name: .didSelectDeleteKey,
-                                               object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(updateChildViewControllerAppearance), name: UserDefaults.didChangeNotification, object: nil)
         
         NotificationCenter.default.addObserver(self, selector: #selector(changeModelParameterName(notification:)), name: .didChangeModelParameterName, object: nil)
@@ -208,6 +204,7 @@ class ModelCanvasViewController: GenericCanvasViewController {
             addLoopView(loop: plate)
       
         }
+        model.restoreMissingEdges()
         for edge in model.edges {
             addArrowView(connection: edge)
         }

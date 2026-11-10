@@ -101,7 +101,7 @@ class CanvasViewController: GenericCanvasViewController {
 // MARK: - Add and Delete Canvas Objects
     
     @objc override func deleteSelectedCanvasObjects(notification: NSNotification){
-        guard self.view.window?.isMainWindow ?? true else { return  }
+        guard isDeleteKeyPressedHere(notification) else { return }
         super.deleteSelectedCanvasObjects(notification: notification)
         reset()
 

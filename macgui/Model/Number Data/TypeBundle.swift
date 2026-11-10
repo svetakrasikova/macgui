@@ -9,7 +9,14 @@
 import Cocoa
 
 @objcMembers
-class TypeBundle: NSObject, NSCoding {
+class TypeBundle: NSObject, NSCoding, NSCopying {
+
+    /// A text field that is bound to a value copies the value it shows. A
+    /// bundle is not changed once it is made, so it serves as its own copy.
+    func copy(with zone: NSZone? = nil) -> Any {
+        return self
+    }
+
 
     enum CodingKeys: String {
         case value, type, dimension, valueString

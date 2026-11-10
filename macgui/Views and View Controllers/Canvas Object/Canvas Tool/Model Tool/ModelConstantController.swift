@@ -66,14 +66,41 @@ class ModelConstantController: ModelPaletteItemController {
         switch variable.dimension {
         case 0:
             displayValueSelector(hideTextField: false)
-            let onlyNumbersFormatter = NumberFormatter()
-            onlyNumbersFormatter.minimumFractionDigits = 2
-            valueTextField.formatter = onlyNumbersFormatter
+            valueTextField.formatter = ModelConstantController.formatter(forType: variable.type)
         default:
-            displayValueSelector(hideTextField: true)
-            addTypedValueField(for: variable)
+            // the values are typed into the Value field; the number of values
+            // typed is the length of the vector
+            displayValueSelector(hideTextField: false)
+            prepareTypedValueField(for: variable)
         }
         
+    }
+    
+    /// How a single value of the given type is shown and what may be typed
+    /// for it: whole numbers only for the integer types, and nothing outside
+    /// the range of the type.
+    class func formatter(forType type: String) -> NumberFormatter {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.usesGroupingSeparator = false
+        switch type {
+        case "Integer", "Natural", "IntegerPos":
+            formatter.allowsFloats = false
+            formatter.maximumFractionDigits = 0
+            formatter.minimumFractionDigits = 0
+            formatter.roundingMode = .halfEven
+            if type == "Natural" { formatter.minimum = 0 }
+            if type == "IntegerPos" { formatter.minimum = 1 }
+        default:
+            formatter.minimumFractionDigits = 2
+            formatter.maximumFractionDigits = 10
+            if type == "RealPos" { formatter.minimum = 0 }
+            if type == "Probability" {
+                formatter.minimum = 0
+                formatter.maximum = 1
+            }
+        }
+        return formatter
     }
     
     // MARK: - Typing a vector or a matrix
@@ -98,31 +125,60 @@ class ModelConstantController: ModelPaletteItemController {
         }
     }
     
-    /// The field for typing the values, shown for vectors and matrices.
+    /// The field in which the values of a vector or matrix are typed.
     private(set) var typedValueField: NSTextField?
     
-    private func addTypedValueField(for variable: PaletteVariable) {
-        guard typedValueField == nil, variable.dimension <= 2, let stack = popupStack.superview as? NSStackView else { return }
-        let label = NSTextField(labelWithString: "or type")
-        label.alignment = .right
-        label.font = valueTextField.font
-        let field = NSTextField(string: "")
-        field.placeholderString = variable.dimension == 1 ? "1, 1, 1, 1" : "1, 2; 3, 4"
-        field.toolTip = variable.dimension == 1
-            ? "The values of the vector, separated by commas or spaces."
-            : "The rows of the matrix, separated by semicolons; the values in a row by commas or spaces."
-        let row = NSStackView(views: [label, field])
-        row.orientation = .horizontal
-        row.spacing = popupStack.spacing
-        field.widthAnchor.constraint(greaterThanOrEqualToConstant: 140).isActive = true
-        let index = (stack.arrangedSubviews.firstIndex(of: popupStack) ?? stack.arrangedSubviews.count - 1) + 1
-        stack.insertArrangedSubview(row, at: index)
-        typedValueField = field
-        // show values that were typed before
-        if let bundle = modelNode?.constantValue as? TypeBundle, bundle.value is [Any], bundle.valueString.hasPrefix("[") {
-            field.stringValue = bundle.valueString.replacingOccurrences(of: "], [", with: "; ")
-                .replacingOccurrences(of: "[", with: "").replacingOccurrences(of: "]", with: "")
+    /// A menu of the number lists that have been read in, if there are any.
+    private(set) var dataMenu: NSPopUpButton?
+    
+    private func prepareTypedValueField(for variable: PaletteVariable) {
+        guard typedValueField == nil, variable.dimension <= 2 else { return }
+        // the field is bound to a single number for a scalar; here it holds a list
+        valueTextField.unbind(.value)
+        valueTextField.formatter = nil
+        valueTextField.placeholderString = variable.dimension == 1 ? "1, 1, 1, 1" : "1, 2; 3, 4"
+        let explanation = variable.dimension == 1
+            ? "Type the values of the vector, separated by commas. The vector is as long as the list of values."
+            : "Type the rows of the matrix, separated by semicolons, with the values in a row separated by commas."
+        valueTextField.toolTip = explanation
+        for case let label as NSTextField in textFieldStack.arrangedSubviews where label !== valueTextField {
+            label.stringValue = "Values"
+            label.toolTip = explanation
         }
+        typedValueField = valueTextField
+        
+        // values typed (or chosen) before
+        valueTextField.stringValue = ""
+        if let bundle = modelNode?.constantValue as? TypeBundle, bundle.value is [Any] {
+            valueTextField.stringValue = ModelConstantController.editableText(of: bundle)
+        }
+        
+        // number lists read in by a Read Numbers tool can be used as the values
+        let lists = valueData.filter { $0.value is [Any] }
+        if !lists.isEmpty {
+            let menu = NSPopUpButton(frame: .zero, pullsDown: true)
+            menu.addItem(withTitle: "From Data")
+            for list in lists {
+                menu.addItem(withTitle: list.valueString)
+            }
+            menu.target = self
+            menu.action = #selector(dataListChosen(_:))
+            menu.toolTip = "Use a list of numbers that was read in by a Read Numbers tool."
+            textFieldStack.addArrangedSubview(menu)
+            dataMenu = menu
+        }
+    }
+    
+    /// The values of a constant as they are typed: "1.0, 1.0" or "1.0, 2.0; 3.0, 4.0".
+    class func editableText(of bundle: TypeBundle) -> String {
+        return bundle.valueString.replacingOccurrences(of: "], [", with: "; ")
+            .replacingOccurrences(of: "[", with: "").replacingOccurrences(of: "]", with: "")
+    }
+    
+    @objc private func dataListChosen(_ sender: NSPopUpButton) {
+        guard sender.indexOfSelectedItem > 0, let title = sender.titleOfSelectedItem else { return }
+        typedValueField?.stringValue = title.replacingOccurrences(of: "], [", with: "; ")
+            .replacingOccurrences(of: "[", with: "").replacingOccurrences(of: "]", with: "")
     }
     
     /// Read typed values as a constant of the given type: a vector such as
@@ -174,26 +230,30 @@ class ModelConstantController: ModelPaletteItemController {
         return TypeBundle(value: rows as [Any], type: type, dimension: 2, valueString: "[" + rows.map(literal).joined(separator: ", ") + "]")
     }
     
-    @IBAction override func saveClicked(_ sender: NSButton) {
-        if let field = typedValueField, !field.stringValue.trimmingCharacters(in: .whitespaces).isEmpty,
-           let modelNode = modelNode, let variable = modelNode.node as? PaletteVariable {
-            do {
-                modelNode.constantValue = try ModelConstantController.parseTypedConstant(field.stringValue, type: variable.type, dimension: variable.dimension)
-            } catch {
-                let alert = NSAlert()
-                alert.messageText = "The values could not be used."
-                alert.informativeText = error.localizedDescription
-                alert.runModal()
-                return
-            }
+    /// Take the typed values of a vector or matrix as the value of the
+    /// constant. Returns false, after saying why, if they cannot be used.
+    @discardableResult
+    func commitTypedValues() -> Bool {
+        guard let field = typedValueField, let modelNode = modelNode, let variable = modelNode.node as? PaletteVariable else { return true }
+        do {
+            modelNode.constantValue = try ModelConstantController.parseTypedConstant(field.stringValue, type: variable.type, dimension: variable.dimension)
+            return true
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "The values could not be used."
+            alert.informativeText = error.localizedDescription
+            alert.runModal()
+            return false
         }
+    }
+    
+    @IBAction override func saveClicked(_ sender: NSButton) {
+        guard commitTypedValues() else { return }
         super.saveClicked(sender)
     }
     
     func displayValueSelector(hideTextField: Bool) {
-            textFieldStack.isHidden = hideTextField
-            popupStack.isHidden = !hideTextField
+        textFieldStack.isHidden = hideTextField
+        popupStack.isHidden = !hideTextField
     }
-    
-   
 }

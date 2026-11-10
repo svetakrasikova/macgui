@@ -169,18 +169,17 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
 
     // MARK: - Mouse Events
     
+    // The information and inspector buttons track the pointer themselves, so
+    // that each is highlighted only while the pointer is over it, not
+    // whenever it is somewhere over the tool.
     override func mouseEntered(with event: NSEvent) {
-        infoButton.mouseEntered(with: event)
-        inspectorButton.mouseEntered(with: event)
         super.mouseEntered(with: event)
-        
     }
     
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
-        infoButton.mouseExited(with: event)
-        inspectorButton.mouseExited(with: event)
-
+        infoButton.pointerLeftTool()
+        inspectorButton.pointerLeftTool()
     }
     
     
@@ -216,6 +215,8 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
     /// glass in its bottom left corner) can show.
     var hasContentsToInspect: Bool {
         switch self.tool {
+        case is MCMC:
+            return false    // its samples are looked at in the Tree Set and Numbers tools
         case let numbers as NumberSet:
             return !numbers.traces.isEmpty
         case let tool as DataTool:
@@ -380,7 +381,9 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
                 case .readnumbers:
                     (tool as! ReadNumbers).openFileBrowser()
                 case .model?:
-                    resetModelToolWindowController()
+                    // one window for the model, however often it is opened:
+                    // a second window on the same model would hold its own
+                    // selection and act on the model behind the first one's back
                     modelToolWindowController.showWindow(self)
                 case .parsimony?:
                     resetParsimonyWindowController()
@@ -405,6 +408,7 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
     }
     
     func inspectorButtonClicked() {
+        if self.tool is MCMC { return }
         if self.tool is NumberSet {
             numberSetWindowController?.showWindow(self)
             return
@@ -437,7 +441,7 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
             case .treeset:
                 return true
             case .mcmc:
-                return true
+                return false
             case .bootstrap, .simulate:
                 return true
             case .parsimony:

@@ -668,7 +668,12 @@ class MCMCToolTests: XCTestCase {
             XCTAssertTrue(windowController.responds(to: try XCTUnwrap(button.action)))
         }
         XCTAssertEqual(buttons.map { $0.isEnabled }, [true, true, false], "nothing is running")
-        XCTAssertTrue(try XCTUnwrap(analysisView.notebookButton).isDescendant(of: bar))
+        // the notebook lies on the workspace of the analysis, not in the bar
+        let notebook = try XCTUnwrap(analysisView.notebookButton)
+        XCTAssertFalse(notebook.isDescendant(of: bar))
+        let notebookFrame = notebook.convert(notebook.bounds, to: nil)
+        XCTAssertLessThanOrEqual(notebookFrame.maxY, barFrame.minY, "below the bar")
+        XCTAssertTrue(canvasFrame.intersects(notebookFrame), "over the workspace")
 
         let toolbarActions = (windowController.window?.toolbar?.items ?? []).compactMap { ($0.view as? NSControl)?.action }.map { NSStringFromSelector($0) }
         XCTAssertFalse(toolbarActions.contains("runAnalysis:"), "the window's toolbar no longer carries them")
@@ -1035,5 +1040,123 @@ class MCMCToolTests: XCTestCase {
         analysis.tools.append(simulate)
         analysis.arrows.append(try XCTUnwrap(Connection(to: simulate, from: model, type: .purple)))
         XCTAssertEqual(simulate.unresolvedReasons, ["The model has no random variable of character data to simulate."])
+    }
+
+    // MARK: - Fixes to the tools on the canvas and the constant editor
+
+    func testTheMCMCToolHasNoInspector() throws {
+        try buildGTRGamma()
+        mcmc.trees = [try Tree(newickString: "((A:1,B:1):1,C:1);")]
+        let controller = try XCTUnwrap(NSStoryboard.loadVC(.canvasTool) as? CanvasToolViewController)
+        controller.tool = mcmc
+        _ = controller.view
+        controller.updateStateBadge()
+        XCTAssertTrue(controller.inspectorButton.isHidden, "its samples are inspected on the Tree Set and Numbers tools")
+        XCTAssertFalse(controller.hasContentsToInspect)
+
+        let treeSet = TreeSet(frameOnCanvas: frame, analysis: analysis)
+        treeSet.trees = mcmc.trees
+        let treeSetController = try XCTUnwrap(NSStoryboard.loadVC(.canvasTool) as? CanvasToolViewController)
+        treeSetController.tool = treeSet
+        _ = treeSetController.view
+        treeSetController.updateStateBadge()
+        XCTAssertFalse(treeSetController.inspectorButton.isHidden)
+    }
+
+    /// A button on a tool is highlighted while the pointer is over the button, not while it is elsewhere on the tool.
+    func testToolButtonsHighlightOnlyUnderThePointer() throws {
+        let controller = try XCTUnwrap(NSStoryboard.loadVC(.canvasTool) as? CanvasToolViewController)
+        controller.tool = readData
+        _ = controller.view
+        let enteredTool = try XCTUnwrap(NSEvent.enterExitEvent(with: .mouseEntered, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil))
+        controller.mouseEntered(with: enteredTool)
+        XCTAssertEqual(controller.infoButton.buttonState, .idle, "the pointer is on the tool but not on the button")
+        XCTAssertEqual(controller.inspectorButton.buttonState, .idle)
+
+        controller.infoButton.updateTrackingAreas()
+        XCTAssertEqual(controller.infoButton.trackingAreas.filter { $0.owner === controller.infoButton }.count, 1)
+        XCTAssertEqual(controller.infoButton.trackingAreas.first?.rect, controller.infoButton.bounds, "the button tracks its own rectangle")
+        controller.infoButton.buttonState = .highlighted
+        controller.mouseExited(with: enteredTool)
+        XCTAssertEqual(controller.infoButton.buttonState, .idle)
+    }
+
+    /// A vector constant is given its values by typing them into the Value field.
+    func testTypingTheValuesOfAVectorConstantInItsEditor() throws {
+        let vector = try XCTUnwrap(catalog.variables.first { $0.type == "RealPos" && $0.dimension == 1 })
+        let node = ModelNode(name: vector.type, frameOnCanvas: frame, analysis: analysis, node: vector)
+        node.nodeType = .constant
+        node.parameterName = "alpha"
+        model.nodes.append(node)
+
+        func editor() throws -> ModelConstantController {
+            let controller = try XCTUnwrap(NSStoryboard.loadVC(.constantController) as? ModelConstantController)
+            controller.modelNode = node
+            _ = controller.view
+            return controller
+        }
+        var controller = try editor()
+        let field = try XCTUnwrap(controller.typedValueField, "the editor of a vector has a field for its values")
+        XCTAssertFalse(controller.textFieldStack.isHidden)
+        XCTAssertFalse(field.isHidden)
+        XCTAssertEqual(field.placeholderString, "1, 1, 1, 1")
+        XCTAssertTrue(field.toolTip?.contains("as long as the list") == true)
+        XCTAssertEqual(controller.textFieldStack.arrangedSubviews.compactMap { ($0 as? NSTextField)?.stringValue }.first, "Values")
+
+        field.stringValue = "1, 1, 1, 1"
+        XCTAssertTrue(controller.commitTypedValues())
+        let bundle = try XCTUnwrap(node.constantValue as? TypeBundle)
+        XCTAssertEqual(bundle.valueString, "[1.0, 1.0, 1.0, 1.0]")
+        XCTAssertEqual(node.unresolvedProblems(in: model), [])
+
+        // reopening the editor shows the values again
+        controller = try editor()
+        XCTAssertEqual(controller.typedValueField?.stringValue, "1.0, 1.0, 1.0, 1.0")
+
+        // a scalar still has its single number
+        let scalar = try constant("rate", "RealPos", 2)
+        let scalarController = try XCTUnwrap(NSStoryboard.loadVC(.constantController) as? ModelConstantController)
+        scalarController.modelNode = scalar
+        _ = scalarController.view
+        XCTAssertNil(scalarController.typedValueField)
+    }
+
+    /// A constant of an integer type shows and accepts whole numbers only.
+    func testIntegerConstantsHaveNoDecimals() throws {
+        for type in ["Integer", "Natural", "IntegerPos"] {
+            let formatter = ModelConstantController.formatter(forType: type)
+            XCTAssertEqual(formatter.string(from: 4), "4", type)
+            XCTAssertEqual(formatter.string(from: NSNumber(value: 4.0)), "4", type)
+            XCTAssertEqual(formatter.number(from: "12")?.intValue, 12, type)
+            var value: AnyObject?
+            XCTAssertFalse(formatter.getObjectValue(&value, for: "4.5", errorDescription: nil), "\(type): 4.5 is refused")
+        }
+        var value: AnyObject?
+        XCTAssertFalse(ModelConstantController.formatter(forType: "Natural").getObjectValue(&value, for: "-1", errorDescription: nil))
+        XCTAssertTrue(ModelConstantController.formatter(forType: "Integer").getObjectValue(&value, for: "-1", errorDescription: nil))
+        XCTAssertFalse(ModelConstantController.formatter(forType: "IntegerPos").getObjectValue(&value, for: "0", errorDescription: nil))
+
+        // real numbers keep their decimals, within the range of their type
+        let real = ModelConstantController.formatter(forType: "RealPos")
+        XCTAssertEqual(real.string(from: 10), "10.00")
+        XCTAssertEqual(real.string(from: NSNumber(value: 0.125)), "0.125")
+        XCTAssertFalse(real.getObjectValue(&value, for: "-0.5", errorDescription: nil))
+        XCTAssertFalse(ModelConstantController.formatter(forType: "Probability").getObjectValue(&value, for: "1.5", errorDescription: nil))
+        XCTAssertTrue(ModelConstantController.formatter(forType: "Real").getObjectValue(&value, for: "-0.5", errorDescription: nil))
+
+        // the editor of an integer constant uses it
+        let numCats = try constant("num_cats", "Integer", 4)
+        let controller = try XCTUnwrap(NSStoryboard.loadVC(.constantController) as? ModelConstantController)
+        controller.modelNode = numCats
+        _ = controller.view
+        XCTAssertEqual(controller.valueTextField.stringValue, "4")
+        XCTAssertEqual((controller.valueTextField.formatter as? NumberFormatter)?.allowsFloats, false)
+    }
+}
+
+extension ModelNode {
+    /// The problems the Rev generator finds with this node alone.
+    func unresolvedProblems(in model: Model) -> [String] {
+        return model.unresolvedReasons.filter { $0.contains(self.descriptiveName) }
     }
 }

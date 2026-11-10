@@ -19,7 +19,7 @@ class AnalysisViewController: NSViewController {
     @IBOutlet weak var toolView: NSCollectionView!
     
     
-    /// The lab notebook of the analysis, at the right of the bar.
+    /// The lab notebook of the analysis, in the top right corner of its workspace.
     private(set) var notebookButton: NSButton?
     
     /// The bar above the Analysis Workspace, with the controls that act on the analysis.
@@ -68,18 +68,26 @@ class AnalysisViewController: NSViewController {
         runStatusLabel.lineBreakMode = .byTruncatingTail
         runStatusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         
+        // The notebook belongs to the analysis, so it lies on the workspace of
+        // the analysis (each analysis has its own), not among the controls.
         let notebook = NSButton(image: NSImage(named: "Notebook") ?? NSImage(), target: self, action: #selector(notebookClicked(_:)))
         notebook.isBordered = false
         notebook.imageScaling = .scaleProportionallyUpOrDown
         notebook.toolTip = "Open the notebook of this analysis"
         notebook.setAccessibilityLabel("Notebook")
         notebook.translatesAutoresizingMaskIntoConstraints = false
-        notebook.widthAnchor.constraint(equalToConstant: 34).isActive = true
-        notebook.heightAnchor.constraint(equalToConstant: 34).isActive = true
+        notebook.wantsLayer = true
+        notebook.shadow = {
+            let shadow = NSShadow()
+            shadow.shadowBlurRadius = 4
+            shadow.shadowOffset = NSSize(width: 0, height: -1)
+            shadow.shadowColor = NSColor.black.withAlphaComponent(0.35)
+            return shadow
+        }()
         
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        let stack = NSStackView(views: [check, run, stop, runStatusLabel, spacer, notebook])
+        let stack = NSStackView(views: [check, run, stop, runStatusLabel, spacer])
         stack.orientation = .horizontal
         stack.alignment = .centerY
         stack.spacing = 8
@@ -88,6 +96,7 @@ class AnalysisViewController: NSViewController {
         bar.addSubview(stack)
         bar.addSubview(separator)
         view.addSubview(bar)
+        view.addSubview(notebook, positioned: .above, relativeTo: nil)
         
         // the workspace used to start at the top of the view
         for constraint in view.constraints where constraint.firstAttribute == .top && constraint.secondAttribute == .top {
@@ -108,6 +117,10 @@ class AnalysisViewController: NSViewController {
             separator.leadingAnchor.constraint(equalTo: bar.leadingAnchor),
             separator.trailingAnchor.constraint(equalTo: bar.trailingAnchor),
             separator.bottomAnchor.constraint(equalTo: bar.bottomAnchor),
+            notebook.widthAnchor.constraint(equalToConstant: 56),
+            notebook.heightAnchor.constraint(equalToConstant: 56),
+            notebook.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -18),
+            notebook.topAnchor.constraint(equalTo: bar.bottomAnchor, constant: 12),
         ])
         analysisBar = bar
         checkButton = check

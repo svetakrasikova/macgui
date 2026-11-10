@@ -267,6 +267,8 @@ class ModelVariableController: ModelPaletteItemController {
     @IBAction override func saveClicked(_ sender: NSButton) {
         
         if let delegate = self.delegate as? ModelCanvasViewController, let modelNode = self.modelNode, let selectedDistribution = distributions.first(where: { $0.name == distributionPopup.selectedItem?.title}) {
+            // the choices made before, if the same distribution is kept
+            let previousParameters: [Any] = modelNode.distribution?.name == selectedDistribution.name ? modelNode.distributionParameters : []
             modelNode.distribution = selectedDistribution
             modelNode.distributionParameters.removeAll()
             let numberOfParam = selectedDistribution.parameters.count
@@ -276,6 +278,15 @@ class ModelVariableController: ModelPaletteItemController {
                 let parameterStackView = parametersStack[index]
                 for subview in parameterStackView.subviews {
                     if let parameterPopup = subview as? NSPopUpButton {
+                        // A menu with nothing to choose from says nothing about
+                        // the parameter, so what was chosen before is kept. (The
+                        // menu lists the variables connected to this one; if a
+                        // connection is not there, the choice must not be wiped.)
+                        if parameterPopup.numberOfItems <= 1, index < previousParameters.count,
+                           previousParameters[index] is ModelNode || previousParameters[index] is MatrixTaxaPair || previousParameters[index] is String {
+                            modelNode.distributionParameters[index] = previousParameters[index]
+                            break
+                        }
                         if let parameterNode = delegate.model?.nodes.first(where: {$0.parameterName == parameterPopup.selectedItem?.title}) {
                             modelNode.distributionParameters[index] = parameterNode
                         } else {
