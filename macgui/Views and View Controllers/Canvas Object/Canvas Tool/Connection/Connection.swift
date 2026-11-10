@@ -47,8 +47,8 @@ class Connection: NSObject, NSCoding {
         case .parameterSamples:
             guard let to = to as? NumberSet, let from = from as? MCMC else { return }
             to.traces = from.parameterTraces
-        case .purple:
-            break   // a Model Tool to an MCMC Tool: the model is read when the analysis is run
+        case .purple, .numberSummary, .treeSummary:
+            break   // the tool at the end reads from the tool at the start when it needs to
         default:
             print("No action defined for connection type", self.type)
         }

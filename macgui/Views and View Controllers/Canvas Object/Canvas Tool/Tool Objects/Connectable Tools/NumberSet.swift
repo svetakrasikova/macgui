@@ -2,8 +2,10 @@
 //  NumberSet.swift
 //  macgui
 //
-//  The Numbers tool: collects the sampled values of the parameters of an
-//  analysis (everything an MCMC Tool samples that is not a tree).
+//  The Number Set tool: collects the sampled values of the parameters of an
+//  analysis (everything an MCMC Tool samples that is not a tree), shows them
+//  as they were sampled, and sets how much of each run is burn-in. Summaries
+//  are made by the Number Set Summary tool connected to it.
 //
 
 import Cocoa
@@ -36,8 +38,8 @@ class NumberSet: Connectable {
     /// Ask for the settings of the tool (the information button).
     func editSettings(in window: NSWindow?) {
         let alert = NSAlert()
-        alert.messageText = "Numbers Tool"
-        alert.informativeText = "The first part of each run can be left out of the summaries as burn-in. The samples themselves are kept."
+        alert.messageText = "Number Set Tool"
+        alert.informativeText = "The first part of each run is burn-in: it is not passed on to a Number Set Summary tool. The samples themselves are kept, and shown in grey in the viewer."
         let field = NSTextField(string: String(format: "%.0f", burninFraction * 100))
         field.alignment = .right
         field.frame = NSRect(x: 150, y: 0, width: 50, height: 22)
@@ -74,7 +76,7 @@ class NumberSet: Connectable {
     init(frameOnCanvas: NSRect, analysis: Analysis) {
         super.init(name: ToolType.numberset.rawValue, frameOnCanvas: frameOnCanvas, analysis: analysis)
         self.inlets = [Connector(type: .parameterSamples)]
-        self.outlets = []
+        self.outlets = [Connector(type: .numberSummary)]
     }
 
     required init?(coder aDecoder: NSCoder) {
@@ -82,6 +84,10 @@ class NumberSet: Connectable {
         traces = aDecoder.decodeObject(forKey: Key.traces.rawValue) as? [ParameterTrace] ?? []
         if aDecoder.containsValue(forKey: Key.burninFraction.rawValue) {
             burninFraction = aDecoder.decodeDouble(forKey: Key.burninFraction.rawValue)
+        }
+        // a tool saved before its samples could be passed on has no outlet
+        if !outlets.contains(where: { $0.type == .numberSummary }) {
+            outlets.append(Connector(type: .numberSummary))
         }
     }
 

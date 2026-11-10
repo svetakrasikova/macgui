@@ -42,6 +42,7 @@ class Connector: NSObject, NSCoding {
         case .purple: return NSColor.purple
         case .modelParameter: return NSColor.black
         case .readnumbers: return Color.cyan.rawValue
+        case .numberSummary: return NSColor.brown
         case .generic: return NSColor.clear
         }
     }
@@ -57,6 +58,8 @@ enum ConnectorType: String {
     case unalignedData = "blue"
     case modelParameter = "black"
     case readnumbers = "cyan"
+    /// From a Number Set tool to the tool that summarizes its samples.
+    case numberSummary = "brown"
     case generic = "clear"
 }
 

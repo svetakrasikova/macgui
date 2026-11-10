@@ -2,13 +2,15 @@
 //  NumberSetWindowController.swift
 //  macgui
 //
-//  The window of the Numbers tool: a summary of each sampled parameter and a
-//  plot of the samples of the selected one. Built in code.
+//  The viewer of the Number Set tool: the sampled values as they were taken,
+//  one sample to a line. Built in code.
 //
 
 import Cocoa
 
-/// Plots the samples of a parameter in the order they were taken, one line per run.
+/// Plots the samples of a parameter in the order they were taken, one line
+/// per run. Not shown anywhere at present; kept for the graphs of the Number
+/// Set Summary tool.
 class TracePlotView: NSView {
 
     var trace: ParameterTrace? {
@@ -24,19 +26,12 @@ class TracePlotView: NSView {
         NSBezierPath(rect: bounds.insetBy(dx: 0.5, dy: 0.5)).stroke()
 
         let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: NSColor.secondaryLabelColor]
-        guard let trace = trace, let low = trace.values.min(), let high = trace.values.max() else {
-            let text = NSAttributedString(string: "Select a parameter to see its samples.", attributes: attributes)
-            text.draw(at: NSPoint(x: bounds.midX - text.size().width / 2, y: bounds.midY - 6))
-            return
-        }
+        guard let trace = trace, let low = trace.values.min(), let high = trace.values.max() else { return }
 
         let plot = bounds.insetBy(dx: 12, dy: 20)
         let range = high > low ? high - low : 1.0
         NSAttributedString(string: String(format: "%.5g", high), attributes: attributes).draw(at: NSPoint(x: plot.minX, y: plot.maxY + 3))
         NSAttributedString(string: String(format: "%.5g", low), attributes: attributes).draw(at: NSPoint(x: plot.minX, y: plot.minY - 16))
-        let title = NSAttributedString(string: trace.name, attributes: attributes)
-        title.draw(at: NSPoint(x: plot.maxX - title.size().width, y: plot.maxY + 3))
-
         for (index, run) in trace.runs.enumerated() where run.count > 0 {
             let path = NSBezierPath()
             path.lineWidth = 1
@@ -55,37 +50,27 @@ class NumberSetWindowController: NSWindowController, NSTableViewDataSource, NSTa
 
     let tool: NumberSet
 
-    private let table = NSTableView()
-    private let plot = TracePlotView()
+    let table = NSTableView()
     private let statusLabel = NSTextField(labelWithString: "")
     private var observers: [NSKeyValueObservation] = []
 
-    /// The traces shown: those of the tool without their burn-in.
-    private var traces: [ParameterTrace] = []
-
-    /// The columns of the table, with how each is computed.
-    static let columns: [(id: String, title: String, width: CGFloat, value: (ParameterTrace) -> String)] = [
-        ("name", "Parameter", 150, { $0.name }),
-        ("mean", "Mean", 80, { format($0.mean) }),
-        ("sd", "Std. dev.", 80, { format($0.standardDeviation) }),
-        ("median", "Median", 80, { format($0.median) }),
-        ("lower", "95% HPD lower", 100, { format($0.hpd95.lower) }),
-        ("upper", "95% HPD upper", 100, { format($0.hpd95.upper) }),
-        ("ess", "ESS", 60, { String(format: "%.0f", $0.effectiveSampleSize) }),
-    ]
-
-    class func format(_ value: Double) -> String {
-        return value.isNaN ? "–" : String(format: "%.5g", value)
+    /// One line of the table: a sample of one run.
+    struct Row {
+        var run: Int            // from 1
+        var sample: Int         // from 1, within the run
+        var isBurnin: Bool
     }
+    private(set) var rows: [Row] = []
+    private var traces: [ParameterTrace] = []
 
     init(tool: NumberSet) {
         self.tool = tool
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 520),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 520),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable],
                               backing: .buffered, defer: false)
         window.title = tool.descriptiveName
         window.isReleasedWhenClosed = false
-        window.minSize = NSSize(width: 480, height: 360)
+        window.minSize = NSSize(width: 480, height: 300)
         super.init(window: window)
         buildContent()
         observers = [
@@ -100,16 +85,11 @@ class NumberSetWindowController: NSWindowController, NSTableViewDataSource, NSTa
     }
 
     private func buildContent() {
-        for column in NumberSetWindowController.columns {
-            let tableColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(column.id))
-            tableColumn.title = column.title
-            tableColumn.width = column.width
-            table.addTableColumn(tableColumn)
-        }
         table.usesAlternatingRowBackgroundColors = true
         table.dataSource = self
         table.delegate = self
-        table.allowsMultipleSelection = false
+        table.allowsMultipleSelection = true
+        table.columnAutoresizingStyle = .noColumnAutoresizing
         let scrollView = NSScrollView()
         scrollView.documentView = table
         scrollView.hasVerticalScroller = true
@@ -119,18 +99,14 @@ class NumberSetWindowController: NSWindowController, NSTableViewDataSource, NSTa
         statusLabel.textColor = .secondaryLabelColor
         statusLabel.lineBreakMode = .byTruncatingTail
         statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let stack = NSStackView(views: [statusLabel, scrollView, plot])
+        let stack = NSStackView(views: [statusLabel, scrollView])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
         stack.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        for view in [scrollView, plot] as [NSView] {
-            view.translatesAutoresizingMaskIntoConstraints = false
-            view.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32).isActive = true
-        }
-        plot.heightAnchor.constraint(equalToConstant: 170).isActive = true
-        scrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: 120).isActive = true
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32).isActive = true
         scrollView.setContentHuggingPriority(.defaultLow, for: .vertical)
 
         let content = NSView()
@@ -144,38 +120,71 @@ class NumberSetWindowController: NSWindowController, NSTableViewDataSource, NSTa
         window?.contentView = content
     }
 
+    /// Lay the samples out line by line: the runs one after another, each in the order it was sampled.
     func reload() {
-        let selected = table.selectedRow
-        traces = tool.summarizedTraces
+        traces = tool.traces
+        rows = []
+        let runs = traces.first?.runs ?? []
+        for (runIndex, run) in runs.enumerated() {
+            let discarded = Int((Double(run.count) * tool.burninFraction).rounded(.down))
+            for sample in 0..<run.count {
+                rows.append(Row(run: runIndex + 1, sample: sample + 1, isBurnin: sample < discarded))
+            }
+        }
+
+        // a column for the run and the sample, then one for each parameter
+        for column in table.tableColumns {
+            table.removeTableColumn(column)
+        }
+        for (id, title, width) in [("run", "Run", CGFloat(40)), ("sample", "Sample", CGFloat(60))] {
+            let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
+            column.title = title
+            column.width = width
+            table.addTableColumn(column)
+        }
+        for (index, trace) in traces.enumerated() {
+            let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("p\(index)"))
+            column.title = trace.name
+            column.width = 90
+            column.headerCell.alignment = .right
+            table.addTableColumn(column)
+        }
         table.reloadData()
+
         if traces.isEmpty {
             statusLabel.stringValue = "No samples yet. Connect an MCMC Tool to this tool and run the analysis."
-            plot.trace = nil
         } else {
-            let runs = traces.first?.runs.count ?? 0
-            let kept = traces.first?.values.count ?? 0
-            statusLabel.stringValue = "\(traces.count) parameters, \(kept) of \(tool.sampleCount) samples from \(runs) \(runs == 1 ? "run" : "runs") (the first \(String(format: "%.0f", tool.burninFraction * 100))% of each run is left out as burn-in; change it with the tool's information button)."
-            let row = selected >= 0 && selected < traces.count ? selected : 0
-            table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-            plot.trace = traces[row]
+            let burnin = rows.filter { $0.isBurnin }.count
+            statusLabel.stringValue = "\(rows.count) samples of \(traces.count) parameters from \(runs.count) \(runs.count == 1 ? "run" : "runs"). "
+                + "The first \(String(format: "%.0f", tool.burninFraction * 100))% of each run (\(burnin) samples, shown in grey) is burn-in and is not passed on; change it with the tool's information button."
         }
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int {
-        return traces.count
+        return rows.count
+    }
+
+    /// The text of a cell, for a row and the identifier of a column.
+    func text(row: Int, column id: String) -> String {
+        guard row < rows.count else { return "" }
+        let line = rows[row]
+        switch id {
+        case "run": return String(line.run)
+        case "sample": return String(line.sample)
+        default:
+            guard let index = Int(id.dropFirst()), index < traces.count, line.run - 1 < traces[index].runs.count,
+                  line.sample - 1 < traces[index].runs[line.run - 1].count else { return "" }
+            return String(format: "%.6g", traces[index].runs[line.run - 1][line.sample - 1])
+        }
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        guard let id = tableColumn?.identifier.rawValue, row < traces.count,
-              let column = NumberSetWindowController.columns.first(where: { $0.id == id }) else { return nil }
-        let field = NSTextField(labelWithString: column.value(traces[row]))
-        field.alignment = id == "name" ? .left : .right
+        guard let id = tableColumn?.identifier.rawValue, row < rows.count else { return nil }
+        let field = NSTextField(labelWithString: text(row: row, column: id))
+        field.alignment = .right
+        field.font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+        field.textColor = rows[row].isBurnin ? .tertiaryLabelColor : .labelColor
         field.lineBreakMode = .byTruncatingTail
         return field
-    }
-
-    func tableViewSelectionDidChange(_ notification: Notification) {
-        let row = table.selectedRow
-        plot.trace = row >= 0 && row < traces.count ? traces[row] : nil
     }
 }

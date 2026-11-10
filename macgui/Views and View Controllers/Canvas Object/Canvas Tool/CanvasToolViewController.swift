@@ -132,6 +132,37 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
         return _numberSetWindowController
     }
     
+    // MARK: - Summary Tool Windows
+    
+    private var _numberSetSummaryWindowController: NumberSetSummaryWindowController? = nil
+    
+    var numberSetSummaryWindowController: NumberSetSummaryWindowController? {
+        if _numberSetSummaryWindowController == nil, let summary = self.tool as? NumberSetSummary {
+            _numberSetSummaryWindowController = NumberSetSummaryWindowController(tool: summary)
+        }
+        return _numberSetSummaryWindowController
+    }
+    
+    /// The window that shows the consensus tree of a Tree Set Summary tool.
+    private(set) var consensusWindowController: TreeCloseUpWindowController?
+    
+    /// Work out the majority-rule consensus of the trees and show it.
+    func showConsensusTree() {
+        guard let summary = self.tool as? TreeSetSummary else { return }
+        guard let consensus = MajorityRuleConsensus(trees: summary.trees) else {
+            let alert = NSAlert()
+            alert.messageText = summary.source == nil ? "Connect a Tree Set tool to this tool." : "The Tree Set tool has no trees yet."
+            alert.runModal()
+            return
+        }
+        consensusWindowController?.close()
+        let controller = TreeCloseUpWindowController(tree: consensus.tree, title: "Majority-rule consensus of \(consensus.treeCount) trees")
+        controller.window?.title = "Majority-Rule Consensus of \(consensus.treeCount) Trees"
+        consensusWindowController = controller
+        controller.showWindow(self)
+        controller.fillWindow()
+    }
+    
     // MARK: - Tree Inspector Window
     
     private var _treeInspectorWindowController: TreeInspectorWindowController? = nil
@@ -219,6 +250,10 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
             return false    // its samples are looked at in the Tree Set and Numbers tools
         case let numbers as NumberSet:
             return !numbers.traces.isEmpty
+        case let summary as NumberSetSummary:
+            return !summary.traces.isEmpty
+        case let summary as TreeSetSummary:
+            return !summary.trees.isEmpty
         case let tool as DataTool:
             switch tool.dataToolType {
             case .matrixData: return isDisplayDataTool() && !tool.dataMatrices.isEmpty
@@ -290,6 +325,8 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
         
         _mcmcWindowController?.window?.close()
         _numberSetWindowController?.window?.close()
+        _numberSetSummaryWindowController?.window?.close()
+        consensusWindowController?.window?.close()
         
         closePopover()
         invalidatePopoverTimers()
@@ -392,6 +429,10 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
                     mcmcWindowController?.showWindow(self)
                 case .numberset?:
                     (tool as? NumberSet)?.editSettings(in: view.window)
+                case .numbersetsummary?:
+                    numberSetSummaryWindowController?.showWindow(self)
+                case .treesetsummary?:
+                    showConsensusTree()
                 default:
                     self.presentAsModalWindow(sheetViewController)
                 }
@@ -411,6 +452,14 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
         if self.tool is MCMC { return }
         if self.tool is NumberSet {
             numberSetWindowController?.showWindow(self)
+            return
+        }
+        if self.tool is NumberSetSummary {
+            numberSetSummaryWindowController?.showWindow(self)
+            return
+        }
+        if self.tool is TreeSetSummary {
+            showConsensusTree()
             return
         }
         guard let tool = self.tool as? DataTool else { return }

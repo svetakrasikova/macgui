@@ -415,7 +415,7 @@ class MCMCToolTests: XCTestCase {
         windowController.showWindow(nil)
         defer { windowController.close() }
         windowController.window?.layoutIfNeeded()
-        XCTAssertEqual(windowController.numberOfRows(in: NSTableView()), numbers.traces.count)
+        XCTAssertEqual(windowController.numberOfRows(in: NSTableView()), 10, "one line for each sample of each run")
     }
 
     func testParameterSummaries() {

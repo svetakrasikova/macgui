@@ -20,6 +20,8 @@ enum ToolType: String, CaseIterable {
     case readnumbers
     case mcmc
     case numberset
+    case numbersetsummary
+    case treesetsummary
 }
 
 extension CanvasViewController {
@@ -49,6 +51,10 @@ extension CanvasViewController {
             return MCMC(frameOnCanvas: frame, analysis: analysis)
         case .numberset:
             return NumberSet(frameOnCanvas: frame, analysis: analysis)
+        case .numbersetsummary:
+            return NumberSetSummary(frameOnCanvas: frame, analysis: analysis)
+        case .treesetsummary:
+            return TreeSetSummary(frameOnCanvas: frame, analysis: analysis)
         }
     }
 }
@@ -79,7 +85,11 @@ extension ToolObject {
         case .mcmc:
             return "MCMC Tool"
         case .numberset:
-            return "Numbers Tool"
+            return "Number Set Tool"
+        case .numbersetsummary:
+            return "Number Set Summary Tool"
+        case .treesetsummary:
+            return "Tree Set Summary Tool"
             
         }
     }

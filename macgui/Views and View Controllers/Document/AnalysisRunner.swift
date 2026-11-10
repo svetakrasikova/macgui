@@ -30,6 +30,10 @@ extension ToolObject {
             }
         case let tool as MCMC:
             return tool.settingsProblems()
+        case let tool as NumberSetSummary:
+            return tool.source == nil ? ["No Number Set tool is connected to its inlet."] : []
+        case let tool as TreeSetSummary:
+            return tool.source == nil ? ["No Tree Set tool is connected to its inlet."] : []
         case is Align, is Parsimony, is Bootstrap:
             // these produce their output when the analysis is run
             let connectable = self as! Connectable
@@ -211,7 +215,7 @@ struct AnalysisCheck {
         for case let mcmc as MCMC in tools {
             let targets = analysis.arrows.filter { $0.from === mcmc }.map { $0.to }
             if !targets.contains(where: { $0 is TreeSet }) && !targets.contains(where: { $0 is NumberSet }) {
-                issues.append(AnalysisIssue(tool: mcmc, message: "No Tree Set or Numbers tool is connected, so the samples stay on the MCMC Tool.", isError: false))
+                issues.append(AnalysisIssue(tool: mcmc, message: "No Tree Set or Number Set tool is connected, so the samples stay on the MCMC Tool.", isError: false))
             }
         }
     }

@@ -257,6 +257,18 @@ extension TreeSetView {
                 
                 NSBezierPath.strokeLine(from: l, to: r)
                 
+                // a label on an internal node, such as the support of a group in a consensus tree
+                if isCloseUp, !node.isRoot, !node.name.isEmpty {
+                    var attributes = labelAttributes
+                    if let font = labelAttributes[.font] as? NSFont {
+                        attributes[.font] = NSFont.systemFont(ofSize: max(font.pointSize * 0.8, 8))
+                    }
+                    attributes[.foregroundColor] = NSColor.darkGray
+                    let label = NSAttributedString(string: node.name, attributes: attributes)
+                    let size = label.size()
+                    label.draw(at: NSPoint(x: a.x + 3, y: a.y - size.height - 1))
+                }
+                
                 
             } else {
                 
