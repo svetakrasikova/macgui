@@ -175,10 +175,13 @@ class ResizableCanvasObjectViewController: CanvasObjectViewController, ActionBut
         } else {
             loop.updateOuterLoop(nil)
         }
-        for node in loop.embeddedNodes {
-            if let toolVC = canvasVC.findVCByTool(node) {
-                toolVC.checkForLoopInclusion()
-            }
+        // Placing, moving or resizing a loop can take nodes in as well as leave
+        // them behind, so every node on the canvas is checked, not only the
+        // ones that were inside before.
+        for child in canvasVC.children {
+            guard let toolVC = child as? CanvasObjectViewController, !(toolVC is ResizableCanvasObjectViewController) else { continue }
+            guard toolVC.tool is Connectable else { continue }
+            toolVC.checkForLoopInclusion()
         }
     }
 

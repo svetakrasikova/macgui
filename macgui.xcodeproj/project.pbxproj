@@ -183,6 +183,7 @@
 		C0FFEE000000000000000012 /* RevBayesCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000011 /* RevBayesCatalog.swift */; };
 		C0FFEE000000000000000022 /* RevBayesCatalogTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000021 /* RevBayesCatalogTests.swift */; };
 		C0FFEE000000000000000032 /* AnalysisArchivingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000031 /* AnalysisArchivingTests.swift */; };
+		C0FFEE000000000000000042 /* ModelPlateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000041 /* ModelPlateTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -382,6 +383,7 @@
 		C0FFEE000000000000000013 /* CoreIntrospection.hpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.h; path = CoreIntrospection.hpp; sourceTree = "<group>"; };
 		C0FFEE000000000000000021 /* RevBayesCatalogTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RevBayesCatalogTests.swift; sourceTree = "<group>"; };
 		C0FFEE000000000000000031 /* AnalysisArchivingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnalysisArchivingTests.swift; sourceTree = "<group>"; };
+		C0FFEE000000000000000041 /* ModelPlateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelPlateTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -494,6 +496,7 @@
 			isa = PBXGroup;
 			children = (
 				144BE141239B07BA0001B2EF /* DataMatrixTests.swift */,
+				C0FFEE000000000000000041 /* ModelPlateTests.swift */,
 				C0FFEE000000000000000031 /* AnalysisArchivingTests.swift */,
 				C0FFEE000000000000000021 /* RevBayesCatalogTests.swift */,
 			);
@@ -1222,6 +1225,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				144BE142239B07BA0001B2EF /* DataMatrixTests.swift in Sources */,
+				C0FFEE000000000000000042 /* ModelPlateTests.swift in Sources */,
 				C0FFEE000000000000000032 /* AnalysisArchivingTests.swift in Sources */,
 				C0FFEE000000000000000022 /* RevBayesCatalogTests.swift in Sources */,
 				14640BAB2383331500358042 /* InspectorViewControllerTests.swift in Sources */,
