@@ -19,7 +19,7 @@ class AnalysisViewController: NSViewController {
     @IBOutlet weak var toolView: NSCollectionView!
     
     
-    /// The lab notebook of the analysis, in the top right corner of its workspace.
+    /// The lab notebook of the analysis, at the right end of the bar above the workspace.
     private(set) var notebookButton: NSButton?
     
     /// The bar above the Analysis Workspace, with the controls that act on the analysis.
@@ -31,13 +31,17 @@ class AnalysisViewController: NSViewController {
     
     static let analysisBarHeight: CGFloat = 44
     
-    /// The side of the lab-notebook icon on the workspace.
-    static let notebookIconSize: CGFloat = 84
+    /// The side of the lab-notebook icon in the bar.
+    static let notebookIconSize: CGFloat = 36
+    
+    /// The side of a tool in the strip of tools below the workspace.
+    static let toolIconSize: CGFloat = 60
     
     override func viewDidLoad() {
         super.viewDidLoad()
         registerForDragAndDrop()
         addAnalysisBar()
+        layOutToolStrip()
         NotificationCenter.default.addObserver(self, selector: #selector(analysisRunDidChange(notification:)), name: .analysisRunDidChange, object: nil)
     }
     
@@ -71,26 +75,18 @@ class AnalysisViewController: NSViewController {
         runStatusLabel.lineBreakMode = .byTruncatingTail
         runStatusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         
-        // The notebook belongs to the analysis, so it lies on the workspace of
-        // the analysis (each analysis has its own), not among the controls.
+        // A window is one analysis, so the notebook of the analysis is among
+        // the controls of the window: at the right end of the bar.
         let notebook = NSButton(image: NSImage(named: "Notebook") ?? NSImage(), target: self, action: #selector(notebookClicked(_:)))
         notebook.isBordered = false
         notebook.imageScaling = .scaleProportionallyUpOrDown
         notebook.toolTip = "Open the notebook of this analysis"
         notebook.setAccessibilityLabel("Notebook")
         notebook.translatesAutoresizingMaskIntoConstraints = false
-        notebook.wantsLayer = true
-        notebook.shadow = {
-            let shadow = NSShadow()
-            shadow.shadowBlurRadius = 4
-            shadow.shadowOffset = NSSize(width: 0, height: -1)
-            shadow.shadowColor = NSColor.black.withAlphaComponent(0.35)
-            return shadow
-        }()
         
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        let stack = NSStackView(views: [check, run, stop, runStatusLabel, spacer])
+        let stack = NSStackView(views: [check, run, stop, runStatusLabel, spacer, notebook])
         stack.orientation = .horizontal
         stack.alignment = .centerY
         stack.spacing = 8
@@ -99,7 +95,6 @@ class AnalysisViewController: NSViewController {
         bar.addSubview(stack)
         bar.addSubview(separator)
         view.addSubview(bar)
-        view.addSubview(notebook, positioned: .above, relativeTo: nil)
         
         // the workspace used to start at the top of the view
         for constraint in view.constraints where constraint.firstAttribute == .top && constraint.secondAttribute == .top {
@@ -122,8 +117,6 @@ class AnalysisViewController: NSViewController {
             separator.bottomAnchor.constraint(equalTo: bar.bottomAnchor),
             notebook.widthAnchor.constraint(equalToConstant: AnalysisViewController.notebookIconSize),
             notebook.heightAnchor.constraint(equalToConstant: AnalysisViewController.notebookIconSize),
-            notebook.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -18),
-            notebook.topAnchor.constraint(equalTo: bar.bottomAnchor, constant: 12),
         ])
         analysisBar = bar
         checkButton = check
@@ -132,12 +125,79 @@ class AnalysisViewController: NSViewController {
         notebookButton = notebook
     }
     
+    // MARK: - The outcome of a check
+    
+    /// Say in the bar how a check came out. It stays until the analysis is run or checked again.
+    func showCheckResult(errors: Int, warnings: Int) {
+        func count(_ n: Int, _ one: String, _ many: String) -> String { return n == 1 ? "1 \(one)" : "\(n) \(many)" }
+        let symbol: String, text: String, color: NSColor
+        if errors > 0 {
+            symbol = "xmark.circle.fill"
+            text = "Check failed: " + count(errors, "problem", "problems")
+            color = .systemRed
+        } else if warnings > 0 {
+            symbol = "exclamationmark.triangle.fill"
+            text = "Check passed, with " + count(warnings, "warning", "warnings")
+            color = .systemOrange
+        } else {
+            symbol = "checkmark.circle.fill"
+            text = "Check passed: ready to run"
+            color = .systemGreen
+        }
+        let result = NSMutableAttributedString()
+        if let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(.init(paletteColors: [color])) {
+            let attachment = NSTextAttachment()
+            attachment.image = image
+            result.append(NSAttributedString(attachment: attachment))
+            result.append(NSAttributedString(string: " "))
+        }
+        result.append(NSAttributedString(string: text, attributes: [.foregroundColor: errors > 0 ? color : NSColor.labelColor,
+                                                                    .font: NSFont.systemFont(ofSize: NSFont.systemFontSize)]))
+        runStatusLabel.attributedStringValue = result
+        checkResultText = text
+    }
+    
+    /// What the bar says about the last check, if it is showing.
+    private(set) var checkResultText: String?
+    
+    // MARK: - The strip of tools
+    
+    /// The tools are in one row, from the left, in the middle of the height of their strip.
+    func layOutToolStrip() {
+        guard let toolView = toolView, let scrollView = toolView.enclosingScrollView,
+              let layout = toolView.collectionViewLayout as? NSCollectionViewFlowLayout else { return }
+        scrollView.hasVerticalScroller = false
+        scrollView.hasHorizontalScroller = true
+        scrollView.autohidesScrollers = true
+        let side = AnalysisViewController.toolIconSize
+        let height = scrollView.contentView.bounds.height
+        let above = max(((height - side) / 2).rounded(.down), 0)
+        let insets = NSEdgeInsets(top: above, left: 14, bottom: max(height - side - above, 0), right: 14)
+        let current = layout.sectionInset
+        if layout.scrollDirection != .horizontal || layout.itemSize != NSSize(width: side, height: side)
+            || current.top != insets.top || current.bottom != insets.bottom || current.left != insets.left {
+            layout.scrollDirection = .horizontal
+            layout.itemSize = NSSize(width: side, height: side)
+            layout.minimumLineSpacing = 12          // between one tool and the next
+            layout.minimumInteritemSpacing = 0
+            layout.sectionInset = insets
+            layout.invalidateLayout()
+        }
+    }
+    
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        layOutToolStrip()
+    }
+    
     /// Run and Check are offered when nothing is running, Stop when something is.
     @objc func analysisRunDidChange(notification: Notification) {
         guard let runner = notification.object as? AnalysisRunner, runner.analysis === canvasViewController?.analysis else { return }
         runButton?.isEnabled = !runner.isRunning
         checkButton?.isEnabled = !runner.isRunning
         stopButton?.isEnabled = runner.isRunning
+        checkResultText = nil
+        runStatusLabel.textColor = .secondaryLabelColor
         if runner.isRunning, let tool = runner.currentTool {
             let pass = runner.currentPass.map { " (pass \($0.pass) of \($0.of) of the loop)" } ?? ""
             runStatusLabel.stringValue = "Running: \(tool.descriptiveName)\(pass)"
@@ -155,7 +215,7 @@ class AnalysisViewController: NSViewController {
         toolView.setDraggingSourceOperationMask(.every, forLocal: true)
     }
     
-// Setting up the canvas according to the selected analysis in the navigator view
+// Putting an analysis on the canvas
     func setCanvasToDefault() {
         canvasViewController?.analysis = nil
     }

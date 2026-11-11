@@ -105,6 +105,13 @@ class TreeSet: DataTool {
     }
     
     
+    /// Take the trees a tool has produced, in place of those it gave before.
+    func replaceTrees(from tool: DataTool, with newTrees: [Tree]) {
+        removeTreeSource(hash: tool.description.hashValue)
+        trees.append(contentsOf: newTrees)
+        addTreeSource(tool: tool, key: tool.description, count: newTrees.count)
+    }
+    
     func connectTreeData(from: DataTool) {
         trees.append(contentsOf: from.trees)
         addTreeSource(tool: from, key: from.description, count: from.trees.count)

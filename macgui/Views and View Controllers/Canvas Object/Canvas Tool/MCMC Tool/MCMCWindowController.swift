@@ -491,7 +491,7 @@ class MCMCWindowController: NSWindowController {
                 if tool.isRunning {
                     self.statusLabel.stringValue = "The analysis is running. Use Stop Analysis in the main window to end it early."
                 } else if tool.progress >= 1.0 {
-                    self.statusLabel.stringValue = "Done: \(tool.trees.count) trees and \(tool.parameterTraces.count) parameters sampled. Files are in \(tool.outputDirectory?.path ?? "")"
+                    self.statusLabel.stringValue = "Done: \(tool.sampledTreeCount) trees and \(tool.sampledParameterCount) parameters sampled. Files are in \(tool.outputDirectory?.path ?? "")"
                 } else {
                     self.statusLabel.stringValue = "The chain is run when the analysis is run (Run Analysis in the main window)."
                 }

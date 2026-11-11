@@ -291,8 +291,9 @@ class MCMCToolTests: XCTestCase {
             XCTAssertTrue(succeeded, mcmc.log)
             XCTAssertFalse(mcmc.isRunning)
             XCTAssertEqual(mcmc.progress, 1.0)
-            XCTAssertEqual(mcmc.trees.count, 3)
+            XCTAssertEqual(mcmc.sampledTreeCount, 3)
             XCTAssertEqual(treeSet.trees.count, 3)
+            XCTAssertTrue(mcmc.trees.isEmpty, "the MCMC Tool hands its samples on and keeps none")
         }
     }
 
@@ -446,7 +447,8 @@ class MCMCToolTests: XCTestCase {
         XCTAssertEqual(alpha.runs.count, 2, "one series of samples per run")
         XCTAssertEqual(alpha.runs.map { $0.count }, [5, 5], "generations 0, 10, ..., 40")
         XCTAssertTrue(alpha.values.allSatisfy { $0 > 0 })
-        XCTAssertEqual(mcmc.trees.count, 10, "the trees of both runs")
+        XCTAssertEqual(mcmc.sampledTreeCount, 10, "the trees of both runs")
+        XCTAssertTrue(mcmc.trees.isEmpty, "the MCMC Tool keeps none of them")
 
         // the samples are saved with the document
         let data = try NSKeyedArchiver.archivedData(withRootObject: analysis!, requiringSecureCoding: false)
@@ -684,8 +686,142 @@ class MCMCToolTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(started), 10, "it stops promptly")
         XCTAssertFalse(mcmc.isRunning)
         XCTAssertLessThan(mcmc.progress, 1.0)
-        XCTAssertFalse(mcmc.trees.isEmpty, "the samples taken before the stop are kept")
-        XCTAssertEqual(treeSet.trees.count, mcmc.trees.count)
+        XCTAssertFalse(treeSet.trees.isEmpty, "the samples taken before the stop are kept")
+        XCTAssertEqual(treeSet.trees.count, mcmc.sampledTreeCount)
+    }
+
+    /// The program holds one RevBayes, so a second analysis is not started while one is running.
+    func testOnlyOneAnalysisRunsAtATime() throws {
+        try buildGTRGamma()
+        mcmc.generations = 2_000_000    // long enough to be running throughout; it is stopped at the end
+        mcmc.burnin = 0
+
+        // a second analysis, in a window of its own
+        let other = Analysis(name: "the other analysis")
+        let otherData = ReadData(frameOnCanvas: frame, analysis: other)
+        otherData.alignedDataMatrices = readData.alignedDataMatrices
+        other.tools = [otherData]
+        let windowController = try XCTUnwrap(NSStoryboard(name: "Main", bundle: nil).instantiateController(withIdentifier: "Document Window Controller") as? MainWindowController)
+        windowController.showWindow(nil)
+        defer { windowController.close() }
+        let split = try XCTUnwrap(windowController.contentViewController as? MainSplitViewController)
+        _ = split.detailViewController.view
+        split.detailViewController.addAnalysisToCanvas(analysis: other)
+        let window = try XCTUnwrap(windowController.window)
+
+        XCTAssertNil(AnalysisRunner.runningAnalysis)
+        let first = AnalysisRunner(analysis: analysis)
+        let finished = expectation(description: "the first analysis finishes")
+        var firstOutcome: AnalysisRunner.Outcome?
+        first.start { outcome in
+            firstOutcome = outcome
+            finished.fulfill()
+        }
+        XCTAssertTrue(first.isRunning)
+        XCTAssertTrue(AnalysisRunner.runningAnalysis === analysis)
+
+        // Run in the other window says why not, and starts nothing
+        windowController.runAnalysis(nil)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertNil(windowController.runner, "the second analysis was not started")
+        let sheet = try XCTUnwrap(window.attachedSheet, "the user is told")
+        window.endSheet(sheet)
+
+        // and a runner asked directly refuses as well
+        var refused: AnalysisRunner.Outcome?
+        AnalysisRunner(analysis: other).start { refused = $0 }
+        guard case .failed(let message)? = refused else { return XCTFail("the second run was not refused: \(String(describing: refused))") }
+        XCTAssertTrue(message.contains("Only one analysis can run at a time"), message)
+        XCTAssertTrue(first.isRunning, "the first analysis is undisturbed")
+
+        first.stop()
+        wait(for: [finished], timeout: 120)
+        guard case .stopped? = firstOutcome else { return XCTFail("the first analysis did not stop cleanly: \(String(describing: firstOutcome))") }
+        XCTAssertNil(AnalysisRunner.runningAnalysis, "and then another may run")
+    }
+
+    /// A check says how it came out; a run that would replace results asks first.
+    func testCheckGivesFeedbackAndRunWarnsBeforeReplacingResults() throws {
+        try buildGTRGamma()
+        let treeSet = TreeSet(frameOnCanvas: frame, analysis: analysis)
+        let numbers = NumberSet(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools += [treeSet, numbers]
+
+        let windowController = try XCTUnwrap(NSStoryboard(name: "Main", bundle: nil).instantiateController(withIdentifier: "Document Window Controller") as? MainWindowController)
+        windowController.showWindow(nil)
+        defer { windowController.close() }
+        let split = try XCTUnwrap(windowController.contentViewController as? MainSplitViewController)
+        let analysisView = split.detailViewController
+        _ = analysisView.view
+        analysisView.addAnalysisToCanvas(analysis: analysis)
+        let window = try XCTUnwrap(windowController.window)
+        func dismissSheet() {
+            if let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .cancel) }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        }
+
+        // a check that fails says so, in the bar and in a sheet
+        windowController.checkAnalysis(nil)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        XCTAssertEqual(analysisView.checkResultText?.hasPrefix("Check failed: "), true, analysisView.checkResultText ?? "nothing")
+        XCTAssertNotNil(window.attachedSheet, "the list of problems")
+        dismissSheet()
+
+        // a check that passes says so too
+        analysis.arrows.append(try XCTUnwrap(Connection(to: treeSet, from: mcmc, type: .treedata)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: numbers, from: mcmc, type: .parameterSamples)))
+        windowController.checkAnalysis(nil)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        XCTAssertEqual(analysisView.checkResultText, "Check passed: ready to run")
+        XCTAssertNotNil(window.attachedSheet, "and says in what order the tools will run")
+        dismissSheet()
+
+        // nothing has been run yet, so there is nothing to replace
+        XCTAssertTrue(AnalysisCheck(analysis: analysis).resultsToBeReplaced.isEmpty)
+
+        // results of an earlier run
+        let trace = ParameterTrace(name: "alpha", runs: [[1, 2, 3]])
+        numbers.traces = [trace]
+        treeSet.trees = [try Tree(newickString: "((A:1,B:1):1,(C:1,D:1):1);")]
+        // it is the tools that collect the samples that are named, not the MCMC Tool
+        let replaced = AnalysisCheck(analysis: analysis).resultsToBeReplaced
+        XCTAssertEqual(replaced.count, 2)
+        XCTAssertTrue(replaced[0].tool === treeSet)
+        XCTAssertEqual(replaced[0].holds, "1 tree")
+        XCTAssertTrue(replaced[1].tool === numbers)
+        XCTAssertEqual(replaced[1].holds, "samples of 1 parameter")
+
+        // Run asks before any tool is run; Cancel leaves everything as it was
+        windowController.runAnalysis(nil)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        let question = try XCTUnwrap(windowController.overwriteAlert)
+        XCTAssertTrue(question.informativeText.contains("1 tree"), question.informativeText)
+        XCTAssertFalse(question.informativeText.contains("MCMC"), question.informativeText)
+        XCTAssertEqual(question.buttons.map { $0.title }, ["Run and Replace", "Cancel"])
+        XCTAssertNil(windowController.runner, "nothing has started")
+        XCTAssertEqual(numbers.traces.count, 1)
+        question.buttons[1].performClick(nil)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        XCTAssertNil(windowController.overwriteAlert)
+        XCTAssertNil(windowController.runner)
+        XCTAssertEqual(treeSet.trees.count, 1, "the results are still there")
+        XCTAssertEqual(numbers.traces.first?.runs.first ?? [], [1, 2, 3])
+
+        // Run and Replace runs
+        mcmc.generations = 20
+        mcmc.burnin = 0
+        windowController.runAnalysis(nil)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        try XCTUnwrap(windowController.overwriteAlert).buttons[0].performClick(nil)
+        let deadline = Date().addingTimeInterval(60)
+        repeat {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        } while (windowController.runner == nil || windowController.runner?.isRunning == true) && Date() < deadline
+        XCTAssertEqual(windowController.runner?.isRunning, false)
+        XCTAssertFalse(numbers.traces.isEmpty)
+        XCTAssertNotEqual(numbers.traces.first?.runs.first ?? [], [1, 2, 3], "the earlier results were replaced")
+        XCTAssertNil(analysisView.checkResultText, "the bar no longer speaks of the check")
+        dismissSheet()
     }
 
     /// Check, Run and Stop are in a bar above the Analysis Workspace, not in
@@ -712,17 +848,32 @@ class MCMCToolTests: XCTestCase {
             XCTAssertTrue(windowController.responds(to: try XCTUnwrap(button.action)))
         }
         XCTAssertEqual(buttons.map { $0.isEnabled }, [true, true, false], "nothing is running")
-        // the notebook lies on the workspace of the analysis, not in the bar
+        // A window is one analysis, so its lab notebook is in the bar: at the
+        // right end, in the middle of the bar's height. It is the only notebook control.
         let notebook = try XCTUnwrap(analysisView.notebookButton)
-        XCTAssertFalse(notebook.isDescendant(of: bar))
-        XCTAssertEqual(notebook.frame.width, 84, accuracy: 0.5, "one and a half times its earlier 56 points")
-        XCTAssertEqual(notebook.frame.height, 84, accuracy: 0.5)
+        XCTAssertTrue(notebook.isDescendant(of: bar))
+        XCTAssertNotNil(notebook.image)
         let notebookFrame = notebook.convert(notebook.bounds, to: nil)
-        XCTAssertLessThanOrEqual(notebookFrame.maxY, barFrame.minY, "below the bar")
-        XCTAssertTrue(canvasFrame.intersects(notebookFrame), "over the workspace")
+        XCTAssertEqual(notebookFrame.midY, barFrame.midY, accuracy: 1, "in the middle of the bar")
+        XCTAssertGreaterThan(notebookFrame.minX, barFrame.midX, "at the right")
+        XCTAssertGreaterThan(notebookFrame.minX, buttons[2].convert(buttons[2].bounds, to: nil).maxX)
+        XCTAssertFalse(canvasFrame.intersects(notebookFrame), "no longer over the workspace")
 
-        let toolbarActions = (windowController.window?.toolbar?.items ?? []).compactMap { ($0.view as? NSControl)?.action }.map { NSStringFromSelector($0) }
+        let toolbarActions = (windowController.window?.toolbar?.items ?? []).compactMap { ($0.view as? NSControl)?.action ?? $0.action }.map { NSStringFromSelector($0) }
         XCTAssertFalse(toolbarActions.contains("runAnalysis:"), "the window's toolbar no longer carries them")
+        XCTAssertFalse(toolbarActions.contains("openNotebook:"), "nor a second notebook button")
+
+        // the tools are in one row from the left, in the middle of the height of their strip
+        let strip = try XCTUnwrap(analysisView.toolView)
+        let stripHeight = try XCTUnwrap(strip.enclosingScrollView).contentView.bounds.height
+        let count = strip.numberOfItems(inSection: 0)
+        XCTAssertEqual(count, ToolType.allCases.count)
+        let frames = try (0..<count).map { try XCTUnwrap(strip.layoutAttributesForItem(at: IndexPath(item: $0, section: 0))).frame }
+        for (index, frame) in frames.enumerated() {
+            XCTAssertEqual(frame.midY, stripHeight / 2, accuracy: 1, "tool \(index) is not in the middle of the strip")
+            XCTAssertEqual(frame.size, NSSize(width: 60, height: 60))
+            if index > 0 { XCTAssertGreaterThan(frame.minX, frames[index - 1].maxX, "tool \(index) is not to the right of the one before") }
+        }
         let menu = try XCTUnwrap(NSApp.mainMenu?.item(withTitle: "Analysis")?.submenu)
         XCTAssertEqual(menu.items.map { $0.title }, ["Check Analysis", "Run Analysis", "Stop Analysis"])
     }
@@ -885,7 +1036,7 @@ class MCMCToolTests: XCTestCase {
         wait(for: [finished], timeout: 120)
         let files = try FileManager.default.contentsOfDirectory(atPath: try XCTUnwrap(mcmc.outputDirectory).path)
         XCTAssertTrue(files.contains("samples_mnStochasticVariable_1.txt"), "\(files)")
-        XCTAssertEqual(mcmc.parameterTraces.first { $0.name == "alpha" }?.values.count, 4, "the added monitor's file is not mistaken for the parameter log")
+        XCTAssertEqual(mcmc.readSampledParameters().first { $0.name == "alpha" }?.values.count, 4, "the added monitor's file is not mistaken for the parameter log")
 
         // a variable moved only by the joint move still counts as having a move
         mcmc.moves = mcmc.moves.filter { $0.variable != "alpha" }

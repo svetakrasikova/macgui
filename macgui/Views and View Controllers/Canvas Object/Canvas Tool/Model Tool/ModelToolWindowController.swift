@@ -35,6 +35,78 @@ class ModelToolWindowController: InspectorWindowController {
         (contentViewController as? ModelToolViewController)?.canvasViewController?.neatenGraph()
     }
     
+    // MARK: - The library of models
+    
+    /// Show the ready-made models, by category, to choose one from.
+    @IBAction func showModelLibrary(_ sender: Any?) {
+        let library = ModelLibrary.shared
+        let menu = NSMenu(title: "Models")
+        menu.autoenablesItems = false
+        for (category, models) in library.categories {
+            menu.addItem(NSMenuItem.sectionHeader(title: category))
+            for model in models {
+                let item = NSMenuItem(title: model.title, action: #selector(loadLibraryModel(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = model.id
+                item.indentationLevel = 1
+                if library.isAvailable(model) {
+                    item.toolTip = model.summary
+                } else {
+                    item.isEnabled = false
+                    item.toolTip = "This model uses parts of RevBayes that this version of the program does not have."
+                }
+                menu.addItem(item)
+            }
+        }
+        if library.models.isEmpty {
+            let none = NSMenuItem(title: "No Models", action: nil, keyEquivalent: "")
+            none.isEnabled = false
+            menu.addItem(none)
+        }
+        menu.addItem(.separator())
+        let check = NSMenuItem(title: "Check for New Models", action: #selector(checkForNewModels(_:)), keyEquivalent: "")
+        check.target = self
+        menu.addItem(check)
+        let atStartup = NSMenuItem(title: "Check When RevBayes Starts", action: #selector(toggleModelCheckAtStartup(_:)), keyEquivalent: "")
+        atStartup.target = self
+        atStartup.state = library.checksAtStartup ? .on : .off
+        menu.addItem(atStartup)
+        
+        if let button = sender as? NSView {
+            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 4), in: button)
+        } else if let view = window?.contentView {
+            menu.popUp(positioning: nil, at: NSPoint(x: 20, y: view.bounds.height - 20), in: view)
+        }
+    }
+    
+    @objc func loadLibraryModel(_ sender: NSMenuItem) {
+        guard let model = self.tool as? Model, let id = sender.representedObject as? String,
+              let chosen = ModelLibrary.shared.model(withID: id) else { return }
+        importRev(text: chosen.text, named: chosen.title, into: model, fromLibrary: true)
+    }
+    
+    @objc func toggleModelCheckAtStartup(_ sender: NSMenuItem) {
+        ModelLibrary.shared.checksAtStartup.toggle()
+    }
+    
+    @objc func checkForNewModels(_ sender: Any?) {
+        Task { @MainActor in
+            let alert = NSAlert()
+            do {
+                let count = try await ModelLibrary.shared.refresh()
+                alert.messageText = count == 0 ? "The models are up to date." : (count == 1 ? "1 new model was downloaded." : "\(count) new models were downloaded.")
+            } catch {
+                alert.messageText = "The model repository could not be reached."
+                alert.informativeText = error.localizedDescription
+            }
+            if let window = self.window {
+                alert.beginSheetModal(for: window, completionHandler: nil)
+            } else {
+                alert.runModal()
+            }
+        }
+    }
+    
     // MARK: - Rev scripts
     
     /// Read a Rev script and draw the model it describes.
@@ -56,7 +128,7 @@ class ModelToolWindowController: InspectorWindowController {
         }
     }
     
-    func importRev(text: String, named name: String, into model: Model) {
+    func importRev(text: String, named name: String, into model: Model, fromLibrary: Bool = false) {
         if !model.nodes.isEmpty {
             let alert = NSAlert()
             alert.messageText = "Replace the model with the one in \(name)?"
@@ -69,6 +141,22 @@ class ModelToolWindowController: InspectorWindowController {
         let imported = model.readRev(text, canvas: canvas?.canvasView.bounds.size ?? NSSize(width: 800, height: 800))
         if !imported.nodes.isEmpty {
             canvas?.resetCanvasView()
+        }
+        
+        // A model of the library is known to be drawn whole. All there can be
+        // to say is that it is waiting for its data.
+        if fromLibrary, !imported.nodes.isEmpty, imported.problems.isEmpty {
+            guard !imported.notes.isEmpty else { return }
+            let alert = NSAlert()
+            alert.messageText = "“\(name)” is ready, except for its data."
+            var steps = "Connect an alignment to the Model Tool. The taxa and the number of branches are then taken from it."
+            if !imported.unclampedVariables.isEmpty {
+                let names = imported.unclampedVariables.joined(separator: ", ")
+                steps += "\n\nThen open \(names) and set its observed value to the alignment."
+            }
+            alert.informativeText = steps
+            alert.runModal()
+            return
         }
         
         let alert = NSAlert()

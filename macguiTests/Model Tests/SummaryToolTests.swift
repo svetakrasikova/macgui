@@ -66,6 +66,29 @@ class SummaryToolTests: XCTestCase {
         let window = NumberSetSummaryWindowController(tool: summary)
         XCTAssertEqual(window.table.tableColumns.map { $0.title }, ["Parameter", "Mean", "Std. dev.", "Median", "95% HPD lower", "95% HPD upper", "ESS"])
         XCTAssertEqual(window.numberOfRows(in: window.table), 1)
+
+        // The columns are equally wide and fill the table, the last one too;
+        // they stay equal as the window is made wider or narrower.
+        window.showWindow(nil)
+        defer { window.close() }
+        func assertColumnsAreEqualAndFill(_ when: String) throws {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+            let widths = window.table.tableColumns.map { $0.width }
+            XCTAssertLessThanOrEqual(try XCTUnwrap(widths.max()) - (try XCTUnwrap(widths.min())), 1.5, "\(when): \(widths)")
+            let visible = try XCTUnwrap(window.table.enclosingScrollView).contentView.bounds.width
+            let last = window.table.rect(ofColumn: widths.count - 1)
+            XCTAssertLessThanOrEqual(last.maxX, visible + 1, "\(when): the ESS column is cut off (\(last.maxX) of \(visible))")
+            XCTAssertGreaterThan(last.maxX, visible - 30, "\(when): the columns do not fill the table")
+        }
+        try assertColumnsAreEqualAndFill("when first opened")
+        var frame = try XCTUnwrap(window.window).frame
+        frame.size.width += 260
+        window.window?.setFrame(frame, display: true)
+        try assertColumnsAreEqualAndFill("made wider")
+        frame.size.width -= 400
+        window.window?.setFrame(frame, display: true)
+        try assertColumnsAreEqualAndFill("made narrower")
+
         let columns = NumberSetSummaryWindowController.columns
         let trace = window.traces[0]
         XCTAssertEqual(columns.first { $0.id == "mean" }?.value(trace), "75.5")

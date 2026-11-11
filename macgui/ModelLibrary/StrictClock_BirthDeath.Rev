@@ -1,0 +1,35 @@
+#@ title: Strict clock, birth-death tree
+#@ category: Time trees and clocks
+#@ description: A time tree from a birth-death process, with one rate of substitution for the whole tree (a strict molecular clock) and the GTR model.
+#@ data: DNA
+#@ version: 1
+
+# The data. In the Model Tool these stand for the alignment that is connected to it.
+data <- readDiscreteCharacterData("data.nex")
+taxa <- data.taxa()
+
+# The tree has a root and its branches are measured in time: a birth-death process
+root_age_min <- 0.0
+root_age_max <- 100.0
+root_age ~ dnUniform(root_age_min, root_age_max)
+birth_prior <- 10.0
+birth ~ dnExponential(birth_prior)
+death_prior <- 10.0
+death ~ dnExponential(death_prior)
+sampled <- 1.0
+timetree ~ dnBDP(lambda=birth, mu=death, rho=sampled, rootAge=root_age, taxa=taxa)
+
+# One rate of substitution for all branches
+clock_prior <- 10.0
+clock_rate ~ dnExponential(clock_prior)
+
+# Six exchangeability rates and four base frequencies
+er_prior <- v(1, 1, 1, 1, 1, 1)
+er ~ dnDirichlet(er_prior)
+pi_prior <- v(1, 1, 1, 1)
+pi ~ dnDirichlet(pi_prior)
+Q := fnGTR(er, pi)
+
+# The sequences evolve along the tree; the alignment is what was observed
+seq ~ dnPhyloCTMC(tree=timetree, Q=Q, branchRates=clock_rate, type="DNA")
+seq.clamp(data)

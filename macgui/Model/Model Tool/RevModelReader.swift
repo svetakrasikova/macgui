@@ -28,6 +28,16 @@ struct RevModelImport {
         var line: Int
         var text: String
         var reason: String
+        /// True if all that is missing is an alignment connected to the Model Tool.
+        var needsData = false
+    }
+
+    /// The variables the script clamps to data, when no alignment was connected to clamp them to.
+    var unclampedVariables: [String] = []
+
+    /// The statements that could not be placed for a reason other than missing data.
+    var problems: [Note] {
+        return notes.filter { !$0.needsData }
     }
 
     var nodes: [ModelNode] = []
@@ -80,6 +90,9 @@ class RevModelReader {
         /// An alignment that was read; nil if no alignment is connected to stand for it.
         case data(DataMatrix?)
         case taxa(DataMatrix?)
+        /// A number that depends on the number of taxa n of an alignment that
+        /// is not connected yet: a * n + b.
+        case taxaLinear(Double, Double)
     }
 
     /// A `for` loop being read. Its plate is made when the first variable is put on it.
@@ -89,7 +102,7 @@ class RevModelReader {
         let outer: LoopFrame?
         var plate: Plate?
         /// Set if the loop runs over the branches of a tree of the taxa of an alignment.
-        var branchesOf: (matrix: DataMatrix, rooted: Bool)?
+        var branchesOf: (matrix: DataMatrix?, rooted: Bool)?
         init(index: String, upper: Int, outer: LoopFrame?) {
             self.index = index
             self.upper = upper
@@ -153,9 +166,9 @@ class RevModelReader {
         return result
     }
 
-    private func note(_ reason: String) {
+    private func note(_ reason: String, needsData: Bool = false) {
         if !result.notes.contains(where: { $0.line == currentLine && $0.reason == reason }) {
-            result.notes.append(RevModelImport.Note(line: currentLine, text: currentText, reason: reason))
+            result.notes.append(RevModelImport.Note(line: currentLine, text: currentText, reason: reason, needsData: needsData))
         }
     }
 
@@ -186,6 +199,18 @@ class RevModelReader {
             // a plate has no order, so n:1 is the same plate as 1:n
             if first == 1 && last >= 1 { upper = Int(last) } else if last == 1 && first >= 1 { upper = Int(first) }
         }
+        // Over the branches of a tree of taxa that are not known yet (2n - 3
+        // without a root, 2n - 2 with one): a plate that takes its size from
+        // the alignment when one is connected.
+        var branchesLater: Bool?
+        if upper == nil, case .binary(":", let low, let high) = range {
+            for (one, other) in [(low, high), (high, low)] {
+                if case .number(1, _)? = evaluate(one), case .taxaLinear(let a, let b)? = evaluate(other), a == 2, b == -3 || b == -2 {
+                    branchesLater = (b == -2)
+                    upper = 1
+                }
+            }
+        }
         guard let size = upper else {
             // what the loop would have defined is not there; say so once, here
             for statement in body {
@@ -198,13 +223,16 @@ class RevModelReader {
             if RevModelReader.mentionsOnlyAnalysis(body) {
                 result.analysisStatements += 1
             } else if needsData(range) {
-                note("The size of the loop comes from the data. Connect an alignment to the Model Tool, then read the script again.")
+                note("The size of the loop comes from the data. Connect an alignment to the Model Tool, then read the script again.", needsData: true)
             } else {
                 note("The loop does not run from 1 to a number that is known, so it cannot be drawn as a plate.")
             }
             return
         }
         let frame = LoopFrame(index: index, upper: size, outer: frames.last)
+        if let rooted = branchesLater {
+            frame.branchesOf = (nil, rooted)
+        }
         // a loop over the branches of the data's tree is a plate that says so
         if let matrix = boundMatrix, RevModelReader.names(in: range).contains(where: { dataDerived.contains($0) }) {
             if size == Tree.numBranches(numLeaves: matrix.numTaxa, rooted: false) {
@@ -297,7 +325,7 @@ class RevModelReader {
         }
         if let (matrix, rooted) = frame.branchesOf {
             plate.rangeType = Plate.IteratorRange.numberBranches.rawValue
-            plate.assignedMatrix = matrix
+            if let matrix = matrix { plate.assignedMatrix = matrix }
             plate.numBranchesFunc = (rooted ? Plate.NumBrFunction.rooted : Plate.NumBrFunction.unrooted).rawValue
         }
         plate.upperRange = frame.upper
@@ -326,6 +354,19 @@ class RevModelReader {
             if case .number(let value, let isInteger)? = evaluate(inner) { return .number(-value, isInteger: isInteger) }
             return nil
         case .binary(let op, let left, let right):
+            // arithmetic on the number of taxa, while that is not known
+            let l = evaluate(left), r = evaluate(right)
+            switch (l, r, op) {
+            case (.taxaLinear(let a, let b)?, .number(let c, _)?, "+"): return .taxaLinear(a, b + c)
+            case (.number(let c, _)?, .taxaLinear(let a, let b)?, "+"): return .taxaLinear(a, b + c)
+            case (.taxaLinear(let a, let b)?, .number(let c, _)?, "-"): return .taxaLinear(a, b - c)
+            case (.number(let c, _)?, .taxaLinear(let a, let b)?, "-"): return .taxaLinear(-a, c - b)
+            case (.taxaLinear(let a, let b)?, .number(let c, _)?, "*"): return .taxaLinear(a * c, b * c)
+            case (.number(let c, _)?, .taxaLinear(let a, let b)?, "*"): return .taxaLinear(a * c, b * c)
+            case (.taxaLinear(let a, let b)?, .number(let c, _)?, "/") where c != 0: return .taxaLinear(a / c, b / c)
+            case (.taxaLinear, _, _), (_, .taxaLinear, _): return nil
+            default: break
+            }
             guard case .number(let a, let aInteger)? = evaluate(left), case .number(let b, let bInteger)? = evaluate(right) else { return nil }
             let integers = aInteger && bInteger
             switch op {
@@ -392,6 +433,8 @@ class RevModelReader {
                 return .taxa(matrix)
             case (.data(let matrix?), "ntaxa"), (.taxa(let matrix?), "size"), (.data(let matrix?), "size"):
                 return .number(Double(matrix.numTaxa), isInteger: true)
+            case (.data(nil), "ntaxa"), (.taxa(nil), "size"), (.data(nil), "size"):
+                return .taxaLinear(1, 0)
             case (.data(let matrix?), "nchar"):
                 let sites = matrix.getNumCharacters().1
                 return sites > 0 ? .number(Double(sites), isInteger: true) : nil
@@ -589,7 +632,8 @@ class RevModelReader {
             case .data(let matrix?):
                 node.observedValue = TypeBundle(dataMatrix: matrix)
             case .data(nil):
-                note("The variable is observed, but no alignment is connected to the Model Tool. Connect one, then read the script again or set the observed value by hand.")
+                result.unclampedVariables.append(name)
+                note("The variable is observed, but no alignment is connected to the Model Tool. Connect one, then set the observed value of \(name).", needsData: true)
             case .number(let number, let isInteger):
                 let text = isInteger ? String(Int(number)) : ModelRevGenerator.number(number)
                 node.observedValue = TypeBundle(value: isInteger ? NSNumber(value: Int(number)) : NSNumber(value: number),
@@ -856,11 +900,13 @@ class RevModelReader {
             if let value = values[name] {
                 return plainValue(value, for: parameter)
             }
-            note(dataDependent.contains(name)
-                 ? "\(name) comes from the data. Connect an alignment to the Model Tool, then read the script again."
-                 : (nodes.keys.contains { $0.hasPrefix(name + "[") } || pending.keys.contains { $0.hasPrefix(name + "[") })
-                 ? "\(name) is built one element at a time in the script. The graph can use its elements, but not all of them together as \(name)."
-                 : "\(name), given for \(parameter.name), is not defined in the script before this line.")
+            if dataDependent.contains(name) {
+                note("\(name) comes from the data. Connect an alignment to the Model Tool, then read the script again.", needsData: true)
+            } else if nodes.keys.contains(where: { $0.hasPrefix(name + "[") }) || pending.keys.contains(where: { $0.hasPrefix(name + "[") }) {
+                note("\(name) is built one element at a time in the script. The graph can use its elements, but not all of them together as \(name).")
+            } else {
+                note("\(name), given for \(parameter.name), is not defined in the script before this line.")
+            }
             return nil
         }
 
@@ -892,8 +938,12 @@ class RevModelReader {
             return text
         case .taxa(let matrix?):
             return MatrixTaxaPair(matrixName: matrix.matrixName, taxaList: matrix.taxonNames)
-        case .taxa(nil), .data(nil):
-            note("The value for \(parameter.name) comes from the data. Connect an alignment to the Model Tool, then read the script again.")
+        case .taxa(nil):
+            // left empty: the taxa of the alignment are used once one is connected
+            note("The taxa come from the data. They are taken from the alignment once one is connected to the Model Tool.", needsData: true)
+            return nil
+        case .data(nil):
+            note("The value for \(parameter.name) comes from the data. Connect an alignment to the Model Tool, then read the script again.", needsData: true)
             return nil
         default:
             note("The value given for \(parameter.name) is not one the Model Tool can hold.")
@@ -996,6 +1046,9 @@ extension Model {
         nodes = imported.nodes
         edges = imported.edges
         applyTidyLayout(canvas: canvas)
+        // a script that says where its variables are drawn is drawn that way
+        let layout = RevLayout(text: text)
+        if !layout.isEmpty { layout.apply(to: self) }
         return imported
     }
 
@@ -1009,6 +1062,11 @@ extension Model {
         lines += script.lines.map { $0.replacingOccurrences(of: placeholder.path + "/", with: dataFolder + "/") }
         while lines.last == "" { lines.removeLast() }
         lines += ["", "mymodel = model(\(script.anyVariable))"]
+        // where the variables are drawn, in lines that Rev passes over
+        let layout = RevLayout(model: self, names: script.nodeNames).lines(nodeOrder: script.variables.map { $0.name })
+        if !layout.isEmpty {
+            lines += ["", "# Where the variables are drawn in the Model Tool"] + layout
+        }
         return (lines.joined(separator: "\n") + "\n", script.dataFiles.map { ($0.matrix, $0.url.lastPathComponent) })
     }
 

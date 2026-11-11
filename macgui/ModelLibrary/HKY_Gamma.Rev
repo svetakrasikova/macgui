@@ -1,0 +1,36 @@
+#@ title: HKY + Gamma
+#@ category: Nucleotide substitution models
+#@ description: Different base frequencies and a transition/transversion rate ratio. Rates vary among sites following a gamma distribution. Unrooted tree with exponential branch lengths.
+#@ data: DNA
+#@ version: 1
+
+# The data. In the Model Tool these stand for the alignment that is connected to it.
+data <- readDiscreteCharacterData("data.nex")
+taxa <- data.taxa()
+num_branches <- 2 * data.ntaxa() - 3
+
+# The tree: every topology is equally probable, and each branch length is exponential
+branch_rate <- 10.0
+topology ~ dnUniformTopology(taxa)
+for (i in 1:num_branches) {
+    bl[i] ~ dnExponential(branch_rate)
+}
+psi := treeAssembly(topology, bl)
+
+# Base frequencies, and a transition/transversion ratio
+kappa_mean <- 0.0
+kappa_sd <- 1.0
+kappa ~ dnLognormal(kappa_mean, kappa_sd)
+pi_prior <- v(1, 1, 1, 1)
+pi ~ dnDirichlet(pi_prior)
+Q := fnHKY(kappa, pi)
+
+# Rates vary among sites: a gamma distribution in four categories
+alpha_rate <- 1.0
+alpha ~ dnExponential(alpha_rate)
+num_cats <- 4
+site_rates := fnDiscretizeGamma(alpha, alpha, num_cats)
+
+# The sequences evolve along the tree; the alignment is what was observed
+seq ~ dnPhyloCTMC(tree=psi, Q=Q, siteRates=site_rates, type="DNA")
+seq.clamp(data)

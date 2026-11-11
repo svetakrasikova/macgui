@@ -29,12 +29,6 @@ class MainWindowController: NSWindowController, NSWindowDelegate, NSUserInterfac
         else {return Analysis()}
     }
     
-    weak var navigator: NSSplitViewItem? {
-        if let navigator = (contentViewController as? MainSplitViewController)?.splitViewItems[0] {
-            return navigator
-        }
-        return nil
-    }
   
     
     @IBAction func openNotebook(_ sender: Any) {
@@ -75,7 +69,7 @@ class MainWindowController: NSWindowController, NSWindowDelegate, NSUserInterfac
     func showIssues(of check: AnalysisCheck) {
         guard let window = self.window else { return }
         let controller = AnalysisIssuesWindowController(
-            title: check.canRun ? "The analysis can run, with warnings." : "The analysis is not ready to run.",
+            title: check.canRun ? "The check passed, with warnings: the analysis can run." : "The check failed: the analysis is not ready to run.",
             explanation: "Click an issue to select the tool it is about on the canvas.",
             issues: check.issues)
         controller.onSelect = { [weak self] tool in
@@ -87,22 +81,63 @@ class MainWindowController: NSWindowController, NSWindowDelegate, NSUserInterfac
         }
     }
     
-    /// Report whether the analysis is ready to be run, and if not, why not.
+    private var analysisViewController: AnalysisViewController? {
+        return (contentViewController as? MainSplitViewController)?.detailViewController
+    }
+    
+    /// Report whether the analysis is ready to be run, and if not, why not:
+    /// in the bar above the workspace, where it stays, and in a sheet with the particulars.
     @IBAction func checkAnalysis(_ sender: Any?) {
         let check = AnalysisCheck(analysis: activeAnalysis)
         select(toolsOf: check.errors)
+        analysisViewController?.showCheckResult(errors: check.errors.count, warnings: check.issues.count - check.errors.count)
         if check.issues.isEmpty {
             let order = check.executionOrder.map { $0.descriptiveName }.joined(separator: " \u{2192} ")
-            show(title: "The analysis is ready to run.", text: "The tools will be run in this order:\n\(order)", style: .informational)
+            show(title: "The check passed: the analysis is ready to run.", text: "The tools will be run in this order:\n\(order)", style: .informational)
         } else {
             showIssues(of: check)
         }
     }
     
-    /// Check the analysis and run it, tool by tool.
+    /// The question that is being asked before a run that would replace results, if one is.
+    private(set) var overwriteAlert: NSAlert?
+    
+    /// Check the analysis and run it, tool by tool. If tools hold results the
+    /// run would replace, the user is asked first, before any tool is run.
     @IBAction func runAnalysis(_ sender: Any?) {
-        guard runner?.isRunning != true else { return }
+        guard runner?.isRunning != true, overwriteAlert == nil else { return }
         let analysis = activeAnalysis
+        // one analysis at a time: say so before anything else is asked or done
+        if let other = AnalysisRunner.runningAnalysis, other !== analysis {
+            show(title: "Another analysis is running.",
+                 text: "“\(other.name)” is running in another window. RevBayes can run one analysis at a time. Wait for it to finish, or stop it there, and then run this one.",
+                 style: .informational)
+            return
+        }
+        let check = AnalysisCheck(analysis: analysis)
+        let replaced = check.canRun ? check.resultsToBeReplaced : []
+        guard !replaced.isEmpty, let window = self.window else {
+            startRun(of: analysis)
+            return
+        }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Running the analysis will replace the results it holds."
+        let lines = replaced.map { "\u{2022} \($0.tool.descriptiveName): \($0.holds)" }.joined(separator: "\n")
+        alert.informativeText = "These tools hold results of an earlier run, which will be replaced:\n\n\(lines)\n\nTo keep them, cancel and use File \u{25B8} Duplicate first: the copy keeps the results, and this window can then be run again."
+        alert.addButton(withTitle: "Run and Replace")
+        alert.addButton(withTitle: "Cancel")
+        overwriteAlert = alert
+        alert.beginSheetModal(for: window) { [weak self] response in
+            self?.overwriteAlert = nil
+            if response == .alertFirstButtonReturn {
+                self?.startRun(of: analysis)
+            }
+        }
+    }
+    
+    private func startRun(of analysis: Analysis) {
+        guard runner?.isRunning != true else { return }
         let runner = AnalysisRunner(analysis: analysis)
         self.runner = runner
         runner.start { [weak self] outcome in
@@ -170,16 +205,6 @@ class MainWindowController: NSWindowController, NSWindowDelegate, NSUserInterfac
     
 
     
-    @IBAction func collapseExpandSidebar(_ sender: NSButton) {
-        guard let  navigator = self.navigator else {
-            return
-        }
-        if navigator.isCollapsed {
-            navigator.isCollapsed = false
-        } else {
-            navigator.isCollapsed = true
-        }
-    }
     
     override func windowDidLoad() {
         super.windowDidLoad()

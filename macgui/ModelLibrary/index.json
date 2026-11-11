@@ -1,0 +1,76 @@
+{
+  "models": [
+    {
+      "id": "F81",
+      "file": "F81.Rev",
+      "version": 1,
+      "sha256": "1ef14fa90772b4ca7c75996b92f6d69bd73ffa5483fb403c100137ac29a31437"
+    },
+    {
+      "id": "GTR",
+      "file": "GTR.Rev",
+      "version": 1,
+      "sha256": "fa697d35256636ba2422c96ef24c53d47691756000c3a8d7cb942f1080259019"
+    },
+    {
+      "id": "GTR_Gamma",
+      "file": "GTR_Gamma.Rev",
+      "version": 1,
+      "sha256": "9351adbf29f15a56ec1b7674c7f12ad5272f5af2f928f25d25f5ee38a048298d"
+    },
+    {
+      "id": "GTR_Gamma_Inv",
+      "file": "GTR_Gamma_Inv.Rev",
+      "version": 1,
+      "sha256": "a75cfcd4da64894f875f06090bef37ed32d4b1bf18e1a54307c83c53458435d5"
+    },
+    {
+      "id": "GTR_Inv",
+      "file": "GTR_Inv.Rev",
+      "version": 1,
+      "sha256": "3fc5883d6f03d849b141799d00ba5eba2ba509a6177071cca7765a17a4b9b0ad"
+    },
+    {
+      "id": "HKY",
+      "file": "HKY.Rev",
+      "version": 1,
+      "sha256": "8de108e723279e42c73f16e4e449bfccc7339ac60fe70ad8a6237a23ad749cd4"
+    },
+    {
+      "id": "HKY_Gamma",
+      "file": "HKY_Gamma.Rev",
+      "version": 1,
+      "sha256": "e82417da945f56f51e7dd1c33733c6eae1e7c882f1a00743c66bfa7738493bea"
+    },
+    {
+      "id": "JC",
+      "file": "JC.Rev",
+      "version": 1,
+      "sha256": "b255bcb3cab228b4b2cf6c9d51c9a03b80edd02101eb9f2880d73b73739ba976"
+    },
+    {
+      "id": "K80",
+      "file": "K80.Rev",
+      "version": 1,
+      "sha256": "63ec032f75eb4aeeb1b7eae6d9b4371c602f0a18b122e914dfc1682c5b1070ad"
+    },
+    {
+      "id": "LG",
+      "file": "LG.Rev",
+      "version": 1,
+      "sha256": "908f80c392a4d0e8484ca6a199116fa8fbc3fc01c70b4aefa9897f9c5bf0107d"
+    },
+    {
+      "id": "RelaxedClock_UCLN",
+      "file": "RelaxedClock_UCLN.Rev",
+      "version": 1,
+      "sha256": "2040fa1e0917d8756a38f607199aef8b174949e7a76f7455c2d42440ed349529"
+    },
+    {
+      "id": "StrictClock_BirthDeath",
+      "file": "StrictClock_BirthDeath.Rev",
+      "version": 1,
+      "sha256": "06544be436a3320dbd2e3e3c1ec64f26e6328d9829dd4ecde3447f452d1a17a4"
+    }
+  ]
+}

@@ -69,6 +69,9 @@ struct AnalysisIssue {
 
 struct AnalysisCheck {
 
+    /// The analysis that was checked.
+    let analysis: Analysis
+
     var issues: [AnalysisIssue] = []
 
     /// The tools in the order they are run: every tool after the tools it gets its input from.
@@ -95,11 +98,54 @@ struct AnalysisCheck {
     }
 
     var errors: [AnalysisIssue] { return issues.filter { $0.isError } }
+
+    /// The tools that hold results a run would replace, with what each holds:
+    /// the tools that are run and have results from an earlier run, and the
+    /// tools that collect the samples of those.
+    var resultsToBeReplaced: [(tool: ToolObject, holds: String)] {
+        func count(_ n: Int, _ one: String, _ many: String) -> String {
+            return n == 1 ? "1 \(one)" : "\(n) \(many)"
+        }
+        var list: [(tool: ToolObject, holds: String)] = []
+        func add(_ tool: ToolObject, _ holds: String) {
+            if !list.contains(where: { $0.tool === tool }) { list.append((tool, holds)) }
+        }
+        var seen = Set<ObjectIdentifier>()
+        for step in schedule where seen.insert(ObjectIdentifier(step.tool)).inserted {
+            switch step.tool {
+            case let mcmc as MCMC:
+                // the MCMC Tool keeps no samples: the tools that collect them hold the results
+                for connection in analysis.arrows where connection.from === mcmc {
+                    if let treeSet = connection.to as? TreeSet, !treeSet.trees.isEmpty {
+                        add(treeSet, count(treeSet.trees.count, "tree", "trees"))
+                    } else if let numbers = connection.to as? NumberSet, !numbers.traces.isEmpty {
+                        add(numbers, "samples of " + count(numbers.traces.count, "parameter", "parameters"))
+                    }
+                }
+            case let tool as Parsimony:
+                if !tool.trees.isEmpty { add(tool, count(tool.trees.count, "tree", "trees")) }
+            case let tool as Align:
+                if !tool.alignedDataMatrices.isEmpty { add(tool, count(tool.alignedDataMatrices.count, "alignment", "alignments")) }
+            case let tool as Bootstrap:
+                if !tool.dataMatrices.isEmpty { add(tool, "a resampled alignment") }
+            case let tool as Simulate:
+                if !tool.dataMatrices.isEmpty { add(tool, "simulated data") }
+            default:
+                break
+            }
+        }
+        // every Number Set is emptied at the start of a run
+        for case let numbers as NumberSet in analysis.tools where !numbers.traces.isEmpty {
+            add(numbers, "samples of " + count(numbers.traces.count, "parameter", "parameters"))
+        }
+        return list
+    }
     var warnings: [AnalysisIssue] { return issues.filter { !$0.isError } }
     var canRun: Bool { return errors.isEmpty }
 
     init(analysis: Analysis) {
 
+        self.analysis = analysis
         let allTools = analysis.tools
         guard !allTools.isEmpty else {
             issues.append(AnalysisIssue(tool: nil, message: "The analysis has no tools.", isError: true))
@@ -264,10 +310,25 @@ class AnalysisRunner {
         self.analysis = analysis
     }
 
+    /// The run that is in progress, in whichever window. The program holds
+    /// one RevBayes, with one workspace, so only one analysis can run at a
+    /// time: a second would clear away the model and the chain of the first.
+    private(set) static weak var current: AnalysisRunner?
+
+    /// The analysis that is running now, if one is.
+    static var runningAnalysis: Analysis? {
+        guard let runner = current, runner.isRunning else { return nil }
+        return runner.analysis
+    }
+
     /// Check the analysis and, if it is correct, run it. `completion` is called on the main thread.
     func start(completion: @escaping (Outcome) -> Void) {
         guard !isRunning else {
             completion(.failed("The analysis is already running."))
+            return
+        }
+        if let other = AnalysisRunner.runningAnalysis, other !== analysis {
+            completion(.failed("Another analysis, “\(other.name)”, is running. Only one analysis can run at a time."))
             return
         }
         let check = AnalysisCheck(analysis: analysis)
@@ -277,6 +338,7 @@ class AnalysisRunner {
         }
 
         isRunning = true
+        AnalysisRunner.current = self
         stopRequested = false
         self.completion = completion
 
@@ -336,8 +398,11 @@ class AnalysisRunner {
             outcome = .failed("\(tool.descriptiveName): \(message)")
         }
         isRunning = false
+        if AnalysisRunner.current === self { AnalysisRunner.current = nil }
         currentTool = nil
         currentPass = nil
+        // the samples are with the tools that collect them
+        for case let mcmc as MCMC in analysis.tools { mcmc.releaseResults() }
         let completion = self.completion
         self.completion = nil
         NotificationCenter.default.post(name: .analysisRunDidChange, object: self)

@@ -164,14 +164,47 @@ class RevImportTests: XCTestCase {
         XCTAssertTrue(text.contains("seq.clamp(data_1)"))
     }
 
-    func testWithoutAnAlignmentTheUserIsToldWhatIsMissing() throws {
+    func testWithoutAnAlignmentTheModelWaitsForItsData() throws {
         model.alignedDataMatrices = []
         let imported = model.readRev(RevImportTests.jukesCantor)
         print(imported.notesText)
-        XCTAssertNotNil(model.nodes.first { $0.parameterName == "Q" }, "what does not need the data is still read")
-        XCTAssertFalse(imported.notes.isEmpty)
-        XCTAssertTrue(imported.notes.allSatisfy { $0.reason.contains("alignment") }, imported.notesText)
-        XCTAssertTrue(imported.notes.contains { $0.line == 25 }, "the loop over the branches is reported by its line")
+
+        // the whole model is drawn; only the data is missing
+        XCTAssertEqual(Set(model.nodes.compactMap { $0.parameterName }),
+                       ["Q", "Q_num_states", "topology", "bl", "bl_lambda", "TL", "psi", "seq"])
+        XCTAssertTrue(imported.problems.isEmpty, imported.notesText)
+        XCTAssertEqual(imported.unclampedVariables, ["seq"])
+        XCTAssertEqual(imported.notes.map { $0.line }, [20, 38], "the taxa and the observed data")
+
+        // the plate is over the branches of a tree whose taxa are not known yet
+        let plate = try XCTUnwrap(model.plates.first)
+        XCTAssertEqual(plate.rangeType, Plate.IteratorRange.numberBranches.rawValue)
+        XCTAssertEqual(plate.numBranchesFunc, Plate.NumBrFunction.unrooted.rawValue)
+        XCTAssertNil(plate.assignedMatrix)
+
+        // without data the model says what it is waiting for
+        XCTAssertThrowsError(try ModelRevGenerator(model: model, dataDirectory: directory).generate()) { error in
+            XCTAssertTrue(error.localizedDescription.contains("connect an alignment"), error.localizedDescription)
+        }
+
+        // connecting an alignment supplies the taxa and the number of branches
+        model.alignedDataMatrices = [matrix]
+        XCTAssertEqual(plate.upperRange, 7)
+        XCTAssertTrue(plate.assignedMatrix === matrix)
+        var text = try ModelRevGenerator(model: model, dataDirectory: directory).generate().text
+        XCTAssertTrue(text.contains("topology ~ dnUniformTopology(taxa=taxa_1)"), text)
+        XCTAssertTrue(text.contains("for (i in 1:7) {"), text)
+        XCTAssertFalse(text.contains("clamp"), "the user clamps the variable by hand")
+
+        // which is what the user then does in the editor of seq
+        try node("seq").observedValue = TypeBundle(dataMatrix: matrix)
+        text = try ModelRevGenerator(model: model, dataDirectory: directory).generate().text
+        XCTAssertTrue(text.contains("seq.clamp(data_1)"), text)
+
+        // taking the data away again leaves the plate waiting, not a bare number
+        model.alignedDataMatrices = []
+        XCTAssertEqual(plate.rangeType, Plate.IteratorRange.numberBranches.rawValue)
+        XCTAssertNil(plate.assignedMatrix)
     }
 
     // MARK: - What cannot be drawn is reported

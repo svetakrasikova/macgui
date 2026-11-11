@@ -181,8 +181,11 @@ class MCMC: DataTool {
     /// The script that was run and what RevBayes printed.
     dynamic var log: String = ""
 
-    /// The parameters sampled by the last run (saved with the document).
-    dynamic var parameterTraces: [ParameterTrace] = []
+    /// How many trees and parameters the last run sampled. The samples
+    /// themselves are not kept here: they are handed to the Tree Set and
+    /// Number Set tools connected to the outlets, which hold and save them.
+    private(set) var sampledTreeCount = 0
+    private(set) var sampledParameterCount = 0
 
     /// Where the files of the last run are.
     private(set) var outputDirectory: URL?
@@ -210,7 +213,8 @@ class MCMC: DataTool {
             }
             moves = aDecoder.decodeObject(forKey: Key.moves.rawValue) as? [MoveSetting] ?? []
             variablesWithMoves = aDecoder.decodeObject(forKey: Key.variablesWithMoves.rawValue) as? [String] ?? []
-            parameterTraces = aDecoder.decodeObject(forKey: Key.parameterTraces.rawValue) as? [ParameterTrace] ?? []
+            // (documents of earlier versions held the sampled parameters here as well; they are in the Number Set)
+            trees = []
             outputFolderBookmark = aDecoder.decodeObject(forKey: Key.outputFolderBookmark.rawValue) as? Data
             jointMoves = aDecoder.decodeObject(forKey: Key.jointMoves.rawValue) as? [JointMoveSetting] ?? []
             customMonitors = aDecoder.decodeObject(forKey: Key.customMonitors.rawValue) as? [CustomMonitorSetting] ?? []
@@ -230,7 +234,6 @@ class MCMC: DataTool {
         coder.encode(monitors, forKey: Key.monitors.rawValue)
         coder.encode(moves, forKey: Key.moves.rawValue)
         coder.encode(variablesWithMoves, forKey: Key.variablesWithMoves.rawValue)
-        coder.encode(parameterTraces, forKey: Key.parameterTraces.rawValue)
         coder.encode(outputFolderBookmark, forKey: Key.outputFolderBookmark.rawValue)
         coder.encode(jointMoves, forKey: Key.jointMoves.rawValue)
         coder.encode(customMonitors, forKey: Key.customMonitors.rawValue)
@@ -454,23 +457,35 @@ class MCMC: DataTool {
         return cancelRequested
     }
 
-    /// The samples of earlier passes, when the tool is run repeatedly in a loop.
+    /// The samples of earlier passes, when the tool is run repeatedly in a
+    /// loop, and what was last handed on. They are held only while the
+    /// analysis is running, so that each pass can add to the ones before.
     private var earlierTrees: [Tree] = []
     private var earlierTraces: [ParameterTrace] = []
+    private var deliveredTrees: [Tree] = []
+    private var deliveredTraces: [ParameterTrace] = []
 
     /// Keep the samples taken so far, so that the next run adds to them: for
     /// the second and later passes of a loop.
     func keepResultsForNextRun() {
-        earlierTrees = trees
-        earlierTraces = parameterTraces
+        earlierTrees = deliveredTrees
+        earlierTraces = deliveredTraces
     }
 
-    /// Forget the samples of an earlier run, here and on the tools that collect them.
-    func clearResults() {
+    /// Let go of the samples held while the analysis was running: the tools
+    /// that collect them have them.
+    func releaseResults() {
         earlierTrees = []
         earlierTraces = []
-        trees = []
-        parameterTraces = []
+        deliveredTrees = []
+        deliveredTraces = []
+    }
+
+    /// Forget the samples of an earlier run, on the tools that collect them.
+    func clearResults() {
+        releaseResults()
+        sampledTreeCount = 0
+        sampledParameterCount = 0
         progress = 0.0
         for connection in analysis.arrows where connection.from === self {
             if let treeSet = connection.to as? TreeSet {
@@ -662,7 +677,7 @@ class MCMC: DataTool {
 
     /// Take the samples read from the files of the run and pass them on.
     private func deliver(trees: [Tree], traces: [ParameterTrace]) {
-        self.trees = earlierTrees + trees
+        deliveredTrees = earlierTrees + trees
         // each pass of a loop adds its runs to those of the passes before
         var combined = earlierTraces.map { ParameterTrace(name: $0.name, runs: $0.runs) }
         for trace in traces {
@@ -672,7 +687,9 @@ class MCMC: DataTool {
                 combined.append(trace)
             }
         }
-        self.parameterTraces = combined
+        deliveredTraces = combined
+        sampledTreeCount = deliveredTrees.count
+        sampledParameterCount = combined.count
         sendTreesToConnectedTools()
         sendParametersToConnectedTools()
     }
@@ -708,15 +725,14 @@ class MCMC: DataTool {
     func sendTreesToConnectedTools() {
         for connection in analysis.arrows where connection.type == .treedata && connection.from === self {
             guard let treeSet = connection.to as? TreeSet else { continue }
-            treeSet.removeTreeSource(hash: self.description.hashValue)
-            treeSet.connectTreeData(from: self)
+            treeSet.replaceTrees(from: self, with: deliveredTrees)
         }
     }
 
     /// Give the sampled parameters to the Numbers tools connected to the outlet.
     func sendParametersToConnectedTools() {
         for connection in analysis.arrows where connection.type == .parameterSamples && connection.from === self {
-            (connection.to as? NumberSet)?.traces = parameterTraces
+            (connection.to as? NumberSet)?.traces = deliveredTraces
         }
     }
 

@@ -53,14 +53,14 @@ class NumberSetSummaryWindowController: NSWindowController, NSTableViewDataSourc
     private(set) var traces: [ParameterTrace] = []
 
     /// The columns of the table, with how each is computed.
-    static let columns: [(id: String, title: String, width: CGFloat, value: (ParameterTrace) -> String)] = [
-        ("name", "Parameter", 150, { $0.name }),
-        ("mean", "Mean", 80, { format($0.mean) }),
-        ("sd", "Std. dev.", 80, { format($0.standardDeviation) }),
-        ("median", "Median", 80, { format($0.median) }),
-        ("lower", "95% HPD lower", 100, { format($0.hpd95.lower) }),
-        ("upper", "95% HPD upper", 100, { format($0.hpd95.upper) }),
-        ("ess", "ESS", 60, { String(format: "%.0f", $0.effectiveSampleSize) }),
+    static let columns: [(id: String, title: String, value: (ParameterTrace) -> String)] = [
+        ("name", "Parameter", { $0.name }),
+        ("mean", "Mean", { format($0.mean) }),
+        ("sd", "Std. dev.", { format($0.standardDeviation) }),
+        ("median", "Median", { format($0.median) }),
+        ("lower", "95% HPD lower", { format($0.hpd95.lower) }),
+        ("upper", "95% HPD upper", { format($0.hpd95.upper) }),
+        ("ess", "ESS", { String(format: "%.0f", $0.effectiveSampleSize) }),
     ]
 
     class func format(_ value: Double) -> String {
@@ -80,10 +80,15 @@ class NumberSetSummaryWindowController: NSWindowController, NSTableViewDataSourc
         for column in NumberSetSummaryWindowController.columns {
             let tableColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(column.id))
             tableColumn.title = column.title
-            tableColumn.width = column.width
+            // The columns start out equally wide and share the width of the
+            // window equally, until the user makes one wider or narrower.
+            tableColumn.width = 95
+            tableColumn.minWidth = 50
+            tableColumn.resizingMask = [.autoresizingMask, .userResizingMask]
             if column.id != "name" { tableColumn.headerCell.alignment = .right }
             table.addTableColumn(tableColumn)
         }
+        table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         table.usesAlternatingRowBackgroundColors = true
         table.dataSource = self
         table.delegate = self
@@ -115,6 +120,9 @@ class NumberSetSummaryWindowController: NSWindowController, NSTableViewDataSourc
         ])
         window.contentView = content
         window.center()
+        // fill the width of the table from the start
+        content.layoutSubtreeIfNeeded()
+        table.sizeToFit()
 
         // the samples and the burn-in belong to the Number Set tool; follow its changes
         NotificationCenter.default.addObserver(self, selector: #selector(sourceMayHaveChanged(_:)), name: .didUpdateDocument, object: nil)

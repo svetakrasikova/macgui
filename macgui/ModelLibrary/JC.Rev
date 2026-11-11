@@ -1,0 +1,26 @@
+#@ title: Jukes-Cantor (JC)
+#@ category: Nucleotide substitution models
+#@ description: All substitutions occur at the same rate and the bases are equally frequent. Unrooted tree with exponential branch lengths.
+#@ data: DNA
+#@ version: 1
+
+# The data. In the Model Tool these stand for the alignment that is connected to it.
+data <- readDiscreteCharacterData("data.nex")
+taxa <- data.taxa()
+num_branches <- 2 * data.ntaxa() - 3
+
+# The tree: every topology is equally probable, and each branch length is exponential
+branch_rate <- 10.0
+topology ~ dnUniformTopology(taxa)
+for (i in 1:num_branches) {
+    bl[i] ~ dnExponential(branch_rate)
+}
+psi := treeAssembly(topology, bl)
+
+# All substitutions happen at the same rate
+num_states <- 4
+Q := fnJC(num_states)
+
+# The sequences evolve along the tree; the alignment is what was observed
+seq ~ dnPhyloCTMC(tree=psi, Q=Q, type="DNA")
+seq.clamp(data)

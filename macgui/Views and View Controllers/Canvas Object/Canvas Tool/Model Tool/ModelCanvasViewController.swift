@@ -197,6 +197,12 @@ class ModelCanvasViewController: GenericCanvasViewController {
                 child.removeFromParent()
             }
         }
+        // Arrows go under the variables and plates under both, each placed
+        // relative to what is on the canvas already. What was on it before is
+        // gone, and must not be used to place the new views: an arrow placed
+        // "below" a view that is no longer there lands on top of everything.
+        bottomMostNonResizableObject = nil
+        topMostLoop = nil
         for node in model.nodes {
            addToolView(tool: node)
         }

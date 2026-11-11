@@ -24,6 +24,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // Model Tool opens without a pause
         let catalog = RevBayesCatalog.shared
         NSLog("Model catalog: %d variable types, %d distributions, %d functions%@", catalog.variables.count, catalog.distributions.count, catalog.functions.count, catalog.isFromCore ? " (from the RevBayes core)" : " (built-in examples; the core could not be queried)")
+        // new models of the library are fetched in the background
+        ModelLibrary.shared.refreshAtStartupIfWanted()
     }
 
     func applicationWillTerminate(_ aNotification: Notification) {}

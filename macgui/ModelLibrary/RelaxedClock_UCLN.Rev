@@ -1,0 +1,40 @@
+#@ title: Relaxed clock (uncorrelated lognormal)
+#@ category: Time trees and clocks
+#@ description: A time tree from a birth-death process, with a rate of substitution for each branch drawn from a lognormal distribution, and the GTR model.
+#@ data: DNA
+#@ version: 1
+
+# The data. In the Model Tool these stand for the alignment that is connected to it.
+data <- readDiscreteCharacterData("data.nex")
+taxa <- data.taxa()
+num_branches <- 2 * data.ntaxa() - 2
+
+# The tree has a root and its branches are measured in time: a birth-death process
+root_age_min <- 0.0
+root_age_max <- 100.0
+root_age ~ dnUniform(root_age_min, root_age_max)
+birth_prior <- 10.0
+birth ~ dnExponential(birth_prior)
+death_prior <- 10.0
+death ~ dnExponential(death_prior)
+sampled <- 1.0
+timetree ~ dnBDP(lambda=birth, mu=death, rho=sampled, rootAge=root_age, taxa=taxa)
+
+# Each branch has its own rate of substitution
+rate_mean <- -3.0
+rate_sd_prior <- 10.0
+rate_sd ~ dnExponential(rate_sd_prior)
+for (i in 1:num_branches) {
+    branch_rates[i] ~ dnLognormal(rate_mean, rate_sd)
+}
+
+# Six exchangeability rates and four base frequencies
+er_prior <- v(1, 1, 1, 1, 1, 1)
+er ~ dnDirichlet(er_prior)
+pi_prior <- v(1, 1, 1, 1)
+pi ~ dnDirichlet(pi_prior)
+Q := fnGTR(er, pi)
+
+# The sequences evolve along the tree; the alignment is what was observed
+seq ~ dnPhyloCTMC(tree=timetree, Q=Q, branchRates=branch_rates, type="DNA")
+seq.clamp(data)

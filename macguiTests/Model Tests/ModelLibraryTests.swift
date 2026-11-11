@@ -1,0 +1,237 @@
+//
+//  ModelLibraryTests.swift
+//  macguiTests
+//
+//  The ready-made models of the Model Tool: those that come with the program,
+//  and those fetched from a repository.
+//
+
+import XCTest
+@testable import macgui
+
+class ModelLibraryTests: XCTestCase {
+
+    var directory: URL!
+    var analysis: Analysis!
+    var matrix: DataMatrix!
+    var library: ModelLibrary!
+    let frame = NSRect(x: 0, y: 0, width: 50, height: 50)
+
+    override func setUpWithError() throws {
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent("model-library-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let dataFile = directory.appendingPathComponent("primates.nex")
+        try MCMCToolTests.alignment.write(to: dataFile, atomically: true, encoding: .utf8)
+        analysis = Analysis(name: "Library")
+        matrix = try XCTUnwrap(try ReadData(frameOnCanvas: frame, analysis: analysis).readMatrixDataTask(dataFile).first)
+        library = ModelLibrary(downloadFolder: directory.appendingPathComponent("downloaded"))
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    func newModel(withData: Bool) -> Model {
+        let model = Model(frameOnCanvas: frame, analysis: analysis)
+        if withData { model.alignedDataMatrices = [matrix] }
+        return model
+    }
+
+    // MARK: - The models that come with the program
+
+    func testTheProgramCarriesItsModels() throws {
+        XCTAssertNotNil(library.bundledFolder, "the folder of models is in the application")
+        XCTAssertEqual(library.models.count, 12)
+        XCTAssertEqual(library.categories.map { $0.name }, ["Nucleotide substitution models", "Protein substitution models", "Time trees and clocks"])
+        XCTAssertEqual(library.categories[0].models.count, 9)
+        let gtr = try XCTUnwrap(library.model(withID: "GTR_Gamma"))
+        XCTAssertEqual(gtr.title, "GTR + Gamma")
+        XCTAssertEqual(gtr.dataType, "DNA")
+        XCTAssertEqual(gtr.version, 1)
+        XCTAssertFalse(gtr.isDownloaded)
+        XCTAssertTrue(gtr.summary.contains("general time-reversible"))
+        XCTAssertNil(LibraryModel(id: "x", text: "y ~ dnExponential(1.0)"), "a script that does not say what it is, is not a model of the library")
+        XCTAssertNil(LibraryModel(id: "../x", text: "#@ title: X"))
+    }
+
+    /// Every model is drawn whole without data, and with data it is a model RevBayes builds.
+    func testEveryModelIsDrawnAndIsBuiltByRevBayes() throws {
+        let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
+        for entry in library.models {
+            XCTAssertTrue(library.isAvailable(entry), "\(entry.id) is not available")
+
+            // without data: everything is there, waiting for the alignment
+            let waiting = newModel(withData: false)
+            let first = waiting.readRev(entry.text)
+            XCTAssertTrue(first.problems.isEmpty, "\(entry.id): \(first.notesText)")
+            XCTAssertEqual(first.unclampedVariables, ["seq"], entry.id)
+
+            // with data: nothing is left to say
+            let model = newModel(withData: true)
+            let second = model.readRev(entry.text)
+            XCTAssertTrue(second.notes.isEmpty, "\(entry.id): \(second.notesText)")
+            XCTAssertEqual(model.nodes.count, waiting.nodes.count, entry.id)
+            XCTAssertEqual(model.plates.count, waiting.plates.count, entry.id)
+            let seq = try XCTUnwrap(model.nodes.first { $0.parameterName == "seq" }, entry.id)
+            XCTAssertNotNil(seq.observedValue, entry.id)
+            if entry.dataType != "DNA" {
+                seq.observedValue = nil     // the alignment of the tests is DNA
+            }
+
+            // connecting the data afterwards gives the same model as having it from the start
+            waiting.alignedDataMatrices = [matrix]
+            if entry.dataType == "DNA" {
+                try XCTUnwrap(waiting.nodes.first { $0.parameterName == "seq" }).observedValue = TypeBundle(dataMatrix: matrix)
+            }
+            let folder = directory.appendingPathComponent(entry.id)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let script = try ModelRevGenerator(model: model, dataDirectory: folder).generate()
+            XCTAssertEqual(try ModelRevGenerator(model: waiting, dataDirectory: folder).generate().text, script.text, entry.id)
+            if entry.dataType == "DNA" {
+                XCTAssertTrue(script.variablesWithoutMoves.isEmpty, "\(entry.id): no moves for \(script.variablesWithoutMoves)")
+            }
+
+            // RevBayes builds it
+            for (matrix, url) in script.dataFiles { try matrix.writeNexusFile(dataFileURL: url) }
+            let file = folder.appendingPathComponent("model.Rev")
+            // (in a workspace of its own, as the MCMC Tool runs it)
+            try ("clear()\n" + script.text + "\nmymodel = model(\(script.anyVariable))\nmymcmc = mcmc(mymodel, [mnScreen(printgen=1000)], moves)\n").write(to: file, atomically: true, encoding: .utf8)
+            _ = bridge.takeOutput()
+            let outcome = bridge.sourceFile(file.path)
+            let output = bridge.takeOutput() ?? ""
+            XCTAssertEqual(outcome, 0, "\(entry.id): \(output)\n\(script.text)")
+        }
+    }
+
+    func testTheIndexMatchesTheModels() throws {
+        // (scripts/make-model-index.py writes it; it is what a repository serves)
+        let folder = try XCTUnwrap(library.bundledFolder)
+        let index = try JSONDecoder().decode(ModelLibrary.Index.self, from: Data(contentsOf: folder.appendingPathComponent("index.json")))
+        XCTAssertEqual(Set(index.models.map { $0.id }), Set(library.models.map { $0.id }))
+        for entry in index.models {
+            let data = try Data(contentsOf: folder.appendingPathComponent(entry.file))
+            XCTAssertEqual(entry.sha256, ModelLibrary.sha256(data), "\(entry.id): run scripts/make-model-index.py")
+            XCTAssertEqual(entry.version, library.model(withID: entry.id)?.version, entry.id)
+        }
+    }
+
+    // MARK: - A repository
+
+    func testNewAndNewerModelsAreDownloaded() async throws {
+        let repository = directory.appendingPathComponent("repository", isDirectory: true)
+        try FileManager.default.createDirectory(at: repository, withIntermediateDirectories: true)
+        var entries: [ModelLibrary.Index.Entry] = []
+        func publish(_ id: String, _ text: String, version: Int, sha256: String? = nil) throws {
+            let data = Data(text.utf8)
+            try data.write(to: repository.appendingPathComponent(id + ".Rev"))
+            entries.append(.init(id: id, file: id + ".Rev", version: version, sha256: sha256 ?? ModelLibrary.sha256(data)))
+        }
+        try publish("Exponential", "#@ title: An exponential\n#@ category: Small models\n#@ version: 1\nx ~ dnExponential(1.0)\n", version: 1)
+        try publish("JC", "#@ title: Jukes-Cantor, revised\n#@ category: Nucleotide substitution models\n#@ version: 2\nnum_states <- 4\nQ := fnJC(num_states)\n", version: 2)
+        try publish("K80", "#@ title: An older K80\n#@ version: 1\nx ~ dnExponential(1.0)\n", version: 1)
+        try publish("Damaged", "#@ title: Damaged on the way\n#@ version: 1\nx ~ dnExponential(1.0)\n", version: 1, sha256: String(repeating: "0", count: 64))
+        try publish("Future", "#@ title: From a later RevBayes\n#@ version: 1\nx ~ dnNotYetWritten(1.0)\n", version: 1)
+        entries.append(.init(id: "../escape", file: "../escape.Rev", version: 1, sha256: ""))
+        try JSONEncoder().encode(ModelLibrary.Index(models: entries)).write(to: repository.appendingPathComponent("index.json"))
+
+        let changed = expectation(forNotification: ModelLibrary.didChange, object: library)
+        let downloaded = try await library.refresh(from: repository)
+        await fulfillment(of: [changed], timeout: 5)
+        XCTAssertEqual(downloaded, 3, "the new model, the newer one, and the one from the future")
+
+        XCTAssertEqual(library.models.count, 14)
+        XCTAssertEqual(library.model(withID: "Exponential")?.isDownloaded, true)
+        XCTAssertEqual(library.model(withID: "JC")?.title, "Jukes-Cantor, revised", "a newer version replaces the one that came with the program")
+        XCTAssertEqual(library.model(withID: "K80")?.title, "Kimura 2-parameter (K80)", "the same version does not")
+        XCTAssertNil(library.model(withID: "Damaged"), "a file that is not what the index says is left out")
+        XCTAssertEqual(library.categories.last?.name, "Small models")
+
+        // a model this RevBayes cannot draw is listed, but cannot be chosen
+        let future = try XCTUnwrap(library.model(withID: "Future"))
+        XCTAssertFalse(library.isAvailable(future))
+        XCTAssertTrue(library.isAvailable(try XCTUnwrap(library.model(withID: "Exponential"))))
+
+        // nothing more to fetch the second time; and the downloads are still there the next time the program starts
+        let again = try await library.refresh(from: repository)
+        XCTAssertEqual(again, 0)
+        let restarted = ModelLibrary(downloadFolder: library.downloadFolder)
+        XCTAssertEqual(restarted.model(withID: "JC")?.version, 2)
+
+        // a repository that is not there is an error for the one who asked, and changes nothing
+        do {
+            _ = try await library.refresh(from: directory.appendingPathComponent("nowhere", isDirectory: true))
+            XCTFail("no error")
+        } catch {}
+        XCTAssertEqual(library.models.count, 14)
+    }
+
+    func testCheckingAtStartupIsAPreference() {
+        let key = ModelLibrary.DefaultsKey.checkAtStartup
+        let before = UserDefaults.standard.object(forKey: key)
+        defer { UserDefaults.standard.set(before, forKey: key) }
+        UserDefaults.standard.removeObject(forKey: key)
+        XCTAssertTrue(library.checksAtStartup, "on until the user turns it off")
+        library.checksAtStartup = false
+        XCTAssertFalse(ModelLibrary(downloadFolder: library.downloadFolder).checksAtStartup)
+        XCTAssertEqual(library.repositoryURL?.absoluteString, ModelLibrary.defaultRepository)
+    }
+
+    // MARK: - On the canvas
+
+    /// Loading a model without plates after one with plates used to draw the arrows over the variables.
+    func testArrowsAreDrawnUnderTheVariables() throws {
+        let model = newModel(withData: true)
+        let windowController = try XCTUnwrap(NSStoryboard.loadWC(StoryBoardName.modelTool) as? ModelToolWindowController)
+        windowController.tool = model
+        windowController.showWindow(nil)
+        defer { windowController.close() }
+        let canvas = try XCTUnwrap((windowController.contentViewController as? ModelToolViewController)?.canvasViewController)
+
+        for id in ["GTR_Gamma", "StrictClock_BirthDeath", "JC", "StrictClock_BirthDeath"] {
+            model.readRev(try XCTUnwrap(library.model(withID: id)).text)
+            canvas.resetCanvasView()
+            let views = canvas.canvasView.subviews
+            let arrows = canvas.children.compactMap { ($0 as? ArrowViewController)?.view }.compactMap { views.firstIndex(of: $0) }
+            let nodes = canvas.children.compactMap { $0 as? ModelCanvasItemViewController }.compactMap { views.firstIndex(of: $0.view) }
+            let plates = canvas.children.compactMap { $0 as? ResizableCanvasObjectViewController }.compactMap { views.firstIndex(of: $0.view) }
+            XCTAssertEqual(nodes.count, model.nodes.count, id)
+            XCTAssertEqual(arrows.count, model.edges.count, id)
+            XCTAssertEqual(plates.count, model.plates.count, id)
+            // later in the list of views is nearer the viewer
+            XCTAssertLessThan(try XCTUnwrap(arrows.max()), try XCTUnwrap(nodes.min()), "\(id): an arrow is drawn over a variable")
+            if let highestPlate = plates.max() {
+                XCTAssertLessThan(highestPlate, try XCTUnwrap(arrows.min()), "\(id): a plate is drawn over an arrow")
+            }
+        }
+    }
+
+    // MARK: - Where the variables are drawn
+
+    func testAnExportedModelKeepsItsArrangement() throws {
+        let model = newModel(withData: true)
+        model.readRev(try XCTUnwrap(library.model(withID: "HKY_Gamma")).text)
+        // the user moves a variable and resizes the plate
+        let kappa = try XCTUnwrap(model.nodes.first { $0.parameterName == "kappa" })
+        kappa.frameOnCanvas.origin = NSPoint(x: 33, y: 77)
+        model.plates[0].frameOnCanvas = NSRect(x: 400, y: 410, width: 140, height: 120)
+
+        let written = try model.revScript().text
+        XCTAssertTrue(written.contains("#@ node: kappa 33 77"), written)
+        XCTAssertTrue(written.contains("#@ plate: i 400 410 140 120"), written)
+
+        let second = newModel(withData: true)
+        XCTAssertTrue(second.readRev(written).notes.isEmpty)
+        for node in model.nodes {
+            let other = try XCTUnwrap(second.nodes.first { $0.parameterName == node.parameterName })
+            XCTAssertEqual(other.frameOnCanvas, node.frameOnCanvas, node.parameterName ?? "")
+        }
+        XCTAssertEqual(second.plates[0].frameOnCanvas, model.plates[0].frameOnCanvas)
+        XCTAssertEqual(try second.revScript().text, written)
+
+        // a script without the lines is arranged tidily, as before
+        let plain = written.components(separatedBy: "\n").filter { !$0.hasPrefix("#@") }.joined(separator: "\n")
+        let third = newModel(withData: true)
+        third.readRev(plain)
+        XCTAssertNotEqual(third.nodes.first { $0.parameterName == "kappa" }?.frameOnCanvas.origin, NSPoint(x: 33, y: 77))
+    }
+}

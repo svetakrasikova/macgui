@@ -50,6 +50,9 @@ struct ModelRevScript {
     /// The random variables that hold character data (alignments).
     var dataVariables: [String] = []
 
+    /// The Rev name given to each variable of the graph.
+    var nodeNames: [ObjectIdentifier: String] = [:]
+
     var text: String {
         return lines.joined(separator: "\n") + "\n"
     }
@@ -141,6 +144,7 @@ class ModelRevGenerator {
         let representative = ordered.first { $0.nodeType == .randomVariable } ?? ordered[0]
         script.anyVariable = names[ObjectIdentifier(representative)] ?? ""
         script.treeVariable = treeToSample(ordered)
+        script.nodeNames = names
         script.variables = ordered.map { (names[ObjectIdentifier($0)] ?? "", $0.node.type) }
         return script
     }
@@ -266,6 +270,15 @@ class ModelRevGenerator {
                 problems.append("\(node.descriptiveName): the alignment \(pair.matrixName) is no longer connected to the model.")
             }
         }
+        // taxa that were left open are those of the alignment that is connected
+        if let distribution = node.distribution, let matrix = onlyMatrix {
+            for (index, parameter) in distribution.parameters.enumerated() where ModelRevGenerator.isTaxa(parameter) && !parameter.isOptional {
+                let value: Any? = index < node.distributionParameters.count ? node.distributionParameters[index] : nil
+                if !(value is MatrixTaxaPair) && !(value is ModelNode) && !list.contains(where: { $0 === matrix }) {
+                    list.append(matrix)
+                }
+            }
+        }
         return list
     }
 
@@ -340,9 +353,34 @@ class ModelRevGenerator {
         // wrap in the loops of the plates, innermost last
         var lines = statements
         for plate in plates.reversed() {
-            lines = ["for (\(plate.index) in 1:\(max(plate.upperRange, 1))) {"] + lines.map { "    " + $0 } + ["}"]
+            lines = ["for (\(plate.index) in 1:\(size(of: plate))) {"] + lines.map { "    " + $0 } + ["}"]
         }
         return lines + [""]
+    }
+
+    /// The alignment a part of the model that names none is about: the one
+    /// connected to the Model Tool, if there is just one.
+    private var onlyMatrix: DataMatrix? {
+        return model.dataMatrices.count == 1 ? model.dataMatrices[0] : nil
+    }
+
+    /// How many times a plate is repeated. A plate over the branches of a
+    /// tree takes its size from its alignment as that is now.
+    private func size(of plate: Loop) -> Int {
+        guard let plate = plate as? Plate, plate.rangeType == Plate.IteratorRange.numberBranches.rawValue else {
+            return max(plate.upperRange, 1)
+        }
+        guard let matrix = plate.assignedMatrix.map({ current($0) }) ?? onlyMatrix else {
+            let reason = "The plate with index \(plate.index) is over the branches of a tree: connect an alignment to the Model Tool so that their number is known."
+            if !problems.contains(reason) { problems.append(reason) }
+            return max(plate.upperRange, 1)
+        }
+        return Tree.numBranches(numLeaves: matrix.numTaxa, rooted: plate.numBranchesFunc == Plate.NumBrFunction.rooted.rawValue)
+    }
+
+    /// Whether a parameter is for the taxa of the tree.
+    private static func isTaxa(_ parameter: Parameter) -> Bool {
+        return parameter.type == "Taxon" && parameter.dimension == 1
     }
 
     private func constantValue(of node: ModelNode) -> String? {
@@ -378,6 +416,9 @@ class ModelRevGenerator {
                 if let matrix = model.dataMatrices.first(where: { $0.matrixName == pair.matrixName }), let dataName = dataNames[ObjectIdentifier(matrix)] {
                     text = "taxa_" + dataName.dropFirst("data_".count)
                 }
+            } else if value as? ModelNode == nil, value as? String == nil, ModelRevGenerator.isTaxa(parameter), !parameter.isOptional,
+                      let matrix = onlyMatrix, let dataName = dataNames[ObjectIdentifier(matrix)] {
+                text = "taxa_" + dataName.dropFirst("data_".count)
             } else if let string = value as? String {
                 text = ModelRevGenerator.quoted(string)
             } else if parameter.name == "type", parameter.type == "String",

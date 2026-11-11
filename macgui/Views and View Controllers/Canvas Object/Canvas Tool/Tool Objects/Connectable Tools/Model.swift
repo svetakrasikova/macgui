@@ -51,17 +51,36 @@ class Model: DataTool {
     override dynamic var alignedDataMatrices: [DataMatrix] {
         didSet {
             NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
-            if unalignedDataMatrices.count == 0 && alignedDataMatrices.count == 0 {
-                plates.forEach {$0.rangeType = Plate.IteratorRange.number.rawValue}
-            }
+            dataDidChange()
         }
     }
    
     override dynamic var unalignedDataMatrices: [DataMatrix] {
         didSet {
             NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
-            if unalignedDataMatrices.count == 0 && alignedDataMatrices.count == 0 {
-                plates.forEach {$0.rangeType = Plate.IteratorRange.number.rawValue}
+            dataDidChange()
+        }
+    }
+    
+    /// Plates whose size comes from the data follow the data. A plate over
+    /// the branches of a tree stays one when the data is taken away, and
+    /// takes its size from the alignment that is connected next.
+    private func dataDidChange() {
+        let branches = Plate.IteratorRange.numberBranches.rawValue
+        if unalignedDataMatrices.count == 0 && alignedDataMatrices.count == 0 {
+            for plate in plates {
+                if plate.rangeType == branches {
+                    plate.assignedMatrix = nil
+                } else {
+                    plate.rangeType = Plate.IteratorRange.number.rawValue
+                }
+            }
+        } else if dataMatrices.count == 1 {
+            for plate in plates where plate.rangeType == branches {
+                if plate.assignedMatrix == nil || !dataMatrices.contains(where: { $0.matrixName == plate.assignedMatrix?.matrixName }) {
+                    plate.assignedMatrix = dataMatrices[0]
+                }
+                plate.setNumBranchesUpperRange()
             }
         }
     }

@@ -43,7 +43,7 @@ class AnalysisArchivingTests: XCTestCase {
 
         let restored = try roundTrip(analysis)
 
-        XCTAssertEqual(restored.name, "all tools")
+        XCTAssertFalse(restored.name.isEmpty)    // (an analysis is named after its document, not by what was saved)
         XCTAssertEqual(restored.notes, "some notes")
         XCTAssertEqual(restored.tools.map { String(describing: type(of: $0)) },
                        analysis.tools.map { String(describing: type(of: $0)) })
@@ -165,7 +165,7 @@ class AnalysisArchivingTests: XCTestCase {
 
         let reopened = try Document(contentsOf: url, ofType: AnalysisArchivingTests.documentType)
         let restored = try XCTUnwrap(reopened.dataSource?.analyses.first)
-        XCTAssertEqual(restored.name, "on disk")
+        XCTAssertEqual(restored.name, url.deletingPathExtension().lastPathComponent, "the analysis is named after its file")
         XCTAssertEqual(restored.tools.count, 2)
         XCTAssertTrue(restored.tools.last is Model)
     }

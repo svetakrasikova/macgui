@@ -1,0 +1,34 @@
+#@ title: GTR + I
+#@ category: Nucleotide substitution models
+#@ description: The general time-reversible model: six exchangeability rates and four base frequencies. A proportion of the sites is invariable. Unrooted tree with exponential branch lengths.
+#@ data: DNA
+#@ version: 1
+
+# The data. In the Model Tool these stand for the alignment that is connected to it.
+data <- readDiscreteCharacterData("data.nex")
+taxa <- data.taxa()
+num_branches <- 2 * data.ntaxa() - 3
+
+# The tree: every topology is equally probable, and each branch length is exponential
+branch_rate <- 10.0
+topology ~ dnUniformTopology(taxa)
+for (i in 1:num_branches) {
+    bl[i] ~ dnExponential(branch_rate)
+}
+psi := treeAssembly(topology, bl)
+
+# Six exchangeability rates and four base frequencies
+er_prior <- v(1, 1, 1, 1, 1, 1)
+er ~ dnDirichlet(er_prior)
+pi_prior <- v(1, 1, 1, 1)
+pi ~ dnDirichlet(pi_prior)
+Q := fnGTR(er, pi)
+
+# A proportion of the sites cannot change
+p_inv_a <- 1.0
+p_inv_b <- 1.0
+p_inv ~ dnBeta(p_inv_a, p_inv_b)
+
+# The sequences evolve along the tree; the alignment is what was observed
+seq ~ dnPhyloCTMC(tree=psi, Q=Q, pInv=p_inv, type="DNA")
+seq.clamp(data)

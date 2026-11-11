@@ -60,9 +60,9 @@
                                     <constraint firstItem="qzq-qO-3EG" firstAttribute="top" secondItem="bJK-W9-Icp" secondAttribute="top" id="O3j-DN-Vtm"/>
                                     <constraint firstItem="qzq-qO-3EG" firstAttribute="leading" secondItem="bJK-W9-Icp" secondAttribute="leading" id="Z3w-lQ-Hff"/>
                                     <constraint firstAttribute="bottom" secondItem="s0V-Tl-PwD" secondAttribute="bottom" id="dmX-6d-dx1"/>
+                                    <constraint firstItem="s0V-Tl-PwD" firstAttribute="top" secondItem="qzq-qO-3EG" secondAttribute="bottom" id="rbX-ws-001"/>
                                     <constraint firstAttribute="trailing" secondItem="s0V-Tl-PwD" secondAttribute="trailing" id="nl4-BV-d3J"/>
                                     <constraint firstItem="s0V-Tl-PwD" firstAttribute="leading" secondItem="bJK-W9-Icp" secondAttribute="leading" id="tPe-vV-yLn"/>
-                                    <constraint firstItem="Ck1-Dw-Yiu" firstAttribute="firstBaseline" secondItem="qzq-qO-3EG" secondAttribute="baseline" constant="1" id="yUc-KB-Bq6"/>
                                 </constraints>
                             </customView>
                         </subviews>

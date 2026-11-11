@@ -12,7 +12,6 @@ enum StoryBoardName: String {
     case main = "Main"
     case canvasTool = "CanvasTool"
     case canvas = "EditorTools"
-    case analyses = "AnalysisLogView"
     case modalSheet = "ModalSheet"
     case modelTool = "ModelTool"
     case modalSheetTabView = "ModalSheetTabView"
