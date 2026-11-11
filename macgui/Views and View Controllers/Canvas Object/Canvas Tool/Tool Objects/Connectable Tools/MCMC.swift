@@ -464,12 +464,15 @@ class MCMC: DataTool {
     private var earlierTraces: [ParameterTrace] = []
     private var deliveredTrees: [Tree] = []
     private var deliveredTraces: [ParameterTrace] = []
+    private var earlierRunLengths: [Int] = []
+    private var deliveredRunLengths: [Int] = []
 
     /// Keep the samples taken so far, so that the next run adds to them: for
     /// the second and later passes of a loop.
     func keepResultsForNextRun() {
         earlierTrees = deliveredTrees
         earlierTraces = deliveredTraces
+        earlierRunLengths = deliveredRunLengths
     }
 
     /// Let go of the samples held while the analysis was running: the tools
@@ -479,6 +482,8 @@ class MCMC: DataTool {
         earlierTraces = []
         deliveredTrees = []
         deliveredTraces = []
+        earlierRunLengths = []
+        deliveredRunLengths = []
     }
 
     /// Forget the samples of an earlier run, on the tools that collect them.
@@ -587,11 +592,11 @@ class MCMC: DataTool {
 
                     let fraction = Double(alreadyDone + done) / total
                     let sampling = alreadyDone > 0 || burnin == 0
-                    var trees: [Tree]?
+                    var trees: [[Tree]]?
                     var traces: [ParameterTrace]?
                     if sampling, Date().timeIntervalSince(lastResults) > 1.0, done < length {
                         lastResults = Date()
-                        trees = self.readSampledTrees()
+                        trees = self.readSampledTreesByRun()
                         traces = self.readSampledParameters()
                     }
                     var report: String?
@@ -606,7 +611,7 @@ class MCMC: DataTool {
                             self.log += (self.revbayesBridge.takeOutput() ?? "") + report
                         }
                         if let trees = trees, let traces = traces {
-                            self.deliver(trees: trees, traces: traces)
+                            self.deliver(treeRuns: trees, traces: traces)
                         }
                     }
                 }
@@ -623,7 +628,8 @@ class MCMC: DataTool {
             }
 
             let output = setupOutput + (self.revbayesBridge.takeOutput() ?? "")
-            let trees = self.readSampledTrees()
+            let treeRuns = self.readSampledTreesByRun()
+            let trees = treeRuns.flatMap { $0 }
             let traces = self.readSampledParameters()
             DispatchQueue.main.async {
                 self.progressTimer?.invalidate()
@@ -647,7 +653,7 @@ class MCMC: DataTool {
                 if case .failed = outcome {
                     // the samples of a failed run are not passed on
                 } else {
-                    self.deliver(trees: trees, traces: traces)
+                    self.deliver(treeRuns: treeRuns, traces: traces)
                     NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
                 }
                 completion?(outcome)
@@ -676,8 +682,9 @@ class MCMC: DataTool {
     }
 
     /// Take the samples read from the files of the run and pass them on.
-    private func deliver(trees: [Tree], traces: [ParameterTrace]) {
-        deliveredTrees = earlierTrees + trees
+    private func deliver(treeRuns: [[Tree]], traces: [ParameterTrace]) {
+        deliveredTrees = earlierTrees + treeRuns.flatMap { $0 }
+        deliveredRunLengths = earlierRunLengths + treeRuns.map { $0.count }
         // each pass of a loop adds its runs to those of the passes before
         var combined = earlierTraces.map { ParameterTrace(name: $0.name, runs: $0.runs) }
         for trace in traces {
@@ -725,7 +732,7 @@ class MCMC: DataTool {
     func sendTreesToConnectedTools() {
         for connection in analysis.arrows where connection.type == .treedata && connection.from === self {
             guard let treeSet = connection.to as? TreeSet else { continue }
-            treeSet.replaceTrees(from: self, with: deliveredTrees)
+            treeSet.replaceTrees(from: self, with: deliveredTrees, runLengths: deliveredRunLengths)
         }
     }
 
@@ -748,16 +755,23 @@ class MCMC: DataTool {
 
     /// The trees sampled by the last run.
     func readSampledTrees() -> [Tree] {
-        var trees: [Tree] = []
+        return readSampledTreesByRun().flatMap { $0 }
+    }
+
+    /// The trees sampled by the last run, run by run (RevBayes writes a file for each).
+    func readSampledTreesByRun() -> [[Tree]] {
+        var runs: [[Tree]] = []
         for file in outputFiles(withExtension: "trees") {
             guard let contents = try? String(contentsOf: file, encoding: .utf8) else { continue }
+            var trees: [Tree] = []
             for newick in MCMC.newickStrings(inTreeTrace: contents) {
                 if let tree = try? Tree(newickString: newick) {
                     trees.append(tree)
                 }
             }
+            runs.append(trees)
         }
-        return trees
+        return runs
     }
 
     /// The parameters sampled by the last run.

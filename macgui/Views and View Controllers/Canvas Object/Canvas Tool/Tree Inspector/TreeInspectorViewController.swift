@@ -8,7 +8,7 @@
 
 import Cocoa
 
-class TreeInspectorViewController: NSViewController, iCarouselDelegate, iCarouselDataSource, TreeSetViewDelegate {
+class TreeInspectorViewController: NSViewController, iCarouselDelegate, iCarouselDataSource, TreeSetViewDelegate, NSComboBoxDataSource, NSComboBoxDelegate {
 
 
     @IBOutlet var Carousel: iCarousel!
@@ -27,6 +27,111 @@ class TreeInspectorViewController: NSViewController, iCarouselDelegate, iCarouse
         label.isHidden = true
         return label
     }()
+    
+    // MARK: - Going to a tree by its number
+    
+    /// In the top right corner of the window: type the number of a tree, or
+    /// choose it from the list, to bring that tree to the middle.
+    let treeSelector: NSComboBox = {
+        let box = NSComboBox()
+        box.usesDataSource = true       // the numbers are made as they are asked for, however many trees there are
+        box.completes = false
+        box.numberOfVisibleItems = 14
+        box.alignment = .right
+        box.font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+        box.toolTip = "Go to a tree: type its number, or choose it from the list"
+        box.translatesAutoresizingMaskIntoConstraints = false
+        return box
+    }()
+    
+    let treeSelectorLabel: NSTextField = {
+        let label = NSTextField(labelWithString: "Go to tree:")
+        label.textColor = .white
+        label.translatesAutoresizingMaskIntoConstraints = false
+        return label
+    }()
+    
+    private func installTreeSelector() {
+        guard treeSelector.superview == nil, let carousel = Carousel else { return }
+        treeSelector.dataSource = self
+        treeSelector.delegate = self
+        treeSelector.target = self
+        treeSelector.action = #selector(treeNumberEntered(_:))
+        view.addSubview(treeSelector, positioned: .above, relativeTo: carousel)
+        view.addSubview(treeSelectorLabel, positioned: .above, relativeTo: carousel)
+        NSLayoutConstraint.activate([
+            treeSelector.topAnchor.constraint(equalTo: view.topAnchor, constant: 12),
+            treeSelector.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
+            treeSelector.widthAnchor.constraint(equalToConstant: 84),
+            treeSelectorLabel.trailingAnchor.constraint(equalTo: treeSelector.leadingAnchor, constant: -8),
+            treeSelectorLabel.centerYAnchor.constraint(equalTo: treeSelector.centerYAnchor),
+        ])
+    }
+    
+    /// Show in the selector the number of the tree in the middle.
+    private func updateTreeSelector() {
+        treeSelector.isHidden = trees.isEmpty
+        treeSelectorLabel.isHidden = trees.isEmpty
+        guard !trees.isEmpty, let carousel = Carousel else { return }
+        // (not while the user is typing a number in it)
+        if treeSelector.currentEditor() == nil || view.window?.firstResponder !== treeSelector.currentEditor() {
+            treeSelector.stringValue = "\(min(max(carousel.currentItemIndex, 0), trees.count - 1) + 1)"
+        }
+    }
+    
+    /// Bring a tree to the middle, by its number (counted from 1). A number
+    /// past either end goes to that end. Returns the number it went to.
+    @discardableResult
+    func goToTree(number: Int) -> Int {
+        guard !trees.isEmpty, let carousel = Carousel else { return 0 }
+        let index = min(max(number, 1), trees.count) - 1
+        // a short way is scrolled, so that the eye can follow; a long way is jumped
+        carousel.scrollToItem(at: index, animated: abs(index - carousel.currentItemIndex) <= 12)
+        treeSelector.stringValue = "\(index + 1)"
+        updatePositionLabel()
+        return index + 1
+    }
+    
+    /// A number was typed and Return pressed, or a number was chosen from the list.
+    @objc func treeNumberEntered(_ sender: Any?) {
+        let text = treeSelector.stringValue.trimmingCharacters(in: .whitespaces)
+        if let number = Int(text) {
+            goToTree(number: number)
+        } else {
+            // not a number: put back the tree that is showing
+            NSSound.beep()
+            treeSelector.stringValue = "\(min(max(Carousel.currentItemIndex, 0), max(trees.count - 1, 0)) + 1)"
+        }
+        view.window?.makeFirstResponder(Carousel)
+    }
+    
+    func numberOfItems(in comboBox: NSComboBox) -> Int {
+        return trees.count
+    }
+    
+    func comboBox(_ comboBox: NSComboBox, objectValueForItemAt index: Int) -> Any? {
+        return "\(index + 1)"
+    }
+    
+    func comboBox(_ comboBox: NSComboBox, indexOfItemWithStringValue string: String) -> Int {
+        guard let number = Int(string), number >= 1, number <= trees.count else { return NSNotFound }
+        return number - 1
+    }
+    
+    func comboBoxSelectionDidChange(_ notification: Notification) {
+        let index = treeSelector.indexOfSelectedItem
+        if index >= 0 { goToTree(number: index + 1) }
+    }
+    
+    /// The colour of the number of a tree that is in the burn-in.
+    static let burninColor = NSColor(white: 0.55, alpha: 1.0)
+    
+    /// Whether the tree in the middle is in the burn-in of its run.
+    var currentTreeIsBurnin: Bool {
+        guard !trees.isEmpty, let carousel = Carousel,
+              let isBurnin = (view.window?.windowController as? TreeInspectorWindowController)?.isBurnin else { return false }
+        return isBurnin(min(max(carousel.currentItemIndex, 0), trees.count - 1))
+    }
     
     /// The text for the tree in the middle: its number and the number of trees.
     var positionText: String {
@@ -64,6 +169,10 @@ class TreeInspectorViewController: NSViewController, iCarouselDelegate, iCarouse
         }
         positionLabel.stringValue = positionText
         positionLabel.isHidden = trees.isEmpty
+        // the number of a tree of the burn-in is grey
+        let inBurnin = currentTreeIsBurnin
+        positionLabel.textColor = inBurnin ? TreeInspectorViewController.burninColor : .white
+        positionLabel.toolTip = inBurnin ? "This tree is in the burn-in set on the Tree Set tool: it is not passed on to a Tree Set Summary tool." : nil
         positionLabel.sizeToFit()
         
         // the tree in the middle is centred in the carousel, at its own size;
@@ -86,6 +195,7 @@ class TreeInspectorViewController: NSViewController, iCarouselDelegate, iCarouse
     @objc(carouselCurrentItemIndexDidChange:)
     func carouselCurrentItemIndexDidChange(_ carousel: iCarousel) {
         updatePositionLabel()
+        updateTreeSelector()
     }
     
     override func viewDidLayout() {
@@ -165,7 +275,10 @@ class TreeInspectorViewController: NSViewController, iCarouselDelegate, iCarouse
         // a quick swipe coasts through several trees before it stops
         Carousel.decelerationRate = 0.95
         Carousel.bounces = true
+        installTreeSelector()
+        treeSelector.reloadData()
         updatePositionLabel()
+        updateTreeSelector()
     }
     
     override func viewDidLoad() {

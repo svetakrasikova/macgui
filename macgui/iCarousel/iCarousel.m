@@ -145,10 +145,29 @@ NSComparisonResult compareViewDepth(UIView *view1, UIView *view2, iCarousel *sel
 //to the right of its place, and a click on it missed. This layer keeps its
 //anchor point at the centre whatever it is told (added for the RevBayes GUI).
 
+//
+//The same goes for the transform that puts an item in its place beside the
+//middle one: AppKit sets the transform of a view's layer back to none when it
+//lays the view out. While the carousel is scrolling it places its items again
+//with every frame, so this goes unseen; but after a jump straight to a
+//distant item, with nothing more to animate, the items loaded for the jump
+//were all left in the middle, one on top of the other, and only the top one
+//showed. This layer takes a transform only from the carousel.
+
+static BOOL iCarouselIsPlacingAnItem = NO;
+
 @interface iCarouselContainerLayer : CALayer
 @end
 
 @implementation iCarouselContainerLayer
+
+- (void)setTransform:(CATransform3D)transform
+{
+    if (iCarouselIsPlacingAnItem)
+    {
+        [super setTransform:transform];
+    }
+}
 
 - (instancetype)init
 {
@@ -929,8 +948,10 @@ NSComparisonResult compareViewDepth(UIView *view1, UIView *view2, iCarousel *sel
     //calculate transform
     CATransform3D transform = [self transformForItemViewWithOffset:offset];
   
-    //transform view
+    //transform view (the layer of a container takes its transform from here only; see iCarouselContainerLayer)
+    iCarouselIsPlacingAnItem = YES;
     view.superview.layer.transform = transform;
+    iCarouselIsPlacingAnItem = NO;
     
     //backface culling
     BOOL showBackfaces = view.layer.doubleSided;

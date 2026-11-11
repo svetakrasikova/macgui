@@ -19,8 +19,6 @@ class AnalysisViewController: NSViewController {
     @IBOutlet weak var toolView: NSCollectionView!
     
     
-    /// The lab notebook of the analysis, at the right end of the bar above the workspace.
-    private(set) var notebookButton: NSButton?
     
     /// The bar above the Analysis Workspace, with the controls that act on the analysis.
     private(set) var analysisBar: NSView?
@@ -29,10 +27,19 @@ class AnalysisViewController: NSViewController {
     private(set) var stopButton: NSButton?
     private let runStatusLabel = NSTextField(labelWithString: "")
     
-    static let analysisBarHeight: CGFloat = 44
+    static let analysisBarHeight: CGFloat = 96
     
-    /// The side of the lab-notebook icon in the bar.
-    static let notebookIconSize: CGFloat = 36
+    /// The side of the picture of the lab notebook in the bar.
+    static let notebookIconSize: CGFloat = 84
+    
+    /// The lab notebook of the analysis, in the bar.
+    private(set) var notebookButton: NSButton?
+    
+    /// The selector of the size the workspace is shown at, at the right end of the bar.
+    private(set) var zoomPopUp: NSPopUpButton?
+    
+    /// What the bar says: the state of a run, or the outcome of a check. At its left end.
+    var statusLabel: NSTextField { return runStatusLabel }
     
     /// The side of a tool in the strip of tools below the workspace.
     static let toolIconSize: CGFloat = 60
@@ -75,18 +82,37 @@ class AnalysisViewController: NSViewController {
         runStatusLabel.lineBreakMode = .byTruncatingTail
         runStatusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         
-        // A window is one analysis, so the notebook of the analysis is among
-        // the controls of the window: at the right end of the bar.
+        // the lab notebook of the analysis, large enough for its picture to be made out
         let notebook = NSButton(image: NSImage(named: "Notebook") ?? NSImage(), target: self, action: #selector(notebookClicked(_:)))
         notebook.isBordered = false
         notebook.imageScaling = .scaleProportionallyUpOrDown
-        notebook.toolTip = "Open the notebook of this analysis"
-        notebook.setAccessibilityLabel("Notebook")
+        notebook.toolTip = "Open the lab notebook of this analysis"
+        notebook.setAccessibilityLabel("Lab Notebook")
         notebook.translatesAutoresizingMaskIntoConstraints = false
         
+        // the size the workspace is shown at
+        let zoom = NSPopUpButton(frame: .zero, pullsDown: true)
+        zoom.bezelStyle = .texturedRounded
+        // the first item is what the button reads; the sizes follow. (Made as
+        // menu items, because a pop-up button will not hold a title twice.)
+        let sizes = NSMenu()
+        for title in ["100%", "25%", "50%", "75%", "100%", "125%", "150%", "200%", "300%", "400%"] {
+            sizes.addItem(NSMenuItem(title: title, action: nil, keyEquivalent: ""))
+        }
+        zoom.menu = sizes
+        zoom.target = self
+        zoom.action = #selector(zoomChosen(_:))
+        zoom.toolTip = "The size the workspace is shown at"
+        zoom.translatesAutoresizingMaskIntoConstraints = false
+        zoom.widthAnchor.constraint(equalToConstant: 76).isActive = true
+        
+        // What the bar has to say is at the left; the controls are together
+        // at the right, in the middle of the height of the bar.
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        let stack = NSStackView(views: [check, run, stop, runStatusLabel, spacer, notebook])
+        let stack = NSStackView(views: [runStatusLabel, spacer, check, run, stop, notebook, zoom])
+        stack.setCustomSpacing(14, after: stop)
+        stack.setCustomSpacing(14, after: notebook)
         stack.orientation = .horizontal
         stack.alignment = .centerY
         stack.spacing = 8
@@ -118,11 +144,12 @@ class AnalysisViewController: NSViewController {
             notebook.widthAnchor.constraint(equalToConstant: AnalysisViewController.notebookIconSize),
             notebook.heightAnchor.constraint(equalToConstant: AnalysisViewController.notebookIconSize),
         ])
+        notebookButton = notebook
+        zoomPopUp = zoom
         analysisBar = bar
         checkButton = check
         runButton = run
         stopButton = stop
-        notebookButton = notebook
     }
     
     // MARK: - The outcome of a check
@@ -204,6 +231,11 @@ class AnalysisViewController: NSViewController {
         } else {
             runStatusLabel.stringValue = ""
         }
+    }
+    
+    /// A size was chosen for the workspace.
+    @objc func zoomChosen(_ sender: NSPopUpButton) {
+        canvasViewController?.magnify(sender)
     }
     
     @objc func notebookClicked(_ sender: Any?) {

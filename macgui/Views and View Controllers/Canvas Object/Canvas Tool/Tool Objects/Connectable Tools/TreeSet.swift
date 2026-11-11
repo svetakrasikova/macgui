@@ -24,6 +24,55 @@ class TreeSet: DataTool {
     var treeSourcesMap: [Int] = []
     @objc dynamic var sources: [TreeSource] = [TreeSource()]
     
+    // MARK: - Burn-in
+    
+    /// The first part of each run is burn-in: its trees are kept, and shown
+    /// as such in the viewer, but are not passed on to a Tree Set Summary tool.
+    @objc dynamic var burninFraction: Double = 0.1 {
+        didSet {
+            NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
+        }
+    }
+    
+    /// For each tree, whether it is in the burn-in of its run. The trees of a
+    /// source that is not known to be of several runs are taken as one run.
+    var burninFlags: [Bool] {
+        var flags = Array(repeating: false, count: trees.count)
+        let fraction = min(max(burninFraction, 0.0), 1.0)
+        guard fraction > 0, !trees.isEmpty else { return flags }
+        // the runs, as stretches of the list of trees
+        var runs: [(start: Int, length: Int)] = []
+        let starts = treeSourcesMap.count == trees.count ? treeSourcesMap.indices.filter { treeSourcesMap[$0] != 0 } : []
+        if starts.first == 0 {
+            for (n, start) in starts.enumerated() {
+                let length = (n + 1 < starts.count ? starts[n + 1] : trees.count) - start
+                let source = sources.first { $0.hashVal == treeSourcesMap[start] && $0.count == length }
+                if let lengths = source?.runLengths, lengths.reduce(0, +) == length, !lengths.isEmpty {
+                    var offset = start
+                    for run in lengths {
+                        runs.append((offset, run))
+                        offset += run
+                    }
+                } else {
+                    runs.append((start, length))
+                }
+            }
+        } else {
+            runs = [(0, trees.count)]
+        }
+        for run in runs {
+            let discarded = Int((Double(run.length) * fraction).rounded(.down))
+            for index in run.start..<(run.start + discarded) { flags[index] = true }
+        }
+        return flags
+    }
+    
+    /// The trees without the burn-in of each run: those that are summarized.
+    var summarizedTrees: [Tree] {
+        let flags = burninFlags
+        return zip(trees, flags).filter { !$0.1 }.map { $0.0 }
+    }
+    
     func emptyTreeSet () {
         sources.removeAll()
         treeSourcesMap.removeAll()
@@ -95,21 +144,71 @@ class TreeSet: DataTool {
         super.init(coder: aDecoder)
         treeSourcesMap = aDecoder.decodeObject(forKey: Key.treeSourceMap.rawValue) as? [Int] ?? []
         sources = aDecoder.decodeObject(forKey: Key.sources.rawValue) as? [TreeSource] ?? [TreeSource()]
-        
+        if aDecoder.containsValue(forKey: "burninFraction") {
+            burninFraction = aDecoder.decodeDouble(forKey: "burninFraction")
+        }
+        renewSourceKeys()
+    }
+    
+    /// Which trees came from which tool is kept by a key made from the tool as
+    /// it is in memory, and by numbers worked out from that key. Neither means
+    /// anything once the document has been closed and opened again: the tool
+    /// has another key then, and the Tree Set would no longer know the trees
+    /// as that tool's, and keep them when the tool sent new ones. So after a
+    /// document is read, the keys are made anew from the tools as they are
+    /// now, and the trees are matched to them again.
+    private func renewSourceKeys() {
+        for source in sources {
+            if let tool = source.tool { source.key = tool.description }
+        }
+        // the trees of a source are together, the first of them marked in the map
+        let starts = treeSourcesMap.indices.filter { treeSourcesMap[$0] != 0 }
+        var remaining = sources.filter { $0.count > 0 }
+        var renewed = Array(repeating: 0, count: treeSourcesMap.count)
+        var matched = treeSourcesMap.count == trees.count && (trees.isEmpty || starts.first == 0)
+            && Set(remaining.map { $0.key }).count == remaining.count
+        if matched {
+            for (n, start) in starts.enumerated() {
+                let length = (n + 1 < starts.count ? starts[n + 1] : treeSourcesMap.count) - start
+                guard let index = remaining.firstIndex(where: { $0.count == length }) else {
+                    matched = false
+                    break
+                }
+                renewed[start] = remaining[index].hashVal
+                remaining.remove(at: index)
+            }
+            matched = matched && remaining.isEmpty
+        }
+        if matched {
+            treeSourcesMap = renewed
+            return
+        }
+        // What was saved does not add up (as in a document that gathered the
+        // trees of several runs because of this very fault). All the trees are
+        // taken to be those of the tool that is connected, so that its next
+        // run replaces them.
+        let owner = sources.first { $0.tool != nil }
+        let key = owner?.key ?? "trees"
+        sources = [TreeSource(count: trees.count, source: owner?.tool, key: key)]
+        treeSourcesMap = trees.isEmpty ? [] : [key.hashValue] + Array(repeating: 0, count: trees.count - 1)
+        if trees.isEmpty && owner == nil { sources = [TreeSource()] }
     }
     
     override func encode(with aCoder: NSCoder) {
         super.encode(with: aCoder)
         aCoder.encode(treeSourcesMap, forKey: Key.treeSourceMap.rawValue)
         aCoder.encode(sources, forKey: Key.sources.rawValue)
+        aCoder.encode(burninFraction, forKey: "burninFraction")
     }
     
     
     /// Take the trees a tool has produced, in place of those it gave before.
-    func replaceTrees(from tool: DataTool, with newTrees: [Tree]) {
+    /// - Parameter runLengths: how many of the trees each run gave, if they are of several runs.
+    func replaceTrees(from tool: DataTool, with newTrees: [Tree], runLengths: [Int] = []) {
         removeTreeSource(hash: tool.description.hashValue)
         trees.append(contentsOf: newTrees)
         addTreeSource(tool: tool, key: tool.description, count: newTrees.count)
+        sources.first { $0.key == tool.description }?.runLengths = runLengths.reduce(0, +) == newTrees.count ? runLengths : []
     }
     
     func connectTreeData(from: DataTool) {

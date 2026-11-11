@@ -60,6 +60,83 @@ class GenericCanvasViewController: NSViewController, NSWindowDelegate {
                                                       name: .didSelectCanvasObjectController,
                                                       object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(updateAppearance), name: UserDefaults.didChangeNotification, object: nil)
+        
+        // the sheet of the canvas follows the size of what can be seen of it
+        scrollView.drawsBackground = true
+        scrollView.backgroundColor = .white
+        scrollView.contentView.postsFrameChangedNotifications = true
+        scrollView.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(visibleAreaDidChange(_:)), name: NSView.frameDidChangeNotification, object: scrollView.contentView)
+        NotificationCenter.default.addObserver(self, selector: #selector(visibleAreaDidChange(_:)), name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
+        fitCanvasToVisibleArea()
+    }
+    
+    // MARK: - The size of the canvas
+    
+    /// The point of the canvas at the bottom left corner of what is seen of it.
+    private var scrolledTo = NSPoint.zero
+    private var isFittingCanvas = false
+    
+    /// The canvas is never smaller than this, however small the window.
+    static let minimumCanvasSide: CGFloat = 800
+    
+    @objc private func visibleAreaDidChange(_ notification: Notification) {
+        fitCanvasToVisibleArea()
+    }
+    
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        fitCanvasToVisibleArea()
+    }
+    
+    private func sizeConstraint(_ attribute: NSLayoutConstraint.Attribute) -> NSLayoutConstraint? {
+        if attribute == .width, let outlet = canvasViewWidthConstraint { return outlet }
+        if attribute == .height, let outlet = canvasViewHeightConstraint { return outlet }
+        return canvasView.constraints.first { $0.firstItem === canvasView && $0.firstAttribute == attribute && $0.secondItem == nil && $0.relation == .equal }
+    }
+    
+    /// Make the sheet of the canvas (its graph paper) cover all that the
+    /// window shows of it. The sheet used to be of one size; in a window
+    /// larger than the sheet, the part beside it was never painted, and showed
+    /// what was last drawn there: smeared copies of the grid. The sheet is
+    /// never smaller than its first size, nor than what holds everything on it.
+    func fitCanvasToVisibleArea() {
+        guard isViewLoaded, let scrollView = scrollView, let canvasView = canvasView,
+              let width = sizeConstraint(.width), let height = sizeConstraint(.height) else { return }
+        // the bounds of the clip view are in the measure of the canvas, whatever the magnification
+        let visible = scrollView.contentView.bounds.size
+        var needed = NSSize(width: GenericCanvasViewController.minimumCanvasSide, height: GenericCanvasViewController.minimumCanvasSide)
+        for child in children where !(child is ArrowViewController) {
+            guard child is CanvasObjectViewController, child.isViewLoaded, child.view.superview === canvasView else { continue }
+            needed.width = max(needed.width, child.view.frame.maxX + 20)
+            needed.height = max(needed.height, child.view.frame.maxY + 20)
+        }
+        // exactly what is seen, so that a sheet that fits the window does not scroll by a sliver
+        needed.width = max(needed.width, visible.width)
+        needed.height = max(needed.height, visible.height)
+        guard abs(width.constant - needed.width) > 0.01 || abs(height.constant - needed.height) > 0.01 else {
+            // the sheet is as it should be: where it is scrolled to is where the user (or the window) left it
+            if !isFittingCanvas { scrolledTo = scrollView.documentVisibleRect.origin }
+            return
+        }
+        // The part of the canvas that was in view stays in view. (Laying the
+        // canvas out again moves it about under the clip view, so where it
+        // was scrolled to is remembered from before, not read back now.)
+        isFittingCanvas = true
+        width.constant = needed.width
+        height.constant = needed.height
+        canvasView.layoutSubtreeIfNeeded()
+        canvasView.scroll(scrolledTo)
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+        isFittingCanvas = false
+        // the arrows are drawn in views that cover the canvas
+        for child in children {
+            if let arrow = child as? ArrowViewController, arrow.isViewLoaded {
+                arrow.view.frame = canvasView.bounds
+                arrow.view.needsDisplay = true
+            }
+        }
+        canvasView.needsDisplay = true
     }
     @objc func updateAppearance(){
            canvasView.needsDisplay = true

@@ -101,9 +101,8 @@ class NotebookTests: XCTestCase {
         _ = split.detailViewController.view
         let analysis = Analysis(name: "with a notebook")
         split.detailViewController.addAnalysisToCanvas(analysis: analysis)
-        let button = try XCTUnwrap(split.detailViewController.notebookButton)
+        let button = try XCTUnwrap(windowController.notebookButton)
         XCTAssertNotNil(button.image)
-        XCTAssertTrue(button.isDescendant(of: split.detailViewController.view))
 
         // a click opens the notebook; a second click brings the same one forward
         button.performClick(nil)

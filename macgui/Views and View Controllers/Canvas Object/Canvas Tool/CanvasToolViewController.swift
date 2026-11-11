@@ -37,9 +37,9 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
    
     var progressSpinner: NSProgressIndicator?
     
-    /// A bar along the bottom of the tool, shown while it works on a task
+    /// A bar across the middle of the tool, shown while it works on a task
     /// whose progress is known.
-    var progressBar: NSProgressIndicator?
+    var progressBar: ToolProgressBar?
     
     /// A warning mark in the corner of a tool whose state is not resolved.
     var stateBadge: NSImageView?
@@ -149,15 +149,17 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
     /// Work out the majority-rule consensus of the trees and show it.
     func showConsensusTree() {
         guard let summary = self.tool as? TreeSetSummary else { return }
-        guard let consensus = MajorityRuleConsensus(trees: summary.trees) else {
+        guard let consensus = MajorityRuleConsensus(trees: summary.trees, threshold: summary.threshold) else {
             let alert = NSAlert()
             alert.messageText = summary.source == nil ? "Connect a Tree Set tool to this tool." : "The Tree Set tool has no trees yet."
             alert.runModal()
             return
         }
         consensusWindowController?.close()
-        let controller = TreeCloseUpWindowController(tree: consensus.tree, title: "Majority-rule consensus of \(consensus.treeCount) trees")
-        controller.window?.title = "Majority-Rule Consensus of \(consensus.treeCount) Trees"
+        let title = summary.threshold <= 0.5 ? "Majority-rule consensus of \(consensus.treeCount) trees"
+            : String(format: "Consensus of %d trees: groups in more than %.0f%% of them", consensus.treeCount, summary.threshold * 100)
+        let controller = TreeCloseUpWindowController(tree: consensus.tree, title: title)
+        controller.window?.title = summary.threshold <= 0.5 ? "Majority-Rule Consensus of \(consensus.treeCount) Trees" : title
         consensusWindowController = controller
         controller.showWindow(self)
         controller.fillWindow()
@@ -175,6 +177,11 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
         if _treeInspectorWindowController == nil {
             _treeInspectorWindowController = NSStoryboard.loadWC(StoryBoardName.treeInspector) as? TreeInspectorWindowController
             _treeInspectorWindowController!.trees = (self.tool as! DataTool).trees
+            if let treeSet = self.tool as? TreeSet {
+                // worked out once for the viewer, which asks for every tree it comes to
+                let flags = treeSet.burninFlags
+                _treeInspectorWindowController!.isBurnin = { index in index >= 0 && index < flags.count && flags[index] }
+            }
             _treeInspectorWindowController!.toolType = self.tool?.descriptiveName
         }
         return _treeInspectorWindowController!
@@ -293,15 +300,14 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
     func showProgress(_ fraction: Double?) {
         guard isViewLoaded else { return }
         if progressBar == nil {
-            let bar = NSProgressIndicator(frame: NSRect(x: 3, y: 2, width: max(view.bounds.width - 6, 10), height: 8))
-            bar.style = .bar
-            bar.isIndeterminate = false
-            bar.minValue = 0
-            bar.maxValue = 1
-            bar.controlSize = .small
-            bar.autoresizingMask = [.width]
+            // square, dark blue overtaking white, to be seen against any tool
+            // across the middle of the tool, in front of the spinner
+            let height: CGFloat = 6
+            let y = ((view.bounds.height - height) / 2).rounded()
+            let bar = ToolProgressBar(frame: NSRect(x: 3, y: y, width: max(view.bounds.width - 6, 10), height: height))
+            bar.autoresizingMask = [.width, .minYMargin, .maxYMargin]
             bar.isHidden = true
-            view.addSubview(bar, positioned: .above, relativeTo: imageView)
+            view.addSubview(bar, positioned: .above, relativeTo: progressSpinner ?? imageView)
             progressBar = bar
         }
         if let fraction = fraction {
@@ -430,9 +436,10 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
                 case .numberset?:
                     (tool as? NumberSet)?.editSettings(in: view.window)
                 case .numbersetsummary?:
-                    numberSetSummaryWindowController?.showWindow(self)
+                    // the information button sets how the summary is made; the magnifying glass shows it
+                    (tool as? NumberSetSummary)?.editSettings(in: view.window)
                 case .treesetsummary?:
-                    showConsensusTree()
+                    (tool as? TreeSetSummary)?.editSettings(in: view.window)
                 default:
                     self.presentAsModalWindow(sheetViewController)
                 }

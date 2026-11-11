@@ -848,20 +848,48 @@ class MCMCToolTests: XCTestCase {
             XCTAssertTrue(windowController.responds(to: try XCTUnwrap(button.action)))
         }
         XCTAssertEqual(buttons.map { $0.isEnabled }, [true, true, false], "nothing is running")
-        // A window is one analysis, so its lab notebook is in the bar: at the
-        // right end, in the middle of the bar's height. It is the only notebook control.
+        // One bar holds everything: what it has to say at the left; then,
+        // together at the right, Check, Run, Stop, the lab notebook and the
+        // zoom selector, all in the middle of the bar's height.
+        XCTAssertNil(windowController.window?.toolbar, "the window has no toolbar of its own")
+        XCTAssertEqual(barFrame.height, 96)
         let notebook = try XCTUnwrap(analysisView.notebookButton)
-        XCTAssertTrue(notebook.isDescendant(of: bar))
+        let zoom = try XCTUnwrap(analysisView.zoomPopUp)
+        XCTAssertTrue(windowController.notebookButton === notebook)
         XCTAssertNotNil(notebook.image)
-        let notebookFrame = notebook.convert(notebook.bounds, to: nil)
-        XCTAssertEqual(notebookFrame.midY, barFrame.midY, accuracy: 1, "in the middle of the bar")
-        XCTAssertGreaterThan(notebookFrame.minX, barFrame.midX, "at the right")
-        XCTAssertGreaterThan(notebookFrame.minX, buttons[2].convert(buttons[2].bounds, to: nil).maxX)
-        XCTAssertFalse(canvasFrame.intersects(notebookFrame), "no longer over the workspace")
-
-        let toolbarActions = (windowController.window?.toolbar?.items ?? []).compactMap { ($0.view as? NSControl)?.action ?? $0.action }.map { NSStringFromSelector($0) }
-        XCTAssertFalse(toolbarActions.contains("runAnalysis:"), "the window's toolbar no longer carries them")
-        XCTAssertFalse(toolbarActions.contains("openNotebook:"), "nor a second notebook button")
+        let controls: [NSView] = buttons + [notebook, zoom]
+        let controlFrames = controls.map { $0.convert($0.bounds, to: nil) }
+        for (index, frame) in controlFrames.enumerated() {
+            XCTAssertTrue(controls[index].isDescendant(of: bar))
+            XCTAssertEqual(frame.midY, barFrame.midY, accuracy: 1.5, "control \(index) is not in the middle of the bar")
+            if index > 0 { XCTAssertGreaterThan(frame.minX, controlFrames[index - 1].maxX, "control \(index) is not to the right of the one before") }
+        }
+        XCTAssertEqual(try XCTUnwrap(controlFrames.last).maxX, barFrame.maxX - 12, accuracy: 1, "anchored to the right side of the window")
+        XCTAssertEqual(notebook.frame.width, 84, accuracy: 0.5, "1.75 times its 48 points")
+        XCTAssertEqual(notebook.frame.height, 84, accuracy: 0.5)
+        let status = analysisView.statusLabel
+        XCTAssertTrue(status.isDescendant(of: bar))
+        XCTAssertEqual(status.convert(status.bounds, to: nil).minX, barFrame.minX + 12, accuracy: 3, "what the bar says is at its left end")
+        XCTAssertLessThan(status.convert(status.bounds, to: nil).maxX, controlFrames[0].minX + 1, "and to the left of the controls")
+        // the zoom selector sets the size the workspace is shown at
+        XCTAssertEqual(zoom.itemTitles, ["100%", "25%", "50%", "75%", "100%", "125%", "150%", "200%", "300%", "400%"])
+        zoom.selectItem(at: 2)
+        analysisView.zoomChosen(zoom)
+        XCTAssertEqual(analysisView.canvasViewController?.scrollView.magnification ?? 0, 0.75, accuracy: 0.001)
+        XCTAssertEqual(zoom.title, "50%")
+        zoom.selectItem(at: 4)
+        analysisView.zoomChosen(zoom)
+        XCTAssertEqual(analysisView.canvasViewController?.scrollView.magnification ?? 0, 1.5, accuracy: 0.001)
+        if let view = windowController.window?.contentView {
+            windowController.window?.setContentSize(NSSize(width: 1100, height: 640))
+            view.layoutSubtreeIfNeeded()
+            analysisView.showCheckResult(errors: 0, warnings: 0)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+            if let picture = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                view.cacheDisplay(in: view.bounds, to: picture)
+                try? picture.representation(using: .png, properties: [:])?.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("analysis-bar.png"))
+            }
+        }
 
         // the tools are in one row from the left, in the middle of the height of their strip
         let strip = try XCTUnwrap(analysisView.toolView)
@@ -1242,6 +1270,59 @@ class MCMCToolTests: XCTestCase {
     }
 
     // MARK: - Fixes to the tools on the canvas and the constant editor
+
+    /// The progress bar of a tool is square and dark blue on white.
+    func testTheProgressBarAndSpinnerStandOut() throws {
+        try buildGTRGamma()
+        let controller = try XCTUnwrap(NSStoryboard.loadVC(.canvasTool) as? CanvasToolViewController)
+        controller.tool = mcmc
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false    // the test holds it
+        window.contentView?.addSubview(controller.view)
+        window.orderFront(nil)
+        defer { window.close() }
+
+        controller.showProgress(0.6)
+        controller.startProgressIndicator()
+        let bar = try XCTUnwrap(controller.progressBar)
+        let spinner = try XCTUnwrap(controller.progressSpinner)
+        XCTAssertFalse(bar.isHidden)
+        XCTAssertEqual(bar.doubleValue, 0.6)
+        XCTAssertFalse(spinner.isHidden)
+
+        // what is drawn: a dark blue rectangle, to its very corners, on white
+        let bitmap = try XCTUnwrap(bar.bitmapImageRepForCachingDisplay(in: bar.bounds))
+        bar.cacheDisplay(in: bar.bounds, to: bitmap)
+        func colour(_ x: Int, _ y: Int) throws -> NSColor { return try XCTUnwrap(bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)) }
+        let corner = try colour(0, 0)
+        XCTAssertEqual(corner.alphaComponent, 1.0, accuracy: 0.01, "the corners are square: the bar is drawn to its corner")
+        XCTAssertGreaterThan(corner.blueComponent, corner.redComponent + 0.25, "with no line around it: the blue goes to the edge")
+        XCTAssertEqual(bar.outlineWidth, 0)
+        let done = try colour(bitmap.pixelsWide / 4, bitmap.pixelsHigh / 2)
+        XCTAssertGreaterThan(done.blueComponent, done.redComponent + 0.25, "the part that is done is blue")
+        XCTAssertLessThan(done.brightnessComponent, 0.6, "and dark")
+        let toDo = try colour(bitmap.pixelsWide * 9 / 10, bitmap.pixelsHigh / 2)
+        XCTAssertGreaterThan(toDo.brightnessComponent, 0.95, "the rest is white")
+        XCTAssertEqual(bar.filledRect.width / bar.bounds.width, 0.6, accuracy: 0.03)
+        let farCorner = try colour(bitmap.pixelsWide - 1, bitmap.pixelsHigh - 1)
+        XCTAssertGreaterThan(farCorner.brightnessComponent, 0.95, "and the white goes to the other edge")
+        XCTAssertEqual(bar.frame.height, 6, "a thin bar")
+        XCTAssertEqual(bar.frame.midY, controller.view.bounds.midY, accuracy: 1, "across the middle of the tool")
+        let views = controller.view.subviews
+        XCTAssertGreaterThan(try XCTUnwrap(views.firstIndex(of: bar)), try XCTUnwrap(views.firstIndex(of: spinner)), "in front of the spinner")
+        XCTAssertEqual(spinner.style, .spinning, "the spinner is the system's own")
+        // a picture to look at
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        if let view = window.contentView, let picture = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+            view.cacheDisplay(in: view.bounds, to: picture)
+            try? picture.representation(using: .png, properties: [:])?.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("tool-progress.png"))
+        }
+
+        controller.endProgressIndicator()
+        controller.showProgress(nil)
+        XCTAssertTrue(spinner.isHidden)
+        XCTAssertTrue(bar.isHidden)
+    }
 
     func testTheMCMCToolHasNoInspector() throws {
         try buildGTRGamma()

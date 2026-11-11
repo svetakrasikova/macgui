@@ -122,6 +122,128 @@ class TreeViewerTests: XCTestCase {
         XCTAssertNotEqual(label.stringValue, "1/6")
     }
 
+    /// A tree can be gone to by its number: typed, or chosen from the list in the top right corner.
+    func testGoingToATreeByItsNumber() throws {
+        letTheCarouselSettle()
+        let selector = viewer.treeSelector
+        XCTAssertTrue(selector.superview === viewer.view)
+        XCTAssertFalse(selector.isHidden)
+        XCTAssertEqual(selector.stringValue, "1")
+        XCTAssertEqual(selector.numberOfItems, 6)
+        XCTAssertEqual(viewer.comboBox(selector, objectValueForItemAt: 5) as? String, "6")
+
+        // in the top right corner of the window
+        viewer.view.layoutSubtreeIfNeeded()
+        let bounds = viewer.view.bounds
+        XCTAssertEqual(selector.frame.maxX, bounds.maxX - 14, accuracy: 1)
+        XCTAssertEqual(viewer.view.isFlipped ? selector.frame.minY : bounds.maxY - selector.frame.maxY, 12, accuracy: 1)
+        XCTAssertLessThan(viewer.treeSelectorLabel.frame.maxX, selector.frame.minX)
+
+        // typing a number and pressing Return
+        selector.stringValue = "5"
+        viewer.treeNumberEntered(selector)
+        letTheCarouselSettle()
+        XCTAssertEqual(carousel.currentItemIndex, 4)
+        XCTAssertEqual(viewer.positionLabel.stringValue, "5/6")
+
+        // choosing from the list
+        selector.selectItem(at: 1)
+        viewer.comboBoxSelectionDidChange(Notification(name: NSComboBox.selectionDidChangeNotification, object: selector))
+        letTheCarouselSettle()
+        XCTAssertEqual(carousel.currentItemIndex, 1)
+        XCTAssertEqual(selector.stringValue, "2")
+
+        // a number past the end goes to the end; something that is not a number changes nothing
+        selector.stringValue = "99"
+        viewer.treeNumberEntered(selector)
+        letTheCarouselSettle()
+        XCTAssertEqual(carousel.currentItemIndex, 5)
+        XCTAssertEqual(selector.stringValue, "6")
+        selector.stringValue = "the last one"
+        viewer.treeNumberEntered(selector)
+        XCTAssertEqual(carousel.currentItemIndex, 5)
+        XCTAssertEqual(selector.stringValue, "6")
+        XCTAssertEqual(viewer.goToTree(number: 0), 1)
+        letTheCarouselSettle()
+
+        // scrolling shows in the selector too
+        let notch = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: -1, wheel2: 0, wheel3: 0))
+        carousel.scrollWheel(with: try XCTUnwrap(NSEvent(cgEvent: notch)))
+        letTheCarouselSettle()
+        XCTAssertEqual(selector.stringValue, "\(carousel.currentItemIndex + 1)")
+        XCTAssertNotEqual(selector.stringValue, "1")
+
+        // a picture to look at
+        if let view = windowController.window?.contentView, let picture = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+            view.cacheDisplay(in: view.bounds, to: picture)
+            try? picture.representation(using: .png, properties: [:])?.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("tree-viewer.png"))
+        }
+    }
+
+    /// Jumping a long way (to the last of many trees, say) shows that tree with its neighbours beside it.
+    func testJumpingFarShowsTheNeighboursToo() throws {
+        windowController.close()
+        var newicks: [String] = []
+        for i in 0..<60 { newicks.append(i % 2 == 0 ? "((A:1,B:1):1,(C:1,D:1):1);" : "(A:1,(B:1,(C:1,D:1):1):1);") }
+        windowController = try XCTUnwrap(NSStoryboard.loadWC(StoryBoardName.treeInspector) as? TreeInspectorWindowController)
+        windowController.trees = try newicks.map { try Tree(newickString: $0) }
+        windowController.showWindow(nil)
+        viewer = try XCTUnwrap(windowController.contentViewController as? TreeInspectorViewController)
+        letTheCarouselSettle()
+
+        func describe(_ when: String) -> [Int: (x: CGFloat, hidden: Bool, opacity: Float, inWindow: Bool)] {
+            var found: [Int: (x: CGFloat, hidden: Bool, opacity: Float, inWindow: Bool)] = [:]
+            for case let number as NSNumber in carousel.indexesForVisibleItems {
+                guard let view = carousel.itemView(at: number.intValue), let holder = view.superview else { continue }
+                let transform = holder.layer?.transform ?? CATransform3DIdentity
+                found[number.intValue] = (transform.m41, holder.isHidden || view.isHidden, holder.layer?.opacity ?? -1, view.window != nil)
+            }
+            return found
+        }
+        viewer.goToTree(number: 60)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        _ = describe("just after the jump")
+        letTheCarouselSettle()
+        let after = describe("settled")
+        XCTAssertEqual(carousel.currentItemIndex, 59)
+        for neighbour in [58, 57] {
+            let found = try XCTUnwrap(after[neighbour], "tree \(neighbour + 1) is not loaded")
+            XCTAssertFalse(found.hidden, "tree \(neighbour + 1) is hidden")
+            XCTAssertTrue(found.inWindow)
+            XCTAssertLessThan(found.x, try XCTUnwrap(after[59]).x - 20, "tree \(neighbour + 1) is not to the left of the last tree")
+        }
+
+        // the same from the other end, to a tree in the middle
+        viewer.goToTree(number: 30)
+        letTheCarouselSettle()
+        let middle = describe("middle")
+        XCTAssertLessThan(try XCTUnwrap(middle[28]).x, try XCTUnwrap(middle[29]).x - 20)
+        XCTAssertGreaterThan(try XCTUnwrap(middle[30]).x, try XCTUnwrap(middle[29]).x + 20)
+    }
+
+    /// The number of a tree that is in the burn-in is grey, not white.
+    func testTheNumberOfABurninTreeIsGrey() throws {
+        windowController.isBurnin = { $0 < 2 }      // the first two of the six
+        letTheCarouselSettle()
+        viewer.updatePositionLabel()
+        XCTAssertEqual(viewer.positionLabel.stringValue, "1/6")
+        XCTAssertEqual(viewer.positionLabel.textColor, TreeInspectorViewController.burninColor)
+        XCTAssertNotNil(viewer.positionLabel.toolTip)
+        viewer.goToTree(number: 2)
+        letTheCarouselSettle()
+        XCTAssertEqual(viewer.positionLabel.textColor, TreeInspectorViewController.burninColor)
+        viewer.goToTree(number: 3)
+        letTheCarouselSettle()
+        XCTAssertEqual(viewer.positionLabel.stringValue, "3/6")
+        XCTAssertEqual(viewer.positionLabel.textColor, .white, "past the burn-in")
+        XCTAssertNil(viewer.positionLabel.toolTip)
+        // without a burn-in every number is white
+        windowController.isBurnin = nil
+        viewer.goToTree(number: 1)
+        letTheCarouselSettle()
+        XCTAssertEqual(viewer.positionLabel.textColor, .white)
+    }
+
     func testMouseWheelMovesOneTreeAtATime() throws {
         let notch = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: -1, wheel2: 0, wheel3: 0))
         carousel.scrollWheel(with: try XCTUnwrap(NSEvent(cgEvent: notch)))

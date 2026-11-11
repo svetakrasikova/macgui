@@ -152,14 +152,84 @@ class TreeSetToolViewController: InfoToolViewController, NSTableViewDelegate, NS
     }
     
     
+    // MARK: - Burn-in
+    
+    let burninField = NSTextField(string: "")
+    let burninCountLabel = NSTextField(labelWithString: "")
+    private var burninRow: NSStackView?
+    
+    /// Put a line for the burn-in between the list of sources and the buttons.
+    private func addBurninRow() {
+        guard burninRow == nil, let box = boxView else { return }
+        let label = NSTextField(labelWithString: "Burn-in to discard:")
+        burninField.alignment = .right
+        burninField.target = self
+        burninField.action = #selector(burninEntered(_:))
+        burninField.translatesAutoresizingMaskIntoConstraints = false
+        burninField.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        let percent = NSTextField(labelWithString: "% of each run")
+        burninCountLabel.textColor = .secondaryLabelColor
+        burninCountLabel.lineBreakMode = .byTruncatingTail
+        let line = NSStackView(views: [label, burninField, percent])
+        line.orientation = .horizontal
+        line.spacing = 6
+        let row = NSStackView(views: [line, burninCountLabel])
+        row.orientation = .vertical
+        row.alignment = .leading
+        row.spacing = 4
+        row.translatesAutoresizingMaskIntoConstraints = false
+        row.toolTip = "The first part of each run is burn-in: it is not passed on to a Tree Set Summary tool. The trees themselves are kept; in the viewer their number is shown in grey."
+        view.addSubview(row)
+        // the buttons used to follow the box directly
+        var buttons: NSView?
+        for constraint in view.constraints where constraint.firstAttribute == .top && constraint.secondAttribute == .bottom && constraint.secondItem === box {
+            buttons = constraint.firstItem as? NSView
+            constraint.isActive = false
+        }
+        NSLayoutConstraint.activate([
+            row.topAnchor.constraint(equalTo: box.bottomAnchor, constant: 12),
+            row.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 22),
+            row.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -20),
+        ])
+        if let buttons = buttons {
+            buttons.topAnchor.constraint(equalTo: row.bottomAnchor, constant: 12).isActive = true
+        } else {
+            row.bottomAnchor.constraint(lessThanOrEqualTo: view.bottomAnchor, constant: -20).isActive = true
+        }
+        burninRow = row
+    }
+    
+    private func showBurnin() {
+        guard let treeset = self.treeset else { return }
+        burninField.stringValue = String(format: "%.0f", treeset.burninFraction * 100)
+        let total = treeset.trees.count, discarded = treeset.burninFlags.filter { $0 }.count
+        burninCountLabel.stringValue = total == 0 ? "No trees yet." : "\(discarded) of \(total) \(total == 1 ? "tree" : "trees") \(discarded == 1 ? "is" : "are") burn-in."
+    }
+    
+    /// Take the burn-in that was typed.
+    @objc func burninEntered(_ sender: Any?) {
+        guard let treeset = self.treeset else { return }
+        let fraction = min(max(burninField.doubleValue / 100.0, 0.0), 0.9)
+        if abs(fraction - treeset.burninFraction) > 1e-9 { treeset.burninFraction = fraction }
+        showBurnin()
+    }
+    
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        addBurninRow()
+    }
+    
     override func viewWillAppear() {
         super.viewWillAppear()
+        addBurninRow()
+        showBurnin()
         inletsTableView.reloadData()
         resizeColumnsToFitContent()
         addWidthConstraintToBox(width: boxView.fittingSize.width)
         
     }
     @IBAction func okClicked(_ sender: NSButton) {
+        burninEntered(sender)
         postDismissNotification()
     }
     

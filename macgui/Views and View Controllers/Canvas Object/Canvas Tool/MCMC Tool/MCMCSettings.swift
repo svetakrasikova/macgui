@@ -271,9 +271,50 @@ class ParameterTrace: NSObject, NSCoding {
 
     /// The shortest interval that contains 95% of the samples.
     var hpd95: (lower: Double, upper: Double) {
+        return highestDensityInterval(level: 0.95)
+    }
+
+    /// The interval that leaves the same share of the samples out below it as
+    /// above it: from the (1 - level)/2 quantile to the (1 + level)/2 quantile.
+    func equalTailedInterval(level: Double) -> (lower: Double, upper: Double) {
         let v = values.sorted()
         guard !v.isEmpty else { return (.nan, .nan) }
-        let inside = max(Int((0.95 * Double(v.count)).rounded(.up)), 1)
+        func quantile(_ p: Double) -> Double {
+            let position = p * Double(v.count - 1)
+            let below = Int(position.rounded(.down)), above = min(below + 1, v.count - 1)
+            return v[below] + (v[above] - v[below]) * (position - Double(below))
+        }
+        let level = min(max(level, 0.0), 1.0)
+        return (quantile((1 - level) / 2), quantile((1 + level) / 2))
+    }
+
+    /// How well the runs agree (the potential scale reduction factor of
+    /// Gelman and Rubin): the spread of all the samples against the spread
+    /// within a run. Near 1 when the runs sample the same distribution. Not a
+    /// number with fewer than two runs.
+    var potentialScaleReduction: Double {
+        let chains = runs.filter { $0.count >= 2 }
+        guard chains.count >= 2, chains.count == runs.count, let n = chains.map({ $0.count }).min() else { return .nan }
+        let m = Double(chains.count), length = Double(n)
+        var means: [Double] = [], variances: [Double] = []
+        for chain in chains {
+            let used = chain.suffix(n)
+            let mean = used.reduce(0, +) / length
+            means.append(mean)
+            variances.append(used.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / (length - 1))
+        }
+        let within = variances.reduce(0, +) / m
+        guard within > 0 else { return .nan }
+        let grand = means.reduce(0, +) / m
+        let between = length * means.reduce(0) { $0 + ($1 - grand) * ($1 - grand) } / (m - 1)
+        return (((length - 1) / length * within + between / length) / within).squareRoot()
+    }
+
+    /// The shortest interval that contains the given share of the samples.
+    func highestDensityInterval(level: Double) -> (lower: Double, upper: Double) {
+        let v = values.sorted()
+        guard !v.isEmpty else { return (.nan, .nan) }
+        let inside = max(Int((min(max(level, 0.0), 1.0) * Double(v.count)).rounded(.up)), 1)
         guard inside < v.count else { return (v[0], v[v.count - 1]) }
         var best = 0
         for start in 0...(v.count - inside) where v[start + inside - 1] - v[start] < v[best + inside - 1] - v[best] {

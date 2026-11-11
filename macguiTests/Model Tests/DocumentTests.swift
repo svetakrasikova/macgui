@@ -70,6 +70,59 @@ class DocumentTests: XCTestCase {
             try? bitmap.representation(using: .png, properties: [:])?.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("main-window.png"))
         }
 
+        // a large window, as on a big display
+        windowController.window?.setContentSize(NSSize(width: 1700, height: 1000))
+        content.view.layoutSubtreeIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        if let view = windowController.window?.contentView, let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            try? bitmap.representation(using: .png, properties: [:])?.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("main-window-large.png"))
+        }
+        // the graph paper covers all of the workspace that the window shows, also when the window is larger than the sheet first was
+        let canvasVC = try XCTUnwrap(analysisView.canvasViewController)
+        let scroll = try XCTUnwrap(canvasVC.canvasView.enclosingScrollView)
+        func assertThePaperCoversWhatIsSeen(_ when: String) {
+            let seen = scroll.contentView.bounds, paper = canvasVC.canvasView.frame
+            XCTAssertGreaterThanOrEqual(paper.width, seen.width - 0.5, "\(when): the paper is narrower than what is shown (\(paper) in \(seen))")
+            XCTAssertGreaterThanOrEqual(paper.height, seen.height - 0.5, "\(when): the paper is shorter than what is shown")
+            XCTAssertGreaterThanOrEqual(paper.width, 800)
+            XCTAssertGreaterThanOrEqual(paper.height, 800)
+        }
+        assertThePaperCoversWhatIsSeen("in a large window")
+        XCTAssertEqual(scroll.contentView.bounds.minX, canvasVC.canvasView.frame.minX, accuracy: 0.5, "the left edge of the paper is at the left edge of the window")
+        XCTAssertEqual(canvasVC.canvasView.frame.width, scroll.contentView.bounds.width, accuracy: 0.5, "a sheet as wide as the window does not scroll sideways")
+        XCTAssertEqual(scroll.documentVisibleRect.maxY, canvasVC.canvasView.bounds.height, accuracy: 1, "the top of the paper stays at the top of the window, as in a new document")
+        XCTAssertGreaterThan(canvasVC.canvasView.frame.width, 1100, "wider than the 800 points it started with")
+        // where the user has scrolled to is kept when the window changes size
+        windowController.window?.setContentSize(NSSize(width: 900, height: 700))
+        content.view.layoutSubtreeIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        canvasVC.canvasView.scroll(NSPoint(x: 0, y: 120))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertEqual(scroll.documentVisibleRect.minY, 120, accuracy: 1)
+        windowController.window?.setContentSize(NSSize(width: 1500, height: 700))
+        content.view.layoutSubtreeIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        assertThePaperCoversWhatIsSeen("made wider after scrolling")
+        XCTAssertEqual(scroll.documentVisibleRect.minY, 120, accuracy: 1, "still scrolled to where it was")
+        canvasVC.canvasView.scroll(.zero)
+        scroll.reflectScrolledClipView(scroll.contentView)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+
+        // zoomed out, more of it is seen
+        scroll.magnification = 0.75
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        assertThePaperCoversWhatIsSeen("zoomed out")
+        XCTAssertGreaterThan(canvasVC.canvasView.frame.width, 1900)
+        scroll.magnification = 1.5
+        // in a small window it is as it first was
+        windowController.window?.setContentSize(NSSize(width: 700, height: 600))
+        content.view.layoutSubtreeIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        assertThePaperCoversWhatIsSeen("in a small window")
+        XCTAssertEqual(canvasVC.canvasView.frame.width, 800, accuracy: 0.5)
+
         // and it shows the document's analysis
         XCTAssertTrue(windowController.canvasViewController?.analysis === document.analysis)
         XCTAssertTrue(windowController.activeAnalysis === document.analysis)

@@ -11,7 +11,7 @@ import Cocoa
 class MainWindowController: NSWindowController, NSWindowDelegate, NSUserInterfaceValidations {
     
 
-    @IBOutlet weak var zoom: NSPopUpButton!
+    @IBOutlet weak var zoom: NSPopUpButton?
     var notebooks: [NotebookWindowController]? = []
     
     override var document: AnyObject? {
@@ -33,6 +33,11 @@ class MainWindowController: NSWindowController, NSWindowDelegate, NSUserInterfac
     
     @IBAction func openNotebook(_ sender: Any) {
         showNotebookWindow()
+    }
+    
+    /// The lab notebook of the analysis, in the bar above the workspace.
+    var notebookButton: NSButton? {
+        return (contentViewController as? MainSplitViewController)?.detailViewController.notebookButton
     }
     
     // MARK: - Checking and running the analysis
@@ -177,7 +182,7 @@ class MainWindowController: NSWindowController, NSWindowDelegate, NSUserInterfac
         let userInfo = notification.userInfo! as! [String : Float]
         let magnification = userInfo["magnification"]!/0.015
         let title = String(format:"%.0f", magnification)
-        zoom.setTitle("\(title)%")
+        (contentViewController as? MainSplitViewController)?.detailViewController.zoomPopUp?.setTitle("\(title)%")
     }
     
     /// Show the notebook of the analysis on the canvas. An analysis has one
@@ -209,6 +214,10 @@ class MainWindowController: NSWindowController, NSWindowDelegate, NSUserInterfac
     override func windowDidLoad() {
         super.windowDidLoad()
         self.window?.delegate = self
+        // The controls of the window are all in the bar above the workspace,
+        // which can be as tall as the picture of the lab notebook needs; the
+        // window has no toolbar of its own.
+        self.window?.toolbar = nil
         NotificationCenter.default.addObserver(self,
                                                selector: #selector(changeZoomTitle(notification:)),
                                                name: .didChangeMagnification,

@@ -14,6 +14,8 @@ class TreeInspectorWindowController: NSWindowController {
     let verticalCoverage: CGFloat = 0.95
     let widthToHeightRatio: CGFloat = 0.75
     var trees: [Tree]?
+    /// Says of a tree, by its place in the list, whether it is in the burn-in of its run.
+    var isBurnin: ((Int) -> Bool)?
     var toolType: String? {
         didSet {
             self.window?.title = (toolType ?? "Tree") + " Viewer"

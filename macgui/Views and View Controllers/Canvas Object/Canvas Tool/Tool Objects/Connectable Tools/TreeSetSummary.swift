@@ -5,6 +5,9 @@
 //  The Tree Set Summary tool: shows the majority-rule consensus of the trees
 //  of the Tree Set tool connected to it.
 //
+//  Its information button sets how the consensus is made (how many of the
+//  trees a group has to be in); its inspector shows the consensus tree.
+//
 
 import Cocoa
 
@@ -19,6 +22,63 @@ class TreeSetSummary: Connectable {
 
     required init?(coder aDecoder: NSCoder) {
         super.init(coder: aDecoder)
+        if aDecoder.containsValue(forKey: "threshold") {
+            threshold = TreeSetSummary.acceptable(aDecoder.decodeDouble(forKey: "threshold"))
+        }
+    }
+
+    override func encode(with coder: NSCoder) {
+        super.encode(with: coder)
+        coder.encode(threshold, forKey: "threshold")
+    }
+
+    /// A group is in the consensus if it is in more than this share of the
+    /// trees: a half for the majority-rule consensus, more for a stricter one.
+    /// (With less than a half, the groups need not fit in one tree.)
+    var threshold: Double = 0.5 {
+        didSet { NotificationCenter.default.post(name: .didUpdateDocument, object: nil) }
+    }
+
+    static func acceptable(_ threshold: Double) -> Double {
+        return min(max(threshold, 0.5), 0.9999)
+    }
+
+    /// What the consensus is, in a few words.
+    var consensusName: String {
+        return threshold <= 0.5 ? "Majority-rule consensus" : String(format: "Consensus of the groups in more than %.0f%% of the trees", threshold * 100)
+    }
+
+    /// Ask for the settings of the tool (the information button).
+    func editSettings(in window: NSWindow?) {
+        let alert = NSAlert()
+        alert.messageText = "Tree Set Summary"
+        let count = trees.count
+        let about = source == nil ? "No Tree Set tool is connected." : (count == 1 ? "The Tree Set tool gives 1 tree, after its burn-in." : "The Tree Set tool gives \(count) trees, after its burn-in.")
+        alert.informativeText = "The consensus tree has the groups of taxa that are found in more than a given share of the trees: more than half for the majority-rule consensus, or more for a stricter one. The tree itself is shown by the magnifying glass on the tool.\n\n\(about)"
+        let label = NSTextField(labelWithString: "Keep groups found in more than")
+        label.frame = NSRect(x: 0, y: 3, width: 205, height: 17)
+        label.alignment = .right
+        let field = NSTextField(string: String(format: "%.0f", threshold * 100))
+        field.alignment = .right
+        field.frame = NSRect(x: 210, y: 0, width: 46, height: 22)
+        let percent = NSTextField(labelWithString: "% of the trees")
+        percent.frame = NSRect(x: 261, y: 3, width: 100, height: 17)
+        let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 365, height: 24))
+        accessory.addSubview(label)
+        accessory.addSubview(field)
+        accessory.addSubview(percent)
+        alert.accessoryView = accessory
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Cancel")
+        let apply: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard response == .alertFirstButtonReturn else { return }
+            self?.threshold = TreeSetSummary.acceptable(field.doubleValue / 100.0)
+        }
+        if let window = window {
+            alert.beginSheetModal(for: window, completionHandler: apply)
+        } else {
+            apply(alert.runModal())
+        }
     }
 
     /// The Tree Set tool connected to the inlet.
@@ -31,14 +91,14 @@ class TreeSetSummary: Connectable {
         return nil
     }
 
-    /// The trees that are summarized.
+    /// The trees that are summarized: those of the Tree Set tool, without their burn-in.
     var trees: [Tree] {
-        return source?.trees ?? []
+        return source?.summarizedTrees ?? []
     }
 
     /// The majority-rule consensus of the trees, or nil if there are none.
     func consensusTree() -> Tree? {
-        return MajorityRuleConsensus(trees: trees)?.tree
+        return MajorityRuleConsensus(trees: trees, threshold: threshold)?.tree
     }
 }
 
@@ -62,7 +122,10 @@ struct MajorityRuleConsensus {
     /// The number of trees that were summarized.
     let treeCount: Int
 
-    init?(trees: [Tree]) {
+    /// - Parameter threshold: a group is kept if it is in more than this
+    ///   share of the trees; a half or more.
+    init?(trees: [Tree], threshold: Double = 0.5) {
+        let threshold = max(threshold, 0.5)
         guard let first = trees.first else { return nil }
         let taxa = first.tSequence.filter { $0.isLeaf }.map { $0.name }.sorted()
         guard taxa.count >= 2 else { return nil }
@@ -100,8 +163,8 @@ struct MajorityRuleConsensus {
         }
         guard used > 0 else { return nil }
 
-        // those in more than half of the trees; any two of them fit in one tree
-        let majority = counts.filter { Double($0.value) > Double(used) / 2.0 }
+        // those in more than half of the trees (or more than the share asked for); any two of them fit in one tree
+        let majority = counts.filter { Double($0.value) > Double(used) * threshold }
             .sorted { $0.value == $1.value ? $0.key.count > $1.key.count : $0.value > $1.value }
         groups = majority.map { ($0.key.sorted(), Double($0.value) / Double(used)) }
         treeCount = used

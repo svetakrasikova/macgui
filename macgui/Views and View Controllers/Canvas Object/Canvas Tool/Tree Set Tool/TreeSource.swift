@@ -21,6 +21,9 @@ class TreeSource: NSObject, NSCoding {
     }
     var count: Int
     var tool: DataTool?
+    /// How many of the trees each run of the source's analysis gave, in
+    /// order; empty if the trees are not known to be of several runs.
+    var runLengths: [Int] = []
     
     
     init(count: Int, source: AnyObject?, key: String) {
@@ -41,12 +44,14 @@ class TreeSource: NSObject, NSCoding {
         coder.encode(key, forKey: Key.key.rawValue)
         coder.encode(count, forKey: Key.count.rawValue)
         coder.encode(tool, forKey: Key.tool.rawValue)
+        coder.encode(runLengths, forKey: "runLengths")
     }
     
     required init?(coder: NSCoder) {
         key = coder.decodeObject(forKey: Key.key.rawValue) as! String
         count = coder.decodeInteger(forKey: Key.count.rawValue)
         tool = coder.decodeObject(forKey: Key.tool.rawValue) as? DataTool
+        runLengths = coder.decodeObject(forKey: "runLengths") as? [Int] ?? []
     }
     
 }
