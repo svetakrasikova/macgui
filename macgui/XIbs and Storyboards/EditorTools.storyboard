@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<document type="com.apple.InterfaceBuilder3.Cocoa.Storyboard.XIB" version="3.0" toolsVersion="18122" targetRuntime="MacOSX.Cocoa" propertyAccessControl="none" useAutolayout="YES" initialViewController="PZO-ha-IhC">
+<document type="com.apple.InterfaceBuilder3.Cocoa.Storyboard.XIB" version="3.0" toolsVersion="24765" targetRuntime="MacOSX.Cocoa" propertyAccessControl="none" useAutolayout="YES" initialViewController="PZO-ha-IhC">
     <dependencies>
-        <plugIn identifier="com.apple.InterfaceBuilder.CocoaPlugin" version="18122"/>
+        <deployment identifier="macosx"/>
+        <plugIn identifier="com.apple.InterfaceBuilder.CocoaPlugin" version="24765"/>
         <capability name="documents saved in the Xcode 8 format" minToolsVersion="8.0"/>
     </dependencies>
     <scenes>
@@ -50,7 +51,7 @@
                                             <autoresizingMask key="autoresizingMask"/>
                                         </scroller>
                                         <scroller key="verticalScroller" wantsLayer="YES" verticalHuggingPriority="750" horizontal="NO" id="xOu-hn-r3M">
-                                            <rect key="frame" x="548" y="1" width="16" height="78"/>
+                                            <rect key="frame" x="547" y="1" width="17" height="78"/>
                                             <autoresizingMask key="autoresizingMask"/>
                                         </scroller>
                                     </scrollView>
@@ -60,8 +61,8 @@
                                     <constraint firstItem="qzq-qO-3EG" firstAttribute="top" secondItem="bJK-W9-Icp" secondAttribute="top" id="O3j-DN-Vtm"/>
                                     <constraint firstItem="qzq-qO-3EG" firstAttribute="leading" secondItem="bJK-W9-Icp" secondAttribute="leading" id="Z3w-lQ-Hff"/>
                                     <constraint firstAttribute="bottom" secondItem="s0V-Tl-PwD" secondAttribute="bottom" id="dmX-6d-dx1"/>
-                                    <constraint firstItem="s0V-Tl-PwD" firstAttribute="top" secondItem="qzq-qO-3EG" secondAttribute="bottom" id="rbX-ws-001"/>
                                     <constraint firstAttribute="trailing" secondItem="s0V-Tl-PwD" secondAttribute="trailing" id="nl4-BV-d3J"/>
+                                    <constraint firstItem="s0V-Tl-PwD" firstAttribute="top" secondItem="qzq-qO-3EG" secondAttribute="bottom" id="rbX-ws-001"/>
                                     <constraint firstItem="s0V-Tl-PwD" firstAttribute="leading" secondItem="bJK-W9-Icp" secondAttribute="leading" id="tPe-vV-yLn"/>
                                 </constraints>
                             </customView>
@@ -109,11 +110,11 @@
                                     </constraints>
                                 </clipView>
                                 <scroller key="horizontalScroller" wantsLayer="YES" verticalHuggingPriority="750" horizontal="YES" id="HTI-LS-gNZ">
-                                    <rect key="frame" x="0.0" y="284" width="450" height="16"/>
+                                    <rect key="frame" x="0.0" y="283" width="450" height="17"/>
                                     <autoresizingMask key="autoresizingMask"/>
                                 </scroller>
                                 <scroller key="verticalScroller" wantsLayer="YES" verticalHuggingPriority="750" doubleValue="1" horizontal="NO" id="ern-Nz-irE">
-                                    <rect key="frame" x="434" y="0.0" width="16" height="300"/>
+                                    <rect key="frame" x="433" y="0.0" width="17" height="300"/>
                                     <autoresizingMask key="autoresizingMask"/>
                                 </scroller>
                             </scrollView>
