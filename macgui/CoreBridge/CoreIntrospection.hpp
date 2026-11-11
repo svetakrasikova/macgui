@@ -23,6 +23,7 @@
 #include "ConstructorFunction.h"
 #include "Procedure.h"
 #include "FunctionTable.h"
+#include "MethodTable.h"
 #include "RbHelpEntry.h"
 #include "RbHelpSystem.h"
 #include "RevObject.h"
@@ -342,7 +343,93 @@ namespace CoreIntrospection {
                 (isMove ? moves : monitors).push_back(j);
             }
 
+        // The methods of variables: what can be asked of a variable of a type
+        // (tree.treeLength()). Each is given as a function whose first
+        // parameter, "of", is the variable; a method that several types have
+        // is listed once, accepting all of them.
+        std::map<std::string, json> methodsByKey;
+        std::vector<std::string> methodOrder;
+        struct MethodCollector {
+            static void add(std::map<std::string, json>& byKey, std::vector<std::string>& order,
+                            const RevLanguage::MethodTable& table, const std::string& ownerType) {
+                std::string ownerBase;
+                int ownerDimension;
+                splitType(ownerType, ownerBase, ownerDimension);
+                if (ownerBase.empty() == true || ownerBase == "RevObject")
+                    return;
+                for (RevLanguage::FunctionTable::const_iterator it = table.begin(); it != table.end(); it++)
+                    {
+                    const RevLanguage::Function* function = it->second;
+                    if (function == NULL || it->first.empty() == true || isalpha((unsigned char)it->first[0]) == 0)
+                        continue;
+                    std::string domain;
+                    int domainDimension;
+                    splitType(function->getReturnType().getType(), domain, domainDimension);
+                    if (domain.empty() == true || domain == "RevObject" || domain == "void")
+                        continue;
+                    json arguments = describeParameters(function->getArgumentRules());
+                    std::string key = it->first + "|" + function->getReturnType().getType() + "|" + arguments.dump();
+                    json accepted;
+                    accepted["type"] = ownerBase;
+                    accepted["dimension"] = ownerDimension;
+                    std::map<std::string, json>::iterator found = byKey.find(key);
+                    if (found == byKey.end())
+                        {
+                        json of;
+                        of["name"] = "of";
+                        of["type"] = ownerBase;
+                        of["dimension"] = ownerDimension;
+                        of["descriptiveString"] = "The variable the method is of.";
+                        of["isOptional"] = false;
+                        of["acceptedTypes"] = json::array({ accepted });
+                        json parameters = json::array({ of });
+                        for (json::iterator a = arguments.begin(); a != arguments.end(); a++)
+                            parameters.push_back(*a);
+                        json j;
+                        j["name"] = "." + it->first;
+                        j["revName"] = "." + it->first;
+                        j["domain"] = domain;
+                        j["domainDimension"] = domainDimension;
+                        j["descriptiveString"] = "";
+                        j["parameters"] = parameters;
+                        byKey[key] = j;
+                        order.push_back(key);
+                        }
+                    else
+                        {
+                        json& types = found->second["parameters"][0]["acceptedTypes"];
+                        bool known = false;
+                        for (json::iterator t = types.begin(); t != types.end(); t++)
+                            if ((*t)["type"] == ownerBase && (*t)["dimension"] == ownerDimension)
+                                known = true;
+                        if (known == false)
+                            types.push_back(accepted);
+                        }
+                    }
+            }
+        };
+        for (RevLanguage::TypeTable::const_iterator it = typeTable.begin(); it != typeTable.end(); it++)
+            {
+            if (it->second == NULL || it->second->isModelObject() == false)
+                continue;
+            try
+                {
+                MethodCollector::add(methodsByKey, methodOrder, it->second->getMethods(), it->second->getTypeSpec().getType());
+                }
+            catch (...)
+                {
+                }
+            }
+        // (The methods a distribution adds to its variable are not asked for:
+        // a distribution that has not been given its parameters cannot always
+        // say what they are without reading those parameters, and fails.
+        // Those that models use are listed in the application itself.)
+        json methods = json::array();
+        for (size_t i = 0; i < methodOrder.size(); i++)
+            methods.push_back(methodsByKey[methodOrder[i]]);
+
         json catalog;
+        catalog["methods"] = methods;
         catalog["moves"] = moves;
         catalog["monitors"] = monitors;
         catalog["types"] = registry.describe();

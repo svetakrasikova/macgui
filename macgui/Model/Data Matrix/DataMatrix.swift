@@ -164,6 +164,8 @@ class DataMatrix : NSObject,Codable, NSCoding {
                 self.taxonData = try values.decode([String:TaxonDataProtein].self, forKey: .taxonData)
             case . Standard:
                 self.taxonData = try values.decode([String:TaxonDataStandard].self, forKey: .taxonData)
+            case .Continuous:
+                self.taxonData = try values.decode([String:TaxonDataContinuous].self, forKey: .taxonData)
             default:
                 throw DataMatrixError.decodingError
             }

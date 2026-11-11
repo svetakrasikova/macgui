@@ -1,0 +1,22 @@
+#@ title: Coin flips (binomial)
+#@ category: Introductory models
+#@ description: The model of the introductory MCMC tutorial: a coin is flipped n times and comes up heads k times; the probability p of heads has a beta prior. Needs no data: change the constants n and x to the numbers of flips and of heads.
+#@ data: none
+#@ version: 1
+
+# The number of flips, and the number of heads that were seen
+n <- 100
+x <- 63
+
+moves = VectorMoves()
+
+# The probability of heads: a beta prior (with both parameters 1, every probability is equally likely)
+alpha <- 1.0
+beta <- 1.0
+p ~ dnBeta(alpha, beta)
+moves.append( mvSlide(p, weight=1.0, delta=0.1, tune=TRUE) )
+moves.append( mvScale(p, weight=1.0, lambda=0.1, tune=TRUE) )
+
+# The number of heads in n flips; what was seen is what it is clamped to
+k ~ dnBinomial(p, n)
+k.clamp(x)

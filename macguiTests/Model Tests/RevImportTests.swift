@@ -461,6 +461,67 @@ class RevImportTests: XCTestCase {
         XCTAssertTrue(text.contains("m[i][j] ~ dnNormal("), text)
     }
 
+    // MARK: - Methods, named distributions, moves kept in lists
+
+    func testMethodsOfVariablesComeFromRevBayes() throws {
+        let catalog = RevBayesCatalog.shared
+        XCTAssertGreaterThan(catalog.methods.count, 100, "RevBayes lists the methods of its types")
+        // what RevBayes says of a method: what it gives, and the types that have it
+        let treeLength = try XCTUnwrap(catalog.methods.first { $0.revName == ".treeLength" })
+        XCTAssertEqual(treeLength.domain, "RealPos")
+        XCTAssertTrue(treeLength.parameters[0].accepts(type: "BranchLengthTree", superclasses: catalog.superclasses(of: "BranchLengthTree"), dimension: 0))
+        // the methods a distribution gives its variable are listed by the application
+        XCTAssertNotNil(catalog.methods.first { $0.revName == ".isReversible" })
+        // each has a name of its own in a menu of functions
+        XCTAssertEqual(Set(catalog.functions.map { $0.name }).count, catalog.functions.count)
+
+        // a method that was not in the list written by hand
+        let imported = model.readRev("""
+        rate ~ dnExponential(1.0)
+        topology ~ dnUniformTopology(v(taxon("A"), taxon("B"), taxon("C"), taxon("D")))
+        tips := topology.ntips()
+        """)
+        if imported.notes.isEmpty {
+            XCTAssertEqual(try node("tips").distribution?.revName, ".ntips")
+            XCTAssertEqual(try node("tips").node.type, "Natural")
+        } else {
+            // (the taxa written out are more than the reader takes; the method is what is tried here)
+            XCTAssertFalse(imported.notes.contains { $0.text.contains("ntips") && $0.reason.contains("methods") }, imported.notesText)
+        }
+    }
+
+    func testADistributionGivenANameIsUsedWhereTheNameIs() throws {
+        let imported = model.readRev("""
+        rate_dist = dnExponential(10.0)
+        first ~ rate_dist
+        second ~ rate_dist
+        scale ~ dnGamma(2.0, 4.0)
+        scale.setValue( first * 2.0 )
+        """)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        XCTAssertEqual(try node("first").distribution?.revName, "dnExponential")
+        XCTAssertEqual(try node("second").distribution?.revName, "dnExponential")
+        XCTAssertNil(model.nodes.first { $0.parameterName == "rate_dist" }, "the name of a distribution is not a variable")
+        // a starting value worked out from the model is kept as it is written
+        XCTAssertEqual(try node("scale").startingValue?.valueString, "(first * 2.0)")
+        let text = try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate().text
+        XCTAssertTrue(text.contains("scale.setValue((first * 2.0))"), text)
+    }
+
+    func testMovesKeptInAListAreTheMovesOfTheirVariables() throws {
+        let imported = model.readRev("""
+        mvi = 1
+        rate ~ dnExponential(1.0)
+        mv[mvi++] = mvScale(rate, lambda=0.5, weight=3)
+        mv[mvi++] = mvSlide(rate, weight=1)
+        """)
+        XCTAssertTrue(imported.problems.isEmpty, imported.notesText)
+        let moves = try XCTUnwrap(try node("rate").preferredMoves)
+        XCTAssertEqual(moves.map { $0.revName }, ["mvScale", "mvSlide"])
+        XCTAssertEqual(moves.map { $0.weight }, [3, 1])
+        XCTAssertEqual(moves[0].options, "lambda=0.5")
+    }
+
     // MARK: - Out and back
 
     func testExportingAndReadingBackGivesTheSameModel() throws {

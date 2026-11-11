@@ -83,7 +83,12 @@ class ModelStochasticVariableController: ModelVariableController {
         guard let delegate = self.delegate as? ModelCanvasViewController, let model = delegate.model
             else { return bundles }
         if variable.type == MatrixDataType.AbstractHomologousDiscreteCharacterData.rawValue || variable.superclasses.contains(MatrixDataType.AbstractHomologousDiscreteCharacterData.rawValue) {
-            for dm in model.dataMatrices {
+            for dm in model.dataMatrices where dm.dataType != .Continuous {
+                bundles.append(TypeBundle(dataMatrix: dm))
+            }
+        } else if variable.type == "ContinuousCharacterData" {
+            // continuous traits are observed as a matrix of continuous characters
+            for dm in model.dataMatrices where dm.dataType == .Continuous {
                 bundles.append(TypeBundle(dataMatrix: dm))
             }
         } else if modelNode.isTree {

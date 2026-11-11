@@ -346,6 +346,9 @@ struct RevParser {
                 let index = try expression()
                 try expect("]")
                 value = .index(value, index)
+            } else if accept("++") || accept("--") {
+                // counting up or down as it is used (moves[i++] = ...): the value is what it was
+                continue
             } else if isSymbol("."), position + 1 < tokens.count, case .name(let member) = tokens[position + 1].token {
                 position += 2
                 value = .member(value, member)

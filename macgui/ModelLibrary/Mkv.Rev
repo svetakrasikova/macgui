@@ -1,0 +1,116 @@
+#@ title: Mkv (variable characters only)
+#@ category: Morphological models
+#@ description: The Mk model corrected for the fact that only characters that vary were scored (Mkv). Unrooted tree with exponential branch lengths. From the tutorial on discrete morphology and tree inference. Needs a matrix of morphological characters.
+#@ data: Standard
+#@ source: tutorials/morph_tree/scripts/mcmc_mkv.Rev
+#@ version: 1
+
+# The script of the RevBayes tutorial, with the scripts it sources written into it. The files it
+# reads stand for the data and the tree connected to the Model Tool; what it says about monitors
+# and running the analysis is passed over (those are set in the MCMC Tool).
+
+################################################################################
+#
+# RevBayes Example: Inferring a Phylogeny of Fossil Bears Using the Mkv Model
+#
+# This file: Runs the full MCMC on the Mk model with ascertainment-bias correction
+#
+# authors:  April M. Wright, Michael J. Landis, Sebastian Höhna
+#
+################################################################################
+
+#######################
+# Reading in the Data #
+#######################
+# Import the morphological character matrix #
+# this file contains only the taxa for which morphological characters are available #
+morpho = readDiscreteCharacterData("data/bears.nex")
+
+## helpers
+taxa <- morpho.names()
+num_taxa <- taxa.size()
+num_branches <- 2 * num_taxa - 2
+
+# Create some vectors for the moves and monitors of this analysis
+moves    = VectorMoves()
+monitors = VectorMonitors()
+
+##############
+# Tree model #
+##############
+
+# (from scripts/model_tree.Rev)
+################################################################################
+#
+# RevBayes: Discrete morphology
+# shared tree model
+################################################################################
+
+# We assume a uniform prior on topology, and exponentially distributed branch lengths.
+phylogeny ~ dnUniformTopologyBranchLength(taxa, branchLengthDistribution=dnExponential(10.0))
+
+# it is often useful to monitor the tree length, the total amount of
+# evolutionary change on the tree
+tree_length := phylogeny.treeLength()
+
+moves.append( mvNNI(phylogeny, weight=num_branches) )
+moves.append( mvSPR(phylogeny, weight=num_branches/5.0) )
+moves.append( mvBranchLengthScale(phylogeny, weight=num_branches) )
+
+
+###########################################
+# Binary morphological substitution model #
+###########################################
+
+# (from scripts/model_Mkv.Rev)
+################################################################################
+#
+# RevBayes: Discrete morphology 
+# the Mk model with ascertainment-bias correction ("Mkv")
+#
+################################################################################
+
+# Create the Q matrix. These data are binary, so we initialize the Jukes-Cantor
+# matrix with two states.
+Q_morpho <- fnJC(2)
+
+# Combine the tree and the Q matrix into the phylogenetic CTMC. Because we have
+# not observed any invariant sites, we specify the coding as 'variable' to
+# correct for ascertainment bias.
+phyMorpho ~ dnPhyloCTMC(tree=phylogeny, Q=Q_morpho, type="Standard", coding="variable")
+phyMorpho.clamp(morpho)
+
+
+########
+# MCMC #
+########
+
+# initialize the model object #
+mymodel = model(phylogeny)
+# Create a vector of monitors #
+# 1. for the full model #
+monitors.append( mnModel(filename="output/mkv.log", printgen=10) )
+# 2. the tree #
+monitors.append( mnFile(filename="output/mkv.trees", printgen=10, phylogeny) )
+# 3. and a few select parameters to be printed to the screen #
+monitors.append( mnScreen(printgen=100) )
+
+# Initialize the MCMC object #
+mymcmc = mcmc(mymodel, monitors, moves, nruns=2, combine="mixed")
+
+# Run the MCMC #
+mymcmc.run(generations=30000, tuningInterval=200)
+
+# check the performance of the MCMC/moves
+mymcmc.operatorSummary()
+
+# Read in the tree trace and construct the consensus tree tree #
+trace = readTreeTrace("output/mkv.trees", treetype="non-clock")
+trace.setBurnin(0.25)
+
+# Summarize tree trace and the consensus tree to file
+mapTree(trace, file="output/mkv.map.tre")
+consensusTree(trace, file="output/mkv.majrule.tre")
+
+# Quit RevBayes #
+q()

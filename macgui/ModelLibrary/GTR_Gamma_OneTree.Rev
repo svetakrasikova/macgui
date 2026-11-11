@@ -1,0 +1,41 @@
+#@ title: GTR + Gamma (tree as one variable)
+#@ category: Nucleotide substitution models
+#@ description: The general time-reversible model with gamma-distributed rates among sites, as in the gene-tree step of the sequential Bayesian tutorial. The unrooted tree and its branch lengths are a single variable, drawn from a uniform prior on topologies with exponential branch lengths, and the tree length is recorded.
+#@ data: DNA
+#@ version: 1
+
+# The data. In the Model Tool these stand for the alignment that is connected to it.
+data <- readDiscreteCharacterData("data.nex")
+taxa <- data.taxa()
+
+moves = VectorMoves()
+
+# Four base frequencies and six exchangeability rates
+pi_prior <- v(1, 1, 1, 1)
+pi ~ dnDirichlet(pi_prior)
+moves.append( mvBetaSimplex(pi, weight=2.0) )
+moves.append( mvDirichletSimplex(pi, weight=1.0) )
+er_prior <- v(1, 1, 1, 1, 1, 1)
+er ~ dnDirichlet(er_prior)
+moves.append( mvBetaSimplex(er, weight=3.0) )
+moves.append( mvDirichletSimplex(er, weight=1.5) )
+Q := fnGTR(er, pi)
+
+# Rates vary among sites: a gamma distribution in four categories
+alpha ~ dnUniform(0.0, 100000000.0)
+alpha.setValue(1.0)
+moves.append( mvScale(alpha, weight=2.0) )
+num_cats <- 4
+site_rates := fnDiscretizeGamma(alpha, alpha, num_cats)
+
+# The tree and its branch lengths together: every topology equally probable, each branch length exponential.
+# (A weight of about twice the number of taxa suits the moves on the tree.)
+psi ~ dnUniformTopologyBranchLength(taxa=taxa, branchLengthDistribution=dnExponential(10.0))
+moves.append( mvNNI(psi, weight=30.0) )
+moves.append( mvSPR(psi, weight=10.0) )
+moves.append( mvBranchLengthScale(psi, weight=30.0) )
+tree_length := psi.treeLength()
+
+# The sequences evolve along the tree; the alignment is what was observed
+seq ~ dnPhyloCTMC(tree=psi, Q=Q, siteRates=site_rates, type="DNA")
+seq.clamp(data)

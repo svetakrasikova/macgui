@@ -257,12 +257,15 @@ class MatrixViewController: NSViewController {
                         
                     default:
                         
-                        let char = NSString(string: taxonData[taxaNames[i-2]]!).character(at: j)
-                        let character = Character(UnicodeScalar(char) ?? "?")
                         if isContinuous {
-                            stringValue = String(format: "%2.4f", String(character))
-                            setMatrixCell(cell: cell, backgroundColor: NSColor.gray, textColor: NSColor.black, stringValue: stringValue)
+                            // a number for each character, written with spaces between them
+                            let values = taxonData[taxaNames[i-2]]!.split(separator: " ")
+                            let value = j < values.count ? Double(values[j]) : nil
+                            stringValue = value.map { String(format: "%.4g", $0) } ?? "?"
+                            setMatrixCell(cell: cell, backgroundColor: NSColor(white: 0.93, alpha: 1), textColor: NSColor.black, stringValue: stringValue)
                         } else {
+                            let char = NSString(string: taxonData[taxaNames[i-2]]!).character(at: j)
+                            let character = Character(UnicodeScalar(char) ?? "?")
                             stringValue = String(character)
                             let backgroundColor = getColorForCharacter(character)
                             setMatrixCell(cell: cell, backgroundColor: backgroundColor, textColor: NSColor.black, stringValue: stringValue)

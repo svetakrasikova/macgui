@@ -163,6 +163,16 @@ class RevModelReader {
 
     private static let treeReaders: Set<String> = ["readTrees", "readBranchLengthTrees"]
 
+    /// Distributions the script gave names to, to draw variables from later: `rate_dist = dnExponential(10)`.
+    private var namedDistributions: [String: RevExpr] = [:]
+
+    /// The distribution an expression stands for, if it is one written out or one that was given a name.
+    private func distributionCall(_ expression: RevExpr) -> RevExpr? {
+        if case .name(let name) = expression { return namedDistributions[name] }
+        if case .call(.name(let name), _) = expression, !candidates(named: name, in: catalog.distributions).isEmpty { return expression }
+        return nil
+    }
+
     /// The value that stands for a tree that is read, with a note if the tree is not there yet.
     private func treeBundle(_ number: Int, name: String) -> TypeBundle {
         if number > trees.count {
@@ -564,7 +574,14 @@ class RevModelReader {
     private func assignment(target expression: RevExpr, op: String, value: RevExpr) {
 
         if (op == "<-" || op == "=") && (RevModelReader.isAnalysis(value) || RevModelReader.isAnalysis(expression)) {
+            // a move put into a list of moves: moves[i++] = mvScale(x, weight=1)
+            noteMove(call: value)
             result.analysisStatements += 1
+            return
+        }
+        // a distribution that is given a name, to draw variables from further on
+        if op == "<-" || op == "=", case .name(let name) = expression, case .call = value, let distribution = distributionCall(value) {
+            namedDistributions[name] = distribution
             return
         }
         guard let (name, targetFrames) = target(expression) else {
@@ -616,7 +633,7 @@ class RevModelReader {
             result.otherStatements += 1
 
         case "~":
-            guard case .call(.name(let distribution), let arguments) = value else {
+            guard case .call(.name(let distribution), let arguments)? = distributionCall(value) ?? value as RevExpr? else {
                 failedNames.insert(name)
                 note("A random variable has to be drawn from a distribution.")
                 return
@@ -646,8 +663,12 @@ class RevModelReader {
     /// The moves a script proposes for a variable are kept with the variable:
     /// `moves.append( mvScale(x, weight=2.0, tune=TRUE) )`.
     private func noteMove(_ expression: RevExpr) {
-        guard case .call(.member(.name("moves"), "append"), let appended) = expression, appended.count == 1,
-              case .call(.name(let move), let arguments) = appended[0].value, move.hasPrefix("mv"),
+        guard case .call(.member(.name, "append"), let appended) = expression, appended.count == 1 else { return }
+        noteMove(call: appended[0].value)
+    }
+
+    private func noteMove(call: RevExpr) {
+        guard case .call(.name(let move), let arguments) = call, move.hasPrefix("mv"),
               catalog.moves.isEmpty || catalog.moves.contains(where: { $0.revName == move }) else { return }
         // the variable the move is for: the first argument that is a random variable of the graph
         var target: (index: Int, node: ModelNode)?
@@ -682,6 +703,30 @@ class RevModelReader {
         }
         guard case .call(.member(let base, let method), let arguments) = expression else {
             result.otherStatements += 1
+            return
+        }
+        // which characters of the data are used is kept with the data
+        if case .name(let dataName) = base, case .data(let matrix)? = values[dataName],
+           ["excludeAll", "includeAll", "excludeCharacter", "includeCharacter"].contains(method) {
+            guard let matrix = matrix else {
+                note("The script uses only some of the characters of the data. Connect the data to the Model Tool, then read the script again.", needsData: true)
+                return
+            }
+            let total = matrix.getNumCharacters().1
+            var indices: [Int] = []
+            for argument in arguments {
+                switch evaluate(argument.value) {
+                case .number(let value, _)?: indices.append(Int(value) - 1)
+                case .vector(let values, _, _)?: indices.append(contentsOf: values.map { Int($0) - 1 })
+                default: break
+                }
+            }
+            switch method {
+            case "excludeAll": for index in 0..<total where !matrix.isCharacterDeleted[index] { matrix.deleteCharacter(characterIdx: index) }
+            case "includeAll": matrix.restoreAllCharacters()
+            case "excludeCharacter": for index in indices where index >= 0 && index < total && !matrix.isCharacterDeleted[index] { matrix.deleteCharacter(characterIdx: index) }
+            default: for index in indices where index >= 0 && index < total && matrix.isCharacterDeleted[index] { matrix.restoreCharacter(characterIdx: index) }
+            }
             return
         }
         var baseName: String?
@@ -727,8 +772,17 @@ class RevModelReader {
                 note("The observed value is not one the Model Tool can hold.")
             }
         case "setValue":
-            guard node.nodeType == .randomVariable, arguments.count == 1, let value = evaluate(arguments[0].value) else {
+            guard node.nodeType == .randomVariable, arguments.count == 1 else {
                 note("The starting value could not be worked out.")
+                return
+            }
+            guard let value = evaluate(arguments[0].value) else {
+                // worked out from the model when the chain starts: kept as it is written
+                if let text = modelText(arguments[0].value) {
+                    node.startingValue = TypeBundle(value: text as NSString, type: "RevExpression", dimension: 0, valueString: text)
+                } else {
+                    note("The starting value could not be worked out.")
+                }
                 return
             }
             switch value {
@@ -774,6 +828,39 @@ class RevModelReader {
             // a method of a variable is kept as a function of that variable
             let function = "." + method
             return candidates(named: function, in: catalog.functions).isEmpty ? nil : (function, [RevArgument(label: nil, value: base)] + arguments)
+        default:
+            return nil
+        }
+    }
+
+    /// An expression as Rev text, if it is made of numbers and of variables of
+    /// the graph, and functions and methods of those: something RevBayes can
+    /// work out once the model is built.
+    private func modelText(_ expression: RevExpr) -> String? {
+        if let text = literalText(expression) { return text }
+        switch expression {
+        case .name(let name):
+            if pending[name] != nil { return nil }      // a constant that is not in the graph (yet)
+            return nodes[name] != nil ? ModelRevGenerator.identifier(from: name) : nil
+        case .unary(let op, let inner):
+            return modelText(inner).map { op + $0 }
+        case .binary(let op, let left, let right):
+            guard let a = modelText(left), let b = modelText(right) else { return nil }
+            return "(\(a) \(op) \(b))"
+        case .call(let callee, let arguments):
+            var texts: [String] = []
+            for argument in arguments {
+                guard let text = modelText(argument.value) else { return nil }
+                texts.append(argument.label.map { "\($0)=\(text)" } ?? text)
+            }
+            switch callee {
+            case .name(let function):
+                return "\(function)(\(texts.joined(separator: ", ")))"
+            case .member(let base, let method):
+                return modelText(base).map { "\($0).\(method)(\(texts.joined(separator: ", ")))" }
+            default:
+                return nil
+            }
         default:
             return nil
         }
@@ -991,8 +1078,8 @@ class RevModelReader {
 
         // a distribution given to a distribution is kept as it is written
         if parameter.type.hasPrefix("Distribution") {
-            if case .call(.name(let name), _) = argument, !candidates(named: name, in: catalog.distributions).isEmpty {
-                if let text = literalText(argument) { return RevLiteral(text: text) }
+            if let distribution = distributionCall(argument) {
+                if let text = literalText(distribution) { return RevLiteral(text: text) }
                 note("The distribution given for \(parameter.name) has parameters that are variables of the model. The Model Tool can hold such a distribution only if its parameters are numbers.")
                 return nil
             }

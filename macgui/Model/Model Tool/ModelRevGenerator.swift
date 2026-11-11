@@ -137,7 +137,16 @@ class ModelRevGenerator {
                 dataNames[ObjectIdentifier(matrix)] = dataName
                 let url = dataDirectory.appendingPathComponent("\(dataName).nex")
                 script.dataFiles.append((matrix, url))
-                dataLines.append("\(dataName) <- readDiscreteCharacterData(\(ModelRevGenerator.quoted(url.path)))")
+                let reader = matrix.dataType == .Continuous ? "readContinuousCharacterData" : "readDiscreteCharacterData"
+                dataLines.append("\(dataName) <- \(reader)(\(ModelRevGenerator.quoted(url.path)))")
+                // characters that are set aside in the data are left out of the analysis
+                let total = matrix.getNumCharacters().1
+                let active = Set(matrix.getActiveCharacters())
+                let kept = (0..<total).filter { active.contains($0) }
+                if matrix.homologyEstablished, total > 0, kept.count < total, !kept.isEmpty {
+                    let excluded = (0..<total).filter { !active.contains($0) }.map { String($0 + 1) }
+                    dataLines.append("\(dataName).excludeCharacter(v(\(excluded.joined(separator: ", "))))")
+                }
                 dataLines.append("taxa_\(index) <- \(dataName).taxa()")
             }
         }

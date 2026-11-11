@@ -41,10 +41,10 @@ class ModelLibraryTests: XCTestCase {
 
     func testTheProgramCarriesItsModels() throws {
         XCTAssertNotNil(library.bundledFolder, "the folder of models is in the application")
-        XCTAssertEqual(library.models.count, 16)
-        XCTAssertEqual(library.categories.map { $0.name }, ["Nucleotide substitution models", "Protein substitution models", "Time trees and clocks", "Diversification rates", "Model selection"])
-        XCTAssertEqual(library.categories[0].models.count, 10)
-        XCTAssertEqual(library.models.filter { $0.needsTree }.count, 4)
+        XCTAssertEqual(library.models.count, 25)
+        XCTAssertEqual(Set(library.categories.map { $0.name }), ["Introductory models", "Nucleotide substitution models", "Protein substitution models", "Time trees and clocks", "Diversification rates", "Model selection", "Morphological models", "Continuous traits"])
+        XCTAssertEqual(library.categories.first { $0.name == "Nucleotide substitution models" }?.models.count, 11)
+        XCTAssertEqual(library.models.filter { $0.needsTree }.count, 7)
         XCTAssertFalse(try XCTUnwrap(library.model(withID: "Yule_ObservedTree")).needsAlignment)
         let gtr = try XCTUnwrap(library.model(withID: "GTR_Gamma"))
         XCTAssertEqual(gtr.title, "GTR + Gamma")
@@ -60,7 +60,8 @@ class ModelLibraryTests: XCTestCase {
     func testEveryModelIsDrawnAndIsBuiltByRevBayes() throws {
         let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
         // (the models that are given a tree are tried with the Read Tree tool, in ReadTreeTests)
-        for entry in library.models where !entry.needsTree {
+        // (and those of morphological or continuous characters with data of their kind, there too)
+        for entry in library.models where !entry.needsTree && entry.needsAlignment && ["DNA", "Protein"].contains(entry.dataType) {
             XCTAssertTrue(library.isAvailable(entry), "\(entry.id) is not available")
 
             // without data: everything is there, waiting for the alignment
@@ -106,6 +107,34 @@ class ModelLibraryTests: XCTestCase {
         }
     }
 
+    /// A model that needs neither an alignment nor a tree is whole as it comes, and RevBayes runs it.
+    func testTheModelsThatNeedNoDataRunAsTheyCome() throws {
+        let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
+        let entries = library.models.filter { !$0.needsTree && !$0.needsAlignment }
+        XCTAssertEqual(entries.map { $0.id }, ["Binomial"])
+        for entry in entries {
+            let model = newModel(withData: false)
+            let imported = model.readRev(entry.text)
+            XCTAssertTrue(imported.notes.isEmpty, "\(entry.id): \(imported.notesText)")
+            XCTAssertTrue(model.isResolved, "\(entry.id): \(model.unresolvedReasons)")
+            let folder = directory.appendingPathComponent(entry.id)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let script = try ModelRevGenerator(model: model, dataDirectory: folder).generate()
+            XCTAssertTrue(script.variablesWithoutMoves.isEmpty, "\(entry.id): no moves for \(script.variablesWithoutMoves)")
+            let file = folder.appendingPathComponent("model.Rev")
+            try ("clear()\n" + script.text + "\nmymodel = model(\(script.anyVariable))\nmymcmc = mcmc(mymodel, [mnScreen(printgen=1000)], moves)\nmymcmc.run(generations=20)\n").write(to: file, atomically: true, encoding: .utf8)
+            _ = bridge.takeOutput()
+            let outcome = bridge.sourceFile(file.path)
+            XCTAssertEqual(outcome, 0, "\(entry.id): \(bridge.takeOutput() ?? "")\n\(script.text)")
+        }
+        // the coin: 63 heads in 100 flips, and the moves of the tutorial
+        let coin = newModel(withData: false)
+        coin.readRev(try XCTUnwrap(library.model(withID: "Binomial")).text)
+        let text = try ModelRevGenerator(model: coin, dataDirectory: directory).generate().text
+        XCTAssertTrue(text.contains("k.clamp(63)"), text)
+        XCTAssertTrue(text.contains("moves.append( mvSlide(p, weight=1.0, delta=0.1, tune=TRUE) )"), text)
+    }
+
     func testTheIndexMatchesTheModels() throws {
         // (scripts/make-model-index.py writes it; it is what a repository serves)
         let folder = try XCTUnwrap(library.bundledFolder)
@@ -142,7 +171,7 @@ class ModelLibraryTests: XCTestCase {
         await fulfillment(of: [changed], timeout: 5)
         XCTAssertEqual(downloaded, 3, "the new model, the newer one, and the one from the future")
 
-        XCTAssertEqual(library.models.count, 18)
+        XCTAssertEqual(library.models.count, 27)
         XCTAssertEqual(library.model(withID: "Exponential")?.isDownloaded, true)
         XCTAssertEqual(library.model(withID: "JC")?.title, "Jukes-Cantor, revised", "a newer version replaces the one that came with the program")
         XCTAssertEqual(library.model(withID: "K80")?.title, "Kimura 2-parameter (K80)", "the same version does not")
@@ -165,7 +194,7 @@ class ModelLibraryTests: XCTestCase {
             _ = try await library.refresh(from: directory.appendingPathComponent("nowhere", isDirectory: true))
             XCTFail("no error")
         } catch {}
-        XCTAssertEqual(library.models.count, 18)
+        XCTAssertEqual(library.models.count, 27)
     }
 
     func testCheckingAtStartupIsAPreference() {

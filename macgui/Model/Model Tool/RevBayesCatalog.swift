@@ -24,6 +24,9 @@ final class RevBayesCatalog {
     /// The proposals RevBayes has for updating random variables during MCMC.
     private(set) var moves: [Distribution] = []
 
+    /// The methods of variables, each as a function of the variable it is of (see `Distribution.methodName`).
+    private(set) var methods: [Distribution] = []
+
     /// The monitors RevBayes has for recording an analysis.
     private(set) var monitors: [Distribution] = []
 
@@ -38,6 +41,7 @@ final class RevBayesCatalog {
         let functions: [Distribution]
         let moves: [Distribution]?
         let monitors: [Distribution]?
+        let methods: [Distribution]?
     }
 
     private init() {
@@ -94,7 +98,14 @@ final class RevBayesCatalog {
                 $0.type == $1.type ? $0.dimension < $1.dimension : $0.type.localizedStandardCompare($1.type) == .orderedAscending
             }
             distributions = RevBayesCatalog.sortedWithUniqueNames(catalog.distributions)
-            functions = RevBayesCatalog.sortedWithUniqueNames(catalog.functions) + RevBayesCatalog.methods
+            // the methods RevBayes says its variables have; those written down here if it says none
+            // together with those a distribution adds to its variable, which RevBayes cannot be asked for
+            let listed = catalog.methods ?? []
+            let names = Set(listed.map { $0.revName })
+            // (named apart together with the functions: a menu of functions lists both)
+            let all = RevBayesCatalog.sortedWithUniqueNames(catalog.functions + listed + RevBayesCatalog.methods.filter { !names.contains($0.revName) })
+            methods = all.filter { $0.methodName != nil }
+            functions = all.filter { $0.methodName == nil } + methods
             moves = (catalog.moves ?? []).sorted { $0.revName.localizedStandardCompare($1.revName) == .orderedAscending }
             monitors = (catalog.monitors ?? []).sorted { $0.revName.localizedStandardCompare($1.revName) == .orderedAscending }
             isFromCore = true
@@ -117,8 +128,8 @@ final class RevBayesCatalog {
             return list.filter { count[$0.name]! > 1 }
         }
 
-        for d in list where d.operatorSymbol != nil {
-            d.name = d.displayName
+        for d in list where d.operatorSymbol != nil || d.methodName != nil {
+            d.name = d.displayName      // as it is written: "a + b", "a.treeLength()"
         }
         for d in duplicated(list) {
             let signature = d.parameters.map { $0.name + ": " + $0.type + String(repeating: "[]", count: $0.dimension) }.joined(separator: ", ")

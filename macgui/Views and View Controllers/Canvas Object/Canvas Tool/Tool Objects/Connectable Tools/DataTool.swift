@@ -221,7 +221,9 @@ class DataTool: Connectable {
             let matricesData: [Data] = try JsonCoreBridge(jsonArray: jsonStringArray).encodeMatrixJsonStringArray()
             for data in matricesData {
                 do {
-                    let newMatrix = try JSONDecoder().decode(DataMatrix.self, from: data)
+                    let decoder = JSONDecoder()
+                    decoder.nonConformingFloatDecodingStrategy = .convertFromString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan")
+                    let newMatrix = try decoder.decode(DataMatrix.self, from: data)
                     readMatrices.append(newMatrix)
                 } catch  {
                     throw ReadDataError.dataDecodingError

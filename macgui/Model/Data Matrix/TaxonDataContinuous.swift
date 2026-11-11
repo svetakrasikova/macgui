@@ -81,6 +81,11 @@ class TaxonDataContinuous: TaxonData {
           }
       }
     
+    /// The values of the characters, with spaces between them; "?" for one that is missing.
+    override func characterDataString() -> String {
+        return variables.map { $0.isNaN ? "?" : "\($0)" }.joined(separator: " ")
+    }
+
     // MARK: - Operators
     
     

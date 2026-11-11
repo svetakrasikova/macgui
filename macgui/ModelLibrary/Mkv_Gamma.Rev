@@ -1,0 +1,109 @@
+#@ title: Mkv + Gamma
+#@ category: Morphological models
+#@ description: The Mkv model with rates that vary among characters following a gamma distribution in four categories. Unrooted tree with exponential branch lengths. From the tutorial on discrete morphology and tree inference. Needs a matrix of morphological characters.
+#@ data: Standard
+#@ source: tutorials/morph_tree/scripts/mcmc_mkv_gamma.Rev
+#@ version: 1
+
+# The script of the RevBayes tutorial, with the scripts it sources written into it. The files it
+# reads stand for the data and the tree connected to the Model Tool; what it says about monitors
+# and running the analysis is passed over (those are set in the MCMC Tool).
+
+################################################################################
+#
+# RevBayes Example: Inferring a Phylogeny of Fossil Bears Using the Mk Model
+#                   with Gamma-distributed among-character rate variation (ACRV)
+#
+# This file: Runs the full MCMC.
+#
+# authors:  April M. Wright, Michael J. Landis, Sebastian Höhna
+#
+################################################################################
+
+#######################
+# Reading in the Data #
+#######################
+morpho <- readDiscreteCharacterData("data/bears.nex")
+
+## helpers
+taxa <- morpho.names()
+num_taxa <- taxa.size()
+num_branches <- 2 * num_taxa - 2
+
+moves    = VectorMoves()
+monitors = VectorMonitors()
+
+##############
+# Tree model #
+##############
+
+# (from scripts/model_tree.Rev)
+################################################################################
+#
+# RevBayes: Discrete morphology
+# shared tree model
+################################################################################
+
+# We assume a uniform prior on topology, and exponentially distributed branch lengths.
+phylogeny ~ dnUniformTopologyBranchLength(taxa, branchLengthDistribution=dnExponential(10.0))
+
+# it is often useful to monitor the tree length, the total amount of
+# evolutionary change on the tree
+tree_length := phylogeny.treeLength()
+
+moves.append( mvNNI(phylogeny, weight=num_branches) )
+moves.append( mvSPR(phylogeny, weight=num_branches/5.0) )
+moves.append( mvBranchLengthScale(phylogeny, weight=num_branches) )
+
+
+###########################################
+# Binary morphological substitution model #
+###########################################
+
+# (from scripts/model_ACRV_gamma.Rev)
+################################################################################
+#
+# RevBayes: Discrete morphology tutorials -- among-character rate variation (ACRV)
+#           using a discretized Gamma distribution
+#
+################################################################################
+
+# Create the Q matrix. These data are binary, so we initialize the Jukes-Cantor
+# matrix with two states.
+Q_morpho <- fnJC(2)
+
+# Set up Gamma-distributed rate variation, using a uniform prior between 0 and
+# 10^8, as recommended by Fabreti and Hoehna (2023)
+alpha_morpho ~ dnUniform( 0.0, 1E8 )
+alpha_morpho.setValue( 1.0 )
+rates_morpho := fnDiscretizeGamma( alpha_morpho, alpha_morpho, 4 )
+
+# Moves on the parameter of the Gamma distribution.
+moves.append( mvScale(alpha_morpho, lambda=1, weight=2.0) )
+
+# Combine all of our elements into a CTMC. Because we have not observed any
+# invariant sites, we specify the coding as 'variable'.
+phyMorpho ~ dnPhyloCTMC(tree=phylogeny, siteRates=rates_morpho, Q=Q_morpho, type="Standard", coding="variable")
+phyMorpho.clamp(morpho)
+
+
+########
+# MCMC #
+########
+
+mymodel = model(phylogeny)
+
+monitors.append( mnModel(filename="output/mkv_gamma.log", printgen=10) )
+monitors.append( mnFile(filename="output/mkv_gamma.trees", printgen=10, phylogeny) )
+monitors.append( mnScreen(printgen=100) )
+
+mymcmc = mcmc(mymodel, monitors, moves, nruns=2, combine="mixed")
+mymcmc.run(generations=30000, tuningInterval=200)
+mymcmc.operatorSummary()
+
+trace = readTreeTrace("output/mkv_gamma.trees", treetype="non-clock")
+trace.setBurnin(0.25)
+mapTree(trace, file="output/mkv_gamma.map.tre")
+consensusTree(trace, file="output/mkv_gamma.majrule.tre")
+
+q()

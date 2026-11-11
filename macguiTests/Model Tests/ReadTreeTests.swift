@@ -592,7 +592,8 @@ class ReadTreeTests: XCTestCase {
 
     func testTheLibraryModelsThatNeedATree() throws {
         let library = ModelLibrary(downloadFolder: directory.appendingPathComponent("downloaded"))
-        let entries = library.models.filter { $0.needsTree }
+        // (those of DNA, or of no data; morphological and continuous characters have a test of their own)
+        let entries = library.models.filter { $0.needsTree && ["DNA", "none"].contains($0.dataType) }
         XCTAssertEqual(Set(entries.map { $0.id }), ["RJ_NonReversible", "NonReversible", "Yule_ObservedTree", "BirthDeath_ObservedTree"])
         for entry in entries {
             // without the tree: the model is drawn, and waits for it
@@ -619,6 +620,126 @@ class ReadTreeTests: XCTestCase {
             let third = again.readRev(written)
             XCTAssertTrue(third.notes.isEmpty, "\(entry.id): \(third.notesText)")
             XCTAssertEqual(try again.revScript().text, written, entry.id)
+        }
+    }
+
+    // MARK: - Morphological and continuous characters
+
+    static let morphology = """
+    #NEXUS
+    begin data;
+       dimensions ntax=5 nchar=8;
+       format datatype=Standard symbols="01" missing=? gap=-;
+       matrix
+       Human      00110101
+       Chimp      0011011?
+       Gorilla    01110001
+       Orangutan  11011000
+       Gibbon     11001010
+       ;
+    end;
+    """
+
+    static let oneCharacter = """
+    #NEXUS
+    begin data;
+       dimensions ntax=5 nchar=1;
+       format datatype=Standard symbols="012" missing=? gap=-;
+       matrix
+       Human      0
+       Chimp      0
+       Gorilla    1
+       Orangutan  2
+       Gibbon     2
+       ;
+    end;
+    """
+
+    static let traits = """
+    #NEXUS
+    begin data;
+       dimensions ntax=5 nchar=3;
+       format datatype=Continuous missing=? gap=-;
+       matrix
+       Human      4.09  1.75  0.31
+       Chimp      3.61  1.62  ?
+       Gorilla    4.90  1.83  0.36
+       Orangutan  4.56  1.74  0.52
+       Gibbon     2.75  1.30  0.71
+       ;
+    end;
+    """
+
+    func testMorphologicalAndContinuousDataAreRead() throws {
+        let analysis = Analysis(name: "data")
+        keptAnalyses.append(analysis)
+        let reader = ReadData(frameOnCanvas: frame, analysis: analysis)
+
+        let morphology = try XCTUnwrap(try reader.readMatrixDataTask(try file("morphology.nex", ReadTreeTests.morphology)).first)
+        XCTAssertEqual(morphology.dataType, .Standard)
+        XCTAssertEqual(morphology.numTaxa, 5)
+        XCTAssertEqual(morphology.getNumCharacters().1, 8)
+        XCTAssertEqual(morphology.stateLabels, "01")
+        XCTAssertEqual(morphology.getTaxonData(name: "Human")?.characterDataString(), "00110101")
+        XCTAssertEqual(morphology.getTaxonData(name: "Chimp")?.characterDataString(), "0011011?", "a character that is unknown stays unknown")
+        // written out for RevBayes, and read back the same
+        let written = directory.appendingPathComponent("written.nex")
+        try morphology.writeNexusFile(dataFileURL: written)
+        let again = try XCTUnwrap(try reader.readMatrixDataTask(written).first)
+        XCTAssertEqual(again.getTaxonData(name: "Gibbon")?.characterDataString(), "11001010")
+
+        let traits = try XCTUnwrap(try reader.readMatrixDataTask(try file("traits.nex", ReadTreeTests.traits)).first)
+        XCTAssertEqual(traits.dataType, .Continuous)
+        XCTAssertEqual(traits.getNumCharacters().1, 3)
+        let human = try XCTUnwrap(traits.getTaxonData(name: "Human") as? TaxonDataContinuous)
+        XCTAssertEqual(human.variables, [4.09, 1.75, 0.31])
+        let chimp = try XCTUnwrap(traits.getTaxonData(name: "Chimp") as? TaxonDataContinuous)
+        XCTAssertTrue(chimp.variables[2].isNaN, "a value that is missing is not a number")
+        XCTAssertEqual(chimp.characterDataString(), "3.61 1.62 ?")
+        let writtenTraits = directory.appendingPathComponent("written-traits.nex")
+        try traits.writeNexusFile(dataFileURL: writtenTraits)
+        let traitsAgain = try XCTUnwrap(try reader.readMatrixDataTask(writtenTraits).first)
+        XCTAssertEqual((traitsAgain.getTaxonData(name: "Gibbon") as? TaxonDataContinuous)?.variables, [2.75, 1.30, 0.71])
+
+        // saved with a document and restored
+        let data = try NSKeyedArchiver.archivedData(withRootObject: [morphology, traits], requiringSecureCoding: false)
+        let unarchiver = try NSKeyedUnarchiver(forReadingFrom: data)
+        unarchiver.requiresSecureCoding = false
+        let restored = try XCTUnwrap(unarchiver.decodeObject(forKey: NSKeyedArchiveRootObjectKey) as? [DataMatrix])
+        XCTAssertEqual(restored.map { $0.dataType }, [.Standard, .Continuous])
+        XCTAssertEqual(restored[0].getTaxonData(name: "Chimp")?.characterDataString(), "0011011?", "morphological data comes back from a saved document")
+        XCTAssertEqual((restored[1].getTaxonData(name: "Human") as? TaxonDataContinuous)?.variables, [4.09, 1.75, 0.31])
+    }
+
+    /// The library's models of morphological and of continuous characters, each with data of its kind.
+    func testTheLibraryModelsOfMorphologicalAndContinuousCharacters() throws {
+        let library = ModelLibrary(downloadFolder: directory.appendingPathComponent("downloaded"))
+        let entries = library.models.filter { ["Standard", "Continuous"].contains($0.dataType) }
+        XCTAssertEqual(Set(entries.map { $0.id }), ["Mk", "Mkv", "Mkv_Gamma", "Covariomorph", "Mk_AncestralStates", "BrownianMotion", "BrownianMotion_Multivariate"])
+        for entry in entries {
+            // as it comes from the library, with nothing connected: drawn, and waiting
+            let (waiting, _) = try modelAnalysis(withData: false, connected: false)
+            let first = waiting.readRev(entry.text)
+            XCTAssertTrue(first.problems.isEmpty, "\(entry.id): \(first.notesText)")
+            XCTAssertFalse(first.nodes.isEmpty, entry.id)
+            XCTAssertFalse(waiting.isResolved, entry.id)
+
+            // with data of its kind (and a tree, if it is given one): RevBayes runs it
+            let (model, _) = try modelAnalysis(withData: false, connected: entry.needsTree)
+            // (traits measured in every species: RevBayes cannot work out the probability of several traits together if one is missing)
+            let complete = ReadTreeTests.traits.replacingOccurrences(of: "1.62  ?", with: "1.62  0.33")
+            let fixture = entry.dataType == "Continuous" ? complete : (entry.id == "Mk_AncestralStates" ? ReadTreeTests.oneCharacter : ReadTreeTests.morphology)
+            let dataFile = try file("\(entry.id).nex", fixture)
+            model.alignedDataMatrices = try ReadData(frameOnCanvas: frame, analysis: model.analysis).readMatrixDataTask(dataFile)
+            let second = model.readRev(entry.text)
+            XCTAssertTrue(second.notes.isEmpty, "\(entry.id): \(second.notesText)")
+            let text = try build(model, named: entry.id)
+            XCTAssertTrue(text.contains(entry.dataType == "Continuous" ? "readContinuousCharacterData(" : "readDiscreteCharacterData("), text)
+            if entry.id == "BrownianMotion" {
+                // the script uses the first trait only: the others are set aside in the data, and left out of the analysis
+                XCTAssertEqual(model.alignedDataMatrices[0].getActiveCharacters().filter { $0 < 3 }, [0])
+                XCTAssertTrue(text.contains("data_1.excludeCharacter(v(2, 3))"), text)
+            }
         }
     }
 
@@ -1051,6 +1172,210 @@ class ReadTreeTests: XCTestCase {
         XCTAssertFalse(blankWasChanged, "opening a saved analysis is not a change to the blank one: \(report)")
     }
 
+    // MARK: - Every script of every tutorial, with its own data (writes a report; asserts nothing)
+
+    /// The text of a script with the scripts it sources written into it.
+    func inlined(_ url: URL, root: URL, depth: Int = 0) -> String {
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return "" }
+        guard depth < 4 else { return text }
+        var lines: [String] = []
+        for line in text.components(separatedBy: "\n") {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("source("), let open = trimmed.firstIndex(of: "\""), let close = trimmed[trimmed.index(after: open)...].firstIndex(of: "\"") {
+                let path = String(trimmed[trimmed.index(after: open)..<close])
+                let file = root.appendingPathComponent(path)
+                if FileManager.default.fileExists(atPath: file.path) {
+                    lines.append("# (from \(path))")
+                    lines.append(inlined(file, root: root, depth: depth + 1))
+                    continue
+                }
+            }
+            lines.append(line)
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// The words a script gives names to: NAME = "word".
+    func words(in text: String) -> [String: String] {
+        var result: [String: String] = [:]
+        for line in text.components(separatedBy: "\n") {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            for op in ["<-", "="] {
+                guard let found = trimmed.range(of: op) else { continue }
+                let name = trimmed[..<found.lowerBound].trimmingCharacters(in: .whitespaces)
+                var value = trimmed[found.upperBound...].trimmingCharacters(in: .whitespaces)
+                if let comment = value.range(of: "#") { value = value[..<comment.lowerBound].trimmingCharacters(in: .whitespaces) }
+                if value.hasPrefix("\""), value.hasSuffix("\""), value.count >= 2, !value.dropFirst().dropLast().contains("\""),
+                   !name.isEmpty, name.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" }), result[name] == nil {
+                    result[name] = String(value.dropFirst().dropLast())
+                }
+                break
+            }
+        }
+        return result
+    }
+
+    /// The first file a script reads with one of the given functions, if its name is written out.
+    func fileRead(by functions: [String], in text: String, root: URL) -> URL? {
+        for function in functions {
+            var search = text.startIndex..<text.endIndex
+            while let found = text.range(of: function + "(", range: search) {
+                let rest = text[found.upperBound...]
+                // the name of the file: words in quotes, and names the script gave to words, joined by +
+                let argument = rest.prefix(200).prefix { $0 != ")" && $0 != "," }
+                var path = ""
+                var known = true
+                for part in argument.split(separator: "+") {
+                    var piece = part.trimmingCharacters(in: .whitespaces)
+                    if let equals = piece.firstIndex(of: "="), !piece.hasPrefix("\"") { piece = String(piece[piece.index(after: equals)...]).trimmingCharacters(in: .whitespaces) }
+                    if piece.hasPrefix("\""), piece.hasSuffix("\""), piece.count >= 2 {
+                        path += piece.dropFirst().dropLast()
+                    } else if let value = words(in: text)[piece] {
+                        path += value
+                    } else {
+                        known = false
+                    }
+                }
+                if known, !path.isEmpty {
+                    let file = root.appendingPathComponent(path)
+                    if FileManager.default.fileExists(atPath: file.path) { return file }
+                }
+                search = found.upperBound..<text.endIndex
+            }
+        }
+        return nil
+    }
+
+    func testEveryTutorialScriptWithItsOwnData() throws {
+        let tutorials = FileManager.default.temporaryDirectory.appendingPathComponent("tutorials")
+        let folders = ((try? FileManager.default.contentsOfDirectory(at: tutorials, includingPropertiesForKeys: nil)) ?? []).sorted { $0.lastPathComponent < $1.lastPathComponent }
+        try XCTSkipIf(folders.isEmpty, "The tutorials are not at hand.")
+        let only = ProcessInfo.processInfo.environment["TUTORIAL_ONLY"]
+        let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
+        let candidates = FileManager.default.temporaryDirectory.appendingPathComponent("tutorial-candidates")
+        try? FileManager.default.removeItem(at: candidates)
+        try FileManager.default.createDirectory(at: candidates, withIntermediateDirectories: true)
+        var report = ""
+        var tally: [String: Int] = [:]
+        for folder in folders {
+            let scripts = ((try? FileManager.default.contentsOfDirectory(at: folder.appendingPathComponent("scripts"), includingPropertiesForKeys: nil)) ?? [])
+                .filter { $0.pathExtension == "Rev" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+            for script in scripts {
+                let id = folder.lastPathComponent + "__" + script.deletingPathExtension().lastPathComponent
+                if let only = only, !id.contains(only) { continue }
+                let text = inlined(script, root: folder)
+                let dataFile = fileRead(by: ["readDiscreteCharacterData", "readContinuousCharacterData"], in: text, root: folder)
+                let continuous = fileRead(by: ["readContinuousCharacterData"], in: text, root: folder) != nil
+                let treeFile = fileRead(by: ["readTrees", "readBranchLengthTrees"], in: text, root: folder)
+
+                // as it comes from the library: nothing connected
+                let bare = Analysis(name: id)
+                keptAnalyses.append(bare)
+                let bareModel = Model(frameOnCanvas: frame, analysis: bare)
+                bare.tools = [bareModel]
+                let first = bareModel.readRev(text)
+
+                // with its own data
+                let analysis = Analysis(name: id)
+                keptAnalyses.append(analysis)
+                let model = Model(frameOnCanvas: frame, analysis: analysis)
+                analysis.tools = [model]
+                var connected: [String] = []
+                if let dataFile = dataFile {
+                    if let matrices = try? ReadData(frameOnCanvas: frame, analysis: analysis).readMatrixDataTask(dataFile), !matrices.isEmpty {
+                        model.alignedDataMatrices = [matrices[0]]
+                        connected.append("data \(dataFile.lastPathComponent) (\(matrices[0].dataType))")
+                    } else {
+                        connected.append("data \(dataFile.lastPathComponent) NOT READ BY READ DATA")
+                    }
+                }
+                if let treeFile = treeFile {
+                    let reader = ReadTree(frameOnCanvas: frame, analysis: analysis)
+                    if (try? reader.read(treeFile)) != nil, let connection = Connection(to: model, from: reader, type: .treedata) {
+                        analysis.tools.append(reader)
+                        analysis.arrows.append(connection)
+                        connected.append("tree \(treeFile.lastPathComponent)")
+                    }
+                }
+                let second = model.readRev(text)
+
+                var status = ""
+                var detail = ""
+                if first.nodes.isEmpty && second.nodes.isEmpty {
+                    status = "EMPTY"
+                } else if !first.problems.isEmpty || !second.problems.isEmpty {
+                    status = "PROBLEMS"
+                    let worse = first.problems.count > second.problems.count ? first.problems : second.problems
+                    detail = "\(worse.count)\t" + worse.prefix(3).map { "[\($0.text.prefix(70))] \($0.reason.prefix(90))" }.joined(separator: " ;; ")
+                } else if !second.notes.isEmpty {
+                    status = "WAITING"      // for data of a kind that could not be connected here
+                    detail = second.notes.first?.reason ?? ""
+                } else {
+                    let out = directory.appendingPathComponent(id)
+                    try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+                    do {
+                        let script = try ModelRevGenerator(model: model, dataDirectory: out).generate()
+                        for (matrix, url) in script.dataFiles { try matrix.writeNexusFile(dataFileURL: url) }
+                        try script.writeTreeFiles()
+                        let hasMoves = script.text.contains("moves.append(")
+                        var run = "clear()\n" + script.text + "\nmymodel = model(\(script.anyVariable))\n"
+                        if hasMoves { run += "mymcmc = mcmc(mymodel, [mnScreen(printgen=1000)], moves)\nmymcmc.run(generations=3)\n" }
+                        let file = out.appendingPathComponent("model.Rev")
+                        try run.write(to: file, atomically: true, encoding: .utf8)
+                        _ = bridge.takeOutput()
+                        let outcome = bridge.sourceFile(file.path)
+                        let output = bridge.takeOutput() ?? ""
+                        if outcome == 0 {
+                            status = hasMoves ? "RUNS" : "BUILDS"
+                            detail = script.variablesWithoutMoves.isEmpty ? "" : "no moves for \(script.variablesWithoutMoves)"
+                            try text.write(to: candidates.appendingPathComponent(id + ".Rev"), atomically: true, encoding: .utf8)
+                        } else {
+                            status = "REVBAYES"
+                            detail = String(MCMC.errorReport(in: output).suffix(300)).replacingOccurrences(of: "\n", with: " | ")
+                        }
+                    } catch ModelRevError.problems(let problems) {
+                        status = "UNRESOLVED"
+                        detail = problems.first ?? ""
+                    } catch {
+                        status = "UNRESOLVED"
+                        detail = "\(error)"
+                    }
+                }
+                tally[status, default: 0] += 1
+                report += "\(status)\t\(id)\t\(second.nodes.count) nodes\t\(connected.joined(separator: ", "))\(continuous ? " [continuous data]" : "")\t\(detail)\n"
+            }
+        }
+        report += "\n" + tally.sorted { $0.key < $1.key }.map { "\($0.value)\t\($0.key)" }.joined(separator: "\n") + "\n"
+        try report.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("tutorials-report.txt"), atomically: true, encoding: .utf8)
+    }
+
+    func testWhichTutorialDataFilesReadDataCanRead() throws {
+        let tutorials = FileManager.default.temporaryDirectory.appendingPathComponent("tutorials")
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: tutorials.path), "The tutorials are not at hand.")
+        let analysis = Analysis(name: "data")
+        keptAnalyses.append(analysis)
+        var report = ""
+        for path in ["morph_tree/data/bears.nex", "morph/data/mammals_thinned_placenta_type.nex", "sequential_bayes/data/photinus_COI.fas", "cont_traits/data/primates_cont_traits.nex", "morph_tree/data/Cinctans.nex"] {
+            let file = tutorials.appendingPathComponent(path)
+            guard FileManager.default.fileExists(atPath: file.path) else { report += "\(path): no such file\n"; continue }
+            if let bridge = (NSApp.delegate as? AppDelegate)?.coreBridge, let strings = bridge.readMatrix(from: file.path) as? [String] {
+                report += "   \(strings.count) JSON strings; first: \(strings.first.map { String($0.prefix(700)) } ?? "")\n"
+                if let datas = try? JsonCoreBridge(jsonArray: strings).encodeMatrixJsonStringArray() {
+                    for data in datas {
+                        do { _ = try JSONDecoder().decode(DataMatrix.self, from: data) } catch { report += "   decoding: \(String(describing: error).prefix(600))\n" }
+                    }
+                }
+            }
+            do {
+                let matrices = try ReadData(frameOnCanvas: frame, analysis: analysis).readMatrixDataTask(file)
+                report += "\(path): \(matrices.count) matrices \(matrices.map { "\($0.dataType) \($0.numTaxa) taxa aligned=\($0.homologyEstablished)" })\n"
+            } catch {
+                report += "\(path): \(error)\n"
+            }
+        }
+        try report.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("data-files-report.txt"), atomically: true, encoding: .utf8)
+    }
+
     // MARK: - A look at the tutorials (writes a report; asserts nothing)
 
     func testSurveyOfTheTutorialsThatReadATree() throws {
@@ -1060,6 +1385,12 @@ class ReadTreeTests: XCTestCase {
         try XCTSkipIf(files.isEmpty, "The scripts of the tutorials are not at hand.")
         var report = ""
         let catalog = RevBayesCatalog.shared
+        report += "methods listed by RevBayes: \(catalog.methods.count); functions \(catalog.functions.count)\n"
+        for name in [".treeLength", ".rootAge", ".isReversible", ".getU", ".lnPriorOdds", ".size", ".ntips", ".nnodes", ".taxa", ".var", ".mean"] {
+            for entry in catalog.methods where entry.revName == name {
+                report += "   \(name) -> \(entry.domain)\(String(repeating: "[]", count: entry.domainDimension ?? 0)) of \(entry.parameters.first?.acceptedTypes.prefix(8) ?? []) args \(entry.parameters.dropFirst().map { $0.name + ":" + $0.type })\n"
+            }
+        }
         for name in ["dnNucleotideRateMatrixMixture", "dnUniformTopologyBranchLength", "mvMPQRateMatrix", "mvMPQTree", "mvReversibilityAwareBranchLengthScale", "mvBranchLengthScale", "dnPhyloBrownianREML", "dnBDP", "dnCDBDP", "dnPhyloOrnsteinUhlenbeckREML"] {
             for entry in (catalog.distributions + catalog.functions + catalog.moves) where entry.revName == name || entry.aliases.contains(name) {
                 report += "\(name) -> \(entry.domain)\(String(repeating: "[]", count: entry.domainDimension ?? 0)): "

@@ -66,7 +66,12 @@ class JsonCoreBridge {
         var dataArray: [Data] = []
         for jsonString in jsonStringArray {
             do {
-                let json = try JSONSerialization.jsonObject(with: Data(jsonString.utf8), options: .mutableContainers)
+                // (RevBayes writes a missing number as "nan", which is not JSON)
+                let cleaned = jsonString.replacingOccurrences(of: "[nan", with: "[null").replacingOccurrences(of: ",nan", with: ",null")
+                    .replacingOccurrences(of: "[-nan", with: "[null").replacingOccurrences(of: ",-nan", with: ",null")
+                    // (and opens one brace too many for the data of a taxon with continuous characters)
+                    .replacingOccurrences(of: "\"ContinuousTaxonData\": {{", with: "\"ContinuousTaxonData\": {")
+                let json = try JSONSerialization.jsonObject(with: Data(cleaned.utf8), options: .mutableContainers)
                 guard let dictionary = json as? [String: Any], let nestedDictionary = dictionary[CoreJsonKeys.matrix.rawValue] as? [String: Any]
                     else {
                         throw ReadDataError.coreJsonError
@@ -213,8 +218,10 @@ class JsonCoreBridge {
         
         if let dataType = DataType(rawValue: try! dataTypeFromDict(dict)) {
 
+            let stateLabels = (try? stateLabelsFromDict(dict)) ?? ""
             for (index, taxonData) in data.enumerated() {
-                guard let discreteTaxonData = taxonData[CoreJsonKeys.DiscreteTaxonData.rawValue] as? [String: Any], let taxon = discreteTaxonData[CoreJsonKeys.Taxon.rawValue] as? [String: Any]
+                guard let discreteTaxonData = (taxonData[CoreJsonKeys.DiscreteTaxonData.rawValue] ?? taxonData["ContinuousTaxonData"]) as? [String: Any],
+                      let taxon = discreteTaxonData[CoreJsonKeys.Taxon.rawValue] as? [String: Any]
                     else {
                         throw CoreJsonError.discreteTaxonData
                 }
@@ -222,11 +229,29 @@ class JsonCoreBridge {
                     else {
                         throw CoreJsonError.taxonName
                 }
-                guard let charData = discreteTaxonData[CoreJsonKeys.charData.rawValue] as? [String]
-                    else {
-                        throw CoreJsonError.charData
+                let made: TaxonData?
+                if dataType == .Continuous {
+                    // numbers; one that is missing is not a number
+                    guard let values = discreteTaxonData[CoreJsonKeys.charData.rawValue] as? [Any] else { throw CoreJsonError.charData }
+                    let continuous = try TaxonDataContinuous(name: taxonName, characterDataVector: values.map { ($0 as? NSNumber)?.doubleValue ?? Double.nan })
+                    continuous.dataType = .Continuous
+                    made = continuous
+                } else {
+                    guard let charData = discreteTaxonData[CoreJsonKeys.charData.rawValue] as? [String] else { throw CoreJsonError.charData }
+                    if dataType == .Standard {
+                        // One sign for each character. Anything that is not one of
+                        // the states (a gap, an unknown, several states at once)
+                        // is taken as unknown.
+                        let states = stateLabels.filter { $0 != "?" && $0 != " " }
+                        let signs = String(charData.map { code -> Character in
+                            return code.count == 1 && states.contains(code) ? Character(code) : "?"
+                        })
+                        made = try TaxonDataStandard(taxonName: taxonName, charcterDataString: signs, possibleStates: states, missingCharacter: "?")
+                    } else {
+                        made = try initTaxonDataByType(dataType, taxonName: taxonName, charData: charData.joined())
+                    }
                 }
-                guard let taxonData = try initTaxonDataByType(dataType, taxonName: taxonName, charData: charData.joined()) else {
+                guard let taxonData = made else {
                     throw ReadDataError.taxonDataInitError
                 }
                 if taxonData.numCharacters != numCharacters && index > 0 {
@@ -246,7 +271,9 @@ class JsonCoreBridge {
                     }
                 }
                 
-                let taxonDataJsonString: String = String(data: (try! JSONEncoder().encode(taxonData)), encoding: .utf8)!
+                let encoder = JSONEncoder()
+                encoder.nonConformingFloatEncodingStrategy = .convertToString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan")
+                let taxonDataJsonString: String = String(data: (try encoder.encode(taxonData)), encoding: .utf8)!
                 taxonDataDictString += "\"\(taxonName)\":\(taxonDataJsonString),"
             }
         }
