@@ -13,7 +13,7 @@ class Parsimony: DataTool, ResolveStateOnExecution {
     
     var options: PaupOptions = PaupOptions() {
         didSet {
-            NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
+            NotificationCenter.default.post(name: .didUpdateDocument, object: self)
         }
     }
     

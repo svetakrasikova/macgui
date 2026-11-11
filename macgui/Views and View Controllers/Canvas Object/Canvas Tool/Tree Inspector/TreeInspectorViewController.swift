@@ -51,6 +51,59 @@ class TreeInspectorViewController: NSViewController, iCarouselDelegate, iCarouse
         return label
     }()
     
+    // MARK: - Options
+
+    /// How the trees are drawn; those of the window, kept by the tool.
+    var options: TreeViewOptions {
+        return (view.window?.windowController as? TreeInspectorWindowController)?.options ?? fallbackOptions
+    }
+    private let fallbackOptions = TreeViewOptions()
+
+    /// In the top left corner of the window.
+    private(set) lazy var branchLengthBox: NSButton = TreeViewOptions.branchLengthCheckbox(target: self, action: #selector(branchLengthsToggled(_:)), onDark: true)
+
+    private func installOptions() {
+        guard let carousel = Carousel else { return }
+        if branchLengthBox.superview == nil {
+            view.addSubview(branchLengthBox, positioned: .above, relativeTo: carousel)
+            NSLayoutConstraint.activate([
+                branchLengthBox.topAnchor.constraint(equalTo: view.topAnchor, constant: 14),
+                branchLengthBox.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
+            ])
+        }
+        branchLengthBox.state = options.drawsBranchLengths ? .on : .off
+        let any = trees.first?.hasBranchLengths ?? false
+        branchLengthBox.isEnabled = any
+        branchLengthBox.isHidden = trees.isEmpty
+        if !any { branchLengthBox.toolTip = "These trees have no branch lengths." }
+    }
+
+    @objc func branchLengthsToggled(_ sender: NSButton) {
+        setDrawsBranchLengths(sender.state == .on)
+    }
+
+    /// Draw the branches by their lengths, or all tips at one height; the choice is kept.
+    func setDrawsBranchLengths(_ flag: Bool) {
+        options.drawsBranchLengths = flag
+        branchLengthBox.state = flag ? .on : .off
+        for tree in drawnTrees.values { tree.drawsBranchLengths = flag }
+        // The trees in sight are drawn again where they are. (The carousel is
+        // not asked to load them anew: it takes its views away to do that, and
+        // puts them back only when it is next scrolled.)
+        redrawVisibleTrees()
+        closeUpWindowController?.setDrawsBranchLengths(flag)
+    }
+
+    /// Draw again the trees the carousel is showing, as the viewer is now set.
+    func redrawVisibleTrees() {
+        guard let carousel = Carousel else { return }
+        for case let treeView as TreeSetView in carousel.visibleItemViews {
+            treeView.tree.drawsBranchLengths = options.drawsBranchLengths
+            treeView.needsDisplay = true
+            treeView.displayIfNeeded()
+        }
+    }
+
     private func installTreeSelector() {
         guard treeSelector.superview == nil, let carousel = Carousel else { return }
         treeSelector.dataSource = self
@@ -121,6 +174,24 @@ class TreeInspectorViewController: NSViewController, iCarouselDelegate, iCarouse
     func comboBoxSelectionDidChange(_ notification: Notification) {
         let index = treeSelector.indexOfSelectedItem
         if index >= 0 { goToTree(number: index + 1) }
+    }
+    
+    /// The trees as they are drawn (rooted as the tool says), worked out as they are come to.
+    private var drawnTrees: [ObjectIdentifier: Tree] = [:]
+    
+    /// The tree to draw for a tree of the list.
+    func drawn(_ tree: Tree) -> Tree {
+        let made: Tree
+        if let known = drawnTrees[ObjectIdentifier(tree)] {
+            made = known
+        } else {
+            let display = (view.window?.windowController as? TreeInspectorWindowController)?.displayTree
+            made = display?(tree) ?? tree
+            drawnTrees[ObjectIdentifier(tree)] = made
+        }
+        // with its branches by their lengths, or not, as the viewer is set
+        made.drawsBranchLengths = options.drawsBranchLengths
+        return made
     }
     
     /// The colour of the number of a tree that is in the burn-in.
@@ -220,15 +291,16 @@ class TreeInspectorViewController: NSViewController, iCarouselDelegate, iCarouse
     @discardableResult
     func showCloseUp(of tree: Tree) -> TreeCloseUpWindowController {
         // one close-up at a time; asking again for the tree that is showing changes nothing
+        let shown = drawn(tree)
         if let open = closeUpWindowController {
-            if open.tree === tree { return open }
+            if open.tree === shown { return open }
             open.dismiss(nil)
         }
         var title = "Tree"
         if let index = trees.firstIndex(where: { $0 === tree }) {
             title = "Tree \(index + 1) of \(trees.count)"
         }
-        let controller = TreeCloseUpWindowController(tree: tree, title: title)
+        let controller = TreeCloseUpWindowController(tree: shown, title: title, options: options)
         closeUpWindowController = controller
         if let parent = view.window, let sheet = controller.window {
             // nearly as large as the viewer
@@ -256,11 +328,11 @@ class TreeInspectorViewController: NSViewController, iCarouselDelegate, iCarouse
 
         // a view that has scrolled out of sight is used again for the next tree
         if let treeView = view as? TreeSetView {
-            treeView.tree = trees[index]
+            treeView.tree = drawn(trees[index])
             treeView.needsDisplay = true
             return treeView
         }
-        let treeView = TreeSetView(image: carouselViewBackgroundImage!, tree: trees[index])
+        let treeView = TreeSetView(image: carouselViewBackgroundImage!, tree: drawn(trees[index]))
         treeView.delegate = self
         return treeView
         
@@ -270,12 +342,14 @@ class TreeInspectorViewController: NSViewController, iCarouselDelegate, iCarouse
         super.viewWillAppear()
         guard let inspectorWC = view.window?.windowController as? TreeInspectorWindowController, let trees = inspectorWC.trees else { return }
         self.trees = trees
+        drawnTrees = [:]
         Carousel.type = .coverFlow2
         Carousel.reloadData()
         // a quick swipe coasts through several trees before it stops
         Carousel.decelerationRate = 0.95
         Carousel.bounces = true
         installTreeSelector()
+        installOptions()
         treeSelector.reloadData()
         updatePositionLabel()
         updateTreeSelector()

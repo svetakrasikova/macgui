@@ -15,7 +15,9 @@ class MCMCWindowController: NSWindowController {
     private let generationsField = NSTextField()
     private let burninField = NSTextField()
     private let runsField = NSTextField()
+    private let tuningField = NSTextField()
     private let movesTable = NSTableView()
+    private let observedLabel = NSTextField(wrappingLabelWithString: "")
     private let monitorsTable = NSTableView()
     private var sampledVariables: [SampledVariable] = []
     private let scriptButton = NSButton(title: "Show Rev Script", target: nil, action: nil)
@@ -32,7 +34,7 @@ class MCMCWindowController: NSWindowController {
 
     init(tool: MCMC) {
         self.tool = tool
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 560),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 560),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable],
                               backing: .buffered, defer: false)
         window.title = tool.descriptiveName
@@ -73,10 +75,17 @@ class MCMCWindowController: NSWindowController {
         generationsField.toolTip = "The length of the chain."
         burninField.toolTip = "Generations run before sampling starts, during which the moves are tuned."
         runsField.toolTip = "The number of independent chains."
+        tuningField.formatter = formatter
+        tuningField.alignment = .right
+        tuningField.target = self
+        tuningField.action = #selector(settingEdited(_:))
+        tuningField.widthAnchor.constraint(equalToConstant: 110).isActive = true
+        tuningField.toolTip = "How often, in generations of burn-in, the moves are tuned. Leave it empty to tune them ten times in the burn-in. What is tuned in burn-in is held fixed while the chain is sampled."
 
         let grid = NSGridView(views: [
             [label("Generations:"), generationsField],
             [label("Burn-in generations:"), burninField],
+            [label("Tune the moves every:"), tuningField],
             [label("Number of runs:"), runsField],
         ])
         grid.rowSpacing = 8
@@ -157,8 +166,16 @@ class MCMCWindowController: NSWindowController {
 
     // MARK: - Moves tab
 
+    /// Options as they are written into the script: no weight (that has its
+    /// own column), and no commas left over at the ends.
+    static func tidyOptions(_ text: String) -> String {
+        let parts = text.split(separator: ",", omittingEmptySubsequences: true).map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !$0.replacingOccurrences(of: " ", with: "").lowercased().hasPrefix("weight=") }
+        return parts.joined(separator: ", ")
+    }
+
     private enum Column: String {
-        case enabled, variable, move, weight, monitor, every
+        case enabled, variable, move, weight, options, monitor, every
     }
 
     private func column(_ id: Column, _ title: String, width: CGFloat) -> NSTableColumn {
@@ -205,16 +222,17 @@ class MCMCWindowController: NSWindowController {
     private func buildMovesTab() -> NSView {
         movesTable.addTableColumn(column(.enabled, "Use", width: 34))
         movesTable.addTableColumn(column(.variable, "Variable", width: 130))
-        movesTable.addTableColumn(column(.move, "Move", width: 250))
+        movesTable.addTableColumn(column(.move, "Move", width: 230))
         movesTable.addTableColumn(column(.weight, "Weight", width: 70))
+        movesTable.addTableColumn(column(.options, "Options", width: 220))
         let scrollView = self.scrollView(around: movesTable)
 
-        let explanation = NSTextField(wrappingLabelWithString: "Each random variable of the model is updated by the moves listed for it. The weight is how often a move is tried in each generation, relative to the others. A variable on a plate has one row for all its elements.")
+        let explanation = NSTextField(wrappingLabelWithString: "Each random variable of the model is updated by the moves listed for it. The weight is how often a move is tried in each generation, relative to the others. A variable on a plate has one row for all its elements. Options are any other arguments a move is given, written as in Rev: tune=TRUE, lambda=0.5.")
         explanation.textColor = .secondaryLabelColor
         explanation.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
 
         let add = NSButton(title: "Add Move", target: self, action: #selector(addMoveClicked(_:)))
-        add.toolTip = "Add another move for the variable of the selected row."
+        add.toolTip = "Add a move for any of the variables that are sampled."
         let remove = NSButton(title: "Remove", target: self, action: #selector(removeMoveClicked(_:)))
         let reset = NSButton(title: "Reset to Defaults", target: self, action: #selector(resetMovesClicked(_:)))
         let addJoint = NSButton(title: "Add Move on Several Variables\u{2026}", target: self, action: #selector(addJointMoveClicked(_:)))
@@ -222,7 +240,11 @@ class MCMCWindowController: NSWindowController {
         let buttons = NSStackView(views: [add, addJoint, remove, NSView(), reset])
         buttons.orientation = .horizontal
         buttons.translatesAutoresizingMaskIntoConstraints = false
-        let view = tab([explanation, scrollView, buttons], stretching: scrollView)
+        observedLabel.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+        observedLabel.textColor = .systemOrange
+        observedLabel.isHidden = true
+        let view = tab([explanation, scrollView, observedLabel, buttons], stretching: scrollView)
+        observedLabel.widthAnchor.constraint(equalTo: scrollView.widthAnchor).isActive = true
         buttons.widthAnchor.constraint(equalTo: scrollView.widthAnchor).isActive = true
         explanation.widthAnchor.constraint(equalTo: scrollView.widthAnchor).isActive = true
         return view
@@ -304,6 +326,25 @@ class MCMCWindowController: NSWindowController {
         sampledVariables = tool.updateMoves()
         movesTable.reloadData()
         monitorsTable.reloadData()
+        observedLabel.stringValue = observedVariablesNote
+        observedLabel.isHidden = observedLabel.stringValue.isEmpty
+    }
+
+    /// Random variables that are observed are not sampled, and so have no
+    /// moves. It is said here, because a variable that was clamped by mistake
+    /// (a tree clamped to the tree it was meant to start from, say) is
+    /// otherwise just missing from the table.
+    var observedVariablesNote: String {
+        guard let model = tool.model else { return "" }
+        let observed = model.nodes.filter { $0.nodeType == .randomVariable && $0.observedValue != nil }
+        guard !observed.isEmpty else { return "" }
+        let parts = observed.map { node -> String in
+            let name = node.parameterName ?? "?"
+            let value = (node.observedValue as? TypeBundle)?.valueString ?? ""
+            return value.isEmpty ? name : "\(name) (clamped to \(value))"
+        }
+        return "Not sampled, because observed: " + parts.joined(separator: ", ")
+            + ". An observed variable keeps the value it is clamped to and has no moves. To sample one, open it in the Model Tool and turn off \"Clamp to\"."
     }
 
     private func variable(named name: String) -> SampledVariable? {
@@ -323,27 +364,79 @@ class MCMCWindowController: NSWindowController {
         return choices
     }
 
+    /// Add Move offers every variable that is sampled, so that a variable
+    /// that has no move at all (none was known for it, or all were removed)
+    /// can be given one. The variable of the selected row comes first.
     @objc private func addMoveClicked(_ sender: NSButton) {
-        let row = movesTable.selectedRow
-        let variableName: String
-        if row >= 0, row < tool.moves.count {
-            variableName = tool.moves[row].variable
-        } else if let first = sampledVariables.first {
-            variableName = first.name
-        } else {
+        sampledVariables = tool.updateMoves()
+        guard !sampledVariables.isEmpty else {
+            NSSound.beep()
             return
         }
+        let row = movesTable.selectedRow
+        let selected = row >= 0 && row < tool.moves.count ? tool.moves[row].variable : nil
+        if sampledVariables.count == 1 {
+            addMove(forVariable: sampledVariables[0].name)
+            return
+        }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        func item(for variable: SampledVariable) -> NSMenuItem {
+            let count = tool.moves.filter { $0.variable == variable.name }.count
+            let type = variable.type + String(repeating: "[]", count: variable.dimension)
+            let moves = count == 0 ? "no moves yet" : (count == 1 ? "1 move" : "\(count) moves")
+            let item = NSMenuItem(title: "\(variable.name)   (\(type), \(moves))", action: #selector(addMoveChosen(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = variable.name
+            item.isEnabled = !moveChoices(for: MoveSetting(variable: variable.name, revName: "", weight: 1.0)).filter({ !$0.isEmpty }).isEmpty
+            return item
+        }
+        let heading = NSMenuItem(title: "Add a move for:", action: nil, keyEquivalent: "")
+        heading.isEnabled = false
+        menu.addItem(heading)
+        if let name = selected, let variable = variable(named: name) {
+            menu.addItem(item(for: variable))
+            menu.addItem(.separator())
+        }
+        for variable in sampledVariables where variable.name != selected {
+            menu.addItem(item(for: variable))
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4), in: sender)
+    }
+
+    @objc private func addMoveChosen(_ sender: NSMenuItem) {
+        guard let name = sender.representedObject as? String else { return }
+        addMove(forVariable: name)
+    }
+
+    /// Give a variable another move: the first RevBayes has for its type that it does not have yet.
+    @discardableResult
+    func addMove(forVariable variableName: String) -> MoveSetting? {
+        if sampledVariables.isEmpty { sampledVariables = tool.updateMoves() }
+        guard variable(named: variableName) != nil else { return nil }
         let template = MoveSetting(variable: variableName, revName: "", weight: 1.0)
         let used = Set(tool.moves.filter { $0.variable == variableName }.map { $0.revName })
         let choices = moveChoices(for: template).filter { !$0.isEmpty }
-        guard let revName = choices.first(where: { !used.contains($0) }) ?? choices.first else { return }
+        guard let revName = choices.first(where: { !used.contains($0) }) ?? choices.first else {
+            NSSound.beep()
+            return nil
+        }
         template.revName = revName
         var moves = tool.moves
-        let insertAt = (moves.lastIndex { $0.variable == variableName } ?? moves.count - 1) + 1
+        // after the variable's other moves; or, if it has none, where its moves belong in the order of the variables
+        var insertAt = moves.count
+        if let last = moves.lastIndex(where: { $0.variable == variableName }) {
+            insertAt = last + 1
+        } else if let position = sampledVariables.firstIndex(where: { $0.name == variableName }) {
+            let later = Set(sampledVariables[(position + 1)...].map { $0.name })
+            insertAt = moves.firstIndex { later.contains($0.variable) } ?? moves.count
+        }
         moves.insert(template, at: insertAt)
         tool.moves = moves
         movesTable.reloadData()
         movesTable.selectRowIndexes(IndexSet(integer: insertAt), byExtendingSelection: false)
+        movesTable.scrollRowToVisible(insertAt)
+        return template
     }
 
     @objc private func removeMoveClicked(_ sender: NSButton) {
@@ -391,8 +484,13 @@ class MCMCWindowController: NSWindowController {
             let setting = tool.moves[row]
             switch id {
             case .enabled: setting.isEnabled = (sender as? NSButton)?.state == .on
-            case .move: setting.revName = (sender as? NSPopUpButton)?.titleOfSelectedItem ?? setting.revName
+            case .move:
+                let chosen = (sender as? NSPopUpButton)?.titleOfSelectedItem ?? setting.revName
+                // the options were those of the move that was there
+                if chosen != setting.revName { setting.options = "" }
+                setting.revName = chosen
             case .weight: setting.weight = max(sender.doubleValue, 0)
+            case .options: setting.options = MCMCWindowController.tidyOptions(sender.stringValue)
             default: break
             }
         } else if table === monitorsTable, row < tool.monitors.count {
@@ -441,6 +539,9 @@ class MCMCWindowController: NSWindowController {
         generationsField.integerValue = tool.generations
         burninField.integerValue = tool.burnin
         runsField.integerValue = tool.runs
+        // empty means the tool chooses; what it chooses is shown in grey
+        tuningField.stringValue = tool.tuningInterval > 0 ? String(tool.effectiveTuningInterval) : ""
+        tuningField.placeholderString = tool.burnin > 0 ? "\(tool.effectiveTuningInterval) (automatic)" : "no burn-in"
     }
 
     /// Take the values in the fields; out-of-range values are corrected.
@@ -452,6 +553,8 @@ class MCMCWindowController: NSWindowController {
         if tool.generations != generations { tool.generations = generations }
         if tool.burnin != burnin { tool.burnin = burnin }
         if tool.runs != runs { tool.runs = runs }
+        let tuning = tuningField.stringValue.trimmingCharacters(in: .whitespaces).isEmpty ? 0 : max(tuningField.integerValue, 0)
+        if tool.tuningInterval != tuning { tool.tuningInterval = tuning }
         showSettings()
     }
 
@@ -496,7 +599,7 @@ class MCMCWindowController: NSWindowController {
                     self.statusLabel.stringValue = "The chain is run when the analysis is run (Run Analysis in the main window)."
                 }
                 self.scriptButton.isEnabled = !tool.isRunning
-                for field in [self.generationsField, self.burninField, self.runsField] {
+                for field in [self.generationsField, self.burninField, self.runsField, self.tuningField] {
                     field.isEnabled = !tool.isRunning
                 }
             },
@@ -601,6 +704,16 @@ extension MCMCWindowController: NSTableViewDataSource, NSTableViewDelegate, NSTa
             return popup
         case .weight:
             let field = textField(ModelRevGenerator.number(move!.weight), editable: true)
+            return field
+        case .options:
+            let field = textField(move!.options, editable: true)
+            field.alignment = .left
+            field.placeholderString = "none"
+            // what the move can be told, besides the variable and the weight
+            let others = (RevBayesCatalog.shared.moves.first { $0.revName == move!.revName }?.parameters ?? []).dropFirst()
+                .filter { $0.name != "weight" }.map { "\($0.name) (\($0.type)\(String(repeating: "[]", count: $0.dimension)))" }
+            field.toolTip = others.isEmpty ? "This move takes no other arguments."
+                : "Other arguments of \(move!.revName), written as in Rev and separated by commas: " + others.joined(separator: ", ") + "."
             return field
         case .monitor:
             let field = textField("\(monitor!.kind.title): \(monitor!.kind.explanation)", editable: false)

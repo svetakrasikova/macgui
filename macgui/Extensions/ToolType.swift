@@ -13,6 +13,7 @@ enum ToolType: String, CaseIterable {
     case bootstrap
     case model
     case readdata
+    case readtree
     case simulate
     case treeset
     case parsimony
@@ -35,6 +36,8 @@ extension CanvasViewController {
             return Align(frameOnCanvas: frame, analysis: analysis)
         case .readdata:
             return ReadData(frameOnCanvas: frame, analysis: analysis)
+        case .readtree:
+            return ReadTree(frameOnCanvas: frame, analysis: analysis)
         case .treeset:
             return TreeSet(frameOnCanvas: frame, analysis: analysis)
         case .simulate:
@@ -70,6 +73,8 @@ extension ToolObject {
             return "Sequence Alignment Tool"
         case .readdata:
             return "Read Data Tool"
+        case .readtree:
+            return "Read Tree Tool"
         case .treeset:
             return "Tree Set Tool"
         case .simulate:

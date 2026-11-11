@@ -16,6 +16,10 @@ class TreeInspectorWindowController: NSWindowController {
     var trees: [Tree]?
     /// Says of a tree, by its place in the list, whether it is in the burn-in of its run.
     var isBurnin: ((Int) -> Bool)?
+    /// Gives the tree to draw for a tree of the list: the tree rooted as it is to be shown.
+    var displayTree: ((Tree) -> Tree)?
+    /// How the trees are drawn.
+    var options = TreeViewOptions()
     var toolType: String? {
         didSet {
             self.window?.title = (toolType ?? "Tree") + " Viewer"

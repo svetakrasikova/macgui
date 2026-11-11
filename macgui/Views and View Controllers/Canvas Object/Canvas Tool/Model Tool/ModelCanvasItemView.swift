@@ -13,6 +13,8 @@ class ModelCanvasItemView: MovingCanvasObjectView {
     let preferencesManager = (NSApp.delegate as! AppDelegate).preferencesManager
     private let shapeLayer = CAShapeLayer()
     let textLayer = CATextLayer()
+    let nameLayer = CATextLayer()
+    let nameView = ModelNodeNameView()
     
 //    MARK: - Keyboard events
     
@@ -129,6 +131,77 @@ extension ModelCanvasItemView {
     }
     
     
+    /// The name of the node, centred under it. It is written in a view of its
+    /// own on the canvas, so that it can lie under the arrows and over the
+    /// plates, and it takes no part in clicks or in the layout of the graph.
+    func drawName(_ name: String?, color: NSColor) {
+        guard let name = name else {
+            nameView.isHidden = true
+            nameLayer.string = nil
+            return
+        }
+        let font = NSFont.systemFont(ofSize: ModelCanvasItemView.nameFontSize)
+        nameLayer.string = name
+        nameLayer.font = font
+        nameLayer.fontSize = font.pointSize
+        nameLayer.foregroundColor = color.cgColor
+        nameLayer.backgroundColor = NSColor.clear.cgColor
+        nameLayer.alignmentMode = .center
+        nameLayer.truncationMode = .middle
+        nameLayer.contentsScale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        nameView.isHidden = false
+        placeName()
+    }
+
+    /// Puts the name under the node, where the node is now.
+    func placeName() {
+        guard let canvas = superview, let name = nameLayer.string as? String else { return }
+        if nameView.superview !== canvas {
+            nameView.wantsLayer = true
+            canvas.addSubview(nameView, positioned: .below, relativeTo: self)
+            nameView.layer?.addSublayer(nameLayer)
+        }
+        nameView.layer?.zPosition = ModelCanvasItemView.nameDepth
+        let font = NSFont.systemFont(ofSize: ModelCanvasItemView.nameFontSize)
+        let width = min(ceil((name as NSString).size(withAttributes: [.font: font]).width) + 4, ModelCanvasItemView.nameWidthLimit)
+        let height = ceil(font.ascender - font.descender) + 2
+        let below = canvas.isFlipped ? frame.maxY + 3 : frame.minY - 3 - height
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)       // the name moves with the node, not after it
+        nameView.frame = NSRect(x: (frame.midX - width / 2).rounded(), y: below, width: width, height: height)
+        nameLayer.frame = nameView.bounds
+        CATransaction.commit()
+    }
+
+    override func setFrameOrigin(_ newOrigin: NSPoint) {
+        super.setFrameOrigin(newOrigin)
+        placeName()
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        placeName()
+    }
+
+    override func viewWillMove(toSuperview newSuperview: NSView?) {
+        super.viewWillMove(toSuperview: newSuperview)
+        nameView.removeFromSuperview()
+    }
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        placeName()
+    }
+
+    /// Sibling views are drawn by depth before their order: plates lie
+    /// deepest, the names over them, and arrows and nodes over the names.
+    static let plateDepth: CGFloat = -2
+    static let nameDepth: CGFloat = -1
+
+    static let nameFontSize: CGFloat = 11
+    /// Longer names are shortened in the middle, so that neighbours do not run into each other.
+    static let nameWidthLimit: CGFloat = 110
+
     func setLabelStringOn(_ textLayer: CATextLayer, label: String, plateIndex: String?) {
         var indicesOfSubscripts: [Int] = []
         var text = label
@@ -218,6 +291,11 @@ extension ModelCanvasItemView {
         return tPath
     }
 
+}
+
+/// Holds the name written under a node. Clicks pass through it.
+class ModelNodeNameView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { return nil }
 }
 
 enum ModelParameterShape {

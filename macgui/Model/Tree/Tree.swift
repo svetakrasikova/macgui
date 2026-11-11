@@ -48,6 +48,22 @@ class Tree: NSObject, NSCoding {
     /// it is first drawn after a document is opened.
     private var isLaidOut: Bool = false
     
+    /// Whether the tree is drawn with its branches as long as their lengths
+    /// say, if it has lengths; otherwise every tip is drawn at the same height.
+    /// Not saved: it is how a viewer wants the tree drawn.
+    var drawsBranchLengths: Bool = false {
+        didSet { if drawsBranchLengths != oldValue { isLaidOut = false } }
+    }
+
+    /// Whether any branch of the tree has a length.
+    var hasBranchLengths: Bool {
+        return tSequence.contains { $0.ancestor != nil && $0.branchLength > 0 }
+    }
+
+    /// The greatest distance from the root to a tip, along the branches, as
+    /// the tree was last laid out; zero if it was not laid out by its lengths.
+    private(set) var drawnHeight: Double = 0
+
     /// Give the nodes their places for drawing, unless that has been done.
     func layOutIfNeeded() {
         if !isLaidOut {
@@ -77,6 +93,23 @@ class Tree: NSObject, NSCoding {
         
         for node in tSequence {
             node.point.y = 1.0 - (CGFloat(node.depthFromTip)/CGFloat(depthOfRoot))
+        }
+
+        // by the lengths of the branches: each node as far from the root as its branches add up to
+        drawnHeight = 0
+        if drawsBranchLengths && hasBranchLengths {
+            var height: [ObjectIdentifier: Double] = [ObjectIdentifier(root): 0]
+            for node in tSequence.reversed() where node !== root {      // ancestors before descendants
+                let above = node.ancestor.flatMap { height[ObjectIdentifier($0)] } ?? 0
+                height[ObjectIdentifier(node)] = above + max(node.branchLength, 0)
+            }
+            let tallest = height.values.max() ?? 0
+            if tallest > 0 {
+                drawnHeight = tallest
+                for node in tSequence {
+                    node.point.y = CGFloat((height[ObjectIdentifier(node)] ?? 0) / tallest)
+                }
+            }
         }
         
         var x: CGFloat = 0.0

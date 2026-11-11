@@ -209,6 +209,14 @@
 		C0FFEE000000000000000A06 /* ModelLibrary in Resources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A05 /* ModelLibrary */; };
 		C0FFEE000000000000000A08 /* DocumentTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A07 /* DocumentTests.swift */; };
 		C0FFEE000000000000000A0A /* ToolProgressViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A09 /* ToolProgressViews.swift */; };
+		C0FFEE000000000000000A0C /* TreeRooting.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A0B /* TreeRooting.swift */; };
+		C0FFEE000000000000000A0E /* OutgroupChooser.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A0D /* OutgroupChooser.swift */; };
+		C0FFEE000000000000000A10 /* TreeFileReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A0F /* TreeFileReader.swift */; };
+		C0FFEE000000000000000A12 /* ReadTree.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A11 /* ReadTree.swift */; };
+		C0FFEE000000000000000A14 /* ReadTreeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A13 /* ReadTreeTests.swift */; };
+		C0FFEE000000000000000A16 /* ModelInputTrees.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A15 /* ModelInputTrees.swift */; };
+		C0FFEE000000000000000A18 /* ModelExtras.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A17 /* ModelExtras.swift */; };
+		C0FFEE000000000000000A1A /* TreeViewOptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A19 /* TreeViewOptions.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -434,6 +442,14 @@
 		C0FFEE000000000000000A05 /* ModelLibrary */ = {isa = PBXFileReference; lastKnownFileType = folder; path = ModelLibrary; sourceTree = "<group>"; };
 		C0FFEE000000000000000A07 /* DocumentTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentTests.swift; sourceTree = "<group>"; };
 		C0FFEE000000000000000A09 /* ToolProgressViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/ToolProgressViews.swift"; sourceTree = SOURCE_ROOT; };
+		C0FFEE000000000000000A0B /* TreeRooting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Model/Tree/TreeRooting.swift"; sourceTree = SOURCE_ROOT; };
+		C0FFEE000000000000000A0D /* OutgroupChooser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/MCMC Tool/OutgroupChooser.swift"; sourceTree = SOURCE_ROOT; };
+		C0FFEE000000000000000A0F /* TreeFileReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Model/Tree/TreeFileReader.swift"; sourceTree = SOURCE_ROOT; };
+		C0FFEE000000000000000A11 /* ReadTree.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/ReadTree.swift"; sourceTree = SOURCE_ROOT; };
+		C0FFEE000000000000000A13 /* ReadTreeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macguiTests/Model Tests/ReadTreeTests.swift"; sourceTree = SOURCE_ROOT; };
+		C0FFEE000000000000000A15 /* ModelInputTrees.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Model/Model Tool/ModelInputTrees.swift"; sourceTree = SOURCE_ROOT; };
+		C0FFEE000000000000000A17 /* ModelExtras.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Model/Model Tool/ModelExtras.swift"; sourceTree = SOURCE_ROOT; };
+		C0FFEE000000000000000A19 /* TreeViewOptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreeViewOptions.swift"; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -473,6 +489,13 @@
 				1419FD992445160500007232 /* PaletteVariableList.swift */,
 				14ADDC86245BB151000D49DB /* Distribution.swift */,
 				C0FFEE000000000000000011 /* RevBayesCatalog.swift */,
+				C0FFEE000000000000000A0F /* TreeFileReader.swift */,
+				C0FFEE000000000000000A11 /* ReadTree.swift */,
+				C0FFEE000000000000000A15 /* ModelInputTrees.swift */,
+				C0FFEE000000000000000A17 /* ModelExtras.swift */,
+				C0FFEE000000000000000A19 /* TreeViewOptions.swift */,
+				C0FFEE000000000000000A0D /* OutgroupChooser.swift */,
+				C0FFEE000000000000000A0B /* TreeRooting.swift */,
 				C0FFEE000000000000000A09 /* ToolProgressViews.swift */,
 				C0FFEE000000000000000A01 /* ModelLibrary.swift */,
 				C0FFEE0000000000000000F7 /* RevModelReader.swift */,
@@ -565,6 +588,7 @@
 			isa = PBXGroup;
 			children = (
 				144BE141239B07BA0001B2EF /* DataMatrixTests.swift */,
+				C0FFEE000000000000000A13 /* ReadTreeTests.swift */,
 				C0FFEE000000000000000A07 /* DocumentTests.swift */,
 				C0FFEE000000000000000A03 /* ModelLibraryTests.swift */,
 				C0FFEE0000000000000000F9 /* RevImportTests.swift */,
@@ -1200,6 +1224,13 @@
 				1410C3AD2404EBE50044EB48 /* ModelCanvasItemViewController.swift in Sources */,
 				14ADDC87245BB151000D49DB /* Distribution.swift in Sources */,
 				C0FFEE000000000000000012 /* RevBayesCatalog.swift in Sources */,
+				C0FFEE000000000000000A10 /* TreeFileReader.swift in Sources */,
+				C0FFEE000000000000000A12 /* ReadTree.swift in Sources */,
+				C0FFEE000000000000000A16 /* ModelInputTrees.swift in Sources */,
+				C0FFEE000000000000000A18 /* ModelExtras.swift in Sources */,
+				C0FFEE000000000000000A1A /* TreeViewOptions.swift in Sources */,
+				C0FFEE000000000000000A0E /* OutgroupChooser.swift in Sources */,
+				C0FFEE000000000000000A0C /* TreeRooting.swift in Sources */,
 				C0FFEE000000000000000A0A /* ToolProgressViews.swift in Sources */,
 				C0FFEE000000000000000A02 /* ModelLibrary.swift in Sources */,
 				C0FFEE0000000000000000F8 /* RevModelReader.swift in Sources */,
@@ -1317,6 +1348,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				144BE142239B07BA0001B2EF /* DataMatrixTests.swift in Sources */,
+				C0FFEE000000000000000A14 /* ReadTreeTests.swift in Sources */,
 				C0FFEE000000000000000A08 /* DocumentTests.swift in Sources */,
 				C0FFEE000000000000000A04 /* ModelLibraryTests.swift in Sources */,
 				C0FFEE0000000000000000FA /* RevImportTests.swift in Sources */,

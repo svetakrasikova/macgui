@@ -27,37 +27,37 @@ class Model: DataTool {
     
     var errors: [Error]? {
         didSet {
-            NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
+            NotificationCenter.default.post(name: .didUpdateDocument, object: self)
         }
     }
     
     dynamic var nodes: [ModelNode] = [] {
         didSet {
-            NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
+            NotificationCenter.default.post(name: .didUpdateDocument, object: self)
         }
     }
     dynamic var edges: [Connection] = [] {
         didSet {
-            NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
+            NotificationCenter.default.post(name: .didUpdateDocument, object: self)
         }
     }
     dynamic var plates: [Plate] = [] {
         didSet {
-            NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
+            NotificationCenter.default.post(name: .didUpdateDocument, object: self)
         }
     }
     
     
     override dynamic var alignedDataMatrices: [DataMatrix] {
         didSet {
-            NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
+            NotificationCenter.default.post(name: .didUpdateDocument, object: self)
             dataDidChange()
         }
     }
    
     override dynamic var unalignedDataMatrices: [DataMatrix] {
         didSet {
-            NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
+            NotificationCenter.default.post(name: .didUpdateDocument, object: self)
             dataDidChange()
         }
     }
@@ -93,7 +93,7 @@ class Model: DataTool {
         let green = Connector(type: .alignedData)
         let purple = Connector(type: .purple)
         let olive = Connector(type: .readnumbers)
-        self.inlets = [green, olive]
+        self.inlets = [green, olive, Connector(type: .treedata)]
         self.outlets = [purple]
         
         loadCatalog()
@@ -105,6 +105,10 @@ class Model: DataTool {
         edges = aDecoder.decodeObject(forKey: Key.edges.rawValue) as? [Connection] ?? []
         plates = aDecoder.decodeObject(forKey: Key.plates.rawValue) as? [Plate] ?? []
         errors = aDecoder.decodeObject(forKey: Key.errors.rawValue) as? [Error] ?? []
+        // models saved before trees could be given to a model have no inlet for them
+        if !inlets.contains(where: { $0.type == .treedata }) {
+            inlets.append(Connector(type: .treedata))
+        }
         loadCatalog()
         
     }

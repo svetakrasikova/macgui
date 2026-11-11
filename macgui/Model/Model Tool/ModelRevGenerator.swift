@@ -41,6 +41,16 @@ struct ModelRevScript {
     /// The alignments the script reads, with the file each has to be written to.
     var dataFiles: [(matrix: DataMatrix, url: URL)] = []
 
+    /// The trees the script reads, in Newick format, with the file each has to be written to.
+    var treeFiles: [(newick: String, url: URL)] = []
+
+    /// Write the trees the script reads to their files.
+    func writeTreeFiles() throws {
+        for (newick, url) in treeFiles {
+            try (newick + "\n").write(to: url, atomically: true, encoding: .utf8)
+        }
+    }
+
     /// The random variables that are not observed, and so are sampled.
     var sampledVariables: [SampledVariable] = []
 
@@ -65,7 +75,7 @@ struct SampledVariable {
     var type: String
     var dimension: Int
     /// The moves proposed for it when the user has not chosen any.
-    var defaultMoves: [(revName: String, weight: Double)]
+    var defaultMoves: [MoveChoice]
 }
 
 class ModelRevGenerator {
@@ -84,10 +94,18 @@ class ModelRevGenerator {
 
     /// The moves to use for a variable, by its Rev name, in place of the
     /// defaults. A variable that is missing here gets its default moves.
-    var chosenMoves: [String: [(revName: String, weight: Double)]]?
+    var chosenMoves: [String: [MoveChoice]]?
+
+    /// For a script that is written out without the moves of an analysis: the
+    /// moves the model itself proposes for its variables are written all the
+    /// same, so that they are there when the script is read again.
+    var includePreferredMoves: Bool = false
 
     private var names: [ObjectIdentifier: String] = [:]
     private var dataNames: [ObjectIdentifier: String] = [:]
+    /// The Rev names of the trees that are read, by the number of the tree
+    /// among those given to the model and the kind it is read as.
+    private var treeNames: [String: String] = [:]
     private var problems: [String] = []
     private var script = ModelRevScript()
 
@@ -124,6 +142,29 @@ class ModelRevGenerator {
             }
         }
 
+        // the trees that are given to the model, likewise
+        let inputTrees = model.inputTrees
+        for node in ordered {
+            for bundle in [node.constantValue, node.observedValue, node.startingValue as Any?] {
+                guard let number = (bundle as? TypeBundle)?.inputTreeNumber else { continue }
+                let key = treeKey(number, for: node)
+                guard treeNames[key] == nil else { continue }
+                guard number >= 1 && number <= inputTrees.count else {
+                    problems.append(inputTrees.isEmpty
+                        ? "\(node.descriptiveName): its value is a tree that was read from a file. Connect a Read Tree tool holding the tree to the Model Tool."
+                        : "\(node.descriptiveName): its value is tree \(number) of those given to the model, but only \(inputTrees.count) are connected.")
+                    continue
+                }
+                let treeName = "tree_\(treeNames.count + 1)"
+                treeNames[key] = treeName
+                let url = dataDirectory.appendingPathComponent("\(treeName).tre")
+                script.treeFiles.append((inputTrees[number - 1].newick, url))
+                // a tree measured in time is read as such; any other with the branch lengths it has
+                let reader = treeKind(for: node) == "clock" ? "readTrees" : "readBranchLengthTrees"
+                dataLines.append("\(treeName) <- \(reader)(\(ModelRevGenerator.quoted(url.path)))[1]")
+            }
+        }
+
         var body: [String] = []
         for node in ordered {
             body.append(contentsOf: declaration(of: node))
@@ -135,7 +176,7 @@ class ModelRevGenerator {
 
         script.lines = dataLines
         if !dataLines.isEmpty { script.lines.append("") }
-        if includeMoves {
+        if includeMoves || body.contains(where: { $0.contains("moves.append(") }) {
             script.lines.append("moves = VectorMoves()")
             script.lines.append("")
         }
@@ -282,6 +323,24 @@ class ModelRevGenerator {
         return list
     }
 
+    // MARK: - Trees that are read
+
+    /// How RevBayes is to read a tree for a variable: with a clock, for a
+    /// tree whose branches are measured in time, or without.
+    private func treeKind(for node: ModelNode) -> String {
+        return node.node.type == "TimeTree" ? "clock" : "non-clock"
+    }
+
+    private func treeKey(_ number: Int, for node: ModelNode) -> String {
+        return "\(number) \(treeKind(for: node))"
+    }
+
+    /// The Rev name of the tree a value stands for, as it is read for a variable.
+    private func treeName(_ bundle: TypeBundle?, for node: ModelNode) -> String? {
+        guard let number = bundle?.inputTreeNumber else { return nil }
+        return treeNames[treeKey(number, for: node)]
+    }
+
     // MARK: - Statements
 
     private func declaration(of node: ModelNode) -> [String] {
@@ -305,7 +364,13 @@ class ModelRevGenerator {
                 return []
             }
             let arguments = self.arguments(of: node, distribution: distribution, plates: plates)
-            if let symbol = distribution.operatorSymbol {
+            if let method = distribution.methodName {
+                // a method of a variable: the variable first, then what the method is given
+                let operands = arguments.map { String($0[$0.index(after: $0.firstIndex(of: "=") ?? $0.startIndex)...]) }
+                if let base = operands.first {
+                    statements.append("\(target) := \(base).\(method)(\(operands.dropFirst().joined(separator: ", ")))")
+                }
+            } else if let symbol = distribution.operatorSymbol {
                 // an operator is written between its operands, which are given without their names
                 let operands = arguments.map { String($0[$0.index(after: $0.firstIndex(of: "=") ?? $0.startIndex)...]) }
                 if operands.count == distribution.parameters.count, symbol == "[]", operands.count == 2 {
@@ -324,22 +389,33 @@ class ModelRevGenerator {
                 if let observed = node.observedValue as? TypeBundle {
                     if let matrix = observed.value as? DataMatrix, let dataName = dataNames[ObjectIdentifier(current(matrix))] {
                         statements.append("\(target).clamp(\(dataName))")
+                    } else if observed.inputTreeNumber != nil {
+                        // (a tree that is not there has been reported already)
+                        if let treeName = treeName(observed, for: node) { statements.append("\(target).clamp(\(treeName))") }
                     } else {
                         statements.append("\(target).clamp(\(observed.valueString))")
                     }
                 } else {
+                    // the value the chain starts from, if the model gives one
+                    if let start = node.startingValue {
+                        if start.inputTreeNumber != nil {
+                            if let treeName = treeName(start, for: node) { statements.append("\(target).setValue(\(treeName))") }
+                        } else if !start.valueString.isEmpty {
+                            statements.append("\(target).setValue(\(start.valueString))")
+                        }
+                    }
                     let name = names[ObjectIdentifier(node)] ?? target
                     let defaults = ModelRevGenerator.defaultMoves(for: node)
                     script.sampledVariables.append(SampledVariable(name: name, type: node.node.type,
                                                                    dimension: (node.node as? PaletteVariable)?.dimension ?? 0,
                                                                    defaultMoves: defaults))
-                    if includeMoves {
-                        let proposed = chosenMoves?[name] ?? defaults
+                    if includeMoves || (includePreferredMoves && node.preferredMoves != nil) {
+                        let proposed = includeMoves ? (chosenMoves?[name] ?? defaults) : defaults
                         if proposed.isEmpty {
                             script.variablesWithoutMoves.append(name)
                         }
                         statements.append(contentsOf: proposed.map {
-                            "moves.append( \($0.revName)(\(target), weight=\(ModelRevGenerator.number($0.weight))) )"
+                            "moves.append( \($0.revName)(\(target), weight=\(ModelRevGenerator.number($0.weight))\($0.options.isEmpty ? "" : ", " + $0.options)) )"
                         })
                     }
                 }
@@ -383,10 +459,42 @@ class ModelRevGenerator {
         return parameter.type == "Taxon" && parameter.dimension == 1
     }
 
+    /// Whether a parameter is for the outgroup of a tree.
+    private static func isOutgroup(_ parameter: Parameter) -> Bool {
+        return parameter.name == "outgroup" && parameter.type == "Clade"
+    }
+
+    /// The alignment whose taxa a variable's tree is of: the one its taxa
+    /// were taken from, or the only one connected.
+    private func matrixOfTaxa(of node: ModelNode) -> DataMatrix? {
+        for case let pair as MatrixTaxaPair in node.distributionParameters {
+            if let matrix = model.dataMatrices.first(where: { $0.matrixName == pair.matrixName }) { return matrix }
+        }
+        return onlyMatrix
+    }
+
+    /// Whether a tree prior is told that its tree is rooted. Such a tree has a
+    /// root of its own, and is not given an outgroup.
+    private func isRooted(_ node: ModelNode, _ distribution: Distribution) -> Bool {
+        guard let index = distribution.parameters.firstIndex(where: { $0.name == "rooted" && $0.type == "Bool" }),
+              index < node.distributionParameters.count,
+              let flag = (node.distributionParameters[index] as? ModelNode)?.constantValue as? NSNumber else { return false }
+        return flag.boolValue
+    }
+
+    /// The outgroup of an alignment as Rev writes a group of taxa.
+    class func clade(_ taxa: [String]) -> String {
+        return "clade(" + taxa.map { quoted($0) }.joined(separator: ", ") + ")"
+    }
+
     private func constantValue(of node: ModelNode) -> String? {
         if let bundle = node.constantValue as? TypeBundle {
             if let matrix = bundle.value as? DataMatrix {
                 return dataNames[ObjectIdentifier(current(matrix))]
+            }
+            if bundle.inputTreeNumber != nil {
+                // (a tree that is not there has been reported already; the name stands in for it)
+                return treeName(bundle, for: node) ?? "tree_missing"
             }
             return bundle.valueString.isEmpty ? nil : bundle.valueString
         }
@@ -412,6 +520,8 @@ class ModelRevGenerator {
             var text: String?
             if let parent = value as? ModelNode {
                 text = reference(to: parent, from: plates)
+            } else if let literal = value as? RevLiteral {
+                text = literal.text
             } else if let pair = value as? MatrixTaxaPair {
                 if let matrix = model.dataMatrices.first(where: { $0.matrixName == pair.matrixName }), let dataName = dataNames[ObjectIdentifier(matrix)] {
                     text = "taxa_" + dataName.dropFirst("data_".count)
@@ -419,6 +529,16 @@ class ModelRevGenerator {
             } else if value as? ModelNode == nil, value as? String == nil, ModelRevGenerator.isTaxa(parameter), !parameter.isOptional,
                       let matrix = onlyMatrix, let dataName = dataNames[ObjectIdentifier(matrix)] {
                 text = "taxa_" + dataName.dropFirst("data_".count)
+            } else if value as? ModelNode == nil, value as? String == nil, ModelRevGenerator.isTaxa(parameter), !parameter.isOptional,
+                      let treeName = treeName(node.observedValue as? TypeBundle, for: node)
+                        ?? (model.dataMatrices.isEmpty && treeNames.count == 1 ? treeNames.values.first : nil) {
+                // without an alignment, the taxa are those of the tree the variable is observed to be, or of the only tree that is read
+                text = "\(treeName).taxa()"
+            } else if value as? ModelNode == nil, value as? String == nil, ModelRevGenerator.isOutgroup(parameter),
+                      !isRooted(node, distribution),
+                      let outgroup = matrixOfTaxa(of: node)?.outgroup, !outgroup.isEmpty {
+                // the outgroup is kept with the data, and given to a tree that can be told its outgroup
+                text = ModelRevGenerator.clade(outgroup)
             } else if let string = value as? String {
                 text = ModelRevGenerator.quoted(string)
             } else if parameter.name == "type", parameter.type == "String",
@@ -465,7 +585,16 @@ class ModelRevGenerator {
     }
 
     /// Default proposals for a random variable, chosen from its type.
-    class func defaultMoves(for node: ModelNode) -> [(revName: String, weight: Double)] {
+    class func defaultMoves(for node: ModelNode) -> [MoveChoice] {
+        // the moves of the script the model was read from, if it gave any
+        if let preferred = node.preferredMoves {
+            return preferred.map { ($0.revName, $0.weight, $0.options) }
+        }
+        return standardMoves(for: node).map { ($0.revName, $0.weight, "") }
+    }
+
+    /// The moves that are proposed for a variable of a type when the model says nothing.
+    class func standardMoves(for node: ModelNode) -> [(revName: String, weight: Double)] {
 
         let type = node.node.type
         let dimension = (node.node as? PaletteVariable)?.dimension ?? 0

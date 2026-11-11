@@ -58,6 +58,7 @@ class MatrixInspectorViewController: NSSplitViewController, MatrixNavigatorViewC
     func matrixNavigatorViewController(selectedMatrixIndex: Int) {
         self.selectedMatrixIndex = selectedMatrixIndex
         matrixViewer?.showSelectedMatrix(matrixIndex: selectedMatrixIndex)
+        updateOutgroupButton()
       }
     
     
@@ -91,8 +92,75 @@ class MatrixInspectorViewController: NSSplitViewController, MatrixNavigatorViewC
         
     }
     
+    // MARK: - Outgroup
+    
+    /// In the title bar of the viewer: the outgroup of the alignment that is shown, and the way to choose it.
+    let outgroupButton = NSButton(title: "Outgroup…", target: nil, action: nil)
+    private var outgroupChooser: OutgroupChooser?
+    
+    /// The alignment that is shown.
+    var selectedMatrix: DataMatrix? {
+        guard let matrices = dataMatrices, !matrices.isEmpty else { return nil }
+        let index = selectedMatrixIndex ?? 0
+        return index >= 0 && index < matrices.count ? matrices[index] : matrices[0]
+    }
+    
+    private func installOutgroupButton() {
+        guard outgroupButton.superview == nil, let window = view.window else { return }
+        outgroupButton.target = self
+        outgroupButton.action = #selector(chooseOutgroup(_:))
+        outgroupButton.bezelStyle = .texturedRounded
+        outgroupButton.toolTip = "The taxa of the outgroup: used to root trees of these data throughout the analysis"
+        let accessory = NSTitlebarAccessoryViewController()
+        let holder = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 30))
+        outgroupButton.translatesAutoresizingMaskIntoConstraints = false
+        holder.addSubview(outgroupButton)
+        NSLayoutConstraint.activate([
+            outgroupButton.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -10),
+            outgroupButton.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
+            outgroupButton.leadingAnchor.constraint(greaterThanOrEqualTo: holder.leadingAnchor),
+        ])
+        accessory.view = holder
+        accessory.layoutAttribute = .trailing
+        window.addTitlebarAccessoryViewController(accessory)
+    }
+    
+    func updateOutgroupButton() {
+        guard let matrix = selectedMatrix else {
+            outgroupButton.isHidden = true
+            return
+        }
+        outgroupButton.isHidden = false
+        outgroupButton.title = "Outgroup: \(matrix.outgroupDescription)…"
+    }
+    
+    /// Take a choice of outgroup for the alignment that is shown.
+    func setOutgroup(_ taxa: [String], of matrix: DataMatrix) {
+        guard matrix.outgroupTaxa != taxa else { return }
+        matrix.outgroupTaxa = taxa
+        NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
+        updateOutgroupButton()
+    }
+    
+    @objc func chooseOutgroup(_ sender: Any?) {
+        guard let matrix = selectedMatrix, let window = view.window else { return }
+        let taxa = matrix.getActiveTaxaNames()
+        let first = taxa.first.map { $0.replacingOccurrences(of: "_", with: " ") } ?? "the first taxon"
+        let chooser = OutgroupChooser(taxa: taxa, outgroup: matrix.hasDefaultOutgroup ? [] : matrix.outgroup,
+                                      explanation: "Tick the taxa of the outgroup of “\(matrix.matrixName)”. Trees of these data are rooted on it: in the model, where the tree can be told its outgroup, in the viewer of a Tree Set, and in a consensus. A Tree Set can be given another outgroup of its own.",
+                                      fallback: "the first taxon, \(first)")
+        outgroupChooser = chooser
+        chooser.begin(on: window) { [weak self] in
+            self?.setOutgroup(chooser.chosen, of: matrix)
+            self?.outgroupChooser = nil
+            return true
+        }
+    }
+    
     override func viewDidAppear() {
         super.viewDidAppear()
+        installOutgroupButton()
+        updateOutgroupButton()
         if let dataMatrices = self.dataMatrices {
             let position: CGFloat = String.lengthOfLongestString(dataMatrices.map { $0.matrixName }, fontSize: 13.0)
             inspectorSplitView.setPosition(position, ofDividerAt: 0)

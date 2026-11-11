@@ -199,7 +199,7 @@ class MCMCToolTests: XCTestCase {
             "alpha ~ dnExponential(lambda=alpha_rate)",
             "num_cats <- 4",
             "site_rates := fnDiscretizeGamma(shape=alpha, rate=alpha, numCats=num_cats)",
-            "topology ~ dnUniformTopology(taxa=taxa_1)",
+            "topology ~ dnUniformTopology(taxa=taxa_1, outgroup=clade(\"Human\"))",
             "for (k in 1:7) {",
             "    bl[k] ~ dnExponential(lambda=bl_rate)",
             "    moves.append( mvScale(bl[k], weight=1.0) )",
@@ -740,6 +740,80 @@ class MCMCToolTests: XCTestCase {
         XCTAssertNil(AnalysisRunner.runningAnalysis, "and then another may run")
     }
 
+    // MARK: - Outgroup
+
+    /// The outgroup is set on the data and goes with it through the analysis:
+    /// to the tree of the model, and to the Tree Set and what follows it.
+    func testTheOutgroupOfTheDataGoesThroughTheAnalysis() throws {
+        try buildGTRGamma()
+        let matrix = try XCTUnwrap(model.alignedDataMatrices.first)
+        let treeSet = TreeSet(frameOnCanvas: frame, analysis: analysis)
+        let summary = TreeSetSummary(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools += [treeSet, summary]
+        analysis.arrows.append(try XCTUnwrap(Connection(to: treeSet, from: mcmc, type: .treedata)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: summary, from: treeSet, type: .treeSummary)))
+
+        // unless one is chosen, the outgroup is the first taxon of the alignment
+        XCTAssertEqual(matrix.outgroup, ["Human"])
+        XCTAssertTrue(matrix.hasDefaultOutgroup)
+        XCTAssertEqual(treeSet.outgroup, ["Human"])
+        var text = try ModelRevGenerator(model: model, dataDirectory: directory).generate().text
+        XCTAssertTrue(text.contains("outgroup=clade(\"Human\")"), text)
+
+        // several taxa can be the outgroup; names that are not in the alignment are passed over
+        matrix.outgroupTaxa = ["Gibbon", "Orangutan", "Lemur"]
+        XCTAssertEqual(matrix.outgroup, ["Gibbon", "Orangutan"])
+        XCTAssertFalse(matrix.hasDefaultOutgroup)
+        XCTAssertEqual(matrix.outgroupDescription, "Gibbon, Orangutan")
+        XCTAssertEqual(treeSet.outgroup, ["Gibbon", "Orangutan"], "the Tree Set takes the outgroup of the data before it")
+        XCTAssertEqual(analysis.upstreamOutgroup(of: summary), ["Gibbon", "Orangutan"])
+        text = try ModelRevGenerator(model: model, dataDirectory: directory).generate().text
+        XCTAssertTrue(text.contains("topology ~ dnUniformTopology(taxa=taxa_1, outgroup=clade(\"Gibbon\", \"Orangutan\"))"), text)
+        matrix.outgroupTaxa = matrix.getActiveTaxaNames()
+        XCTAssertEqual(matrix.outgroup, ["Human"], "an outgroup of every taxon says nothing")
+        matrix.outgroupTaxa = ["Gibbon", "Orangutan"]
+
+        // saved with the document
+        let data = try NSKeyedArchiver.archivedData(withRootObject: analysis!, requiringSecureCoding: false)
+        let restored = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: data) as? Analysis)
+        XCTAssertEqual((restored.tools.first as? ReadData)?.alignedDataMatrices.first?.outgroup, ["Gibbon", "Orangutan"])
+
+        // a bootstrap replicate has the outgroup of the alignment it is drawn from
+        var generator: RandomNumberGenerator = SystemRandomNumberGenerator()
+        XCTAssertEqual(try Bootstrap.replicate(of: matrix, using: &generator).outgroup, ["Gibbon", "Orangutan"])
+
+        // RevBayes samples trees in which the outgroup is a group: also an
+        // outgroup the data speak against (Human with Gibbon)
+        matrix.outgroupTaxa = ["Human", "Gibbon"]
+        mcmc.generations = 300
+        mcmc.burnin = 0
+        mcmc.sampleEvery = 10
+        let finished = expectation(description: "the chain finishes")
+        var outcome: MCMC.RunOutcome?
+        mcmc.run { outcome = $0; finished.fulfill() }
+        wait(for: [finished], timeout: 120)
+        XCTAssertEqual(outcome, .finished, mcmc.log)
+        XCTAssertGreaterThan(treeSet.trees.count, 3)
+        for tree in treeSet.trees {
+            let shown = treeSet.displayTree(tree)
+            XCTAssertEqual(shown.root.descendants.count, 2)
+            let sides = shown.root.descendants.map { Set($0.passDown().filter { $0.isLeaf }.map { $0.name }) }
+            XCTAssertTrue(sides.contains(["Human", "Gibbon"]), "the outgroup is not a group of a sampled tree: \(sides)")
+        }
+        print("OUTGROUP \(treeSet.trees.count) sampled trees, all with Human and Gibbon together")
+        matrix.outgroupTaxa = ["Gibbon", "Orangutan"]
+
+        // the Tree Set can be given an outgroup of its own, which the tools after it then use
+        treeSet.outgroupOverride = ["Chimp"]
+        XCTAssertEqual(treeSet.outgroup, ["Chimp"])
+        XCTAssertEqual(analysis.upstreamOutgroup(of: summary), ["Chimp"])
+        let consensus = try XCTUnwrap(summary.consensus())
+        XCTAssertFalse(consensus.isRooted)
+        XCTAssertTrue(consensus.tree.root.descendants.contains { $0.isLeaf && $0.name == "Chimp" }, "the consensus is rooted on the outgroup of the Tree Set")
+        treeSet.outgroupOverride = []
+        XCTAssertEqual(treeSet.outgroup, ["Gibbon", "Orangutan"])
+    }
+
     /// A check says how it came out; a run that would replace results asks first.
     func testCheckGivesFeedbackAndRunWarnsBeforeReplacingResults() throws {
         try buildGTRGamma()
@@ -848,16 +922,41 @@ class MCMCToolTests: XCTestCase {
             XCTAssertTrue(windowController.responds(to: try XCTUnwrap(button.action)))
         }
         XCTAssertEqual(buttons.map { $0.isEnabled }, [true, true, false], "nothing is running")
-        // One bar holds everything: what it has to say at the left; then,
-        // together at the right, Check, Run, Stop, the lab notebook and the
-        // zoom selector, all in the middle of the bar's height.
+        // A narrow bar: what it has to say at the left; then, together at the
+        // right, Check, Run, Stop and the zoom selector, all in the middle of
+        // the bar's height.
         XCTAssertNil(windowController.window?.toolbar, "the window has no toolbar of its own")
-        XCTAssertEqual(barFrame.height, 96)
+        XCTAssertEqual(barFrame.height, 46)
         let notebook = try XCTUnwrap(analysisView.notebookButton)
         let zoom = try XCTUnwrap(analysisView.zoomPopUp)
         XCTAssertTrue(windowController.notebookButton === notebook)
         XCTAssertNotNil(notebook.image)
-        let controls: [NSView] = buttons + [notebook, zoom]
+        // the buttons: larger, their titles in the full colour of text when they can be used
+        for button in buttons {
+            XCTAssertEqual(button.controlSize, .large)
+            let attributes = button.attributedTitle.attributes(at: 0, effectiveRange: nil)
+            XCTAssertEqual((attributes[.font] as? NSFont)?.pointSize, 14)
+            XCTAssertEqual(attributes[.foregroundColor] as? NSColor, button.isEnabled ? NSColor.labelColor : NSColor.tertiaryLabelColor, button.title)
+        }
+        buttons[2].isEnabled = true
+        XCTAssertEqual(buttons[2].attributedTitle.attributes(at: 0, effectiveRange: nil)[.foregroundColor] as? NSColor, NSColor.labelColor)
+        buttons[2].isEnabled = false
+        // the lab notebook is the first thing in the strip of tools, the size of a tool
+        let strip = try XCTUnwrap(analysisView.toolView)
+        windowController.window?.layoutIfNeeded()
+        analysisView.view.needsLayout = true
+        analysisView.view.layoutSubtreeIfNeeded()
+        analysisView.layOutToolStrip()
+        XCTAssertTrue(notebook.isDescendant(of: strip))
+        XCTAssertFalse(notebook.isDescendant(of: bar))
+        XCTAssertEqual(notebook.frame.size, NSSize(width: 64, height: 64))
+        XCTAssertEqual(AnalysisViewController.toolIconSize, 64)
+        let firstTool = try XCTUnwrap(strip.layoutAttributesForItem(at: IndexPath(item: 0, section: 0))?.frame)
+        XCTAssertEqual(firstTool.size, notebook.frame.size)
+        XCTAssertGreaterThan(firstTool.minX, notebook.frame.maxX, "the tools follow the notebook")
+        XCTAssertEqual(firstTool.midY, notebook.frame.midY, accuracy: 1, "in one row with it")
+        XCTAssertEqual(try XCTUnwrap(strip.enclosingScrollView).frame.height, 84, accuracy: 0.5)
+        let controls: [NSView] = buttons + [zoom]
         let controlFrames = controls.map { $0.convert($0.bounds, to: nil) }
         for (index, frame) in controlFrames.enumerated() {
             XCTAssertTrue(controls[index].isDescendant(of: bar))
@@ -865,8 +964,6 @@ class MCMCToolTests: XCTestCase {
             if index > 0 { XCTAssertGreaterThan(frame.minX, controlFrames[index - 1].maxX, "control \(index) is not to the right of the one before") }
         }
         XCTAssertEqual(try XCTUnwrap(controlFrames.last).maxX, barFrame.maxX - 12, accuracy: 1, "anchored to the right side of the window")
-        XCTAssertEqual(notebook.frame.width, 84, accuracy: 0.5, "1.75 times its 48 points")
-        XCTAssertEqual(notebook.frame.height, 84, accuracy: 0.5)
         let status = analysisView.statusLabel
         XCTAssertTrue(status.isDescendant(of: bar))
         XCTAssertEqual(status.convert(status.bounds, to: nil).minX, barFrame.minX + 12, accuracy: 3, "what the bar says is at its left end")
@@ -892,14 +989,13 @@ class MCMCToolTests: XCTestCase {
         }
 
         // the tools are in one row from the left, in the middle of the height of their strip
-        let strip = try XCTUnwrap(analysisView.toolView)
         let stripHeight = try XCTUnwrap(strip.enclosingScrollView).contentView.bounds.height
         let count = strip.numberOfItems(inSection: 0)
         XCTAssertEqual(count, ToolType.allCases.count)
         let frames = try (0..<count).map { try XCTUnwrap(strip.layoutAttributesForItem(at: IndexPath(item: $0, section: 0))).frame }
         for (index, frame) in frames.enumerated() {
             XCTAssertEqual(frame.midY, stripHeight / 2, accuracy: 1, "tool \(index) is not in the middle of the strip")
-            XCTAssertEqual(frame.size, NSSize(width: 60, height: 60))
+            XCTAssertEqual(frame.size, NSSize(width: 64, height: 64))
             if index > 0 { XCTAssertGreaterThan(frame.minX, frames[index - 1].maxX, "tool \(index) is not to the right of the one before") }
         }
         let menu = try XCTUnwrap(NSApp.mainMenu?.item(withTitle: "Analysis")?.submenu)

@@ -62,6 +62,7 @@ class Distribution: NSObject, Codable, NSCoding {
     
     /// What the user reads for the function: its Rev name, or for an operator how it is written.
     var displayName: String {
+        if let method = methodName { return "a.\(method)()" }
         guard let symbol = operatorSymbol else { return revName }
         if symbol == "[]" { return "a[i]  (one element)" }
         return parameters.count == 1 ? "\(symbol) a" : "a \(symbol) b"

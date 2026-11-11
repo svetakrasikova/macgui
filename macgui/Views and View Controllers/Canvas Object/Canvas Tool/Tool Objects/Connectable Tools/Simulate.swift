@@ -75,6 +75,7 @@ class Simulate: DataTool {
         generator.ignoreObservations = true
         let modelScript = try generator.generate()
         guard let variable = modelScript.dataVariables.first else { throw SimulateError.noDataVariable }
+        try modelScript.writeTreeFiles()
         let output = outputDirectory.appendingPathComponent(Simulate.outputFileName)
         var lines = ["# Written by the RevBayes GUI", "clear()", ""]
         lines.append(contentsOf: modelScript.lines)
@@ -98,8 +99,11 @@ class Simulate: DataTool {
             throw SimulateError.failed(revbayesBridge.takeOutput() ?? "")
         }
         let matrices = try readMatrixDataTask(script.output)
+        // simulated data are of the taxa of the model's data, and have their outgroup
+        let source = analysis.arrows.filter { $0.to === self }.compactMap { ($0.from as? DataTool)?.dataMatrices.first }.first
         for matrix in matrices {
             matrix.matrixName = "simulated"
+            matrix.outgroupTaxa = source?.outgroupTaxa ?? []
         }
         return matrices
     }

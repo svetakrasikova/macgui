@@ -41,9 +41,11 @@ class ModelLibraryTests: XCTestCase {
 
     func testTheProgramCarriesItsModels() throws {
         XCTAssertNotNil(library.bundledFolder, "the folder of models is in the application")
-        XCTAssertEqual(library.models.count, 12)
-        XCTAssertEqual(library.categories.map { $0.name }, ["Nucleotide substitution models", "Protein substitution models", "Time trees and clocks"])
-        XCTAssertEqual(library.categories[0].models.count, 9)
+        XCTAssertEqual(library.models.count, 16)
+        XCTAssertEqual(library.categories.map { $0.name }, ["Nucleotide substitution models", "Protein substitution models", "Time trees and clocks", "Diversification rates", "Model selection"])
+        XCTAssertEqual(library.categories[0].models.count, 10)
+        XCTAssertEqual(library.models.filter { $0.needsTree }.count, 4)
+        XCTAssertFalse(try XCTUnwrap(library.model(withID: "Yule_ObservedTree")).needsAlignment)
         let gtr = try XCTUnwrap(library.model(withID: "GTR_Gamma"))
         XCTAssertEqual(gtr.title, "GTR + Gamma")
         XCTAssertEqual(gtr.dataType, "DNA")
@@ -57,7 +59,8 @@ class ModelLibraryTests: XCTestCase {
     /// Every model is drawn whole without data, and with data it is a model RevBayes builds.
     func testEveryModelIsDrawnAndIsBuiltByRevBayes() throws {
         let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
-        for entry in library.models {
+        // (the models that are given a tree are tried with the Read Tree tool, in ReadTreeTests)
+        for entry in library.models where !entry.needsTree {
             XCTAssertTrue(library.isAvailable(entry), "\(entry.id) is not available")
 
             // without data: everything is there, waiting for the alignment
@@ -139,7 +142,7 @@ class ModelLibraryTests: XCTestCase {
         await fulfillment(of: [changed], timeout: 5)
         XCTAssertEqual(downloaded, 3, "the new model, the newer one, and the one from the future")
 
-        XCTAssertEqual(library.models.count, 14)
+        XCTAssertEqual(library.models.count, 18)
         XCTAssertEqual(library.model(withID: "Exponential")?.isDownloaded, true)
         XCTAssertEqual(library.model(withID: "JC")?.title, "Jukes-Cantor, revised", "a newer version replaces the one that came with the program")
         XCTAssertEqual(library.model(withID: "K80")?.title, "Kimura 2-parameter (K80)", "the same version does not")
@@ -162,7 +165,7 @@ class ModelLibraryTests: XCTestCase {
             _ = try await library.refresh(from: directory.appendingPathComponent("nowhere", isDirectory: true))
             XCTFail("no error")
         } catch {}
-        XCTAssertEqual(library.models.count, 14)
+        XCTAssertEqual(library.models.count, 18)
     }
 
     func testCheckingAtStartupIsAPreference() {
@@ -202,6 +205,77 @@ class ModelLibraryTests: XCTestCase {
             if let highestPlate = plates.max() {
                 XCTAssertLessThan(highestPlate, try XCTUnwrap(arrows.min()), "\(id): a plate is drawn over an arrow")
             }
+        }
+    }
+
+    /// Each variable has its name written under it, and the name follows a change.
+    func testEachVariableHasItsNameUnderIt() throws {
+        let model = newModel(withData: true)
+        let windowController = try XCTUnwrap(NSStoryboard.loadWC(StoryBoardName.modelTool) as? ModelToolWindowController)
+        windowController.tool = model
+        windowController.showWindow(nil)
+        defer { windowController.close() }
+        let canvas = try XCTUnwrap((windowController.contentViewController as? ModelToolViewController)?.canvasViewController)
+        model.readRev(try XCTUnwrap(library.model(withID: "GTR_Gamma")).text)
+        canvas.resetCanvasView()
+        let sheet = canvas.canvasView!
+        func draw() -> NSBitmapImageRep? {
+            guard let bitmap = sheet.bitmapImageRepForCachingDisplay(in: sheet.bounds) else { return nil }
+            sheet.cacheDisplay(in: sheet.bounds, to: bitmap)
+            return bitmap
+        }
+        _ = draw()
+
+        let items = canvas.children.compactMap { $0 as? ModelCanvasItemViewController }
+        XCTAssertFalse(items.isEmpty)
+        for item in items {
+            let view = try XCTUnwrap(item.view as? ModelCanvasItemView)
+            let node = try XCTUnwrap(item.tool as? ModelNode)
+            XCTAssertEqual(view.nameLayer.string as? String, node.parameterName)
+            // the name is on the canvas itself, centred under the node
+            let name = view.nameView
+            XCTAssertTrue(name.superview === sheet)
+            XCTAssertEqual(name.frame.midX, view.frame.midX, accuracy: 1)
+            XCTAssertFalse(name.frame.intersects(view.frame))
+            XCTAssertLessThan(name.frame.maxY, view.frame.minY + 0.5)
+            XCTAssertEqual(Double(view.nameLayer.foregroundColor?.alpha ?? 0), 0.5, accuracy: 0.01)
+            XCTAssertNil(sheet.hitTest(sheet.convert(NSPoint(x: name.frame.midX, y: name.frame.midY), to: sheet.superview)) as? ModelNodeNameView)
+        }
+
+        // over the plates and under the arrows, which are under the nodes
+        let depth: (NSView) -> CGFloat = { $0.layer?.zPosition ?? 0 }
+        let names = items.compactMap { ($0.view as? ModelCanvasItemView)?.nameView }
+        let plates = canvas.children.compactMap { ($0 as? ResizableCanvasObjectViewController)?.view }
+        let arrows = canvas.children.compactMap { ($0 as? ArrowViewController)?.view }
+        XCTAssertFalse(plates.isEmpty)
+        XCTAssertFalse(arrows.isEmpty)
+        for name in names {
+            for plate in plates { XCTAssertGreaterThan(depth(name), depth(plate)) }
+            for arrow in arrows { XCTAssertLessThan(depth(name), depth(arrow)) }
+            for item in items { XCTAssertLessThan(depth(name), depth(item.view)) }
+        }
+
+        // the name goes with the node when it is moved, and with it when it is removed
+        let moved = try XCTUnwrap(items.last?.view as? ModelCanvasItemView)
+        moved.setFrameOrigin(NSPoint(x: moved.frame.minX + 40, y: moved.frame.minY - 30))
+        XCTAssertEqual(moved.nameView.frame.midX, moved.frame.midX, accuracy: 1)
+        XCTAssertLessThan(moved.nameView.frame.maxY, moved.frame.minY + 0.5)
+        moved.setFrameOrigin(NSPoint(x: moved.frame.minX - 40, y: moved.frame.minY + 30))
+
+        let first = items[0]
+        (first.tool as? ModelNode)?.parameterName = "a_new_name"
+        let bitmap = draw()
+        XCTAssertEqual((first.view as? ModelCanvasItemView)?.nameLayer.string as? String, "a_new_name")
+
+        // the names of a graph that is replaced go with it
+        canvas.resetCanvasView()
+        XCTAssertEqual(sheet.subviews.filter { $0 is ModelNodeNameView }.count, 0)
+        _ = draw()
+        XCTAssertEqual(sheet.subviews.filter { $0 is ModelNodeNameView }.count, model.nodes.count)
+
+        if let bitmap = bitmap {
+            try? bitmap.representation(using: .png, properties: [:])?
+                .write(to: FileManager.default.temporaryDirectory.appendingPathComponent("model-names.png"))
         }
     }
 

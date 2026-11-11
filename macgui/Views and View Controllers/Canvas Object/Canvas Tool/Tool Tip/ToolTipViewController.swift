@@ -33,7 +33,7 @@ class ToolTipViewController: NSViewController {
                     self.setNumberOfMatrices(number: tool.dataMatrices.count)
                 },
                 tool.observe(\DataTool.trees, options: [.initial]) {(tool, _) in
-                    guard tool.dataToolType == .treeData else { return }
+                    guard tool.dataToolType == .treeData, ToolTipViewController.holdsTrees(tool) else { return }
                     self.setNumberOfTrees(number: tool.trees.count)
                 },
                 tool.observe(\DataTool.numberData.numberLists, options: [.initial]) {(tool, _) in
@@ -94,6 +94,10 @@ class ToolTipViewController: NSViewController {
     func setDataCountLabel() {
         
         if let delegate = self.delegate as? CanvasToolViewController, let tool = delegate.tool as? DataTool {
+            if !ToolTipViewController.holdsTrees(tool) && tool.dataToolType == .treeData {
+                dataCountLabel.isHidden = true
+                return
+            }
             switch tool.dataToolType {
             case .matrixData:
                 setNumberOfMatrices(number: tool.dataMatrices.count)
@@ -107,6 +111,12 @@ class ToolTipViewController: NSViewController {
         } else {
             dataCountLabel.isHidden = true
         }
+    }
+
+    /// Whether a tool that deals in trees keeps them. The MCMC Tool does not:
+    /// the trees it samples go to the Tree Set connected to it.
+    static func holdsTrees(_ tool: DataTool) -> Bool {
+        return !(tool is MCMC)
     }
 
     func setNumberOfMatrices(number: Int){

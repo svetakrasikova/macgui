@@ -26,7 +26,7 @@ class NumberSet: Connectable {
     /// summaries as burn-in: from 0 (nothing) to 0.9.
     dynamic var burninFraction: Double = 0.1 {
         didSet {
-            NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
+            NotificationCenter.default.post(name: .didUpdateDocument, object: self)
         }
     }
 
@@ -69,7 +69,7 @@ class NumberSet: Connectable {
     /// The sampled parameters, in the order of the columns of the log.
     dynamic var traces: [ParameterTrace] = [] {
         didSet {
-            NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
+            NotificationCenter.default.post(name: .didUpdateDocument, object: self)
         }
     }
 

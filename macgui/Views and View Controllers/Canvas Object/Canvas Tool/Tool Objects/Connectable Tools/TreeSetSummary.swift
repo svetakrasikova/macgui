@@ -25,18 +25,25 @@ class TreeSetSummary: Connectable {
         if aDecoder.containsValue(forKey: "threshold") {
             threshold = TreeSetSummary.acceptable(aDecoder.decodeDouble(forKey: "threshold"))
         }
+        drawsBranchLengths = aDecoder.decodeBool(forKey: "drawsBranchLengths")
+    }
+
+    /// Whether the consensus tree is drawn with its branches as long as their mean lengths.
+    var drawsBranchLengths: Bool = false {
+        didSet { if drawsBranchLengths != oldValue { NotificationCenter.default.post(name: .didUpdateDocument, object: self) } }
     }
 
     override func encode(with coder: NSCoder) {
         super.encode(with: coder)
         coder.encode(threshold, forKey: "threshold")
+        coder.encode(drawsBranchLengths, forKey: "drawsBranchLengths")
     }
 
     /// A group is in the consensus if it is in more than this share of the
     /// trees: a half for the majority-rule consensus, more for a stricter one.
     /// (With less than a half, the groups need not fit in one tree.)
     var threshold: Double = 0.5 {
-        didSet { NotificationCenter.default.post(name: .didUpdateDocument, object: nil) }
+        didSet { NotificationCenter.default.post(name: .didUpdateDocument, object: self) }
     }
 
     static func acceptable(_ threshold: Double) -> Double {
@@ -98,7 +105,15 @@ class TreeSetSummary: Connectable {
 
     /// The majority-rule consensus of the trees, or nil if there are none.
     func consensusTree() -> Tree? {
-        return MajorityRuleConsensus(trees: trees, threshold: threshold)?.tree
+        return consensus()?.tree
+    }
+
+    /// The consensus of the trees, rooted as the Tree Set tool says: with
+    /// the root the trees have of their own, if they have one and it has not
+    /// been set aside there, and otherwise on the outgroup.
+    func consensus() -> MajorityRuleConsensus? {
+        guard let source = source else { return nil }
+        return MajorityRuleConsensus(trees: trees, threshold: threshold, outgroup: source.outgroup, rooted: source.keepsRootOfTrees)
     }
 }
 
@@ -122,10 +137,20 @@ struct MajorityRuleConsensus {
     /// The number of trees that were summarized.
     let treeCount: Int
 
+    /// Whether the trees were compared with their roots (as the trees of a
+    /// molecular clock are), so that the groups are those below a branch.
+    let isRooted: Bool
+
     /// - Parameter threshold: a group is kept if it is in more than this
     ///   share of the trees; a half or more.
-    init?(trees: [Tree], threshold: Double = 0.5) {
+    /// - Parameter outgroup: the taxa the consensus of trees without a root
+    ///   is drawn rooted on; the first taxon in alphabetical order if none.
+    /// - Parameter rooted: the trees have roots of their own, which are kept:
+    ///   the groups counted are those below each branch, and the consensus
+    ///   has its root where the trees have theirs.
+    init?(trees: [Tree], threshold: Double = 0.5, outgroup: [String] = [], rooted: Bool = false) {
         let threshold = max(threshold, 0.5)
+        isRooted = rooted
         guard let first = trees.first else { return nil }
         let taxa = first.tSequence.filter { $0.isLeaf }.map { $0.name }.sorted()
         guard taxa.count >= 2 else { return nil }
@@ -134,6 +159,10 @@ struct MajorityRuleConsensus {
 
         // count the divisions of the taxa over the trees
         var counts: [Set<String>: Int] = [:]
+        // The lengths of the branches, added up over the trees, by the taxa a
+        // branch has on its far side: for the mean length of each branch of
+        // the consensus over the trees that have that branch.
+        var lengths: [Set<String>: Double] = [:]
         var used = 0
         for tree in trees {
             var below: [ObjectIdentifier: Set<String>] = [:]
@@ -144,6 +173,11 @@ struct MajorityRuleConsensus {
             for node in nodes {
                 if node.isLeaf {
                     below[ObjectIdentifier(node)] = [node.name]
+                    if node.ancestor != nil {
+                        // (without roots, the branch to the reference taxon is known by all the others)
+                        let key: Set<String> = (!rooted && node.name == reference) ? all.subtracting([reference]) : [node.name]
+                        lengths[key, default: 0] += max(node.branchLength, 0)
+                    }
                     continue
                 }
                 var group = Set<String>()
@@ -151,6 +185,18 @@ struct MajorityRuleConsensus {
                     group.formUnion(below[ObjectIdentifier(descendant)] ?? [])
                 }
                 below[ObjectIdentifier(node)] = group
+                if node.ancestor != nil {
+                    // (the two branches at a root that only divides a branch are one branch, and add up)
+                    let key = rooted ? group : (group.contains(reference) ? all.subtracting(group) : group)
+                    lengths[key, default: 0] += max(node.branchLength, 0)
+                }
+                if rooted {
+                    // the taxa below the branch; single taxa and the whole set say nothing
+                    if group.count >= 2 && group.count < all.count {
+                        divisions.insert(group)
+                    }
+                    continue
+                }
                 // the side without the reference taxon; single taxa and the whole set say nothing
                 let side = group.contains(reference) ? all.subtracting(group) : group
                 if side.count >= 2 && side.count <= all.count - 2 {
@@ -171,31 +217,38 @@ struct MajorityRuleConsensus {
 
         // build the tree: each group hangs from the smallest group that contains it
         let root = Node()
-        let everything = all.subtracting([reference])
+        let everything = rooted ? all : all.subtracting([reference])
         var nodes: [(group: Set<String>, node: Node)] = [(everything, root)]
         for (group, count) in majority.sorted(by: { $0.key.count > $1.key.count }) {
             let node = Node()
             node.name = String(format: "%.0f", 100.0 * Double(count) / Double(used))
+            node.branchLength = (lengths[group] ?? 0) / Double(count)       // the mean over the trees that have the group
             let parent = nodes.filter { group.isSubset(of: $0.group) }.min { $0.group.count < $1.group.count }!.node
             node.ancestor = parent
             parent.descendants.append(node)
             nodes.append((group, node))
         }
-        for taxon in taxa where taxon != reference {
+        for taxon in taxa where rooted || taxon != reference {
             let leaf = Node()
             leaf.name = taxon
+            leaf.branchLength = (lengths[[taxon]] ?? 0) / Double(used)
             let parent = nodes.filter { $0.group.contains(taxon) }.min { $0.group.count < $1.group.count }!.node
             leaf.ancestor = parent
             parent.descendants.append(leaf)
         }
-        // the reference taxon joins at the root
-        let referenceLeaf = Node()
-        referenceLeaf.name = reference
-        referenceLeaf.ancestor = root
-        root.descendants.insert(referenceLeaf, at: 0)
+        if !rooted {
+            // the reference taxon joins at the root
+            let referenceLeaf = Node()
+            referenceLeaf.name = reference
+            referenceLeaf.branchLength = (lengths[all.subtracting([reference])] ?? 0) / Double(used)
+            referenceLeaf.ancestor = root
+            root.descendants.insert(referenceLeaf, at: 0)
+        }
         for (index, node) in root.passDown().enumerated() {
             node.index = index
         }
-        tree = Tree(root: root)
+        let built = Tree(root: root)
+        // a consensus of trees without roots is drawn rooted on the outgroup
+        tree = (rooted || outgroup.isEmpty) ? built : built.rooted(onOutgroup: outgroup)
     }
 }

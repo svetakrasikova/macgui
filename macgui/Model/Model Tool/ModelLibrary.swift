@@ -34,6 +34,12 @@ struct LibraryModel {
     var summary: String
     /// The kind of data the model is for (DNA, Protein, ...), if it says.
     var dataType: String
+    /// The kind of tree the model has to be given by a Read Tree tool: "rooted"
+    /// (with branch lengths) or "time" (branch lengths in units of time). Empty if it needs none.
+    var treeKind: String
+    var needsTree: Bool { return !treeKind.isEmpty }
+    /// Whether the model is of an alignment.
+    var needsAlignment: Bool { return dataType.lowercased() != "none" }
     var version: Int
     /// The Rev script.
     var text: String
@@ -71,6 +77,7 @@ struct LibraryModel {
         self.category = header["category"].flatMap { $0.isEmpty ? nil : $0 } ?? "Other models"
         self.summary = header["description"] ?? ""
         self.dataType = header["data"] ?? ""
+        self.treeKind = header["tree"] ?? ""
         self.version = header["version"].flatMap { Int($0) } ?? 1
         self.text = text
     }

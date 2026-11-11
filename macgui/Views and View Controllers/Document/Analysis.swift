@@ -16,12 +16,12 @@ class Analysis: NSObject, NSCoding, NSCopying {
     }
     @objc dynamic var name: String = "" {
         didSet{
-            NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
+            NotificationCenter.default.post(name: .didUpdateDocument, object: self)
         }
     }
     @objc dynamic var tools: [ToolObject] = [] {
         didSet{
-            NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
+            NotificationCenter.default.post(name: .didUpdateDocument, object: self)
         }
     }
     @objc dynamic var arrows: [Connection] = []
@@ -29,14 +29,14 @@ class Analysis: NSObject, NSCoding, NSCopying {
     /// The text of the notebook, without its formatting and pictures.
     var notes: String? {
         didSet {
-             NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
+             NotificationCenter.default.post(name: .didUpdateDocument, object: self)
         }
     }
     
     /// The notebook of the analysis: formatted text with pictures, as RTFD data.
     var notebook: Data? {
         didSet {
-            NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
+            NotificationCenter.default.post(name: .didUpdateDocument, object: self)
         }
     }
     

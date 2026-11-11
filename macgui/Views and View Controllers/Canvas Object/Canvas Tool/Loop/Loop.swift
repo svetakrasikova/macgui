@@ -18,25 +18,25 @@ class Loop: ToolObject {
   
     var outerLoop: Loop? {
         didSet {
-            NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
+            NotificationCenter.default.post(name: .didUpdateDocument, object: self)
         }
     }
     
     var embeddedNodes: [Connectable] = [] {
         didSet {
-            NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
+            NotificationCenter.default.post(name: .didUpdateDocument, object: self)
         }
     }
     
     dynamic var index: String {
         didSet {
-            NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
+            NotificationCenter.default.post(name: .didUpdateDocument, object: self)
         }
     }
     
     dynamic var upperRange: Int = 1 {
         didSet {
-            NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
+            NotificationCenter.default.post(name: .didUpdateDocument, object: self)
         }
     }
     

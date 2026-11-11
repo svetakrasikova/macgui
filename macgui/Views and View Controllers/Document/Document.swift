@@ -21,6 +21,7 @@ class Document: NSDocument {
     
     override init() {
         super.init()
+        Document.all.add(self)
         NotificationCenter.default.addObserver(self, selector: #selector(didUpdateDocument(notification:)), name: .didUpdateDocument, object: nil)
     }
     
@@ -28,10 +29,68 @@ class Document: NSDocument {
         return true
     }
     
+    /// How many documents are being read from their files just now. Reading
+    /// one sets a great many values, none of which is an edit.
+    private static var documentsBeingRead = 0
+
     @objc func didUpdateDocument(notification: Notification) {
-        guard !isNamingAnalysis else { return }
+        guard !isNamingAnalysis, Document.documentsBeingRead == 0 else { return }
+        guard concerns(notification.object) else { return }
         self.updateChangeCount(.changeDone)
     }
+
+    /// Whether something is part of this document: its analysis, one of its
+    /// tools, or a variable or plate of one of its models. Only what is
+    /// compared is looked at; nothing of the thing itself is touched.
+    func holds(_ object: AnyObject) -> Bool {
+        guard let source = dataSource else { return false }
+        if object === source { return true }
+        for analysis in source.analyses {
+            if object === analysis { return true }
+            for tool in analysis.tools {
+                if object === tool { return true }
+                if let model = tool as? Model {
+                    if model.nodes.contains(where: { $0 === object }) || model.plates.contains(where: { $0 === object }) { return true }
+                }
+            }
+        }
+        return false
+    }
+
+    /// Whether a change that was announced is a change to this document.
+    /// Most changes say what was changed; that is in one document, and only
+    /// that document is changed. A change that does not say, or to something
+    /// no open document holds yet (a tool that is being put on the canvas),
+    /// is taken to be to the document the user is working in.
+    private func concerns(_ changed: Any?) -> Bool {
+        // every document there is, including one that is being opened and is
+        // not yet among the documents the application lists
+        let documents = Document.all.allObjects
+        if let object = changed as AnyObject?, !(changed is NSNull) {
+            if holds(object) {
+                Document.lastWorkedIn = self
+                return true
+            }
+            if documents.contains(where: { $0 !== self && $0.holds(object) }) { return false }
+        }
+        guard documents.filter({ $0 !== self }).isEmpty == false else { return true }
+        // the document whose window is in front; or, with a window of a tool in
+        // front (which is no document's window), the one last worked in
+        if let current = NSDocumentController.shared.currentDocument as? Document {
+            Document.lastWorkedIn = current
+            return current === self
+        }
+        if let last = Document.lastWorkedIn, documents.contains(where: { $0 === last }) || last === self {
+            return last === self
+        }
+        return true
+    }
+
+    /// The documents that exist, whether or not the application lists them yet.
+    private static let all = NSHashTable<Document>.weakObjects()
+
+    /// The document in which a change was last known to be made.
+    private static weak var lastWorkedIn: Document?
     
     // MARK: - The analysis
     
@@ -92,6 +151,8 @@ class Document: NSDocument {
     
     override func read(from data: Data, ofType typeName: String) throws {
         
+        Document.documentsBeingRead += 1
+        defer { Document.documentsBeingRead -= 1 }
         if let dataSource = NSKeyedUnarchiver.unarchiveObject(with: data) as? DataSource {
             // a document is one analysis
             if dataSource.analyses.count > 1 {

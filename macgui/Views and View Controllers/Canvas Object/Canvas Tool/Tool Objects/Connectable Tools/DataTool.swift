@@ -31,22 +31,27 @@ class DataTool: Connectable {
     
     @objc dynamic var trees: [Tree]  = [] {
         didSet {
-            NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
+            NotificationCenter.default.post(name: .didUpdateDocument, object: self)
         }
     }
     
+    /// Whether the viewer of the tool's trees draws their branches as long as their lengths say.
+    var drawsBranchLengths: Bool = false {
+        didSet { if drawsBranchLengths != oldValue { NotificationCenter.default.post(name: .didUpdateDocument, object: self) } }
+    }
+
     var dataToolType: DataToolType {
         return .genericData
     }
     
     @objc dynamic var alignedDataMatrices: [DataMatrix]  = [] {
         didSet {
-            NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
+            NotificationCenter.default.post(name: .didUpdateDocument, object: self)
         }
     }
     @objc dynamic var unalignedDataMatrices: [DataMatrix]  = []  {
         didSet {
-            NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
+            NotificationCenter.default.post(name: .didUpdateDocument, object: self)
         }
     }
     
@@ -56,7 +61,7 @@ class DataTool: Connectable {
     
     @objc dynamic var numberData: NumberData = NumberData() {
         didSet {
-            NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
+            NotificationCenter.default.post(name: .didUpdateDocument, object: self)
         }
     }
     
@@ -80,6 +85,7 @@ class DataTool: Connectable {
         aCoder.encode(unalignedDataMatrices, forKey: Key.unalignedDataMatrices.rawValue)
         aCoder.encode(trees, forKey: Key.trees.rawValue)
         aCoder.encode(numberData, forKey: Key.numberData.rawValue)
+        aCoder.encode(drawsBranchLengths, forKey: "drawsBranchLengths")
     }
     
     required init?(coder aDecoder: NSCoder) {
@@ -88,6 +94,7 @@ class DataTool: Connectable {
         unalignedDataMatrices = aDecoder.decodeObject(forKey: Key.unalignedDataMatrices.rawValue) as? [DataMatrix] ?? []
         trees = aDecoder.decodeObject(forKey: Key.trees.rawValue) as? [Tree] ?? []
         numberData = aDecoder.decodeObject(forKey: Key.numberData.rawValue) as? NumberData ?? NumberData()
+        drawsBranchLengths = aDecoder.decodeBool(forKey: "drawsBranchLengths")
     }
     
     

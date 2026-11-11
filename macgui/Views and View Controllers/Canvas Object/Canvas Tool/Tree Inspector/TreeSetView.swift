@@ -91,7 +91,9 @@ class TreeSetView: NSView {
             NSColor.white.setFill()
             bounds.fill()
             tree.layOutIfNeeded()
-            drawTree(nodesWithCoordinates: tree.tSequence, treeAttributes: self.treeAttributes)
+            let attributes = self.treeAttributes
+            drawTree(nodesWithCoordinates: tree.tSequence, treeAttributes: attributes)
+            drawScaleBar(treeAttributes: attributes)
             return
         }
         
@@ -204,6 +206,28 @@ extension TreeSetView {
     }
     
     
+    /// With branches drawn by their lengths: a bar of a round length beside the tree, to read them by.
+    func drawScaleBar(treeAttributes: [String : Any]) {
+        let height = tree.drawnHeight
+        let length = TreeViewOptions.scaleLength(forHeight: height)
+        guard height > 0, length > 0, let area = treeAttributes[Attributes.treeArea.rawValue] as? NSRect else { return }
+        let pixels = area.size.height * CGFloat(length / height)
+        let x = max(area.minX - area.size.width * 0.03, 8)
+        NSColor.darkGray.set()
+        let bar = NSBezierPath()
+        bar.lineWidth = 1.5
+        bar.move(to: NSPoint(x: x, y: area.minY))
+        bar.line(to: NSPoint(x: x, y: area.minY + pixels))
+        for y in [area.minY, area.minY + pixels] {
+            bar.move(to: NSPoint(x: x - 3, y: y))
+            bar.line(to: NSPoint(x: x + 3, y: y))
+        }
+        bar.stroke()
+        let text = NSAttributedString(string: String(format: "%g", length),
+                                      attributes: [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: NSColor.darkGray])
+        text.draw(at: NSPoint(x: x + 5, y: area.minY + pixels / 2 - text.size().height / 2))
+    }
+
     func drawTree(nodesWithCoordinates: [Node], treeAttributes: [String : Any]) {
         
         let labelArea = treeAttributes[Attributes.labelArea.rawValue] as! NSRect
@@ -275,7 +299,8 @@ extension TreeSetView {
                 var drawPoint = NSZeroPoint
                
                 drawPoint.x = xOffset + labelArea.size.width * node.x
-                drawPoint.y = labelArea.origin.y
+                // just above the tip, wherever it ends (all at the top unless branches are drawn by their lengths)
+                drawPoint.y = a.y + (labelArea.origin.y - (bounds.origin.y + bounds.size.height))
                 drawPoint.x += biggestNameRect.size.height * 0.5
                 
                 NSGraphicsContext.saveGraphicsState()

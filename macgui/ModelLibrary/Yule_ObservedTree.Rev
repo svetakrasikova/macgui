@@ -1,0 +1,24 @@
+#@ title: Pure birth (Yule) on an observed tree
+#@ category: Diversification rates
+#@ description: Estimates the rate of speciation from a dated tree that is taken as observed, under a pure-birth process. Needs a Read Tree tool holding a tree with branch lengths in units of time; no alignment. Set rho to the share of the species that are in the tree.
+#@ data: none
+#@ tree: time
+#@ version: 1
+
+# The tree. In the Model Tool this stands for the Read Tree tool that is connected to it.
+observed <- readTrees("tree.nex")[1]
+taxa <- observed.taxa()
+
+moves = VectorMoves()
+
+# The rate at which lineages split
+birth_rate ~ dnUniform(0.0, 100.0)
+moves.append( mvScale(birth_rate, weight=3.0, lambda=1.0, tune=TRUE) )
+
+# The share of the species that were sampled, and the age of the root of the tree
+rho <- 1.0
+root_time := observed.rootAge()
+
+# The tree is what was observed
+timetree ~ dnBDP(lambda=birth_rate, rho=rho, rootAge=root_time, samplingStrategy="uniform", condition="survival", taxa=taxa)
+timetree.clamp(observed)

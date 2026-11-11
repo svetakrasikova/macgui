@@ -59,10 +59,12 @@ class DocumentTests: XCTestCase {
         let canvasFrame = canvas.convert(canvas.bounds, to: nil), stripFrame = strip.convert(strip.bounds, to: nil), barFrame = bar.convert(bar.bounds, to: nil)
         XCTAssertGreaterThan(canvasFrame.height, 400, "the workspace has no height: \(canvasFrame)")
         XCTAssertEqual(canvasFrame.width, 1000, accuracy: 1)
-        XCTAssertEqual(stripFrame.height, 80, accuracy: 1)
+        XCTAssertEqual(stripFrame.height, AnalysisViewController.toolStripHeight, accuracy: 1)
         XCTAssertEqual(canvasFrame.minY, stripFrame.maxY, accuracy: 1, "the workspace ends where the strip of tools begins")
         XCTAssertEqual(canvasFrame.maxY, barFrame.minY, accuracy: 1, "and begins under the bar")
-        XCTAssertEqual(analysisView.toolView.visibleItems().count, ToolType.allCases.count, "the tools are in the strip")
+        // every tool is in the strip; in a window this wide most are in sight, and the rest are scrolled to
+        XCTAssertEqual(analysisView.toolView.numberOfItems(inSection: 0), ToolType.allCases.count, "the tools are in the strip")
+        XCTAssertGreaterThanOrEqual(analysisView.toolView.visibleItems().count, 11)
 
         // a picture of the window, to look at
         if let view = windowController.window?.contentView, let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
@@ -164,5 +166,70 @@ class DocumentTests: XCTestCase {
         XCTAssertEqual(document.dataSource?.analyses.count, 1)
         XCTAssertEqual(document.analysis.tools.count, 1)
         XCTAssertEqual(document.analysis.name, "Old work")
+    }
+
+    // MARK: - Which document a change is to
+
+    func testAChangeIsToTheDocumentItIsIn() throws {
+        let frame = NSRect(x: 0, y: 0, width: 50, height: 50)
+        let blank = makeDocument(), other = makeDocument()
+        for document in [blank, other] {
+            NSDocumentController.shared.addDocument(document)
+            addTeardownBlock { NSDocumentController.shared.removeDocument(document) }
+        }
+        let treeSet = TreeSet(frameOnCanvas: frame, analysis: other.analysis)
+        other.analysis.tools.append(treeSet)
+        XCTAssertTrue(other.isDocumentEdited, "a tool was put in it")
+        XCTAssertFalse(blank.isDocumentEdited, "nothing was done to the other document")
+
+        other.updateChangeCount(.changeCleared)
+        treeSet.burninFraction = 0.25
+        treeSet.frameOnCanvas = NSRect(x: 10, y: 10, width: 50, height: 50)
+        other.analysis.notes = "a note"
+        XCTAssertTrue(other.isDocumentEdited)
+        XCTAssertFalse(blank.isDocumentEdited)
+
+        // a variable of a model is in the document its model is in
+        other.updateChangeCount(.changeCleared)
+        let model = Model(frameOnCanvas: frame, analysis: other.analysis)
+        other.analysis.tools.append(model)
+        model.readRev("x ~ dnExponential(1.0)")
+        other.updateChangeCount(.changeCleared)
+        model.nodes[0].parameterName = "renamed"
+        XCTAssertTrue(other.isDocumentEdited)
+        XCTAssertFalse(blank.isDocumentEdited)
+        XCTAssertTrue(other.holds(model.nodes[0]))
+        XCTAssertFalse(blank.holds(model.nodes[0]))
+    }
+
+    /// Opening a saved analysis used to mark every other open document as changed,
+    /// so that closing an untouched blank window asked whether to save it.
+    func testOpeningADocumentDoesNotChangeTheOthers() throws {
+        let frame = NSRect(x: 0, y: 0, width: 50, height: 50)
+        let saved = makeDocument()
+        saved.analysis.tools.append(TreeSet(frameOnCanvas: frame, analysis: saved.analysis))
+        let model = Model(frameOnCanvas: frame, analysis: saved.analysis)
+        saved.analysis.tools.append(model)
+        model.readRev("x ~ dnExponential(1.0)")
+        let data = try saved.data(ofType: "revgui")
+
+        let blank = makeDocument()
+        NSDocumentController.shared.addDocument(blank)
+        addTeardownBlock { NSDocumentController.shared.removeDocument(blank) }
+        _ = blank.analysis
+        XCTAssertFalse(blank.isDocumentEdited)
+
+        let opened = makeDocument()
+        NSDocumentController.shared.addDocument(opened)
+        addTeardownBlock { NSDocumentController.shared.removeDocument(opened) }
+        try opened.read(from: data, ofType: "revgui")
+        XCTAssertEqual(opened.analysis.tools.count, 2)
+        XCTAssertFalse(blank.isDocumentEdited, "opening another document is not a change to this one")
+        XCTAssertFalse(opened.isDocumentEdited, "a document that was just read has not been changed")
+
+        // and work in the opened document leaves the blank one alone
+        (opened.analysis.tools[0] as? TreeSet)?.burninFraction = 0.5
+        XCTAssertTrue(opened.isDocumentEdited)
+        XCTAssertFalse(blank.isDocumentEdited)
     }
 }

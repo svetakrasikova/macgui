@@ -12,6 +12,7 @@ class ModelCanvasPlateView: ResizableCanvasObjectView {
     
     override func updateLayer() {
         super.updateLayer()
+        layer?.zPosition = ModelCanvasItemView.plateDepth      // under the names of the nodes
         guard let backgroundColor = backgroundColor else { return }
         if isSelected {
             drawLayerContents(fillcolor: backgroundColor, strokeColor: NSColor.darkGray, dash: true, anchors: true)

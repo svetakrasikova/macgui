@@ -35,7 +35,7 @@ class ModelNode: Connectable {
    
     dynamic var parameterName: String? {
         didSet {
-            NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
+            NotificationCenter.default.post(name: .didUpdateDocument, object: self)
         }
     }
     
@@ -46,28 +46,40 @@ class ModelNode: Connectable {
     }
     var distribution: Distribution? {
         didSet {
-            NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
+            NotificationCenter.default.post(name: .didUpdateDocument, object: self)
         }
     }
    
     var distributionParameters: [Any] = [] {
         didSet {
-            NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
+            NotificationCenter.default.post(name: .didUpdateDocument, object: self)
         }
     }
    
     dynamic var constantValue: Any? {
         didSet {
-            NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
+            NotificationCenter.default.post(name: .didUpdateDocument, object: self)
         }
     }
     
     dynamic var observedValue: Any? {
         didSet {
-            NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
+            NotificationCenter.default.post(name: .didUpdateDocument, object: self)
         }
     }
     
+    /// The value a random variable starts the chain with, if the model gives
+    /// it one: a number, or one of the trees given to the model.
+    var startingValue: TypeBundle? {
+        didSet { NotificationCenter.default.post(name: .didUpdateDocument, object: self) }
+    }
+
+    /// The moves the model itself proposes for the variable (those of the
+    /// script it was read from), used in place of the usual ones for its type.
+    var preferredMoves: [MoveSetting]? {
+        didSet { NotificationCenter.default.post(name: .didUpdateDocument, object: self) }
+    }
+
     dynamic var clamped: Bool {
         return observedValue != nil
     }
@@ -101,6 +113,8 @@ class ModelNode: Connectable {
         self.constantValue = aDecoder.decodeObject(forKey: CodingKeys.constantValue.rawValue)
         self.observedValue = aDecoder.decodeObject(forKey: CodingKeys.observedValue.rawValue)
         self.loopEmbedLevel = aDecoder.decodeInteger(forKey: CodingKeys.loopEmbedLevel.rawValue)
+        self.startingValue = aDecoder.decodeObject(forKey: "startingValue") as? TypeBundle
+        self.preferredMoves = aDecoder.decodeObject(forKey: "preferredMoves") as? [MoveSetting]
         super.init(coder: aDecoder)
     }
     
@@ -113,6 +127,8 @@ class ModelNode: Connectable {
         coder.encode(constantValue, forKey: CodingKeys.constantValue.rawValue)
         coder.encode(observedValue, forKey: CodingKeys.observedValue.rawValue)
         coder.encode(loopEmbedLevel, forKey: CodingKeys.loopEmbedLevel.rawValue)
+        coder.encode(startingValue, forKey: "startingValue")
+        coder.encode(preferredMoves, forKey: "preferredMoves")
         super.encode(with: coder)
     }
     

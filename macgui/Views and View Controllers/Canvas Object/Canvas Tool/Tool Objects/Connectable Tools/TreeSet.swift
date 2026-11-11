@@ -24,13 +24,62 @@ class TreeSet: DataTool {
     var treeSourcesMap: [Int] = []
     @objc dynamic var sources: [TreeSource] = [TreeSource()]
     
+    // MARK: - Outgroup and rooting
+    
+    /// The outgroup chosen on this tool, in place of the one that comes from
+    /// the tools before it. Empty if none was chosen here.
+    var outgroupOverride: [String] = [] {
+        didSet { NotificationCenter.default.post(name: .didUpdateDocument, object: self) }
+    }
+    
+    /// Whether a root the trees have of their own (from a molecular clock,
+    /// say) is set aside, and the trees are rooted on the outgroup instead.
+    @objc dynamic var ignoresRootOfTrees: Bool = false {
+        didSet { NotificationCenter.default.post(name: .didUpdateDocument, object: self) }
+    }
+    
+    /// The outgroup that comes from the tools before this one: that of the data the trees are of.
+    var upstreamOutgroup: [String]? {
+        return analysis.upstreamOutgroup(of: self)
+    }
+    
+    /// The outgroup of the trees: the one chosen here, or the one from the
+    /// tools before this one, or else the first taxon. It is what the tools
+    /// after this one use.
+    var outgroup: [String] {
+        let taxa = trees.first?.taxonNames ?? []
+        let chosen = taxa.isEmpty ? outgroupOverride : outgroupOverride.filter { taxa.contains($0) }
+        if !chosen.isEmpty { return chosen }
+        if let upstream = upstreamOutgroup {
+            let known = taxa.isEmpty ? upstream : upstream.filter { taxa.contains($0) }
+            if !known.isEmpty { return known }
+        }
+        // the first taxon of the data, or failing that of the trees
+        if let first = analysis.upstreamMatrix(of: self)?.getActiveTaxaNames().first, taxa.isEmpty || taxa.contains(first) { return [first] }
+        return taxa.first.map { [$0] } ?? []
+    }
+    
+    /// Whether the trees are shown, and summarized, with the root they have
+    /// of their own: if they have one, and it has not been set aside.
+    var keepsRootOfTrees: Bool {
+        return !ignoresRootOfTrees && (trees.first?.isRooted ?? false)
+    }
+    
+    /// A tree as it is to be shown. A tree with a root of its own keeps it
+    /// (a molecular clock says where the root is), unless that root has been
+    /// set aside; a tree without one is rooted on the outgroup.
+    func displayTree(_ tree: Tree) -> Tree {
+        if tree.isRooted && !ignoresRootOfTrees { return tree }
+        return tree.rooted(onOutgroup: outgroup)
+    }
+    
     // MARK: - Burn-in
     
     /// The first part of each run is burn-in: its trees are kept, and shown
     /// as such in the viewer, but are not passed on to a Tree Set Summary tool.
     @objc dynamic var burninFraction: Double = 0.1 {
         didSet {
-            NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
+            NotificationCenter.default.post(name: .didUpdateDocument, object: self)
         }
     }
     
@@ -144,6 +193,8 @@ class TreeSet: DataTool {
         super.init(coder: aDecoder)
         treeSourcesMap = aDecoder.decodeObject(forKey: Key.treeSourceMap.rawValue) as? [Int] ?? []
         sources = aDecoder.decodeObject(forKey: Key.sources.rawValue) as? [TreeSource] ?? [TreeSource()]
+        outgroupOverride = aDecoder.decodeObject(forKey: "outgroupOverride") as? [String] ?? []
+        ignoresRootOfTrees = aDecoder.decodeBool(forKey: "ignoresRootOfTrees")
         if aDecoder.containsValue(forKey: "burninFraction") {
             burninFraction = aDecoder.decodeDouble(forKey: "burninFraction")
         }
@@ -199,6 +250,8 @@ class TreeSet: DataTool {
         aCoder.encode(treeSourcesMap, forKey: Key.treeSourceMap.rawValue)
         aCoder.encode(sources, forKey: Key.sources.rawValue)
         aCoder.encode(burninFraction, forKey: "burninFraction")
+        aCoder.encode(outgroupOverride, forKey: "outgroupOverride")
+        aCoder.encode(ignoresRootOfTrees, forKey: "ignoresRootOfTrees")
     }
     
     

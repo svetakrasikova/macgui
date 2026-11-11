@@ -90,9 +90,17 @@ class RevModelReader {
         /// An alignment that was read; nil if no alignment is connected to stand for it.
         case data(DataMatrix?)
         case taxa(DataMatrix?)
+        /// A group of taxa, by name: an outgroup.
+        case clade([String])
         /// A number that depends on the number of taxa n of an alignment that
         /// is not connected yet: a * n + b.
         case taxaLinear(Double, Double)
+        /// The trees of a file that is read.
+        case trees
+        /// One of the trees of a file that is read, by its number (from 1).
+        case tree(Int)
+        /// The taxa of a tree that is read.
+        case treeTaxa(Int)
     }
 
     /// A `for` loop being read. Its plate is made when the first variable is put on it.
@@ -120,6 +128,9 @@ class RevModelReader {
 
     private let analysis: Analysis
     private let matrices: [DataMatrix]
+    /// The trees given to the model by the Read Tree tools connected to it.
+    private let trees: [Tree]
+    private var treeSourceName: String?
     private let catalog = RevBayesCatalog.shared
 
     private var result = RevModelImport()
@@ -143,9 +154,23 @@ class RevModelReader {
 
     /// - Parameter matrices: the alignments connected to the Model Tool; the
     ///   data the script reads is taken to be these.
-    init(analysis: Analysis, matrices: [DataMatrix]) {
+    init(analysis: Analysis, matrices: [DataMatrix], trees: [Tree] = [], treeFileName: String? = nil) {
         self.analysis = analysis
         self.matrices = matrices
+        self.trees = trees
+        self.treeSourceName = treeFileName
+    }
+
+    private static let treeReaders: Set<String> = ["readTrees", "readBranchLengthTrees"]
+
+    /// The value that stands for a tree that is read, with a note if the tree is not there yet.
+    private func treeBundle(_ number: Int, name: String) -> TypeBundle {
+        if number > trees.count {
+            note(trees.isEmpty
+                 ? "\(name) is a tree that is read from a file. Connect a Read Tree tool holding that file to the Model Tool."
+                 : "\(name) is tree \(number) of a file, but the Read Tree tool connected to the Model Tool holds \(trees.count).", needsData: true)
+        }
+        return TypeBundle(inputTree: number, fileName: number <= trees.count ? treeSourceName : nil)
     }
 
     // MARK: - Reading
@@ -382,6 +407,13 @@ class RevModelReader {
         case .call(.name(let function), let arguments):
             let plain = arguments.map { $0.value }
             switch function {
+            case "clade":
+                var names: [String] = []
+                for argument in plain {
+                    guard case .string(let name)? = evaluate(argument) else { return nil }
+                    names.append(name)
+                }
+                return names.isEmpty ? nil : .clade(names)
             case "v":
                 return vector(plain, isSimplex: false)
             case "simplex":
@@ -408,10 +440,16 @@ class RevModelReader {
                 if RevModelReader.dataReaders.contains(function) {
                     return .data(matrixRead(file: plain.first))
                 }
+                if RevModelReader.treeReaders.contains(function) {
+                    return .trees
+                }
                 return nil
             }
         case .index(let base, let index):
             if let key = elementKey(expression), let value = values[key] { return value }
+            if case .trees? = evaluate(base), case .number(let position, _)? = evaluate(index), position == position.rounded(), position >= 1 {
+                return .tree(Int(position))
+            }
             if case .vector(let numbers, let isInteger, _)? = evaluate(base), case .number(let position, _)? = evaluate(index),
                position == position.rounded(), position >= 1, Int(position) <= numbers.count {
                 return .number(numbers[Int(position) - 1], isInteger: isInteger)
@@ -438,6 +476,12 @@ class RevModelReader {
             case (.data(let matrix?), "nchar"):
                 let sites = matrix.getNumCharacters().1
                 return sites > 0 ? .number(Double(sites), isInteger: true) : nil
+            case (.tree(let number), "taxa"), (.tree(let number), "names"):
+                return .treeTaxa(number)
+            case (.tree(let number), "ntips") where number <= trees.count:
+                return .number(Double(trees[number - 1].taxonNames.count), isInteger: true)
+            case (.treeTaxa(let number), "size") where number <= trees.count:
+                return .number(Double(trees[number - 1].taxonNames.count), isInteger: true)
             case (.vector(let numbers, _, _), "size"):
                 return .number(Double(numbers.count), isInteger: true)
             default:
@@ -544,7 +588,7 @@ class RevModelReader {
                 }
                 if case .call(.member(let base, _), _) = value, case .name(let source) = base, dataDerived.contains(source) { dataDerived.insert(name) }
                 switch found {
-                case .number, .vector, .bool:
+                case .number, .vector, .bool, .tree:
                     pending[name] = Pending(value: found, frames: targetFrames, line: currentLine)
                 default:
                     break
@@ -599,8 +643,40 @@ class RevModelReader {
 
     // MARK: - Statements on their own
 
+    /// The moves a script proposes for a variable are kept with the variable:
+    /// `moves.append( mvScale(x, weight=2.0, tune=TRUE) )`.
+    private func noteMove(_ expression: RevExpr) {
+        guard case .call(.member(.name("moves"), "append"), let appended) = expression, appended.count == 1,
+              case .call(.name(let move), let arguments) = appended[0].value, move.hasPrefix("mv"),
+              catalog.moves.isEmpty || catalog.moves.contains(where: { $0.revName == move }) else { return }
+        // the variable the move is for: the first argument that is a random variable of the graph
+        var target: (index: Int, node: ModelNode)?
+        for (index, argument) in arguments.enumerated() {
+            var base = argument.value
+            while case .index(let inner, _) = base { base = inner }
+            let key = elementKey(argument.value)
+            guard case .name(let name) = base, let node = (key.flatMap { nodes[$0] }) ?? nodes[name], node.nodeType == .randomVariable else { continue }
+            if target != nil { return }     // a move on several variables is set in the MCMC Tool
+            target = (index, node)
+        }
+        guard let found = target else { return }
+        var weight = 1.0
+        var options: [String] = []
+        for (index, argument) in arguments.enumerated() where index != found.index {
+            guard let label = argument.label else { return }
+            if label == "weight" {
+                if case .number(let value, _)? = evaluate(argument.value), value > 0 { weight = value }
+            } else if let text = literalText(argument.value) {
+                options.append("\(label)=\(text)")
+            }
+        }
+        let setting = MoveSetting(variable: "", revName: move, weight: weight, options: options.joined(separator: ", "))
+        found.node.preferredMoves = (found.node.preferredMoves ?? []) + [setting]
+    }
+
     private func expression(_ expression: RevExpr) {
         if RevModelReader.isAnalysis(expression) {
+            noteMove(expression)
             result.analysisStatements += 1
             return
         }
@@ -622,6 +698,13 @@ class RevModelReader {
             }
             return
         }
+        // a tree that is already a constant of the graph can still be what another variable is observed to be, or starts from
+        if (method == "clamp" || method == "setValue"), arguments.count == 1, case .name(let other) = arguments[0].value,
+           let bundle = nodes[other]?.constantValue as? TypeBundle, let number = bundle.inputTreeNumber {
+            if method == "clamp" { node.observedValue = TypeBundle(inputTree: number, fileName: nil) }
+            else { node.startingValue = TypeBundle(inputTree: number, fileName: nil) }
+            return
+        }
         switch method {
         case "clamp":
             guard arguments.count == 1, let value = evaluate(arguments[0].value) else {
@@ -631,6 +714,8 @@ class RevModelReader {
             switch value {
             case .data(let matrix?):
                 node.observedValue = TypeBundle(dataMatrix: matrix)
+            case .tree(let number):
+                node.observedValue = treeBundle(number, name: "The observed value of \(name)")
             case .data(nil):
                 result.unclampedVariables.append(name)
                 note("The variable is observed, but no alignment is connected to the Model Tool. Connect one, then set the observed value of \(name).", needsData: true)
@@ -641,7 +726,22 @@ class RevModelReader {
             default:
                 note("The observed value is not one the Model Tool can hold.")
             }
-        case "setValue", "redraw", "unclamp":
+        case "setValue":
+            guard node.nodeType == .randomVariable, arguments.count == 1, let value = evaluate(arguments[0].value) else {
+                note("The starting value could not be worked out.")
+                return
+            }
+            switch value {
+            case .number(let number, let isInteger):
+                let text = isInteger ? String(Int(number)) : ModelRevGenerator.number(number)
+                node.startingValue = TypeBundle(value: isInteger ? NSNumber(value: Int(number)) : NSNumber(value: number),
+                                                type: node.node.type, dimension: 0, valueString: text)
+            case .tree(let number):
+                node.startingValue = treeBundle(number, name: "The starting value of \(name)")
+            default:
+                note("The starting value is not one the Model Tool can hold.")
+            }
+        case "redraw", "unclamp":
             note("Starting values are not part of the graph.")
         default:
             note("The statement does not define a variable of the model.")
@@ -670,7 +770,47 @@ class RevModelReader {
             return candidates(named: "[]", in: catalog.functions).isEmpty ? nil : ("[]", [RevArgument(label: nil, value: base), RevArgument(label: nil, value: index)])
         case .unary("-", let inner):
             return candidates(named: "_uminus", in: catalog.functions).isEmpty ? nil : ("_uminus", [RevArgument(label: nil, value: inner)])
+        case .call(.member(let base, let method), let arguments):
+            // a method of a variable is kept as a function of that variable
+            let function = "." + method
+            return candidates(named: function, in: catalog.functions).isEmpty ? nil : (function, [RevArgument(label: nil, value: base)] + arguments)
         default:
+            return nil
+        }
+    }
+
+    /// An expression as Rev text, if it is made of nothing but numbers, words
+    /// and the like: no variable of the model, nothing from the data.
+    private func literalText(_ expression: RevExpr) -> String? {
+        switch expression {
+        case .number(let value, let isInteger):
+            return isInteger && abs(value) < 1e15 ? String(Int(value)) : ModelRevGenerator.number(value)
+        case .string(let text):
+            return ModelRevGenerator.quoted(text)
+        case .bool(let flag):
+            return flag ? "TRUE" : "FALSE"
+        case .name(let name):
+            // a name the script gave to a number
+            if case .number(let value, let isInteger)? = values[name] {
+                return isInteger && abs(value) < 1e15 ? String(Int(value)) : ModelRevGenerator.number(value)
+            }
+            return nil
+        case .unary("-", let inner):
+            return literalText(inner).map { "-" + $0 }
+        case .vector(let elements):
+            let texts = elements.compactMap { literalText($0) }
+            return texts.count == elements.count ? "[" + texts.joined(separator: ", ") + "]" : nil
+        case .call(.name(let function), let arguments):
+            var texts: [String] = []
+            for argument in arguments {
+                guard let text = literalText(argument.value) else { return nil }
+                texts.append(argument.label.map { "\($0)=\(text)" } ?? text)
+            }
+            return "\(function)(\(texts.joined(separator: ", ")))"
+        default:
+            if case .number(let value, let isInteger)? = evaluate(expression) {
+                return isInteger && abs(value) < 1e15 ? String(Int(value)) : ModelRevGenerator.number(value)
+            }
             return nil
         }
     }
@@ -697,6 +837,8 @@ class RevModelReader {
             return elements.allSatisfy { dependsOnlyOnTheModel($0) }
         case .call(.name, let arguments):
             return arguments.allSatisfy { dependsOnlyOnTheModel($0.value) }
+        case .call(.member(let base, _), let arguments):
+            return dependsOnlyOnTheModel(base) && arguments.allSatisfy { dependsOnlyOnTheModel($0.value) }
         default:
             return false
         }
@@ -847,6 +989,15 @@ class RevModelReader {
 
         if case .string(let text) = argument { return text }
 
+        // a distribution given to a distribution is kept as it is written
+        if parameter.type.hasPrefix("Distribution") {
+            if case .call(.name(let name), _) = argument, !candidates(named: name, in: catalog.distributions).isEmpty {
+                if let text = literalText(argument) { return RevLiteral(text: text) }
+                note("The distribution given for \(parameter.name) has parameters that are variables of the model. The Model Tool can hold such a distribution only if its parameters are numbers.")
+                return nil
+            }
+        }
+
         // one element that is a variable of its own
         if let key = elementKey(argument) {
             if pending[key] != nil, let node = materialize(key, for: parameter) { return node }
@@ -912,7 +1063,7 @@ class RevModelReader {
 
         if let value = evaluate(argument) {
             switch value {
-            case .number, .vector, .bool:
+            case .number, .vector, .bool, .tree:
                 // a number written in place becomes a constant of its own
                 let name = unusedName("\(owner)_\(parameter.name)")
                 pending[name] = Pending(value: value, frames: [], line: currentLine)
@@ -938,6 +1089,30 @@ class RevModelReader {
             return text
         case .taxa(let matrix?):
             return MatrixTaxaPair(matrixName: matrix.matrixName, taxaList: matrix.taxonNames)
+        case .clade(let names):
+            // An outgroup is kept with the data, not in the model: the
+            // alignment takes it, and the model is given it from there.
+            guard parameter.name == "outgroup" else {
+                note("The group of taxa given for \(parameter.name) is not something the Model Tool can hold.")
+                return nil
+            }
+            if let matrix = matrices.first(where: { matrix in names.allSatisfy { matrix.getActiveTaxaNames().contains($0) } }) {
+                if matrix.outgroup != names { matrix.outgroupTaxa = names }
+            } else if matrices.isEmpty {
+                note("The outgroup (\(names.joined(separator: ", "))) is kept with the data. Connect an alignment to the Model Tool, then set its outgroup in the Read Data tool.", needsData: true)
+            } else {
+                note("The outgroup (\(names.joined(separator: ", "))) has taxa that are not in the alignment connected to the Model Tool.")
+            }
+            return nil
+        case .trees:
+            note("The value given for \(parameter.name) is all the trees of a file. The Model Tool can use one of them, written as the first is: readTrees(...)[1].")
+            return nil
+        case .treeTaxa(let number):
+            // left empty: the taxa are taken from the tree when the model is written
+            if number > trees.count {
+                note("The taxa come from a tree that is read from a file. They are taken from the tree once a Read Tree tool is connected to the Model Tool.", needsData: true)
+            }
+            return nil
         case .taxa(nil):
             // left empty: the taxa of the alignment are used once one is connected
             note("The taxa come from the data. They are taken from the alignment once one is connected to the Model Tool.", needsData: true)
@@ -1014,6 +1189,16 @@ class RevModelReader {
             node = ModelNode(name: variable.type, frameOnCanvas: NSRect(origin: .zero, size: RevModelReader.nodeSize), analysis: analysis, node: variable)
             node.constantValue = bundle
 
+        case .tree(let number):
+            // a tree of the kind the parameter asks for; one measured in time if it does not say
+            let types = [parameter.type, "TimeTree", "BranchLengthTree", "Tree"].filter { ModelRevGenerator.treeTypes.contains($0) }
+            guard let variable = types.compactMap({ self.variable(type: $0, dimension: 0) }).first else {
+                note("The Model Tool has no constant that can hold the tree \(name).")
+                return nil
+            }
+            node = ModelNode(name: variable.type, frameOnCanvas: NSRect(origin: .zero, size: RevModelReader.nodeSize), analysis: analysis, node: variable)
+            node.constantValue = treeBundle(number, name: name)
+
         case .bool(let flag):
             guard let variable = self.variable(type: "Bool", dimension: 0) else {
                 note("The Model Tool has no constant that can hold TRUE or FALSE, the value of \(name).")
@@ -1039,7 +1224,8 @@ extension Model {
     /// Replace the graph by the one a Rev script describes, tidily arranged.
     @discardableResult
     func readRev(_ text: String, canvas: NSSize = NSSize(width: 800, height: 800)) -> RevModelImport {
-        let imported = RevModelReader(analysis: analysis, matrices: dataMatrices).read(text)
+        let imported = RevModelReader(analysis: analysis, matrices: dataMatrices, trees: inputTrees,
+                                      treeFileName: treeSources.count == 1 ? treeSources[0].fileName : nil).read(text)
         guard !imported.nodes.isEmpty else { return imported }
         edges = []
         plates = imported.plates
@@ -1055,9 +1241,11 @@ extension Model {
     /// The model as a Rev script that reads its alignments from `dataFolder`,
     /// a folder beside the script. The alignments still have to be written
     /// (see `exportRev`).
-    func revScript(dataFolder: String = "data") throws -> (text: String, alignments: [(matrix: DataMatrix, fileName: String)]) {
+    func revScript(dataFolder: String = "data") throws -> (text: String, alignments: [(matrix: DataMatrix, fileName: String)], trees: [(newick: String, fileName: String)]) {
         let placeholder = URL(fileURLWithPath: "/__model_data__")
-        let script = try ModelRevGenerator(model: self, dataDirectory: placeholder, includeMoves: false).generate()
+        let generator = ModelRevGenerator(model: self, dataDirectory: placeholder, includeMoves: false)
+        generator.includePreferredMoves = true
+        let script = try generator.generate()
         var lines = ["# Model written by the RevBayes Model Tool", ""]
         lines += script.lines.map { $0.replacingOccurrences(of: placeholder.path + "/", with: dataFolder + "/") }
         while lines.last == "" { lines.removeLast() }
@@ -1067,7 +1255,8 @@ extension Model {
         if !layout.isEmpty {
             lines += ["", "# Where the variables are drawn in the Model Tool"] + layout
         }
-        return (lines.joined(separator: "\n") + "\n", script.dataFiles.map { ($0.matrix, $0.url.lastPathComponent) })
+        return (lines.joined(separator: "\n") + "\n", script.dataFiles.map { ($0.matrix, $0.url.lastPathComponent) },
+                script.treeFiles.map { ($0.newick, $0.url.lastPathComponent) })
     }
 
     /// The model as a folder ready to be written: the script, and beside it
@@ -1076,7 +1265,7 @@ extension Model {
         let script = try revScript()
         var contents: [String: FileWrapper] = [:]
         contents["\(name).Rev"] = FileWrapper(regularFileWithContents: Data(script.text.utf8))
-        if !script.alignments.isEmpty {
+        if !script.alignments.isEmpty || !script.trees.isEmpty {
             // the alignments are written by the data matrix, to a file; collect them from a scratch folder
             let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("rev-export-\(UUID().uuidString)")
             try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
@@ -1086,6 +1275,9 @@ extension Model {
                 let file = scratch.appendingPathComponent(fileName)
                 try matrix.writeNexusFile(dataFileURL: file)
                 files[fileName] = FileWrapper(regularFileWithContents: try Data(contentsOf: file))
+            }
+            for (newick, fileName) in script.trees {
+                files[fileName] = FileWrapper(regularFileWithContents: Data((newick + "\n").utf8))
             }
             contents["data"] = FileWrapper(directoryWithFileWrappers: files)
         }

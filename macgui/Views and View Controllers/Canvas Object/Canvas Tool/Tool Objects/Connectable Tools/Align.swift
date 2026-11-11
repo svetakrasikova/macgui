@@ -27,13 +27,13 @@ class Align: DataTool {
     
     var selectedAlignMethod: Int = Method.clustal.rawValue {
         didSet {
-            NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
+            NotificationCenter.default.post(name: .didUpdateDocument, object: self)
         }
     }
     
     var clustalOptions: ClustalOmegaOptions? = ClustalOmegaOptions() {
         didSet {
-            NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
+            NotificationCenter.default.post(name: .didUpdateDocument, object: self)
         }
     }
     
@@ -79,6 +79,12 @@ class Align: DataTool {
             DispatchQueue.global(qos: .background).async {
                 do {
                     let readMatrices = try self.readMatrixDataTask(clustal.exeDirURL)
+                    // the outgroup comes with the data: the alignment of sequences has the outgroup of the sequences
+                    let before = self.unalignedDataMatrices
+                    for (index, matrix) in readMatrices.enumerated() {
+                        let source = before.first { $0.matrixName == matrix.matrixName } ?? (index < before.count ? before[index] : before.first)
+                        matrix.outgroupTaxa = source?.outgroupTaxa ?? []
+                    }
                     if !readMatrices.isEmpty {
                         DispatchQueue.main.async {
                             self.alignedDataMatrices = readMatrices

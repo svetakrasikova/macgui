@@ -139,7 +139,8 @@ class ModelCanvasItemViewController: CanvasObjectViewController, ActionButtonDel
         
         if let node = self.tool as? ModelNode {
             observers = [
-                node.observe(\ModelNode.parameterName, options: [.old, .new]) {(_, change) in
+                node.observe(\ModelNode.parameterName, options: [.old, .new]) { [weak self] (_, change) in
+                    self?.view.needsDisplay = true
                     let pattern: String = "Parameter (\\d+)"
                     let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive)
                     if let oldName = change.oldValue as? String, let match = regex?.firstMatch(in: oldName, options: [], range: NSRange(location: 0, length: oldName.utf16.count)) {
@@ -255,10 +256,24 @@ class ModelCanvasItemViewController: CanvasObjectViewController, ActionButtonDel
         } else {
             addImage()
         }
+        addName()
         addActionButtonView()
     }
-    
-    
+
+    /// The name the node goes by in the model, as it is written under the node.
+    var displayedName: String? {
+        guard let name = (tool as? ModelNode)?.parameterName?.trimmingCharacters(in: .whitespaces), !name.isEmpty else { return nil }
+        return name
+    }
+
+    /// Writes the name under the node, half transparent, in black or white
+    /// depending on the background of the canvas.
+    func addName() {
+        guard let view = self.view as? ModelCanvasItemView else { return }
+        let lightCanvas = preferencesManager.modelCanvasBackgroundColor?.isLight() ?? true
+        view.drawName(displayedName, color: (lightCanvas ? NSColor.black : NSColor.white).withAlphaComponent(0.5))
+    }
+
     func setUpActionButton(){
         guard let fillColor = self.fillColor else { return }
         let infoButton = ActionButton()

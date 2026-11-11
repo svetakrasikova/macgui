@@ -421,7 +421,7 @@ extension Model {
         for (index, plate) in plates.enumerated() where index < result.plateFrames.count && !result.plateFrames[index].isEmpty {
             plate.frameOnCanvas = result.plateFrames[index]
         }
-        NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
+        NotificationCenter.default.post(name: .didUpdateDocument, object: self)
         return result
     }
 }

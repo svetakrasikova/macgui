@@ -192,7 +192,7 @@ class RevImportTests: XCTestCase {
         XCTAssertEqual(plate.upperRange, 7)
         XCTAssertTrue(plate.assignedMatrix === matrix)
         var text = try ModelRevGenerator(model: model, dataDirectory: directory).generate().text
-        XCTAssertTrue(text.contains("topology ~ dnUniformTopology(taxa=taxa_1)"), text)
+        XCTAssertTrue(text.contains("topology ~ dnUniformTopology(taxa=taxa_1, outgroup=clade(\"Human\"))"), text)
         XCTAssertTrue(text.contains("for (i in 1:7) {"), text)
         XCTAssertFalse(text.contains("clamp"), "the user clamps the variable by hand")
 
@@ -221,10 +221,13 @@ class RevImportTests: XCTestCase {
         """)
         print(imported.notesText)
         XCTAssertEqual(Set(model.nodes.compactMap { $0.parameterName }).intersection(["rate", "scale", "other"]), ["rate", "scale", "other"])
-        XCTAssertEqual(imported.notes.map { $0.line }, [2, 4, 6])
+        XCTAssertEqual(imported.notes.map { $0.line }, [2, 6])
         XCTAssertEqual(try node("rates[1]").nodeType, .randomVariable, "one element of a vector is a variable of its own")
         XCTAssertTrue(imported.notes[0].reason.contains("expression"))
-        XCTAssertTrue(imported.notes[2].reason.contains("dnNoSuchDistribution"))
+        XCTAssertTrue(imported.notes[1].reason.contains("dnNoSuchDistribution"))
+        // the value a variable starts from is kept with the variable
+        XCTAssertEqual(try node("scale").startingValue?.valueString, "1.0")
+        XCTAssertTrue(try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate().text.contains("scale.setValue(1.0)"))
         XCTAssertEqual(imported.notes[0].text, "speed := rate.someMethod()")
         XCTAssertEqual(try parents("scale").count, 2, "numbers written in place become constants")
     }
@@ -252,13 +255,47 @@ class RevImportTests: XCTestCase {
         XCTAssertTrue(try node("Q").distributionParameters.contains { (($0 as? ModelNode)?.constantValue as? NSNumber)?.boolValue == false && ($0 as? ModelNode)?.node.type == "Bool" },
                       "FALSE becomes a constant")
         // the trees are reported, because a variable of the model needs them; the file name is not
-        XCTAssertEqual(imported.notes.map { $0.line }, [2])
-        XCTAssertTrue(imported.notes[0].reason.contains("trees"))
+        // (where they are used: one tree of a file can be given to a model, but not all of them)
+        XCTAssertEqual(imported.notes.map { $0.line }, [6])
+        XCTAssertTrue(imported.notes[0].reason.contains("all the trees of a file"), imported.notes[0].reason)
         XCTAssertEqual(imported.otherStatements, 2)
         // the variable that is missing its tree is in the graph, and the model says what it still needs
         XCTAssertThrowsError(try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate()) { error in
             XCTAssertTrue(error.localizedDescription.contains("tmrca needs a value for tree"), error.localizedDescription)
         }
+    }
+
+    // MARK: - Outgroup
+
+    /// An outgroup in a script is kept with the data, and written back from there.
+    func testAnOutgroupInAScriptIsKeptWithTheData() throws {
+        XCTAssertEqual(matrix.outgroup, ["Human"])
+        let imported = model.readRev("""
+        data <- readDiscreteCharacterData("data/primates.nex")
+        taxa <- data.taxa()
+        out_group = clade("Gibbon", "Orangutan")
+        topology ~ dnUniformTopology(taxa, outgroup=out_group)
+        """)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        XCTAssertEqual(matrix.outgroup, ["Gibbon", "Orangutan"], "the alignment has the outgroup of the script")
+        XCTAssertEqual(model.nodes.count, 1, "the outgroup is not a variable of the graph")
+        let written = try model.revScript().text
+        XCTAssertTrue(written.contains("topology ~ dnUniformTopology(taxa=taxa_1, outgroup=clade(\"Gibbon\", \"Orangutan\"))"), written)
+
+        // reading that back changes nothing
+        let second = Model(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)
+        second.alignedDataMatrices = [matrix]
+        XCTAssertTrue(second.readRev(written).notes.isEmpty)
+        XCTAssertEqual(try second.revScript().text, written)
+        XCTAssertEqual(matrix.outgroup, ["Gibbon", "Orangutan"])
+
+        // an outgroup of taxa the data do not have is reported; without data the model waits for it
+        var notes = model.readRev("data <- readDiscreteCharacterData(\"d.nex\")\ntaxa <- data.taxa()\ntopology ~ dnUniformTopology(taxa, outgroup=clade(\"Lemur\"))").notes
+        XCTAssertEqual(notes.count, 1)
+        XCTAssertFalse(notes[0].needsData)
+        model.alignedDataMatrices = []
+        notes = model.readRev("data <- readDiscreteCharacterData(\"d.nex\")\ntaxa <- data.taxa()\ntopology ~ dnUniformTopology(taxa, outgroup=clade(\"Lemur\"))").notes
+        XCTAssertTrue(notes.allSatisfy { $0.needsData }, notes.map { $0.reason }.joined(separator: " | "))
     }
 
     // MARK: - Arithmetic
@@ -433,7 +470,8 @@ class RevImportTests: XCTestCase {
         print(written)
         XCTAssertTrue(written.contains("data_1 <- readDiscreteCharacterData(\"data/data_1.nex\")"))
         XCTAssertTrue(written.contains("mymodel = model("))
-        XCTAssertFalse(written.contains("moves"), "the moves belong to the MCMC Tool")
+        // the moves the script gave its variables are kept with them, and written again
+        XCTAssertEqual(written.contains("moves.append("), RevImportTests.jukesCantor.contains("moves.append("))
         XCTAssertTrue(FileManager.default.fileExists(atPath: directory.appendingPathComponent("jc/data/data_1.nex").path))
 
         let second = Model(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)

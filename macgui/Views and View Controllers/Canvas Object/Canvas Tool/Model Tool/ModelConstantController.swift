@@ -63,6 +63,10 @@ class ModelConstantController: ModelPaletteItemController {
     func setValueSelector() {
         guard let modelNode = modelNode, let variable = modelNode.node as? PaletteVariable
         else { return }
+        if modelNode.isTree {
+            prepareTreeMenu()
+            return
+        }
         switch variable.dimension {
         case 0:
             displayValueSelector(hideTextField: false)
@@ -103,6 +107,53 @@ class ModelConstantController: ModelPaletteItemController {
         return formatter
     }
     
+    // MARK: - A tree that was read from a file
+
+    /// The trees a constant that is a tree can be: those read by the Read
+    /// Tree tools connected to the Model Tool.
+    private(set) var treeChoices: [TypeBundle] = []
+
+    /// A constant that is a tree is not typed: it is chosen from the trees
+    /// given to the model.
+    private func prepareTreeMenu() {
+        guard let node = modelNode, let model = (delegate as? ModelCanvasViewController)?.model else { return }
+        displayValueSelector(hideTextField: true)
+        // the menu is filled here, not from the list of number data
+        for binding in [NSBindingName.selectedIndex, .contentValues, .content] { valuePopup.unbind(binding) }
+        treeChoices = model.inputTreeChoices()
+        valuePopup.removeAllItems()
+        let held = (node.constantValue as? TypeBundle)?.inputTreeNumber
+        if treeChoices.isEmpty {
+            valuePopup.addItem(withTitle: held == nil ? "No trees: connect a Read Tree tool" : "Tree \(held!) (no Read Tree tool is connected)")
+            valuePopup.isEnabled = false
+            valuePopup.toolTip = "Connect a Read Tree tool that has read a file of trees to the Model Tool; its trees can then be chosen here."
+            return
+        }
+        valuePopup.isEnabled = true
+        valuePopup.addItem(withTitle: "Choose a tree")
+        for choice in treeChoices {
+            // (a menu item for each tree, even if two have the same title)
+            let item = NSMenuItem(title: choice.valueString, action: nil, keyEquivalent: "")
+            valuePopup.menu?.addItem(item)
+        }
+        valuePopup.target = self
+        valuePopup.action = #selector(treeChosen(_:))
+        valuePopup.toolTip = "The tree, read by a Read Tree tool, that this constant of the model is."
+        if let number = held, number >= 1, number <= treeChoices.count {
+            valuePopup.selectItem(at: number)
+        } else if treeChoices.count == 1 && held == nil {
+            // the only tree there is: take it
+            valuePopup.selectItem(at: 1)
+            node.constantValue = treeChoices[0]
+        }
+    }
+
+    @objc private func treeChosen(_ sender: NSPopUpButton) {
+        let index = sender.indexOfSelectedItem
+        guard index >= 1, index <= treeChoices.count else { return }
+        modelNode?.constantValue = treeChoices[index - 1]
+    }
+
     // MARK: - Typing a vector or a matrix
     
     enum TypedConstantError: Error, LocalizedError {

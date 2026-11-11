@@ -1,6 +1,12 @@
 {
   "models": [
     {
+      "id": "BirthDeath_ObservedTree",
+      "file": "BirthDeath_ObservedTree.Rev",
+      "version": 1,
+      "sha256": "298f3c9dca06eb3231cfd94f452e5ef91549adc6cbc35ea266e861c464629bc2"
+    },
+    {
       "id": "F81",
       "file": "F81.Rev",
       "version": 1,
@@ -61,6 +67,18 @@
       "sha256": "908f80c392a4d0e8484ca6a199116fa8fbc3fc01c70b4aefa9897f9c5bf0107d"
     },
     {
+      "id": "NonReversible",
+      "file": "NonReversible.Rev",
+      "version": 1,
+      "sha256": "71cea4638b75e570e6f224fb7a28d31f4a5424871fbb8b0b1fc305441aee98cc"
+    },
+    {
+      "id": "RJ_NonReversible",
+      "file": "RJ_NonReversible.Rev",
+      "version": 1,
+      "sha256": "afa677aa3eac8628880a77c9f12d845c275d52f58e135a82f391bf19f401b5b3"
+    },
+    {
       "id": "RelaxedClock_UCLN",
       "file": "RelaxedClock_UCLN.Rev",
       "version": 1,
@@ -71,6 +89,12 @@
       "file": "StrictClock_BirthDeath.Rev",
       "version": 1,
       "sha256": "06544be436a3320dbd2e3e3c1ec64f26e6328d9829dd4ecde3447f452d1a17a4"
+    },
+    {
+      "id": "Yule_ObservedTree",
+      "file": "Yule_ObservedTree.Rev",
+      "version": 1,
+      "sha256": "8b5aaa4bdabe52fa283c85f63b5e55fd2012da793ab3ebadbe85e8b0cad89808"
     }
   ]
 }

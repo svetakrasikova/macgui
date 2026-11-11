@@ -27,12 +27,15 @@ class AnalysisViewController: NSViewController {
     private(set) var stopButton: NSButton?
     private let runStatusLabel = NSTextField(labelWithString: "")
     
-    static let analysisBarHeight: CGFloat = 96
+    static let analysisBarHeight: CGFloat = 46
     
-    /// The side of the picture of the lab notebook in the bar.
-    static let notebookIconSize: CGFloat = 84
+    /// The side of the picture of the lab notebook: that of a tool beside it.
+    static let notebookIconSize: CGFloat = AnalysisViewController.toolIconSize
     
-    /// The lab notebook of the analysis, in the bar.
+    /// The height of the strip of tools below the workspace.
+    static let toolStripHeight: CGFloat = 84
+    
+    /// The lab notebook of the analysis: the first thing in the strip of tools.
     private(set) var notebookButton: NSButton?
     
     /// The selector of the size the workspace is shown at, at the right end of the bar.
@@ -42,7 +45,7 @@ class AnalysisViewController: NSViewController {
     var statusLabel: NSTextField { return runStatusLabel }
     
     /// The side of a tool in the strip of tools below the workspace.
-    static let toolIconSize: CGFloat = 60
+    static let toolIconSize: CGFloat = 64
     
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -54,11 +57,14 @@ class AnalysisViewController: NSViewController {
     
     private func barButton(_ title: String, symbol: String, action: Selector, toolTip: String) -> NSButton {
         // the action goes up the responder chain to the window controller
-        let button = NSButton(title: title, target: nil, action: action)
-        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
+        let button = BarButton(title: title, target: nil, action: action)
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)?
+            .withSymbolConfiguration(.init(pointSize: 14, weight: .semibold))
         button.imagePosition = .imageLeading
-        button.bezelStyle = .texturedRounded
+        button.bezelStyle = .rounded
+        button.controlSize = .large
         button.toolTip = toolTip
+        button.showEnabledState()
         return button
     }
     
@@ -82,13 +88,12 @@ class AnalysisViewController: NSViewController {
         runStatusLabel.lineBreakMode = .byTruncatingTail
         runStatusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         
-        // the lab notebook of the analysis, large enough for its picture to be made out
+        // the lab notebook of the analysis; it is put at the head of the strip of tools (see layOutToolStrip)
         let notebook = NSButton(image: NSImage(named: "Notebook") ?? NSImage(), target: self, action: #selector(notebookClicked(_:)))
         notebook.isBordered = false
         notebook.imageScaling = .scaleProportionallyUpOrDown
         notebook.toolTip = "Open the lab notebook of this analysis"
         notebook.setAccessibilityLabel("Lab Notebook")
-        notebook.translatesAutoresizingMaskIntoConstraints = false
         
         // the size the workspace is shown at
         let zoom = NSPopUpButton(frame: .zero, pullsDown: true)
@@ -110,9 +115,8 @@ class AnalysisViewController: NSViewController {
         // at the right, in the middle of the height of the bar.
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        let stack = NSStackView(views: [runStatusLabel, spacer, check, run, stop, notebook, zoom])
-        stack.setCustomSpacing(14, after: stop)
-        stack.setCustomSpacing(14, after: notebook)
+        let stack = NSStackView(views: [runStatusLabel, spacer, check, run, stop, zoom])
+        stack.setCustomSpacing(16, after: stop)
         stack.orientation = .horizontal
         stack.alignment = .centerY
         stack.spacing = 8
@@ -141,8 +145,6 @@ class AnalysisViewController: NSViewController {
             separator.leadingAnchor.constraint(equalTo: bar.leadingAnchor),
             separator.trailingAnchor.constraint(equalTo: bar.trailingAnchor),
             separator.bottomAnchor.constraint(equalTo: bar.bottomAnchor),
-            notebook.widthAnchor.constraint(equalToConstant: AnalysisViewController.notebookIconSize),
-            notebook.heightAnchor.constraint(equalToConstant: AnalysisViewController.notebookIconSize),
         ])
         notebookButton = notebook
         zoomPopUp = zoom
@@ -196,19 +198,44 @@ class AnalysisViewController: NSViewController {
         scrollView.hasVerticalScroller = false
         scrollView.hasHorizontalScroller = true
         scrollView.autohidesScrollers = true
+        // the strip is high enough for the tools at their size
+        for constraint in scrollView.constraints where constraint.firstAttribute == .height && constraint.secondItem == nil {
+            if constraint.constant != AnalysisViewController.toolStripHeight { constraint.constant = AnalysisViewController.toolStripHeight }
+        }
         let side = AnalysisViewController.toolIconSize
         let height = scrollView.contentView.bounds.height
         let above = max(((height - side) / 2).rounded(.down), 0)
-        let insets = NSEdgeInsets(top: above, left: 14, bottom: max(height - side - above, 0), right: 14)
+        // The lab notebook is the first thing in the strip, the same size as a
+        // tool; the tools follow it. It is in the strip itself, and scrolls with them.
+        let margin: CGFloat = 14, gap: CGFloat = 10
+        var left = margin
+        if let notebook = notebookButton {
+            if notebook.superview !== toolView {
+                notebook.removeFromSuperview()
+                toolView.addSubview(notebook)
+            }
+            let size = AnalysisViewController.notebookIconSize
+            let y = toolView.isFlipped ? above : max(toolView.bounds.height - above - size, 0)
+            let frame = NSRect(x: margin, y: y, width: size, height: size)
+            if notebook.frame != frame { notebook.frame = frame }
+            left += size + gap + 6      // a little more than between two tools: it is not one of them
+        }
+        let insets = NSEdgeInsets(top: above, left: left, bottom: max(height - side - above, 0), right: margin)
         let current = layout.sectionInset
         if layout.scrollDirection != .horizontal || layout.itemSize != NSSize(width: side, height: side)
             || current.top != insets.top || current.bottom != insets.bottom || current.left != insets.left {
             layout.scrollDirection = .horizontal
             layout.itemSize = NSSize(width: side, height: side)
-            layout.minimumLineSpacing = 12          // between one tool and the next
+            layout.minimumLineSpacing = gap         // between one tool and the next
             layout.minimumInteritemSpacing = 0
             layout.sectionInset = insets
             layout.invalidateLayout()
+        }
+        // level with the tools, wherever the strip has put them
+        if let notebook = notebookButton, toolView.numberOfSections > 0, toolView.numberOfItems(inSection: 0) > 0,
+           let first = toolView.layoutAttributesForItem(at: IndexPath(item: 0, section: 0))?.frame, first.height > 0,
+           notebook.frame.minY != first.minY {
+            notebook.setFrameOrigin(NSPoint(x: notebook.frame.minX, y: first.minY))
         }
     }
     
@@ -223,6 +250,7 @@ class AnalysisViewController: NSViewController {
         runButton?.isEnabled = !runner.isRunning
         checkButton?.isEnabled = !runner.isRunning
         stopButton?.isEnabled = runner.isRunning
+        for button in [runButton, checkButton, stopButton] { (button as? BarButton)?.showEnabledState() }
         checkResultText = nil
         runStatusLabel.textColor = .secondaryLabelColor
         if runner.isRunning, let tool = runner.currentTool {
@@ -256,6 +284,29 @@ class AnalysisViewController: NSViewController {
     }
     
   
+}
+
+/// A button of the bar above the workspace. Its title is written in the full
+/// colour of text when the button can be used, so that it is plainly there,
+/// and greyed when it cannot.
+final class BarButton: NSButton {
+
+    static let titleFont = NSFont.systemFont(ofSize: 14, weight: .semibold)
+
+    override var isEnabled: Bool {
+        didSet { showEnabledState() }
+    }
+
+    func showEnabledState() {
+        let color: NSColor = isEnabled ? .labelColor : .tertiaryLabelColor
+        attributedTitle = NSAttributedString(string: title, attributes: [.font: BarButton.titleFont, .foregroundColor: color])
+        contentTintColor = color
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        showEnabledState()
+    }
 }
 
 // MARK: - NSCollectionViewDelegate methods for handling drag from the collection view

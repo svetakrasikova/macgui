@@ -1,0 +1,50 @@
+#@ title: Time-reversible or non-reversible? (reversible jump)
+#@ category: Model selection
+#@ description: Reversible-jump MCMC between the time-reversible (GTR) and the non-reversible nucleotide substitution models, with gamma-distributed rates among sites. The tree keeps the topology of the tree it starts from; its branch lengths and the position of its root are sampled. The share of samples in which prob_reversible is 1, together with ln_prior_odds, gives the Bayes factor. Needs an alignment and a Read Tree tool holding a rooted tree with branch lengths. Run the burn-in with tuning: the prior odds of the two models are adapted then, and held fixed afterwards.
+#@ data: DNA
+#@ tree: rooted
+#@ version: 1
+
+# The data, and the tree to start from. In the Model Tool these stand for the
+# alignment and for the Read Tree tool that are connected to it.
+data <- readDiscreteCharacterData("data.nex")
+taxa <- data.taxa()
+start_tree <- readBranchLengthTrees("tree.tre")[1]
+
+moves = VectorMoves()
+
+# The tree is rooted, as a non-reversible model needs. It starts from the tree
+# that was read; the moves change its branch lengths and where its root is,
+# but not its topology. (A weight of about twice the number of taxa suits them.)
+tree ~ dnUniformTopologyBranchLength(taxa=taxa, branchLengthDistribution=dnExponential(10.0), rooted=TRUE)
+tree.setValue(start_tree)
+moves.append( mvBranchLengthScale(tree, weight=30.0) )
+moves.append( mvReversibilityAwareBranchLengthScale(tree, weight=30.0) )
+moves.append( mvMPQTree(tree, weight=30.0, updateRoot=TRUE) )
+
+# The rate matrix is drawn from a prior on both models together. The move
+# jumps between them, and in burn-in adapts their prior odds so that the chain
+# spends about as long in each.
+Q_prior <- v(1, 1, 1, 1)
+Q ~ dnNucleotideRateMatrixMixture(alpha=Q_prior)
+moves.append( mvMPQRateMatrix(Q, weight=50.0, tune=TRUE, tuneModelPrior=TRUE) )
+
+# Rates vary among sites: a gamma distribution in four categories
+alpha ~ dnUniform(0.0, 1000000.0)
+alpha.setValue(1.0)
+moves.append( mvScale(alpha, weight=1.0, lambda=0.5, tune=TRUE) )
+num_cats <- 4
+site_rates := fnDiscretizeGamma(alpha, alpha, num_cats)
+
+# The sequences evolve along the tree; the alignment is what was observed
+seq ~ dnPhyloCTMC(tree=tree, Q=Q, siteRates=site_rates, type="DNA")
+seq.clamp(data)
+
+# What to look at afterwards
+is_reversible := Q.isReversible()
+prob_reversible := ifelse(is_reversible, 1.0, 0.0)
+ln_prior_odds := Q.lnPriorOdds()
+u := Q.getU()
+pi := Q.getPi()
+q_rates := Q.getRates()
+tree_length := tree.treeLength()

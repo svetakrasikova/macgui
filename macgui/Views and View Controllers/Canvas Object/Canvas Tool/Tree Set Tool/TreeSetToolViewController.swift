@@ -156,6 +156,57 @@ class TreeSetToolViewController: InfoToolViewController, NSTableViewDelegate, NS
     
     let burninField = NSTextField(string: "")
     let burninCountLabel = NSTextField(labelWithString: "")
+    
+    // MARK: - Outgroup and rooting
+    
+    let outgroupLabel = NSTextField(labelWithString: "")
+    let chooseOutgroupButton = NSButton(title: "Choose…", target: nil, action: nil)
+    let useDataOutgroupButton = NSButton(title: "Use the Data's", target: nil, action: nil)
+    let ignoreRootCheckbox = NSButton(checkboxWithTitle: "Set aside the root the trees have, and root them on the outgroup", target: nil, action: nil)
+    private var outgroupChooser: OutgroupChooser?
+    
+    private func showRooting() {
+        guard let treeset = self.treeset else { return }
+        let names = treeset.outgroup.map { $0.replacingOccurrences(of: "_", with: " ") }
+        let list = names.isEmpty ? "none" : (names.count <= 3 ? names.joined(separator: ", ") : names.prefix(2).joined(separator: ", ") + " and \(names.count - 2) more")
+        let chosenHere = !treeset.outgroupOverride.isEmpty
+        let source = chosenHere ? "chosen here" : (treeset.upstreamOutgroup != nil ? "from the data" : "the first taxon")
+        outgroupLabel.stringValue = "Outgroup: \(list) (\(source))"
+        useDataOutgroupButton.isEnabled = chosenHere
+        chooseOutgroupButton.isEnabled = !treeset.trees.isEmpty
+        ignoreRootCheckbox.state = treeset.ignoresRootOfTrees ? .on : .off
+        // only trees with a root of their own have one to set aside
+        let rooted = treeset.trees.first?.isRooted ?? false
+        ignoreRootCheckbox.isEnabled = rooted || treeset.ignoresRootOfTrees
+        ignoreRootCheckbox.toolTip = rooted
+            ? "These trees have a root of their own (as the trees of a molecular clock do), which is kept. Tick this to show and summarize them rooted on the outgroup instead."
+            : "These trees have no root of their own: they are rooted on the outgroup."
+    }
+    
+    @objc func chooseOutgroup(_ sender: Any?) {
+        guard let treeset = self.treeset, let window = view.window, let taxa = treeset.trees.first?.taxonNames else { return }
+        let fallback = (treeset.upstreamOutgroup ?? []).map { $0.replacingOccurrences(of: "_", with: " ") }.joined(separator: ", ")
+        let chooser = OutgroupChooser(taxa: taxa.sorted { $0.localizedStandardCompare($1) == .orderedAscending }, outgroup: treeset.outgroupOverride,
+                                      explanation: "Tick the taxa to root these trees on, in place of the outgroup that comes with the data. The choice is also used by the tools that follow this one.",
+                                      fallback: fallback.isEmpty ? "the first taxon" : "the one of the data, \(fallback)")
+        outgroupChooser = chooser
+        chooser.begin(on: window) { [weak self] in
+            treeset.outgroupOverride = chooser.chosen
+            self?.outgroupChooser = nil
+            self?.showRooting()
+            return true
+        }
+    }
+    
+    @objc func useDataOutgroup(_ sender: Any?) {
+        treeset?.outgroupOverride = []
+        showRooting()
+    }
+    
+    @objc func ignoreRootChanged(_ sender: Any?) {
+        treeset?.ignoresRootOfTrees = ignoreRootCheckbox.state == .on
+        showRooting()
+    }
     private var burninRow: NSStackView?
     
     /// Put a line for the burn-in between the list of sources and the buttons.
@@ -173,10 +224,30 @@ class TreeSetToolViewController: InfoToolViewController, NSTableViewDelegate, NS
         let line = NSStackView(views: [label, burninField, percent])
         line.orientation = .horizontal
         line.spacing = 6
-        let row = NSStackView(views: [line, burninCountLabel])
+        // the outgroup the trees are rooted on, and whether a root of their own is kept
+        outgroupLabel.lineBreakMode = .byTruncatingTail
+        outgroupLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        for (button, action) in [(chooseOutgroupButton, #selector(chooseOutgroup(_:))), (useDataOutgroupButton, #selector(useDataOutgroup(_:)))] {
+            button.target = self
+            button.action = action
+            button.controlSize = .small
+            button.bezelStyle = .rounded
+        }
+        ignoreRootCheckbox.target = self
+        ignoreRootCheckbox.action = #selector(ignoreRootChanged(_:))
+        ignoreRootCheckbox.lineBreakMode = .byWordWrapping
+        let outgroupButtons = NSStackView(views: [chooseOutgroupButton, useDataOutgroupButton])
+        outgroupButtons.spacing = 6
+        let divider = NSBox()
+        divider.boxType = .separator
+        let row = NSStackView(views: [line, burninCountLabel, divider, outgroupLabel, outgroupButtons, ignoreRootCheckbox])
         row.orientation = .vertical
         row.alignment = .leading
-        row.spacing = 4
+        row.spacing = 6
+        row.setCustomSpacing(10, after: burninCountLabel)
+        row.setCustomSpacing(10, after: divider)
+        divider.translatesAutoresizingMaskIntoConstraints = false
+        divider.widthAnchor.constraint(equalTo: row.widthAnchor).isActive = true
         row.translatesAutoresizingMaskIntoConstraints = false
         row.toolTip = "The first part of each run is burn-in: it is not passed on to a Tree Set Summary tool. The trees themselves are kept; in the viewer their number is shown in grey."
         view.addSubview(row)
@@ -189,7 +260,8 @@ class TreeSetToolViewController: InfoToolViewController, NSTableViewDelegate, NS
         NSLayoutConstraint.activate([
             row.topAnchor.constraint(equalTo: box.bottomAnchor, constant: 12),
             row.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 22),
-            row.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -20),
+            row.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),
+            row.widthAnchor.constraint(greaterThanOrEqualToConstant: 330),
         ])
         if let buttons = buttons {
             buttons.topAnchor.constraint(equalTo: row.bottomAnchor, constant: 12).isActive = true
@@ -223,6 +295,7 @@ class TreeSetToolViewController: InfoToolViewController, NSTableViewDelegate, NS
         super.viewWillAppear()
         addBurninRow()
         showBurnin()
+        showRooting()
         inletsTableView.reloadData()
         resizeColumnsToFitContent()
         addWidthConstraintToBox(width: boxView.fittingSize.width)

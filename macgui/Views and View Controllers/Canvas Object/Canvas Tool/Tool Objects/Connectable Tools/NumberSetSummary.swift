@@ -35,7 +35,7 @@ class NumberSetSummary: Connectable {
     // MARK: - How the summary is made
 
     private func settingsDidChange() {
-        NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
+        NotificationCenter.default.post(name: .didUpdateDocument, object: self)
     }
 
     /// The share of the samples the credible interval holds.

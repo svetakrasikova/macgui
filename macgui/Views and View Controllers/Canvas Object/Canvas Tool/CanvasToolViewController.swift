@@ -149,7 +149,7 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
     /// Work out the majority-rule consensus of the trees and show it.
     func showConsensusTree() {
         guard let summary = self.tool as? TreeSetSummary else { return }
-        guard let consensus = MajorityRuleConsensus(trees: summary.trees, threshold: summary.threshold) else {
+        guard let consensus = summary.consensus() else {
             let alert = NSAlert()
             alert.messageText = summary.source == nil ? "Connect a Tree Set tool to this tool." : "The Tree Set tool has no trees yet."
             alert.runModal()
@@ -158,7 +158,10 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
         consensusWindowController?.close()
         let title = summary.threshold <= 0.5 ? "Majority-rule consensus of \(consensus.treeCount) trees"
             : String(format: "Consensus of %d trees: groups in more than %.0f%% of them", consensus.treeCount, summary.threshold * 100)
-        let controller = TreeCloseUpWindowController(tree: consensus.tree, title: title)
+        let options = TreeViewOptions(drawsBranchLengths: summary.drawsBranchLengths) { [weak summary] options in
+            summary?.drawsBranchLengths = options.drawsBranchLengths
+        }
+        let controller = TreeCloseUpWindowController(tree: consensus.tree, title: title, options: options)
         controller.window?.title = summary.threshold <= 0.5 ? "Majority-Rule Consensus of \(consensus.treeCount) Trees" : title
         consensusWindowController = controller
         controller.showWindow(self)
@@ -177,10 +180,18 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
         if _treeInspectorWindowController == nil {
             _treeInspectorWindowController = NSStoryboard.loadWC(StoryBoardName.treeInspector) as? TreeInspectorWindowController
             _treeInspectorWindowController!.trees = (self.tool as! DataTool).trees
+            if let holder = self.tool as? DataTool {
+                // how the trees are drawn is kept by the tool
+                _treeInspectorWindowController!.options = TreeViewOptions(drawsBranchLengths: holder.drawsBranchLengths) { [weak holder] options in
+                    holder?.drawsBranchLengths = options.drawsBranchLengths
+                }
+            }
             if let treeSet = self.tool as? TreeSet {
                 // worked out once for the viewer, which asks for every tree it comes to
                 let flags = treeSet.burninFlags
                 _treeInspectorWindowController!.isBurnin = { index in index >= 0 && index < flags.count && flags[index] }
+                // each tree is shown rooted as the Tree Set says
+                _treeInspectorWindowController!.displayTree = { [weak treeSet] tree in treeSet?.displayTree(tree) ?? tree }
             }
             _treeInspectorWindowController!.toolType = self.tool?.descriptiveName
         }
@@ -423,6 +434,8 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
                     (tool as! ReadData).openFileBrowser()
                 case .readnumbers:
                     (tool as! ReadNumbers).openFileBrowser()
+                case .readtree?:
+                    (tool as? ReadTree)?.openFileBrowser()
                 case .model?:
                     // one window for the model, however often it is opened:
                     // a second window on the same model would hold its own
@@ -494,7 +507,7 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
                 return true
             case .align:
                 return true
-            case .treeset:
+            case .treeset, .readtree:
                 return true
             case .mcmc:
                 return false

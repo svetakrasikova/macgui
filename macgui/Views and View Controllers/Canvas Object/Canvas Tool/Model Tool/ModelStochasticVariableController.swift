@@ -86,6 +86,9 @@ class ModelStochasticVariableController: ModelVariableController {
             for dm in model.dataMatrices {
                 bundles.append(TypeBundle(dataMatrix: dm))
             }
+        } else if modelNode.isTree {
+            // a tree can be observed to be one of the trees read by a Read Tree tool
+            bundles = model.inputTreeChoices()
         } else {
             var data = [NumberList]()
             
@@ -124,6 +127,10 @@ class ModelStochasticVariableController: ModelVariableController {
         guard enableClamping else { return }
         clampArrayController.content = observedData
         clampButton.state =  node.clamped ? .on : .off
+        // show the tree the variable is observed to be
+        if let number = (node.observedValue as? TypeBundle)?.inputTreeNumber, number >= 1, number <= observedData.count {
+            clampArrayController.setSelectionIndex(number - 1)
+        }
     }
     
     override func viewWillAppear() {

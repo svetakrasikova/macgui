@@ -42,13 +42,13 @@ class Plate: Loop {
             if rangeType != IteratorRange.numberBranches.rawValue {
                 assignedMatrix = nil
             }
-            NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
+            NotificationCenter.default.post(name: .didUpdateDocument, object: self)
         }
     }
     
     dynamic var assignedMatrix: DataMatrix? {
         didSet {
-            NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
+            NotificationCenter.default.post(name: .didUpdateDocument, object: self)
         }
     }
     
@@ -58,7 +58,7 @@ class Plate: Loop {
     
     dynamic var numBranchesFunc: Int = NumBrFunction.rooted.rawValue {
         didSet {
-            NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
+            NotificationCenter.default.post(name: .didUpdateDocument, object: self)
         }
     }
     

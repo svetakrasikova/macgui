@@ -15,9 +15,14 @@ class TreeCloseUpWindowController: NSWindowController {
     let scrollView = NSScrollView()
     private(set) var treeView: TreeSetView!
     private let zoomLabel = NSTextField(labelWithString: "100%")
+    /// How the tree is drawn; shared with the viewer the close-up was opened from, if any.
+    let options: TreeViewOptions
+    private(set) var branchLengthBox: NSButton!
 
-    init(tree: Tree, title: String) {
+    init(tree: Tree, title: String, options: TreeViewOptions = TreeViewOptions()) {
         self.tree = tree
+        self.options = options
+        tree.drawsBranchLengths = options.drawsBranchLengths
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable],
                               backing: .buffered, defer: false)
@@ -61,7 +66,14 @@ class TreeCloseUpWindowController: NSWindowController {
         hint.lineBreakMode = .byTruncatingTail
         let done = NSButton(title: "Done", target: self, action: #selector(dismiss(_:)))
         done.keyEquivalent = "\r"
-        let controls = NSStackView(views: [zoomOut, zoomIn, fit, zoomLabel, hint, NSView(), done])
+        branchLengthBox = TreeViewOptions.branchLengthCheckbox(target: self, action: #selector(branchLengthsToggled(_:)), onDark: false)
+        branchLengthBox.state = options.drawsBranchLengths ? .on : .off
+        if !tree.hasBranchLengths {
+            branchLengthBox.isEnabled = false
+            branchLengthBox.toolTip = "This tree has no branch lengths."
+        }
+        hint.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let controls = NSStackView(views: [zoomOut, zoomIn, fit, zoomLabel, branchLengthBox, hint, NSView(), done])
         controls.orientation = .horizontal
         controls.spacing = 8
         controls.edgeInsets = NSEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
@@ -125,6 +137,20 @@ class TreeCloseUpWindowController: NSWindowController {
     /// Escape dismisses the close-up, as it does any sheet.
     override func cancelOperation(_ sender: Any?) {
         dismiss(sender)
+    }
+
+    // MARK: - Options
+
+    @objc func branchLengthsToggled(_ sender: NSButton) {
+        setDrawsBranchLengths(sender.state == .on)
+    }
+
+    /// Draw the branches by their lengths, or all tips at one height; the choice is kept.
+    func setDrawsBranchLengths(_ flag: Bool) {
+        options.drawsBranchLengths = flag
+        tree.drawsBranchLengths = flag
+        branchLengthBox.state = flag ? .on : .off
+        treeView.needsDisplay = true
     }
 
     // MARK: - Zooming

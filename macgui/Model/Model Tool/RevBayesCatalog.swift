@@ -94,7 +94,7 @@ final class RevBayesCatalog {
                 $0.type == $1.type ? $0.dimension < $1.dimension : $0.type.localizedStandardCompare($1.type) == .orderedAscending
             }
             distributions = RevBayesCatalog.sortedWithUniqueNames(catalog.distributions)
-            functions = RevBayesCatalog.sortedWithUniqueNames(catalog.functions)
+            functions = RevBayesCatalog.sortedWithUniqueNames(catalog.functions) + RevBayesCatalog.methods
             moves = (catalog.moves ?? []).sorted { $0.revName.localizedStandardCompare($1.revName) == .orderedAscending }
             monitors = (catalog.monitors ?? []).sorted { $0.revName.localizedStandardCompare($1.revName) == .orderedAscending }
             isFromCore = true

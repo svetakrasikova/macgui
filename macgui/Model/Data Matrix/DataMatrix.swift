@@ -62,6 +62,30 @@ class DataMatrix : NSObject,Codable, NSCoding {
         case isCharacterDeleted
         case dataType
         case stateLabels
+        case outgroupTaxa
+    }
+    
+    // MARK: - Outgroup
+    
+    /// The taxa chosen as the outgroup, by name. Empty if none was chosen,
+    /// in which case the first taxon of the alignment is the outgroup.
+    var outgroupTaxa: [String] = []
+    
+    /// The outgroup of the alignment: the taxa that were chosen (those of
+    /// them that are in the alignment and not excluded), or else its first taxon.
+    var outgroup: [String] {
+        let active = getActiveTaxaNames()
+        let chosen = outgroupTaxa.filter { active.contains($0) }
+        // an outgroup of all the taxa leaves no ingroup: it says nothing
+        if !chosen.isEmpty && chosen.count < active.count { return chosen }
+        return active.first.map { [$0] } ?? []
+    }
+    
+    /// Whether the outgroup is the one the alignment has by default, not one that was chosen.
+    var hasDefaultOutgroup: Bool {
+        let active = getActiveTaxaNames()
+        let chosen = outgroupTaxa.filter { active.contains($0) }
+        return chosen.isEmpty || chosen.count >= active.count
     }
     
     enum DataMatrixError: Error {
@@ -129,6 +153,7 @@ class DataMatrix : NSObject,Codable, NSCoding {
             self.isCharacterDeleted  = try values.decode(Bitvector.self,   forKey: .isCharacterDeleted)
             self.dataType            = try values.decode(DataType.self,    forKey: .dataType)
             self.stateLabels         = try values.decode(String.self,      forKey: .stateLabels)
+            self.outgroupTaxa        = (try? values.decodeIfPresent([String].self, forKey: .outgroupTaxa)) ?? []
             
             switch self.dataType {
             case .DNA:
@@ -162,6 +187,7 @@ class DataMatrix : NSObject,Codable, NSCoding {
             try container.encode(isCharacterDeleted,  forKey: .isCharacterDeleted)
             try container.encode(dataType,            forKey: .dataType)
             try container.encode(stateLabels,         forKey: .stateLabels)
+            try container.encode(outgroupTaxa,        forKey: .outgroupTaxa)
         }
         catch {
             throw DataMatrixError.encodingError
@@ -181,6 +207,7 @@ class DataMatrix : NSObject,Codable, NSCoding {
         coder.encode(isCharacterDeleted, forKey: CodingKeys.isCharacterDeleted.rawValue)
         coder.encode(dataType.rawValue, forKey: CodingKeys.dataType.rawValue)
         coder.encode(stateLabels, forKey: CodingKeys.stateLabels.rawValue)
+        coder.encode(outgroupTaxa, forKey: CodingKeys.outgroupTaxa.rawValue)
         
     }
     required init?(coder: NSCoder) {
@@ -194,6 +221,7 @@ class DataMatrix : NSObject,Codable, NSCoding {
         isCharacterDeleted = coder.decodeObject(forKey: CodingKeys.isCharacterDeleted.rawValue) as! Bitvector
         dataType = DataType(rawValue: coder.decodeObject(forKey: CodingKeys.dataType.rawValue) as! String)!
         stateLabels = coder.decodeObject(forKey: CodingKeys.stateLabels.rawValue) as! String
+        outgroupTaxa = coder.decodeObject(forKey: CodingKeys.outgroupTaxa.rawValue) as? [String] ?? []
         
     }
     

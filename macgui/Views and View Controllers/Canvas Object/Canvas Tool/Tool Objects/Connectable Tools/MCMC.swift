@@ -45,6 +45,19 @@ class MCMC: DataTool {
         didSet { settingsDidChange() }
     }
 
+    /// How often, in generations of burn-in, the moves are tuned. Zero leaves
+    /// it to the tool: a tenth of the burn-in, so that they are tuned ten times.
+    dynamic var tuningInterval: Int = 0 {
+        didSet { settingsDidChange() }
+    }
+
+    /// How often the moves are tuned in burn-in, as it is run.
+    var effectiveTuningInterval: Int {
+        let automatic = max(burnin / 10, 1)
+        guard tuningInterval > 0 else { return automatic }
+        return burnin > 0 ? min(tuningInterval, burnin) : tuningInterval
+    }
+
     /// The number of independent chains.
     dynamic var runs: Int = 1 {
         didSet { settingsDidChange() }
@@ -168,7 +181,7 @@ class MCMC: DataTool {
     }
 
     private func settingsDidChange() {
-        NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
+        NotificationCenter.default.post(name: .didUpdateDocument, object: self)
     }
 
     // MARK: - State of the run (not saved)
@@ -206,6 +219,7 @@ class MCMC: DataTool {
             generations = aDecoder.decodeInteger(forKey: Key.generations.rawValue)
             burnin = aDecoder.decodeInteger(forKey: Key.burnin.rawValue)
             runs = aDecoder.decodeInteger(forKey: Key.runs.rawValue)
+            tuningInterval = aDecoder.decodeInteger(forKey: "tuningInterval")
             if let monitors = aDecoder.decodeObject(forKey: Key.monitors.rawValue) as? [MonitorSetting], !monitors.isEmpty {
                 self.monitors = monitors
             } else {
@@ -230,6 +244,7 @@ class MCMC: DataTool {
         coder.encode(generations, forKey: Key.generations.rawValue)
         coder.encode(burnin, forKey: Key.burnin.rawValue)
         coder.encode(runs, forKey: Key.runs.rawValue)
+        coder.encode(tuningInterval, forKey: "tuningInterval")
         coder.encode(sampleEvery, forKey: Key.sampleEvery.rawValue)
         coder.encode(monitors, forKey: Key.monitors.rawValue)
         coder.encode(moves, forKey: Key.moves.rawValue)
@@ -261,7 +276,7 @@ class MCMC: DataTool {
         for variable in variables where !known.contains(variable.name) {
             known.append(variable.name)
             for move in variable.defaultMoves {
-                updated.append(MoveSetting(variable: variable.name, revName: move.revName, weight: move.weight))
+                updated.append(MoveSetting(variable: variable.name, revName: move.revName, weight: move.weight, options: move.options))
             }
         }
         // keep the moves in the order of the variables
@@ -319,9 +334,9 @@ class MCMC: DataTool {
         guard let model = self.model else { throw MCMCError.noModel }
         updateMoves()
         let generator = ModelRevGenerator(model: model, dataDirectory: outputDirectory)
-        var chosen: [String: [(revName: String, weight: Double)]] = [:]
+        var chosen: [String: [MoveChoice]] = [:]
         for name in variablesWithMoves {
-            chosen[name] = moves.filter { $0.variable == name && $0.isEnabled && $0.weight > 0 }.map { ($0.revName, $0.weight) }
+            chosen[name] = moves.filter { $0.variable == name && $0.isEnabled && $0.weight > 0 }.map { ($0.revName, $0.weight, $0.options) }
         }
         generator.chosenMoves = chosen
         let modelScript = try generator.generate()
@@ -390,11 +405,14 @@ class MCMC: DataTool {
         // the GUI reports progress itself, segment by segment; RevBayes' screen
         // monitor would print its heading again for every segment
         let setupText = lines.filter { !$0.contains("mnScreen(") }.joined(separator: "\n") + "\n"
-        let tuningInterval = max(burnin / 10, 1)
+        let tuningInterval = effectiveTuningInterval
         if burnin > 0 {
             lines.append("mymcmc.burnin(generations=\(burnin), tuningInterval=\(tuningInterval))")
         }
         lines.append("mymcmc.run(generations=\(length))")
+
+        // the trees the model reads are written where the script looks for them
+        try modelScript.writeTreeFiles()
 
         return Script(text: lines.joined(separator: "\n") + "\n",
                       setupText: setupText,
@@ -544,7 +562,7 @@ class MCMC: DataTool {
         cancelLock.unlock()
         isRunning = true
         progress = 0.0
-        delegate?.startProgressIndicator()
+        // (the bar says that the chain is running, and how far it is: no spinner as well)
         delegate?.showProgress(0.0)
         progressTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             guard let self = self else { return }
@@ -568,7 +586,7 @@ class MCMC: DataTool {
             var segment = 20
             var lastResults = Date.distantPast
             let reportEvery = self.monitor(.screen).isEnabled ? max(self.monitor(.screen).every, 1) : 0
-            func runSegments(of length: Int, done alreadyDone: Int, multipleOf unit: Int, phase: String, command: (Int, Int) -> String) {
+            func runSegments(of length: Int, done alreadyDone: Int, multipleOf unit: Int, andOneMore: Bool = false, phase: String, command: (Int, Int) -> String) {
                 var done = 0
                 var reported = 0
                 while done < length, outcome == .finished {
@@ -576,7 +594,7 @@ class MCMC: DataTool {
                         outcome = .stopped
                         break
                     }
-                    var n = min(max(segment / unit, 1) * unit, length - done)
+                    var n = min(max(segment / unit, 1) * unit + (andOneMore ? 1 : 0), length - done)
                     if n <= 0 { n = length - done }
                     let started = Date()
                     // RevBayes describes the run once, with the first segment
@@ -618,8 +636,13 @@ class MCMC: DataTool {
             }
 
             if outcome == .finished, burnin > 0 {
-                // whole tuning intervals, so that the moves are tuned as in one long burn-in
-                runSegments(of: burnin, done: 0, multipleOf: script.tuningInterval, phase: "Burn-in") {
+                // Whole tuning intervals, and one generation more. RevBayes
+                // does not tune the moves at the last generation of a burn-in,
+                // and counts what the moves did from the start of each one: a
+                // piece of exactly one interval would never be tuned at all.
+                // With a generation to spare, every interval of a piece ends
+                // in a tuning, with a whole interval behind it to go by.
+                runSegments(of: burnin, done: 0, multipleOf: script.tuningInterval, andOneMore: true, phase: "Burn-in") {
                     "mymcmc.burnin(generations=\($0), tuningInterval=\(script.tuningInterval), verbose=\($1))"
                 }
             }
@@ -645,7 +668,6 @@ class MCMC: DataTool {
                     self.log += "\nThe analysis stopped with an error.\n"
                 }
                 self.isRunning = false
-                self.delegate?.endProgressIndicator()
                 self.delegate?.showProgress(nil)
                 if let saved = self.copyRunFilesToOutputFolder() {
                     self.log += "The files of the run are in \(saved.path)\n"
@@ -654,7 +676,7 @@ class MCMC: DataTool {
                     // the samples of a failed run are not passed on
                 } else {
                     self.deliver(treeRuns: treeRuns, traces: traces)
-                    NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
+                    NotificationCenter.default.post(name: .didUpdateDocument, object: self)
                 }
                 completion?(outcome)
             }
@@ -763,13 +785,9 @@ class MCMC: DataTool {
         var runs: [[Tree]] = []
         for file in outputFiles(withExtension: "trees") {
             guard let contents = try? String(contentsOf: file, encoding: .utf8) else { continue }
-            var trees: [Tree] = []
-            for newick in MCMC.newickStrings(inTreeTrace: contents) {
-                if let tree = try? Tree(newickString: newick) {
-                    trees.append(tree)
-                }
-            }
-            runs.append(trees)
+            // (read as any file of trees is: a rooted tree is written with a
+            // length on its root, which the plain reader of trees does not take)
+            runs.append(TreeFileReader.trees(in: contents))
         }
         return runs
     }

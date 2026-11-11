@@ -84,6 +84,7 @@ class Bootstrap: DataTool {
         let replicate = DataMatrix(name: matrix.matrixName)
         replicate.dataFileName = matrix.dataFileName
         replicate.stateLabels = matrix.stateLabels
+        replicate.outgroupTaxa = matrix.outgroupTaxa
         for name in names {
             let row = rows[name]!
             let resampled = String(columns.map { row[$0] })

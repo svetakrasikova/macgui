@@ -72,7 +72,7 @@ class ModelNodeChecker: NSObject {
         var undefined = 0
         for (index, parameter) in distribution.parameters.enumerated() where !parameter.isOptional {
             let value: Any? = index < node.distributionParameters.count ? node.distributionParameters[index] : nil
-            if !(value is ModelNode || value is MatrixTaxaPair || value is String) {
+            if !(value is ModelNode || value is MatrixTaxaPair || value is String || value is RevLiteral) {
                 undefined += 1
             }
         }

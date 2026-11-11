@@ -16,6 +16,8 @@ extension ToolObject {
         switch self {
         case let tool as ReadData:
             return tool.dataMatrices.isEmpty ? ["No data has been read in."] : []
+        case let tool as ReadTree:
+            return tool.trees.isEmpty ? ["No trees have been read in."] : []
         case let tool as ReadNumbers:
             return tool.numberData.isEmpty ? ["No numbers have been read in."] : []
         case let tool as Model:

@@ -272,6 +272,7 @@ class ModelVariableController: ModelPaletteItemController {
         case let node as ModelNode: return node.parameterName ?? "Unknown"
         case let pair as MatrixTaxaPair: return pair.matrixName
         case let text as String: return text
+        case let literal as RevLiteral: return literal.text
         default: return "<no selection>"
         }
     }
@@ -312,7 +313,7 @@ class ModelVariableController: ModelPaletteItemController {
                         // menu lists the variables connected to this one; if a
                         // connection is not there, the choice must not be wiped.)
                         if parameterPopup.numberOfItems <= 1, index < previousParameters.count,
-                           previousParameters[index] is ModelNode || previousParameters[index] is MatrixTaxaPair || previousParameters[index] is String {
+                           previousParameters[index] is ModelNode || previousParameters[index] is MatrixTaxaPair || previousParameters[index] is String || previousParameters[index] is RevLiteral {
                             modelNode.distributionParameters[index] = previousParameters[index]
                             break
                         }

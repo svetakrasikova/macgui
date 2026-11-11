@@ -18,12 +18,15 @@ class MoveSetting: NSObject, NSCoding {
     /// How often the move is tried, relative to the other moves.
     var weight: Double
     var isEnabled: Bool
+    /// Any other arguments the move is given, as Rev text: "tune=TRUE, updateRoot=FALSE".
+    var options: String = ""
 
-    init(variable: String, revName: String, weight: Double, isEnabled: Bool = true) {
+    init(variable: String, revName: String, weight: Double, isEnabled: Bool = true, options: String = "") {
         self.variable = variable
         self.revName = revName
         self.weight = weight
         self.isEnabled = isEnabled
+        self.options = options
     }
 
     func encode(with coder: NSCoder) {
@@ -31,6 +34,7 @@ class MoveSetting: NSObject, NSCoding {
         coder.encode(revName, forKey: "revName")
         coder.encode(weight, forKey: "weight")
         coder.encode(isEnabled, forKey: "isEnabled")
+        coder.encode(options, forKey: "options")
     }
 
     required init?(coder: NSCoder) {
@@ -38,6 +42,7 @@ class MoveSetting: NSObject, NSCoding {
         revName = coder.decodeObject(forKey: "revName") as? String ?? ""
         weight = coder.decodeDouble(forKey: "weight")
         isEnabled = coder.decodeBool(forKey: "isEnabled")
+        options = coder.decodeObject(forKey: "options") as? String ?? ""
     }
 }
 

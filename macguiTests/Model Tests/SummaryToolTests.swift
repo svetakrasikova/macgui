@@ -163,6 +163,12 @@ class SummaryToolTests: XCTestCase {
         XCTAssertEqual(controller.burninField.stringValue, "50")
         XCTAssertEqual(controller.burninCountLabel.stringValue, "15 of 30 trees are burn-in.")
         XCTAssertTrue(controller.burninField.isDescendant(of: controller.view))
+        XCTAssertEqual(controller.outgroupLabel.stringValue, "Outgroup: A (the first taxon)")
+        XCTAssertFalse(controller.useDataOutgroupButton.isEnabled, "no outgroup has been chosen here")
+        for control in [controller.outgroupLabel, controller.chooseOutgroupButton, controller.ignoreRootCheckbox] as [NSView] {
+            let frame = control.convert(control.bounds, to: nil)
+            XCTAssertTrue(window.contentView!.bounds.insetBy(dx: 4, dy: 4).contains(frame), "part of the sheet is cut off: \(frame) in \(window.contentView!.bounds)")
+        }
         let fieldFrame = controller.burninField.convert(controller.burninField.bounds, to: nil)
         XCTAssertTrue(window.contentView!.bounds.insetBy(dx: 4, dy: 4).contains(fieldFrame), "the burn-in is inside the sheet: \(fieldFrame) in \(window.contentView!.bounds)")
         if let view = window.contentView, let picture = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
@@ -176,6 +182,108 @@ class SummaryToolTests: XCTestCase {
         controller.burninField.stringValue = "250"
         controller.burninEntered(nil)
         XCTAssertEqual(treeSet.burninFraction, 0.9, accuracy: 1e-9, "no more than nine tenths")
+    }
+
+    // MARK: - Rooting
+
+    func leaves(_ node: Node) -> Set<String> {
+        return Set(node.passDown().filter { $0.isLeaf }.map { $0.name })
+    }
+
+    func testRootingATreeOnAnOutgroup() throws {
+        let tree = try Tree(newickString: "(A:1,B:1,(C:1,(D:1,E:1):1):1);")
+        XCTAssertFalse(tree.isRooted)
+        func length(_ tree: Tree) -> Double { return tree.tSequence.reduce(0) { $0 + $1.branchLength } }
+
+        // on one taxon
+        var rooted = tree.rooted(onOutgroup: ["A"])
+        XCTAssertTrue(rooted.isRooted)
+        XCTAssertEqual(rooted.root.descendants.map { leaves($0) }, [["A"], ["B", "C", "D", "E"]], "the outgroup on one side, the rest on the other")
+        XCTAssertEqual(length(rooted), length(tree), accuracy: 1e-9, "the lengths of the branches are kept")
+        XCTAssertEqual(tree.root.descendants.count, 3, "the tree it was made from is as it was")
+
+        // on several taxa that are a group of the tree
+        rooted = tree.rooted(onOutgroup: ["E", "D"])
+        XCTAssertEqual(rooted.root.descendants.map { leaves($0) }, [["D", "E"], ["A", "B", "C"]])
+        XCTAssertEqual(length(rooted), length(tree), accuracy: 1e-9)
+        XCTAssertEqual(rooted.tSequence.filter { $0.isLeaf }.count, 5)
+        rooted = tree.rooted(onOutgroup: ["A", "B"])
+        XCTAssertEqual(Set(rooted.root.descendants.map { leaves($0) }), [["A", "B"], ["C", "D", "E"]])
+
+        // taxa that are not a group of this tree: on the first of them
+        rooted = tree.rooted(onOutgroup: ["C", "A"])
+        XCTAssertEqual(rooted.root.descendants.map { leaves($0) }, [["C"], ["A", "B", "D", "E"]])
+
+        // taxa that are not in the tree are passed over
+        XCTAssertEqual(tree.rooted(onOutgroup: ["Z", "B"]).root.descendants.map { leaves($0) }, [["B"], ["A", "C", "D", "E"]])
+        XCTAssertTrue(tree.rooted(onOutgroup: ["Z"]) === tree)
+        XCTAssertTrue(tree.rooted(onOutgroup: []) === tree)
+
+        // a tree that has a root can be rooted elsewhere
+        let clock = try Tree(newickString: "((A:1,B:1):1,(C:1,(D:1,E:1):1):1);")
+        XCTAssertTrue(clock.isRooted)
+        rooted = clock.rooted(onOutgroup: ["E"])
+        XCTAssertEqual(rooted.root.descendants.map { leaves($0) }, [["E"], ["A", "B", "C", "D"]])
+        XCTAssertEqual(rooted.tSequence.count, 9, "five taxa, and four nodes within: the old root is gone")
+        XCTAssertEqual(length(rooted), length(clock), accuracy: 1e-9)
+    }
+
+    /// A tree with a root of its own (a molecular clock) keeps it, unless the
+    /// root is set aside; a tree without one is rooted on the outgroup.
+    func testTheTreeSetRootsTreesByTheirKind() throws {
+        let treeSet = TreeSet(frameOnCanvas: frame, analysis: analysis)
+        let summary = TreeSetSummary(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [treeSet, summary]
+        try connect(treeSet, to: summary, .treeSummary)
+        treeSet.burninFraction = 0
+
+        // trees without a root, and no data before the Tree Set: the first taxon is the outgroup
+        treeSet.trees = try ["(B:1,A:1,(C:1,(D:1,E:1):1):1);", "(B:1,A:1,(C:1,(D:1,E:1):1):1);", "(B:1,C:1,(A:1,(D:1,E:1):1):1);"].map { try Tree(newickString: $0) }
+        XCTAssertEqual(treeSet.outgroup, ["B"])
+        XCTAssertFalse(treeSet.keepsRootOfTrees)
+        XCTAssertEqual(treeSet.displayTree(treeSet.trees[0]).root.descendants.map { leaves($0) }, [["B"], ["A", "C", "D", "E"]])
+        treeSet.outgroupOverride = ["D", "E"]
+        XCTAssertEqual(treeSet.displayTree(treeSet.trees[0]).root.descendants.map { leaves($0) }, [["D", "E"], ["A", "B", "C"]])
+
+        // the consensus is rooted on the same outgroup, and keeps its support values
+        var consensus = try XCTUnwrap(summary.consensus())
+        XCTAssertFalse(consensus.isRooted)
+        XCTAssertEqual(consensus.tree.root.descendants.map { leaves($0) }, [["D", "E"], ["A", "B", "C"]])
+        let support = Dictionary(uniqueKeysWithValues: consensus.tree.tSequence.filter { !$0.isLeaf && !$0.isRoot }.map { (leaves($0).sorted().joined(), $0.name) })
+        XCTAssertEqual(support["AB"] ?? support["CDE"], "67", "the group in two of the three trees: \(support)")
+
+        // trees with a root of their own keep it, whatever the outgroup
+        treeSet.trees = try ["((A:1,B:1):1,(C:1,(D:1,E:1):1):1);", "((A:1,B:1):1,(C:1,(D:1,E:1):1):1);", "((A:1,C:1):1,(B:1,(D:1,E:1):1):1);"].map { try Tree(newickString: $0) }
+        XCTAssertTrue(treeSet.keepsRootOfTrees)
+        XCTAssertTrue(treeSet.displayTree(treeSet.trees[0]) === treeSet.trees[0], "a molecular clock says where the root is")
+        consensus = try XCTUnwrap(summary.consensus())
+        XCTAssertTrue(consensus.isRooted)
+        XCTAssertEqual(Dictionary(uniqueKeysWithValues: consensus.groups.map { ($0.taxa.joined(), ($0.frequency * 100).rounded()) }), ["DE": 100, "AB": 67, "CDE": 67])
+        XCTAssertEqual(Set(consensus.tree.root.descendants.map { leaves($0) }), [["A", "B"], ["C", "D", "E"]], "the consensus has its root where the trees have theirs")
+
+        // unless that root is set aside: then they are rooted on the outgroup after all
+        treeSet.ignoresRootOfTrees = true
+        XCTAssertFalse(treeSet.keepsRootOfTrees)
+        XCTAssertEqual(treeSet.displayTree(treeSet.trees[0]).root.descendants.map { leaves($0) }, [["D", "E"], ["A", "B", "C"]])
+        XCTAssertFalse(try XCTUnwrap(summary.consensus()).isRooted)
+        treeSet.outgroupOverride = []
+        XCTAssertEqual(treeSet.displayTree(treeSet.trees[0]).root.descendants.map { leaves($0) }, [["A"], ["B", "C", "D", "E"]], "the first taxon, with no other outgroup")
+
+        // saved with the document
+        treeSet.outgroupOverride = ["C"]
+        let data = try NSKeyedArchiver.archivedData(withRootObject: analysis!, requiringSecureCoding: false)
+        let restoredAnalysis = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: data) as? Analysis)
+        let restored = try XCTUnwrap(restoredAnalysis.tools.first as? TreeSet)
+        XCTAssertEqual(restored.outgroupOverride, ["C"])
+        XCTAssertTrue(restored.ignoresRootOfTrees)
+
+        // the chooser of the outgroup
+        let chooser = OutgroupChooser(taxa: ["A", "B", "C", "D", "E"], outgroup: ["C"], explanation: "", fallback: "the first taxon")
+        XCTAssertEqual(chooser.chosen, ["C"])
+        chooser.checkboxes[4].state = .on
+        XCTAssertEqual(chooser.chosen, ["C", "E"])
+        chooser.clear(nil)
+        XCTAssertEqual(chooser.chosen, [])
     }
 
     // MARK: - Number Set Summary
