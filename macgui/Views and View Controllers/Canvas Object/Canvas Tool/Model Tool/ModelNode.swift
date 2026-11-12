@@ -74,6 +74,13 @@ class ModelNode: Connectable {
         didSet { NotificationCenter.default.post(name: .didUpdateDocument, object: self) }
     }
 
+    /// For a variable on a plate whose element is not numbered by the index of the loop alone but by a
+    /// formula of it (x[i+1]; x[i+(j*2)-2] in two loops, filling one vector): the formula, in Rev, with
+    /// @index1@ for the index of the outermost plate, @index2@ for the next. Nil for x[i], x[i][j].
+    var elementIndex: String? {
+        didSet { NotificationCenter.default.post(name: .didUpdateDocument, object: self) }
+    }
+
     /// For a tree that carries a character (a birth-death process whose rates depend on a state):
     /// the data the character is observed to be at the tips, besides the tree itself.
     var observedCharacters: DataExpression? {
@@ -136,6 +143,7 @@ class ModelNode: Connectable {
         self.observedDataExpression = aDecoder.decodeObject(forKey: "observedDataExpression") as? DataExpression
         self.alternative = aDecoder.decodeObject(forKey: "alternative") as? RevAlternative
         self.observedCharacters = aDecoder.decodeObject(forKey: "observedCharacters") as? DataExpression
+        self.elementIndex = aDecoder.decodeObject(forKey: "elementIndex") as? String
         super.init(coder: aDecoder)
     }
     
@@ -152,6 +160,7 @@ class ModelNode: Connectable {
         coder.encode(preferredMoves, forKey: "preferredMoves")
         coder.encode(observedDataExpression, forKey: "observedDataExpression")
         coder.encode(observedCharacters, forKey: "observedCharacters")
+        coder.encode(elementIndex, forKey: "elementIndex")
         coder.encode(alternative, forKey: "alternative")
         super.encode(with: coder)
     }

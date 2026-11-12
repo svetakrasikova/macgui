@@ -1955,7 +1955,7 @@ class ReadTreeTests: XCTestCase {
                 // (several, with commas between them)
                 if let only = only, !only.components(separatedBy: ",").contains(where: { id.contains($0) }) { continue }
                 let text = inlined(script, root: folder)
-                let dataFile = fileRead(by: ["readDiscreteCharacterData", "readContinuousCharacterData", "readCharacterDataDelimited"], in: text, root: folder)
+                let dataFile = fileRead(by: ["readDiscreteCharacterData", "readContinuousCharacterData", "readCharacterDataDelimited", "readCharacterData"], in: text, root: folder)
                 let continuous = fileRead(by: ["readContinuousCharacterData"], in: text, root: folder) != nil
                 let treeFile = fileRead(by: ["readTrees", "readBranchLengthTrees"], in: text, root: folder)
 
@@ -1974,7 +1974,7 @@ class ReadTreeTests: XCTestCase {
                 var connected: [String] = []
                 // every matrix the script reads, in the order it reads them
                 var all: [DataMatrix] = []
-                for dataFile in filesRead(by: ["readDiscreteCharacterData", "readContinuousCharacterData", "readCharacterDataDelimited"], in: text, root: folder) {
+                for dataFile in filesRead(by: ["readDiscreteCharacterData", "readContinuousCharacterData", "readCharacterDataDelimited", "readCharacterData"], in: text, root: folder) {
                     if let matrices = try? ReadData(frameOnCanvas: frame, analysis: analysis).readMatrixDataTask(dataFile), !matrices.isEmpty {
                         all.append(matrices[0])
                         connected.append("data \(dataFile.lastPathComponent) (\(matrices[0].dataType))")

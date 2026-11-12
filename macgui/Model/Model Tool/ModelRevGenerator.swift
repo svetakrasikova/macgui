@@ -211,8 +211,8 @@ class ModelRevGenerator {
 
         var body: [String] = []
         movesAfterModel = []
-        for node in ordered {
-            body.append(contentsOf: declaration(of: node))
+        for group in groups {
+            body.append(contentsOf: group.count == 1 ? declaration(of: group[0]) : declaration(together: group))
         }
         if !movesAfterModel.isEmpty {
             body.append(contentsOf: movesAfterModel + [""])
@@ -307,36 +307,108 @@ class ModelRevGenerator {
            name.range(of: "(\\[[0-9]+\\])+$", options: .regularExpression) != nil {
             let base = String(name[..<bracket])
             // (unless the loop goes on from the element: x[i] from x[i-1], from 2 on)
+            // (or the loop numbers its elements by a formula, from the one after this on: x[i + 1])
             if let whole = model.nodes.first(where: { $0.parameterName == base }), whole !== node, !list.contains(whole),
-               (plates(of: whole).last?.lowerRange ?? 1) <= 1 {
+               (plates(of: whole).last?.lowerRange ?? 1) <= 1, whole.elementIndex == nil {
                 list.append(whole)
             }
         }
         return list
     }
 
+    /// The nodes in the order they are written, in groups. A group is one variable, as a rule. It is
+    /// several where variables on one plate go on from one another (a[i] from b[i], and b[i + 1]
+    /// from a[i]): those are written together, in one loop.
+    private var groups: [[ModelNode]] = []
+
     /// Parents before children.
     private func nodesInDependencyOrder() -> [ModelNode] {
-        var ordered: [ModelNode] = []
-        var state: [ObjectIdentifier: Int] = [:]    // 1 = being visited, 2 = done
+        // strongly connected components, each after those it depends on (Tarjan)
+        var number: [ObjectIdentifier: Int] = [:]
+        var low: [ObjectIdentifier: Int] = [:]
+        var onStack = Set<ObjectIdentifier>()
+        var stack: [ModelNode] = []
+        var counter = 0
+        var found: [[ModelNode]] = []
         func visit(_ node: ModelNode) {
             let id = ObjectIdentifier(node)
-            if state[id] == 2 { return }
-            if state[id] == 1 {
-                problems.append("\(node.descriptiveName): the model has a cycle through this variable.")
-                return
+            number[id] = counter
+            low[id] = counter
+            counter += 1
+            stack.append(node)
+            onStack.insert(id)
+            for parent in parents(of: node) where parent !== node && model.nodes.contains(parent) {
+                let other = ObjectIdentifier(parent)
+                if number[other] == nil {
+                    visit(parent)
+                    low[id] = min(low[id]!, low[other]!)
+                } else if onStack.contains(other) {
+                    low[id] = min(low[id]!, number[other]!)
+                }
             }
-            state[id] = 1
-            for parent in parents(of: node) where model.nodes.contains(parent) {
-                visit(parent)
+            if low[id] == number[id] {
+                var members: [ModelNode] = []
+                while let last = stack.popLast() {
+                    onStack.remove(ObjectIdentifier(last))
+                    members.append(last)
+                    if last === node { break }
+                }
+                found.append(members)
             }
-            state[id] = 2
-            ordered.append(node)
         }
-        for node in model.nodes {
+        for node in model.nodes where number[ObjectIdentifier(node)] == nil {
             visit(node)
         }
-        return ordered
+        groups = found.map { members in
+            guard members.count > 1 else { return members }
+            // Variables that depend on one another: on one plate, where each pass goes on from the
+            // one before, they are written in one loop. Within a pass, what a variable is given as
+            // it stands (not as text that names an element) comes before it.
+            let position = { (node: ModelNode) in self.model.nodes.firstIndex(of: node) ?? 0 }
+            var left = members.sorted { position($0) < position($1) }
+            let shared = plates(of: left[0])
+            let onOnePlate = !shared.isEmpty && left.allSatisfy { node in
+                let own = plates(of: node)
+                return own.count == shared.count && zip(own, shared).allSatisfy { $0 === $1 }
+            }
+            var inOrder: [ModelNode] = []
+            while onOnePlate, let next = left.first(where: { node in
+                !node.distributionParameters.contains { value in
+                    guard let parent = value as? ModelNode, parent !== node else { return false }
+                    return left.contains { $0 === parent }
+                }
+            }) {
+                inOrder.append(next)
+                left.removeAll { $0 === next }
+            }
+            if !left.isEmpty {
+                problems.append("\(left[0].descriptiveName): the model has a cycle through this variable.")
+                return inOrder + left
+            }
+            return inOrder
+        }
+        return groups.flatMap { $0 }
+    }
+
+    /// Set while variables that go on from one another are written, each without the loop around it.
+    private var writingTogether = false
+    private var afterTogether: [String] = []
+
+    /// Variables on one plate that go on from one another, in one loop.
+    private func declaration(together members: [ModelNode]) -> [String] {
+        let plates = self.plates(of: members[0])
+        writingTogether = true
+        afterTogether = []
+        var lines: [String] = []
+        for node in members {
+            lines.append(contentsOf: declaration(of: node))
+        }
+        writingTogether = false
+        guard !lines.isEmpty else { return [] }
+        for plate in plates.reversed() {
+            lines = ["for (\(plate.index) in \(max(plate.lowerRange, 1)):\(size(of: plate))) {"] + lines.map { "    " + $0 } + ["}"]
+        }
+        return lines + afterTogether + [""]
     }
 
     /// The plates a node is on, outermost first.
@@ -349,10 +421,31 @@ class ModelRevGenerator {
         return chain
     }
 
+    /// "(a + b)" as "a + b", if the brackets at its ends are a pair.
+    static func withoutOuterBrackets(_ text: String) -> String {
+        guard text.hasPrefix("("), text.hasSuffix(")") else { return text }
+        var depth = 0
+        for (offset, character) in text.enumerated() {
+            if character == "(" { depth += 1 } else if character == ")" { depth -= 1 }
+            if depth == 0 && offset < text.count - 1 { return text }
+        }
+        return String(text.dropFirst().dropLast())
+    }
+
     /// How `node` is referred to from a statement inside `plates`: with an
     /// index for every plate they share, and as a whole container otherwise.
     private func reference(to node: ModelNode, from plates: [Loop]) -> String {
         var text = names[ObjectIdentifier(node)] ?? "?"
+        if let formula = node.elementIndex {
+            // numbered by a formula of the indices of its plates: one vector, filled from all of them
+            let own = self.plates(of: node)
+            guard own.allSatisfy({ plate in plates.contains { $0 === plate } }) else { return text }
+            var position = formula
+            for (level, plate) in own.enumerated() {
+                position = position.replacingOccurrences(of: "@index\(level + 1)@", with: plate.index)
+            }
+            return "\(text)[\(ModelRevGenerator.withoutOuterBrackets(position))]"
+        }
         for plate in self.plates(of: node) where plates.contains(where: { $0 === plate }) {
             text += "[\(plate.index)]"
         }
@@ -640,6 +733,11 @@ class ModelRevGenerator {
 
         // wrap in the loops of the plates, innermost last
         if let line = characterClamp { statements.append(line) }
+        if writingTogether {
+            // (the loop is written once, around all the variables that go on from one another)
+            afterTogether.append(contentsOf: afterLoops)
+            return statements
+        }
         var lines = statements
         for plate in plates.reversed() {
             // (counting down where an element is worked out from one with a higher number)
@@ -745,6 +843,10 @@ class ModelRevGenerator {
                     if text == nil {
                         problems.append("\(node.descriptiveName): \(parameter.name) is one element for each pass of a plate, but the variable is on no plate.")
                     }
+                }
+                // the element that goes with each pass of a plate further out: by the index of that plate
+                for (level, plate) in plates.enumerated() {
+                    text = text?.replacingOccurrences(of: "@index\(level + 1)@", with: plate.index)
                 }
                 if literal.usesData {
                     // the data connected to the Model Tool, by the name it is read under

@@ -665,6 +665,117 @@ class RevImportTests: XCTestCase {
         XCTAssertEqual(bridge.sourceFile(file.path), 0, (bridge.takeOutput() ?? "") + script.text)
     }
 
+    func testOneVectorIsFilledFromTwoLoopsByACounter() throws {
+        let imported = model.readRev("""
+        n_obs <- 2
+        n_hid <- 3
+        for (i in 1:n_obs) {
+            obs[i] ~ dnExponential(1.0)
+        }
+        for (j in 1:n_hid) {
+            hid[j] ~ dnExponential(1.0)
+        }
+        for (j in 1:n_hid) {
+            for (i in 1:n_obs) {
+                index = i+(j*n_obs)-n_obs
+                rate[index] := obs[i] * hid[j]
+            }
+        }
+        total := sum(rate)
+        y ~ dnExponential(total)
+        """)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        // on both plates, and numbered by the formula of the counter
+        let rate = try node("rate")
+        XCTAssertEqual(rate.elementIndex, "((@index2@ + (@index1@ * 2)) - 2)")
+        XCTAssertEqual(model.plates.filter { $0.contains(node: rate) }.count, 1)
+        XCTAssertNil(try node("obs").elementIndex)
+        XCTAssertNil(model.nodes.first { $0.parameterName == "index" })
+
+        let script = try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate()
+        XCTAssertTrue(script.text.contains("rate[(k + (j * 2)) - 2] := obs[k] * hid[j]"), script.text)
+        XCTAssertTrue(script.text.contains("total := sum(rate)") || script.text.contains("sum(x=rate)"), script.text)
+
+        // RevBayes fills one vector of six rates
+        let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
+        let file = directory.appendingPathComponent("counter.Rev")
+        try ("clear()\n" + script.text + "\nmymodel = model(y)\nif (rate.size() != 6) { stop_here_wrong_size() }\n").write(to: file, atomically: true, encoding: .utf8)
+        _ = bridge.takeOutput()
+        XCTAssertEqual(bridge.sourceFile(file.path), 0, (bridge.takeOutput() ?? "") + script.text)
+
+        // it is kept with the document
+        let copy = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: NSKeyedArchiver.archivedData(withRootObject: rate)) as? ModelNode)
+        XCTAssertEqual(copy.elementIndex, rate.elementIndex)
+    }
+
+    func testVectorsGoOnFromOneAnotherInOneLoop() throws {
+        let imported = model.readRev("""
+        n <- 4
+        var <- v(1.0, 2.0, 3.0, 4.0, 5.0)
+        sd ~ dnExponential(1.0)
+        beta ~ dnNormal(0, 1.0)
+        log_rate[1] ~ dnUniform(-10.0, 10.0)
+        expected[1] := log_rate[1]
+        rate[1] := exp( log_rate[1] )
+        for (i in 1:n) {
+            index = i+1
+            expected[i] := log_rate[i] + beta * ln( var[index] / var[i] )
+            log_rate[index] ~ dnNormal( mean=expected[i], sd=sd )
+            rate[index] := exp( log_rate[index] )
+        }
+        total := sum(rate)
+        y ~ dnExponential(total)
+        """)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        // each pass draws the element after its own, from what the pass works out of the one before
+        XCTAssertEqual(try node("log_rate").elementIndex, "(@index1@ + 1)")
+        XCTAssertNil(try node("expected").elementIndex)
+        // the element the loop defines again is what the loop makes it
+        XCTAssertNil(model.nodes.first { $0.parameterName == "expected[1]" })
+        XCTAssertNotNil(model.nodes.first { $0.parameterName == "log_rate[1]" })
+        // the two are drawn as depending on each other
+        let expected = try node("expected"), logRate = try node("log_rate")
+        func dependsOn(_ node: ModelNode, _ other: ModelNode, seen: [ModelNode] = []) -> Bool {
+            let parents = model.edges.filter { $0.to === node }.compactMap { $0.from as? ModelNode }.filter { parent in !seen.contains { $0 === parent } }
+            return parents.contains { $0 === other } || parents.contains { dependsOn($0, other, seen: seen + [node]) }
+        }
+        XCTAssertTrue(dependsOn(logRate, expected))
+        XCTAssertTrue(dependsOn(expected, logRate))
+
+        // written in one loop, in the order of a pass
+        let script = try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate()
+        let lines = script.text.components(separatedBy: "\n")
+        let first = try XCTUnwrap(lines.firstIndex { $0.hasPrefix("    expected[i] := ") }, script.text)
+        let second = try XCTUnwrap(lines.firstIndex { $0.hasPrefix("    log_rate[i + 1] ~ dnNormal(mean=expected[i]") }, script.text)
+        let third = try XCTUnwrap(lines.firstIndex { $0.hasPrefix("    rate[i + 1] := exp(") }, script.text)
+        XCTAssertLessThan(first, second, script.text)
+        XCTAssertLessThan(second, third, script.text)
+        let opened = try XCTUnwrap(lines[..<first].lastIndex { $0.hasPrefix("for (i in 1:4) {") }, script.text)
+        // (what only follows from them has a loop of its own, after theirs)
+        XCTAssertFalse(lines[opened..<second].contains("}"), "one loop holds the two that go on from one another\n" + script.text)
+        XCTAssertNil(model.nodes.first { ($0.parameterName ?? "").hasPrefix("expected_1_") }, "nothing is left of the element the loop defines again")
+
+        // RevBayes builds it: five rates, the first given and four that the loop makes
+        let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
+        let file = directory.appendingPathComponent("together.Rev")
+        try ("clear()\n" + script.text + "\nmymodel = model(y)\nif (rate.size() != 5) { stop_here_wrong_size() }\n").write(to: file, atomically: true, encoding: .utf8)
+        _ = bridge.takeOutput()
+        XCTAssertEqual(bridge.sourceFile(file.path), 0, (bridge.takeOutput() ?? "") + script.text)
+    }
+
+    func testARangeOfNumbersIsAVector() throws {
+        let imported = model.readRev("""
+        n <- 4
+        times <- 10 * (1:n) / n
+        steps <- abs( -2.0 * seq(1, 7, 2) )
+        a ~ dnDirichlet(times)
+        b ~ dnDirichlet(steps)
+        """)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        XCTAssertEqual(((try node("times").constantValue as? TypeBundle)?.value as? [NSNumber])?.map { $0.doubleValue }, [2.5, 5, 7.5, 10])
+        XCTAssertEqual(((try node("steps").constantValue as? TypeBundle)?.value as? [NSNumber])?.map { $0.doubleValue }, [2, 6, 10, 14])
+    }
+
     func testVectorsAndNestedPlates() throws {
         let imported = model.readRev("""
         alpha <- v(1, 1, 1, 1)

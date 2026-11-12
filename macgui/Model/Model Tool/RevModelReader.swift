@@ -371,7 +371,7 @@ class RevModelReader {
             case .assignment(let target, let op, let value):
                 assignment(target: target, op: op, value: value)
             case .expression(let expression):
-                self.expression(expression)
+                self.expression(withoutCounters(expression))
             }
         }
     }
@@ -443,6 +443,7 @@ class RevModelReader {
         frames.append(frame)
         values[index] = nil
         process(body)
+        joinVariablesThatGoOnFromOneAnother(in: frame)
         frames.removeLast()
     }
 
@@ -688,6 +689,11 @@ class RevModelReader {
             let l = evaluate(left), r = evaluate(right)
             // words joined into one: the name of a file put together from its parts
             if op == "+", case .string(let a)? = l, case .string(let b)? = r { return .string(a + b) }
+            // the whole numbers from one to another, as a vector: 1:n
+            if op == ":", case .number(let first, _)? = l, case .number(let last, _)? = r,
+               first == first.rounded(), last == last.rounded(), last >= first, last - first <= 100000 {
+                return .vector((Int(first)...Int(last)).map { Double($0) }, isInteger: true, isSimplex: false)
+            }
             switch (l, r, op) {
             case (.taxaLinear(let a, let b)?, .number(let c, _)?, "+"): return .taxaLinear(a, b + c)
             case (.number(let c, _)?, .taxaLinear(let a, let b)?, "+"): return .taxaLinear(a, b + c)
@@ -771,7 +777,17 @@ class RevModelReader {
                 guard plain.count == 1, case .number(let value, let isInteger)? = evaluate(plain[0]) else { return nil }
                 if function == "Probability" && (value < 0 || value > 1) { return nil }
                 return .number(value, isInteger: isInteger)
+            case "seq":
+                // numbers a step apart: seq(1, 9, 2)
+                guard plain.count == 3, case .number(let first, let a)? = evaluate(plain[0]), case .number(let last, let b)? = evaluate(plain[1]),
+                      case .number(let step, let c)? = evaluate(plain[2]), step != 0, (last - first) / step >= 0, (last - first) / step <= 100000 else { return nil }
+                let count = Int(((last - first) / step + 1e-9).rounded(.down)) + 1
+                return .vector((0..<count).map { first + Double($0) * step }, isInteger: a && b && c, isSimplex: false)
             case "abs", "sqrt", "ln", "log", "exp", "floor", "ceil", "round":
+                // (of each of the numbers of a vector)
+                if function == "abs", plain.count == 1, case .vector(let numbers, let isInteger, _)? = evaluate(plain[0]) {
+                    return .vector(numbers.map { abs($0) }, isInteger: isInteger, isSimplex: false)
+                }
                 guard plain.count == 1, case .number(let value, let isInteger)? = evaluate(plain[0]) else { return nil }
                 switch function {
                 case "abs": return .number(abs(value), isInteger: isInteger)
@@ -1035,7 +1051,79 @@ class RevModelReader {
     // MARK: - Assignments
 
     /// The name a statement assigns to, and the loops whose index it is assigned by.
+    // MARK: - Counters
+
+    /// Numbers the script works out from the indices of its loops, to number elements by: index = i + 1.
+    private var counters: [String: RevExpr] = [:]
+
+    /// The formula the element being defined is numbered by, and the variable it is of, if it is not
+    /// numbered by the indices of the loops alone.
+    private var targetIndex: (name: String, text: String)?
+
+    /// A formula of the indices of the loops, as Rev text with @index1@ for the outermost loop's index.
+    private func indexText(_ expression: RevExpr) -> String? {
+        switch expression {
+        case .number(let value, _):
+            return value == value.rounded() && abs(value) < 1e9 ? String(Int(value)) : nil
+        case .name(let name):
+            if let level = frames.firstIndex(where: { $0.index == name }) { return "@index\(level + 1)@" }
+            if let counter = counters[name] { return indexText(counter) }
+            if case .number(let value, _)? = values[name] ?? constants[name], value == value.rounded() { return String(Int(value)) }
+            return nil
+        case .unary("-", let inner):
+            return indexText(inner).map { "-" + $0 }
+        case .binary(let op, let left, let right) where ["+", "-", "*"].contains(op):
+            guard let a = indexText(left), let b = indexText(right) else { return nil }
+            return "(\(a) \(op) \(b))"
+        default:
+            return nil
+        }
+    }
+
+    /// An expression with the counters in it written out: var[index] is var[i + 1].
+    private func withoutCounters(_ expression: RevExpr) -> RevExpr {
+        guard !frames.isEmpty, !counters.isEmpty else { return expression }
+        switch expression {
+        case .name(let name):
+            if let counter = counters[name], nodes[name] == nil { return withoutCounters(counter) }
+            return expression
+        case .index(let base, let position): return .index(withoutCounters(base), withoutCounters(position))
+        case .member(let base, let member): return .member(withoutCounters(base), member)
+        case .call(let callee, let arguments):
+            return .call(withoutCounters(callee), arguments.map { RevArgument(label: $0.label, value: withoutCounters($0.value)) })
+        case .unary(let op, let inner): return .unary(op, withoutCounters(inner))
+        case .binary(let op, let left, let right): return .binary(op, withoutCounters(left), withoutCounters(right))
+        case .vector(let elements): return .vector(elements.map { withoutCounters($0) })
+        default: return expression
+        }
+    }
+
+    /// Variables of a loop that go on from one another: one is worked out from the element of another
+    /// that the pass before drew (a[i] from b[i], and b[i + 1] from a[i]). When the first was read the
+    /// other was not there yet; once the loop is read, the first is drawn as depending on it.
+    private func joinVariablesThatGoOnFromOneAnother(in frame: LoopFrame) {
+        for node in Array(nodes.values) where (framesOfNode[ObjectIdentifier(node)] ?? []).last === frame {
+            for (position, value) in node.distributionParameters.enumerated() {
+                guard let literal = value as? RevLiteral, literal.text.hasSuffix("[" + RevLiteral.platePlaceholder + "]") else { continue }
+                let name = String(literal.text.dropLast(RevLiteral.platePlaceholder.count + 2))
+                guard let other = nodes.first(where: { ModelRevGenerator.identifier(from: $0.key) == name })?.value, other !== node,
+                      other.elementIndex != nil, (framesOfNode[ObjectIdentifier(other)] ?? []).last === frame,
+                      !literal.nodes.contains(other) else { continue }
+                node.distributionParameters[position] = RevLiteral(text: literal.text, nodes: literal.nodes + [other])
+                if let edge = Connection(to: node, from: other, type: .modelParameter) { result.edges.append(edge) }
+            }
+        }
+    }
+
     private func target(_ expression: RevExpr) -> (name: String, frames: [LoopFrame])? {
+        // an element numbered by a formula of the indices of the loops: x[index], where index = i + 1
+        targetIndex = nil
+        if !frames.isEmpty, case .index(.name(let name), let position) = expression,
+           !{ if case .name(let plain) = position { return frames.contains { $0.index == plain } } else { return false } }(),
+           let text = indexText(position), (1...frames.count).allSatisfy({ text.contains("@index\($0)@") }) {
+            targetIndex = (name, text)
+            return (name, frames)
+        }
         // one element, x[1]: a variable of its own
         if let key = elementKey(expression) { return (key, []) }
         var indices: [String] = []
@@ -1051,7 +1139,17 @@ class RevModelReader {
         return (name, indices.isEmpty ? [] : frames)
     }
 
-    private func assignment(target expression: RevExpr, op: String, value: RevExpr) {
+    private func assignment(target expression: RevExpr, op: String, value written: RevExpr) {
+
+        // A number worked out from the indices of the loops, to number elements by (index = i + 1).
+        if frames.isEmpty { counters.removeAll() }
+        if op == "=" || op == "<-", !frames.isEmpty, case .name(let counter) = expression, nodes[counter] == nil,
+           RevModelReader.names(in: written).contains(where: { used in frames.contains { $0.index == used } }),
+           indexText(written) != nil {
+            counters[counter] = written
+            return
+        }
+        let value = withoutCounters(written)
 
         // A tree that is read and is asked its age (root_age := tree.rootAge()) is a tree with a root.
         if case .call(.member(.name(let asked), let method), _) = value, ["rootAge", "nodeAge", "isRoot"].contains(method) {
@@ -1783,6 +1881,24 @@ class RevModelReader {
         failedNames.remove(name)
         framesOfNode[ObjectIdentifier(node)] = nodeFrames
         lineOfNode[ObjectIdentifier(node)] = line
+        if let formula = targetIndex, formula.name == name, !nodeFrames.isEmpty { node.elementIndex = formula.text }
+        // An element that was given on its own before the loop (x[1]) and that the loop defines again
+        // is what the loop makes it: the one given before is left out, unless something uses it.
+        if node.elementIndex == nil, nodeFrames.count == 1, let innermost = nodeFrames.last, innermost.upper >= innermost.lower {
+            for position in innermost.lower...innermost.upper {
+                let key = "\(name)[\(position)]"
+                guard let earlier = nodes[key], !result.edges.contains(where: { $0.from === earlier }) else { continue }
+                nodes[key] = nil
+                result.nodes.removeAll { $0 === earlier }
+                // (and with it the constants that were made for it alone)
+                let givenToIt = result.edges.filter { $0.to === earlier }.compactMap { $0.from as? ModelNode }
+                result.edges.removeAll { $0.to === earlier }
+                for constant in givenToIt where constant.nodeType == .constant && !result.edges.contains(where: { $0.from === constant }) {
+                    for (known, value) in nodes where value === constant { nodes[known] = nil }
+                    result.nodes.removeAll { $0 === constant }
+                }
+            }
+        }
         // Where the loop starts later, the elements before it that were given
         // as plain numbers (x[1] <- 1) are constants of the graph: the vector is not whole without them.
         if let innermost = nodeFrames.last, nodeFrames.count == 1, innermost.lower > 1, let kind = node.node as? PaletteVariable {
@@ -1944,6 +2060,37 @@ class RevModelReader {
             return nil
         }
 
+        // An element of a variable that is numbered by a formula of the loop's index (x[i + 1] is
+        // defined in each pass): the element of this pass is the variable itself; any other (x[i],
+        // the one the pass before defined) is kept as it is written.
+        if case .index(.name(let whole), let position) = argument, let numbered = nodes[whole], let own = numbered.elementIndex {
+            let ownFrames = framesOfNode[ObjectIdentifier(numbered)] ?? []
+            if ownFrames.count == ownerFrames.count, zip(ownFrames, ownerFrames).allSatisfy({ $0 === $1 }), indexText(position) == own {
+                return numbered
+            }
+            if let reckoned = modelText(position) {
+                var mentioned: [ModelNode] = whole != owner ? [numbered] : []
+                for element in elementNames(of: whole) {
+                    if pending[element] != nil { _ = materialize(element, for: Parameter(name: parameter.name, type: parameter.type, dimension: 0, description: "")) }
+                    if let node = nodes[element], !mentioned.contains(node) { mentioned.append(node) }
+                }
+                return RevLiteral(text: "\(ModelRevGenerator.identifier(from: whole))[\(reckoned)]", nodes: mentioned)
+            }
+        }
+        // An element, by the index of the loop, of a variable of which only the first elements are
+        // there so far (x[1] before the loop): the loop goes on from them. Kept as it is written.
+        if case .index(.name(let whole), .name(let index)) = argument, ownerFrames.last?.index == index,
+           nodes[whole] == nil, pending[whole] == nil, values[whole] == nil, !elementNames(of: whole).isEmpty {
+            var mentioned: [ModelNode] = []
+            for element in elementNames(of: whole) {
+                if pending[element] != nil { _ = materialize(element, for: Parameter(name: parameter.name, type: parameter.type, dimension: 0, description: "")) }
+                if let node = nodes[element], !mentioned.contains(node) { mentioned.append(node) }
+            }
+            if !mentioned.isEmpty {
+                return RevLiteral(text: "\(ModelRevGenerator.identifier(from: whole))[\(RevLiteral.platePlaceholder)]", nodes: mentioned)
+            }
+        }
+
         // An element reckoned from the index of the loop (x[i-1], the one before):
         // kept as it is written, and drawn as depending on the variable, or on
         // the first elements of the variable itself where it goes on from them.
@@ -1951,6 +2098,10 @@ class RevModelReader {
            RevModelReader.names(in: position).contains(innermost.index), !{ if case .name = position { return true } else { return false } }(),
            let reckoned = modelText(position) {
             var mentioned: [ModelNode] = []
+            // (a vector of numbers the script gave: a constant of the graph, of which this is an element)
+            if whole != owner, nodes[whole] == nil, case .vector? = pending[whole]?.value {
+                _ = materialize(whole, for: Parameter(name: parameter.name, type: parameter.type, dimension: 1, description: ""))
+            }
             if whole != owner, let node = nodes[whole] { mentioned.append(node) }
             for element in elementNames(of: whole) {
                 if pending[element] != nil { _ = materialize(element, for: Parameter(name: parameter.name, type: parameter.type, dimension: 0, description: "")) }
@@ -2026,11 +2177,16 @@ class RevModelReader {
             if let node = nodes[name] {
                 let own = framesOfNode[ObjectIdentifier(node)] ?? []
                 // an index has to be that of a plate both variables are on
-                for case let index? in indexNames where !own.contains(where: { $0.index == index }) {
+                // (the loop itself, not another loop that calls its index the same)
+                for case let index? in indexNames where !own.contains(where: { frame in frame.index == index && ownerFrames.contains { $0 === frame } }) {
                     // A vector that is not on the plate, by the index of the plate:
                     // the element that goes with each pass (the rate of each part).
                     if indices.count == 1, ownerFrames.last?.index == index {
                         return RevLiteral(text: ModelRevGenerator.identifier(from: name) + "[" + RevLiteral.platePlaceholder + "]", nodes: [node])
+                    }
+                    // (by the index of a loop further out: the element that goes with each pass of that one)
+                    if indices.count == 1, own.isEmpty, let level = ownerFrames.firstIndex(where: { $0.index == index }) {
+                        return RevLiteral(text: ModelRevGenerator.identifier(from: name) + "[@index\(level + 1)@]", nodes: [node])
                     }
                     note("\(name) is not on the plate with index \(index).")
                     return nil
