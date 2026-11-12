@@ -507,6 +507,54 @@ class ReadTreeTests: XCTestCase {
 
     // MARK: - What a tool says when the pointer is over it
 
+    // MARK: - The tree of an earlier analysis
+
+    static let summaryTreeScript = """
+    trees = readTreeTrace("output/horses_iso_Constant.trees", treetype = "clock", burnin = 0.1)
+    maptree = mapTree(trace=trees, conditionalAges=TRUE)
+    taxa <- maptree.taxa()
+    n_taxa <- taxa.size()
+    NUM_INTERVALS = ceil((n_taxa - 1) / 2)
+    MAX_AGE = maptree.rootAge()
+    for (i in 1:NUM_INTERVALS) {
+        pop_size[i] ~ dnUniform(0, 1E8 * MAX_AGE)
+        pop_size[i].setValue(100000)
+        moves.append( mvScale(pop_size[i], lambda=0.1, tune=true, weight=2.0) )
+        num_events[i] <- ceil( (n_taxa-1) / NUM_INTERVALS )
+    }
+    psi ~ dnCoalescentSkyline(theta=pop_size, events_per_interval=num_events, method="events", taxa=taxa)
+    psi.clamp(maptree)
+    interval_times := psi.getIntervalAges()
+    for (i in 1:3) {
+        changePoints[i] <- i * ((MAX_AGE)/4)
+    }
+    watched_times := changePoints
+    mymodel = model(psi)
+    """
+
+    func testAModelOfTheTreeAnEarlierAnalysisFound() throws {
+        // without the tree, the model waits for it and says so
+        let (waiting, _) = try modelAnalysis(withData: false, connected: false)
+        let first = waiting.readRev(ReadTreeTests.summaryTreeScript)
+        XCTAssertTrue(first.problems.isEmpty, first.notesText)
+        XCTAssertTrue(first.notes.contains { $0.needsData }, first.notesText)
+
+        // with a Read Tree tool that holds the tree, it is the tree the model is about
+        let (model, _) = try modelAnalysis(withData: false, connected: true)
+        let second = model.readRev(ReadTreeTests.summaryTreeScript)
+        XCTAssertTrue(second.notes.isEmpty, second.notesText)
+        let psi = try XCTUnwrap(model.nodes.first { $0.parameterName == "psi" })
+        XCTAssertEqual((psi.observedValue as? TypeBundle)?.inputTreeNumber, 1, "the tree is what is observed")
+        let sizes = try XCTUnwrap(model.nodes.first { $0.parameterName == "pop_size" })
+        XCTAssertEqual(model.plates.first { $0.contains(node: sizes) }?.upperRange, 2, "five taxa: four coalescent events, in two intervals")
+
+        let largest = try XCTUnwrap((sizes.distributionParameters.last as? ModelNode)?.constantValue as? NSNumber, "the age of the root is read off the tree")
+        XCTAssertGreaterThan(largest.doubleValue, 0)
+        let text = try build(model, named: "summary-tree")
+        XCTAssertTrue(text.contains("psi.clamp(tree_1)"), text)
+        XCTAssertTrue(text.contains("tree_1 <- readTrees("), text)
+    }
+
     // MARK: - A condition in a loop
 
     static let relaxedScript = """

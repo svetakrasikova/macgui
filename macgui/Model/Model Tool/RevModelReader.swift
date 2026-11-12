@@ -198,6 +198,8 @@ class RevModelReader {
     }
 
     private static let treeReaders: Set<String> = ["readTrees", "readBranchLengthTrees"]
+    /// Functions that sum up the trees an analysis sampled as one tree.
+    private static let treeSummaries: Set<String> = ["mapTree", "mccTree", "consensusTree"]
 
     /// Methods of data that give data made from it, and functions that put data together.
     private static let dataTransforms: Set<String> = ["expandCharacters", "translateCharacters"]
@@ -897,6 +899,16 @@ class RevModelReader {
                 return .treeTaxa(number)
             case (.tree(let number), "ntips") where number <= trees.count:
                 return .number(Double(trees[number - 1].taxonNames.count), isInteger: true)
+            case (.tree(let number), "rootAge") where number <= trees.count:
+                // the age of the root: the greatest distance from it to a tip, along the branches
+                let tree = trees[number - 1]
+                var height: [ObjectIdentifier: Double] = [ObjectIdentifier(tree.root): 0]
+                for node in tree.tSequence.reversed() where node !== tree.root {      // ancestors before descendants
+                    let above = node.ancestor.flatMap { height[ObjectIdentifier($0)] } ?? 0
+                    height[ObjectIdentifier(node)] = above + max(node.branchLength, 0)
+                }
+                guard let tallest = height.values.max(), tallest > 0 else { return nil }
+                return .number(tallest, isInteger: false)
             case (.treeTaxa(let number), "size") where number <= trees.count:
                 return .number(Double(trees[number - 1].taxonNames.count), isInteger: true)
             case (.vector(let numbers, _, _), "size"):
@@ -992,6 +1004,17 @@ class RevModelReader {
 
     private func assignment(target expression: RevExpr, op: String, value: RevExpr) {
 
+        // The trees an earlier analysis sampled, and the tree that sums them up
+        // (trees = readTreeTrace(...); maptree = mapTree(trees)): for the model
+        // these are trees that are read, those of the Read Tree tool connected to it.
+        if op == "<-" || op == "=", case .name(let name) = expression, case .call(.name(let function), _) = value, nodes[name] == nil {
+            if function == "readTreeTrace" {
+                values[name] = .trees
+            } else if RevModelReader.treeSummaries.contains(function) {
+                values[name] = .tree(1)
+                pending[name] = Pending(value: .tree(1), frames: [], line: currentLine)
+            }
+        }
         if (op == "<-" || op == "=") && (RevModelReader.isAnalysis(value) || RevModelReader.isAnalysis(expression)) {
             // a move put into a list of moves: moves[i++] = mvScale(x, weight=1)
             noteMove(call: value)
@@ -1135,6 +1158,12 @@ class RevModelReader {
                 }
                 // another variable: another name for it
                 if defineAlias(name: name, frames: targetFrames, of: value) { return }
+                // another name for something that waits for the data or the tree: it waits with it
+                if case .name(let other) = value, failedNames.contains(other) || dataDependent.contains(other) {
+                    failedNames.insert(name)
+                    if dataDependent.contains(other) { dataDependent.insert(name) }
+                    return
+                }
             }
             guard let (function, arguments) = functionCall(value) else {
                 failedNames.insert(name)
