@@ -771,8 +771,10 @@ class ReadTreeTests: XCTestCase {
     moves = VectorMoves()
     for (i in 1:num_states) {
         speciation[i] ~ dnLoguniform(1E-6, 1E2)
+        speciation[i].setValue(0.5)
         moves.append( mvScale(speciation[i], weight=1.0) )
         extinction[i] ~ dnLoguniform(1E-6, 1E2)
+        extinction[i].setValue(0.05)
         moves.append( mvScale(extinction[i], weight=1.0) )
     }
     for (i in 1:(num_states * (num_states - 1))) {
@@ -2072,7 +2074,7 @@ class ReadTreeTests: XCTestCase {
                         for (matrix, url) in script.dataFiles { try matrix.writeDataFile(dataFileURL: url) }
                         try script.writeTreeFiles()
                         let hasMoves = script.text.contains("moves.append(")
-                        var run = "clear()\n" + script.text + "\nmymodel = model(\(script.anyVariable))\n"
+                        var run = "clear()\n" + (script.seed.map { "seed(\($0))\n" } ?? "") + script.text + "\nmymodel = model(\(script.anyVariable))\n"
                         // a codon model on a whole gene takes hours for a few generations: it is only built
                         let slow = script.text.contains("fnCodon")
                         if hasMoves && !slow { run += "mymcmc = mcmc(mymodel, [mnScreen(printgen=1000)], moves)\nmymcmc.run(generations=3)\n" }

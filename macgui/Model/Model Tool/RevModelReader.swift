@@ -47,6 +47,9 @@ struct RevModelImport {
     /// The statements that could not be placed in the graph.
     var notes: [Note] = []
 
+    /// The seed of the random number generator, if the script sets one: seed(3).
+    var seed: Int?
+
     /// The number of statements about the analysis (moves, monitors, MCMC) that were passed over.
     var analysisStatements = 0
 
@@ -338,6 +341,7 @@ class RevModelReader {
     func read(_ text: String) -> RevModelImport {
         result = RevModelImport()
         process(RevParser.parse(text))
+        holdVariablesWithoutMoves()
         // in the order of the script
         let ordered = nodes.values.sorted { (lineOfNode[ObjectIdentifier($0)] ?? 0) < (lineOfNode[ObjectIdentifier($1)] ?? 0) }
         for (index, node) in ordered.enumerated() {
@@ -1372,8 +1376,25 @@ class RevModelReader {
         noteMove(call: appended[0].value)
     }
 
+    /// How many moves of the script were kept with their variables, and whether there was one that was not.
+    private var movesKept = 0
+    private var movesNotKept = false
+
+    /// A variable the script gives a value and no move stays at that value (a calibration:
+    /// x ~ dnUniform(age - 28.5, age - 15); x.setValue(0)). It is given no move here either,
+    /// provided every move of the script was understood: otherwise it may have one that was not.
+    private func holdVariablesWithoutMoves() {
+        guard movesKept > 0, !movesNotKept else { return }
+        for node in nodes.values where node.nodeType == .randomVariable && node.preferredMoves == nil
+            && node.observedValue == nil && node.startingValue != nil {
+            node.preferredMoves = []
+        }
+    }
+
     private func noteMove(call: RevExpr) {
         guard case .call(.name(let written), let arguments) = call, written.hasPrefix("mv") else { return }
+        var kept = false
+        defer { if kept { movesKept += 1 } else { movesNotKept = true } }
         // (a move may be written by another name of its: it is kept by its own)
         let known = catalog.moves.first(where: { $0.revName == written }) ?? catalog.moves.first(where: { $0.aliases.contains(written) })
         guard catalog.moves.isEmpty || known != nil else { return }
@@ -1424,6 +1445,7 @@ class RevModelReader {
         }
         let setting = MoveSetting(variable: "", revName: move, weight: weight, options: options.joined(separator: ", "), onWhole: wholeOfTarget)
         found.node.preferredMoves = (found.node.preferredMoves ?? []) + [setting]
+        kept = true
     }
 
     /// Data the script added the taxa of the table to (fossils without sequences): data.addMissingTaxa(taxa).
@@ -1433,6 +1455,11 @@ class RevModelReader {
         if case .call(.member(.name(let dataName), "addMissingTaxa"), let arguments) = expression, arguments.count == 1,
            case .data? = values[dataName], case .taxonTable? = evaluate(arguments[0].value) {
             givenMissingTaxa.insert(dataName)
+        }
+        // the seed of the random number generator is kept with the model
+        if case .call(.name("seed"), let arguments) = expression, arguments.count == 1,
+           case .number(let number, _)? = evaluate(arguments[0].value), number == number.rounded(), number >= 0, number < 1e15 {
+            result.seed = Int(number)
         }
         if RevModelReader.isAnalysis(expression) {
             noteMove(expression)
@@ -1825,6 +1852,36 @@ class RevModelReader {
     }
 
     /// How well arguments suit a distribution or function, to choose among those of one name.
+    /// The kind of number an expression written in place makes, as far as can be told without
+    /// working it out: a difference can be negative; a sum or product of positive numbers is positive.
+    private func kindOfNumber(_ expression: RevExpr) -> String? {
+        switch expression {
+        case .number(let value, _):
+            return value < 0 ? "Real" : (value <= 1 ? "Probability" : "RealPos")
+        case .name(let name):
+            if let variable = nodes[name]?.node as? PaletteVariable, variable.dimension == 0 { return variable.type }
+            if case .number(let value, _)? = values[name] ?? constants[name] ?? pending[name]?.value { return kindOfNumber(.number(value, isInteger: false)) }
+            return nil
+        case .index(let base, _):
+            if case .name(let name) = base, let variable = nodes[name]?.node as? PaletteVariable { return variable.type }
+            return nil
+        case .unary("-", _):
+            return "Real"
+        case .binary(let op, let left, let right) where ["+", "-", "*", "/"].contains(op):
+            guard let a = kindOfNumber(left), let b = kindOfNumber(right) else { return nil }
+            let positive: Set<String> = ["Probability", "RealPos", "Natural", "IntegerPos"]
+            return op != "-" && positive.contains(a) && positive.contains(b) ? "RealPos" : "Real"
+        case .call(.name(let function), _):
+            switch function {
+            case "exp", "abs", "sqrt": return "RealPos"
+            case "ln", "log": return "Real"
+            default: return nil
+            }
+        default:
+            return nil
+        }
+    }
+
     private func score(_ bound: [Int: RevExpr], _ candidate: Distribution, from here: [LoopFrame]) -> Int {
         var score = 0
         for (index, parameter) in candidate.parameters.enumerated() {
@@ -1842,6 +1899,15 @@ class RevModelReader {
                     score += 3      // exactly the type asked for
                 } else {
                     score += parameter.accepts(type: variable.type, superclasses: variable.superclasses, dimension: dimension) ? 2 : -2
+                }
+            } else if evaluate(argument) == nil, { if case .binary = argument { return true } else { return false } }(),
+                      parameter.dimension == 0, let kind = kindOfNumber(argument) {
+                // worked out from variables of the model (age - 28.5): the distribution has to take that kind of number
+                let wider: [String: [String]] = ["Probability": ["RealPos", "Real"], "RealPos": ["Real"], "Natural": ["RealPos", "Real"], "IntegerPos": ["RealPos", "Real"]]
+                if parameter.type == kind {
+                    score += 3
+                } else {
+                    score += parameter.accepts(type: kind, superclasses: wider[kind] ?? [], dimension: 0) ? 2 : -2
                 }
             } else if let value = evaluate(argument) {
                 switch value {
@@ -2432,6 +2498,7 @@ extension Model {
         let imported = RevModelReader(analysis: analysis, matrices: dataMatrices, trees: inputTrees,
                                       treeFileName: treeSources.count == 1 ? treeSources[0].fileName : nil, taxa: inputTaxa).read(text)
         guard !imported.nodes.isEmpty else { return imported }
+        seed = imported.seed
         edges = []
         plates = imported.plates
         nodes = imported.nodes
@@ -2452,6 +2519,7 @@ extension Model {
         generator.includePreferredMoves = true
         let script = try generator.generate()
         var lines = ["# Model written by the RevBayes Model Tool", ""]
+        if let seed = script.seed { lines += ["seed(\(seed))", ""] }
         lines += script.lines.map { $0.replacingOccurrences(of: placeholder.path + "/", with: dataFolder + "/") }
         while lines.last == "" { lines.removeLast() }
         lines += ["", "mymodel = model(\(script.anyVariable))"]

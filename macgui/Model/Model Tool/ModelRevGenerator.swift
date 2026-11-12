@@ -32,6 +32,10 @@ struct ModelRevScript {
     /// The Rev name of a variable of the model, to hand to `model()`.
     var anyVariable: String = ""
 
+    /// The seed of the random number generator the model asks for, if any. It is not among the
+    /// lines: an analysis sets it before them, unless it has a seed of its own.
+    var seed: Int?
+
     /// The Rev name of the tree to sample, if the model has a tree.
     var treeVariable: String?
 
@@ -124,6 +128,7 @@ class ModelRevGenerator {
         guard !model.nodes.isEmpty else { throw ModelRevError.emptyModel }
 
         script = ModelRevScript()
+        script.seed = model.seed
         problems = []
         assignNames()
         let ordered = nodesInDependencyOrder()

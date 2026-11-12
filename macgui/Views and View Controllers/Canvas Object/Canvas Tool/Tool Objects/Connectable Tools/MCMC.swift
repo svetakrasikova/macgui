@@ -350,7 +350,8 @@ class MCMC: DataTool {
         var lines: [String] = []
         lines.append("# Written by the RevBayes GUI")
         lines.append("clear()")
-        if let seed = seed {
+        // (the seed of this tool, or else the one the script the model was read from asked for)
+        if let seed = seed ?? modelScript.seed {
             lines.append("seed(\(seed))")
         }
         lines.append("")

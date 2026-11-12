@@ -807,6 +807,66 @@ class RevImportTests: XCTestCase {
         XCTAssertEqual(try ModelRevGenerator(model: whole, dataDirectory: directory, includeMoves: false).generate().anyVariable, "rate")
     }
 
+    func testAVariableGivenAValueAndNoMoveIsHeldAtIt() throws {
+        // a calibration: the difference between an age and its bounds is held at nought
+        let imported = model.readRev("""
+        moves = VectorMoves()
+        age ~ dnUniform(20, 30)
+        moves.append( mvSlide(age, weight=1.0) )
+        calibration ~ dnUniform(age - 28.5, age - 15.0)
+        calibration.setValue(0)
+        free ~ dnExponential(1.0)
+        free.setValue(2.0)
+        moves.append( mvScale(free, weight=1.0) )
+        """)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        // a difference can be negative: the variable is any real number, not a probability
+        XCTAssertEqual(try node("calibration").node.type, "Real")
+        XCTAssertEqual(try node("calibration").preferredMoves?.count, 0)
+        XCTAssertEqual(try node("free").preferredMoves?.count, 1)
+
+        let script = try ModelRevGenerator(model: model, dataDirectory: directory).generate()
+        XCTAssertFalse(script.text.contains("(calibration, weight"), script.text)
+        XCTAssertTrue(script.text.contains("calibration.setValue(0)"), script.text)
+        let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
+        let file = directory.appendingPathComponent("held.Rev")
+        try ("clear()\n" + script.text + "\nmymodel = model(\(script.anyVariable))\nmymcmc = mcmc(mymodel, [mnScreen(printgen=1000)], moves)\nmymcmc.run(generations=3)\n")
+            .write(to: file, atomically: true, encoding: .utf8)
+        _ = bridge.takeOutput()
+        XCTAssertEqual(bridge.sourceFile(file.path), 0, (bridge.takeOutput() ?? "") + script.text)
+
+        // where a move of the script was not understood, a variable without one keeps the usual moves
+        let other = Model(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)
+        other.readRev("""
+        moves = VectorMoves()
+        a ~ dnExponential(1.0)
+        a.setValue(1.0)
+        b ~ dnExponential(1.0)
+        moves.append( mvScale(b, weight=1.0) )
+        joint = mvUpDownScale(weight=1.0)
+        """)
+        XCTAssertNil(other.nodes.first { $0.parameterName == "a" }?.preferredMoves)
+    }
+
+    func testTheSeedOfAScriptIsKeptWithTheModel() throws {
+        model.readRev("seed(3)\nrate ~ dnExponential(10)\nscaled ~ dnExponential(rate)")
+        XCTAssertEqual(model.seed, 3)
+        XCTAssertEqual(try ModelRevGenerator(model: model, dataDirectory: directory).generate().seed, 3)
+        // it is written when the model is exported, and read back
+        let written = try model.revScript().text
+        XCTAssertTrue(written.contains("\nseed(3)\n"), written)
+        let second = Model(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)
+        second.readRev(written)
+        XCTAssertEqual(second.seed, 3)
+        // and saved with the document
+        let copy = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: NSKeyedArchiver.archivedData(withRootObject: model)) as? Model)
+        XCTAssertEqual(copy.seed, 3)
+        // a script that sets none leaves none
+        model.readRev("rate ~ dnExponential(10)")
+        XCTAssertNil(model.seed)
+        XCTAssertFalse(try model.revScript().text.contains("seed("))
+    }
+
     func testVectorsAndNestedPlates() throws {
         let imported = model.readRev("""
         alpha <- v(1, 1, 1, 1)

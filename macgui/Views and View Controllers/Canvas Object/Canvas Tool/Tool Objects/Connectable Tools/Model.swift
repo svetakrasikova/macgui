@@ -41,6 +41,12 @@ class Model: DataTool {
             NotificationCenter.default.post(name: .didUpdateDocument, object: self)
         }
     }
+    /// The seed of the random number generator the script the model was read from asked for
+    /// (seed(3)), so that an analysis of the model repeats exactly. Nil if it asked for none.
+    var seed: Int? {
+        didSet { if seed != oldValue { NotificationCenter.default.post(name: .didUpdateDocument, object: self) } }
+    }
+
     dynamic var plates: [Plate] = [] {
         didSet {
             NotificationCenter.default.post(name: .didUpdateDocument, object: self)
@@ -104,6 +110,7 @@ class Model: DataTool {
         nodes = aDecoder.decodeObject(forKey: Key.nodes.rawValue) as? [ModelNode] ?? []
         edges = aDecoder.decodeObject(forKey: Key.edges.rawValue) as? [Connection] ?? []
         plates = aDecoder.decodeObject(forKey: Key.plates.rawValue) as? [Plate] ?? []
+        seed = (aDecoder.decodeObject(forKey: "seed") as? NSNumber)?.intValue
         errors = aDecoder.decodeObject(forKey: Key.errors.rawValue) as? [Error] ?? []
         // models saved before trees could be given to a model have no inlet for them
         if !inlets.contains(where: { $0.type == .treedata }) {
@@ -121,6 +128,7 @@ class Model: DataTool {
         coder.encode(nodes, forKey: Key.nodes.rawValue)
         coder.encode(edges, forKey: Key.edges.rawValue)
         coder.encode(plates, forKey: Key.plates.rawValue)
+        coder.encode(seed.map { NSNumber(value: $0) }, forKey: "seed")
         coder.encode(errors, forKey: Key.errors.rawValue)
     }
     
