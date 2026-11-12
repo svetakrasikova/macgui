@@ -567,6 +567,7 @@ class ReadTreeTests: XCTestCase {
         let plate = try XCTUnwrap(model.plates.first { $0.contains(node: rates) })
         XCTAssertEqual(plate.upperRange, 8)
 
+        XCTAssertEqual(try XCTUnwrap(model.nodes.first { $0.parameterName == "tree" }).node.type, "TimeTree", "only a tree with a root can be asked which branch is at it")
         let text = try build(model, named: "relaxed")
         XCTAssertTrue(text.contains("for (i in 8:1) {\n    if ( tree.isRoot(tree.parent(i)) ) {\n        branch_rates[i] := sigma2_root * branch_rate_multiplier[i]\n    } else {\n        branch_rates[i] := (branch_rates[tree.parent(i)] * branch_rate_multiplier[i])\n    }\n}"), text)
 
@@ -589,6 +590,93 @@ class ReadTreeTests: XCTestCase {
         let other = Model(frameOnCanvas: frame, analysis: analysis)
         let third = other.readRev("for (i in 1:3) {\n    if (i > 1) {\n        x[i] ~ dnExponential(1.0)\n    }\n}\n")
         XCTAssertTrue(third.problems.contains { $0.reason.contains("Conditions (if)") }, third.notesText)
+    }
+
+    // MARK: - The number of states, and histories of a character
+
+    static let stateDependentScript = """
+    T <- readTrees("data/primates.tre")[1]
+    ntips <- T.ntips()
+    nbranches <- 2 * ntips - 2
+    cont <- readContinuousCharacterData("data/traits.nex")
+    disc <- readDiscreteCharacterData("data/morphology.nex")
+    cont.excludeCharacter(3)
+    nchar <- cont.nchar()
+    disc.excludeAll()
+    disc.includeCharacter(1)
+    num_disc_states <- disc.getStateDescriptions().size()
+    moves    = VectorMoves()
+    monitors = VectorMonitors()
+    tree <- T
+    Q <- fnJC(num_disc_states)
+    lambda ~ dnLoguniform(1e-3, 2)
+    moves.append( mvScale(lambda, weight=1.0) )
+    X ~ dnPhyloCTMCDASiteIID(tree, Q, branchRates=lambda, type="Standard", nSites=1)
+    X.setValue(disc)
+    moves.append( mvCharacterHistory(ctmc=X, qmap_site=Q, graph="node",   proposal="rejection", weight=20.0) )
+    moves.append( mvCharacterHistory(ctmc=X, qmap_site=Q, graph="branch", proposal="rejection", weight=20.0) )
+    for(i in 1:nbranches) {
+        num_changes[i] := sum(X.numCharacterChanges(i))
+    }
+    total_num_changes := sum(num_changes)
+    beta ~ dnLoguniform(1e-3, 1)
+    moves.append( mvScale(beta, weight=1.0) )
+    concentration <- 1.0
+    proportional_zeta ~ dnDirichlet( rep(concentration, num_disc_states) )
+    moves.append( mvBetaSimplex(proportional_zeta, weight=1.0) )
+    zeta := proportional_zeta * num_disc_states
+    for(i in 1:nbranches) {
+        state_branch_rate[i] := sum(X.relativeTimeInStates(i,1) * zeta)
+    }
+    branch_rates := state_branch_rate * beta
+    R <- diagonalMatrix(nchar)
+    Y ~ dnPhyloMultivariateBrownianREML(tree, branchRates=branch_rates^0.5, rateMatrix=R)
+    Y.clamp(cont)
+    """
+
+    func testTheRatesOfBranchesDependOnTheHistoryOfACharacter() throws {
+        let analysis = Analysis(name: "state dependent")
+        keptAnalyses.append(analysis)
+        let model = Model(frameOnCanvas: frame, analysis: analysis)
+        let reader = ReadTree(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [reader, model]
+        try reader.read(try file("primates.tre", ReadTreeTests.clockTree))
+        let traits = try ReadData(frameOnCanvas: frame, analysis: analysis).readMatrixDataTask(try file("traits.nex", ReadTreeTests.traits))
+        let morphology = try ReadData(frameOnCanvas: frame, analysis: analysis).readMatrixDataTask(try file("morphology.nex", ReadTreeTests.morphology))
+        model.alignedDataMatrices = traits + morphology
+        analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: reader, type: .treedata)))
+
+        let imported = model.readRev(ReadTreeTests.stateDependentScript)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        func node(_ name: String) throws -> ModelNode {
+            return try XCTUnwrap(model.nodes.first { $0.parameterName == name }, "no variable called \(name)")
+        }
+        // the number of states is counted in the data
+        XCTAssertEqual((try node("num_disc_states").constantValue as? NSNumber)?.intValue, 2)
+        // the histories start from the data, along a tree with a root
+        XCTAssertTrue(try node("X").startingValue?.value is DataMatrix)
+        XCTAssertNil(try node("X").observedValue)
+        XCTAssertEqual(try node("tree").node.type, "TimeTree")
+        // a method called for each branch is kept as it is written, and drawn as depending on the variable
+        let changes = try node("num_changes")
+        XCTAssertEqual((changes.distributionParameters.first as? RevLiteral)?.text, "X.numCharacterChanges(@plate@)")
+        XCTAssertTrue(model.edges.contains { $0.to === changes && ($0.from as? ModelNode)?.parameterName == "X" })
+        // a constant RevBayes makes with a function is kept as its text
+        XCTAssertEqual((try node("R").constantValue as? TypeBundle)?.valueString, "diagonalMatrix(2)")
+        // the move is told of the rate matrix
+        XCTAssertTrue((try node("X").preferredMoves ?? []).contains { $0.revName == "mvCharacterHistory" && $0.options.contains("qmap_site=Q") })
+
+        let text = try build(model, named: "state-dependent")
+        XCTAssertTrue(text.contains("X.setValue(data_"), text)
+        XCTAssertTrue(text.contains("tree_1 <- readTrees("), text)
+        XCTAssertTrue(text.contains("num_changes[i] := sum(x=X.numCharacterChanges(i))"), text)
+        XCTAssertTrue(text.contains("R <- diagonalMatrix(2)"), text)
+
+        // without the data, the model waits for it
+        let bare = Model(frameOnCanvas: frame, analysis: analysis)
+        let waiting = bare.readRev(ReadTreeTests.stateDependentScript)
+        XCTAssertTrue(waiting.problems.isEmpty, waiting.notesText)
+        XCTAssertTrue(waiting.notes.contains { $0.needsData }, waiting.notesText)
     }
 
     func testOnlyToolsThatKeepTreesSayHowManyTheyHave() throws {

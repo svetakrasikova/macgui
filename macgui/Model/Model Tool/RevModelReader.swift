@@ -123,6 +123,8 @@ class RevModelReader {
         /// Something RevBayes works out from variables of the model, kept as
         /// Rev text: one of the fossils of a tree, or its age. The variables by name.
         case modelLiteral(String, [String])
+        /// A constant RevBayes makes with a function of numbers, kept as Rev text: diagonalMatrix(3).
+        case revText(String)
     }
 
     /// A `for` loop being read. Its plate is made when the first variable is put on it.
@@ -444,6 +446,8 @@ class RevModelReader {
             if case .tree? = pending[mentioned]?.value {
                 _ = materialize(mentioned, for: Parameter(name: "tree", type: "TimeTree", dimension: 0, description: ""))
             }
+            // (one that is in the graph already, as a tree of any kind, becomes one with a root)
+            if let known = nodes[mentioned] { takeAsRooted(known) }
         }
         guard let conditionText = modelText(condition) else {
             giveUp()
@@ -491,6 +495,16 @@ class RevModelReader {
         case .conditional(_, let then, let otherwise): return (then + otherwise).flatMap { assigned(in: $0) }
         default: return []
         }
+    }
+
+    /// A tree that is read, and is a constant of the graph, is taken to be one
+    /// with a root (it is then read with its clock): for what can only be
+    /// asked of, or done on, a tree with a root.
+    private func takeAsRooted(_ node: ModelNode) {
+        guard node.nodeType == .constant, (node.constantValue as? TypeBundle)?.inputTreeNumber != nil,
+              node.node.type != "TimeTree", let rooted = variable(type: "TimeTree", dimension: 0) else { return }
+        node.node = rooted
+        node.name = rooted.type
     }
 
     /// Whether a loop holds nothing but statements about the analysis.
@@ -798,6 +812,15 @@ class RevModelReader {
         case .call(.member(.name(let whole), "size"), let arguments) where arguments.isEmpty && values[whole] == nil && listedParts(of: whole) != nil:
             // how many matrices were read one statement at a time
             return .number(Double(listedParts(of: whole)?.0.count ?? 0), isInteger: true)
+        case .call(.member(.call(.member(let base, "getStateDescriptions"), let none), "size"), let arguments) where none.isEmpty && arguments.isEmpty:
+            // how many states the characters of a matrix have
+            var matrix: DataMatrix?
+            switch evaluate(base) {
+            case .data(let found)?, .modifiedData(let found, _)?: matrix = found
+            default: return nil
+            }
+            guard let states = matrix?.stateLabels.filter({ $0 != "?" && $0 != " " && $0 != "-" }).count, states > 0 else { return nil }
+            return .number(Double(states), isInteger: true)
         case .call(.member(let base, let method), let arguments):
             guard let value = evaluate(base), arguments.isEmpty || RevModelReader.dataTransforms.contains(method) else { return nil }
             // data made from the data: translated, expanded with hidden states
@@ -855,7 +878,9 @@ class RevModelReader {
             case (.data(nil), "ntaxa"), (.taxa(nil), "size"), (.data(nil), "size"):
                 return .taxaLinear(1, 0)
             case (.data(let matrix?), "nchar"):
-                let sites = matrix.getNumCharacters().1
+                // (the characters the script has left in)
+                let all = matrix.getNumCharacters().1
+                let sites = (0..<all).filter { !matrix.isCharacterDeleted[$0] }.count
                 return sites > 0 ? .number(Double(sites), isInteger: true) : nil
             case (.tree(let number), "taxa"), (.tree(let number), "names"):
                 return .treeTaxa(number)
@@ -1030,6 +1055,12 @@ class RevModelReader {
             }
             // another variable of the graph: another name for it
             if defineAlias(name: name, frames: targetFrames, of: value) { return }
+            // something RevBayes makes from numbers with a function: kept as it is written
+            if targetFrames.isEmpty, case .call(.name, _) = value, let text = literalText(value) {
+                values[name] = .revText(text)
+                pending[name] = Pending(value: .revText(text), frames: [], line: currentLine)
+                return
+            }
             failedNames.insert(name)
             deferred[name] = RevModelImport.Note(line: currentLine, text: currentText,
                                                  reason: "The model uses \(name), but its value is not one the Model Tool can hold as a constant.")
@@ -1128,6 +1159,10 @@ class RevModelReader {
                 if case .number(let value, _)? = evaluate(argument.value), value > 0 { weight = value }
             } else if let text = literalText(argument.value) {
                 options.append("\(label)=\(text)")
+            } else if case .name(let other) = argument.value, pending[other] == nil, let told = nodes[other],
+                      (framesOfNode[ObjectIdentifier(told)] ?? []).isEmpty {
+                // a variable of the model the move is told of: the rate matrix the histories of a character are drawn with
+                options.append("\(label)=\(ModelRevGenerator.identifier(from: other))")
             }
         }
         let setting = MoveSetting(variable: "", revName: move, weight: weight, options: options.joined(separator: ", "), onWhole: wholeOfTarget)
@@ -1281,6 +1316,11 @@ class RevModelReader {
                                                 type: node.node.type, dimension: 0, valueString: text)
             case .tree(let number):
                 node.startingValue = treeBundle(number, name: "The starting value of \(name)")
+            case .data(let matrix?):
+                // the chain starts from the data: the histories of a character start from its states at the tips
+                node.startingValue = TypeBundle(dataMatrix: matrix)
+            case .data(nil):
+                note("The chain starts from the data, but no alignment is connected to the Model Tool. Connect one, then read the script again.", needsData: true)
             default:
                 note("The starting value is not one the Model Tool can hold.")
             }
@@ -1390,7 +1430,7 @@ class RevModelReader {
             return flag ? "TRUE" : "FALSE"
         case .name(let name):
             // a name the script gave to a number
-            if case .number(let value, let isInteger)? = values[name] {
+            if case .number(let value, let isInteger)? = values[name] ?? constants[name] {
                 return isInteger && abs(value) < 1e15 ? String(Int(value)) : ModelRevGenerator.number(value)
             }
             return nil
@@ -1655,6 +1695,8 @@ class RevModelReader {
         }
         register(node, name: name, frames: nodeFrames, line: line)
         node.distributionParameters = parameters
+        // the histories of characters are drawn along a tree with a root (RevBayes does not come back from one without)
+        if callee.hasPrefix("dnPhyloCTMCDA") { parents.forEach { takeAsRooted($0) } }
         for parent in parents {
             if let edge = Connection(to: node, from: parent, type: .modelParameter) {
                 result.edges.append(edge)
@@ -1796,6 +1838,12 @@ class RevModelReader {
         if let (function, arguments) = functionCall(argument) {
             return define(name: unusedName("\(owner)_\(parameter.name)"), frames: ownerFrames, kind: .function, callee: function, arguments: arguments)
         }
+        // something RevBayes works out from variables of the model in a way the graph
+        // has no function for (a method called with the index of the loop): kept as it is written
+        if let text = modelText(argument) {
+            let mentioned = modelNodes(in: argument)
+            if !mentioned.isEmpty { return RevLiteral(text: text, nodes: mentioned) }
+        }
         note(needsData(argument)
              ? "The value for \(parameter.name) comes from the data. Connect an alignment to the Model Tool, then read the script again."
              : "The value given for \(parameter.name) is an expression the Model Tool cannot hold.")
@@ -1935,6 +1983,14 @@ class RevModelReader {
             }
             node = ModelNode(name: variable.type, frameOnCanvas: NSRect(origin: .zero, size: RevModelReader.nodeSize), analysis: analysis, node: variable)
             node.constantValue = treeBundle(number, name: name)
+
+        case .revText(let text):
+            guard let variable = self.variable(type: parameter.type, dimension: parameter.dimension) else {
+                note("The Model Tool has no constant of the kind \(parameter.name) takes (\(parameter.type)) to hold \(name).")
+                return nil
+            }
+            node = ModelNode(name: variable.type, frameOnCanvas: NSRect(origin: .zero, size: RevModelReader.nodeSize), analysis: analysis, node: variable)
+            node.constantValue = TypeBundle(value: text as NSString, type: parameter.type, dimension: parameter.dimension, valueString: text)
 
         case .bool(let flag):
             guard let variable = self.variable(type: "Bool", dimension: 0) else {

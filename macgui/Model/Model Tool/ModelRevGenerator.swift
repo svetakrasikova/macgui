@@ -430,6 +430,7 @@ class ModelRevGenerator {
         var list: [DataMatrix] = []
         if let matrix = (node.observedValue as? TypeBundle)?.value as? DataMatrix { list.append(current(matrix)) }
         if let matrix = (node.constantValue as? TypeBundle)?.value as? DataMatrix { list.append(current(matrix)) }
+        if let matrix = node.startingValue?.value as? DataMatrix, !list.contains(where: { $0 === current(matrix) }) { list.append(current(matrix)) }
         for matrix in observedMatrices(of: node) where !list.contains(where: { $0 === matrix }) { list.append(matrix) }
         for case let pair as MatrixTaxaPair in node.distributionParameters {
             if let matrix = model.dataMatrices.first(where: { $0.matrixName == pair.matrixName }) {
@@ -569,6 +570,8 @@ class ModelRevGenerator {
                     if let start = node.startingValue {
                         if start.inputTreeNumber != nil {
                             if let treeName = treeName(start, for: node) { statements.append("\(target).setValue(\(treeName))") }
+                        } else if let matrix = start.value as? DataMatrix {
+                            if let dataName = dataNames[ObjectIdentifier(current(matrix))] { statements.append("\(target).setValue(\(dataName))") }
                         } else if !start.valueString.isEmpty {
                             statements.append("\(target).setValue(\(start.valueString))")
                         }
