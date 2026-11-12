@@ -276,7 +276,7 @@ class MCMC: DataTool {
         for variable in variables where !known.contains(variable.name) {
             known.append(variable.name)
             for move in variable.defaultMoves {
-                updated.append(MoveSetting(variable: variable.name, revName: move.revName, weight: move.weight, options: move.options))
+                updated.append(MoveSetting(variable: variable.name, revName: move.revName, weight: move.weight, options: move.options, onWhole: move.onWhole))
             }
         }
         // keep the moves in the order of the variables
@@ -336,7 +336,7 @@ class MCMC: DataTool {
         let generator = ModelRevGenerator(model: model, dataDirectory: outputDirectory)
         var chosen: [String: [MoveChoice]] = [:]
         for name in variablesWithMoves {
-            chosen[name] = moves.filter { $0.variable == name && $0.isEnabled && $0.weight > 0 }.map { ($0.revName, $0.weight, $0.options) }
+            chosen[name] = moves.filter { $0.variable == name && $0.isEnabled && $0.weight > 0 }.map { ($0.revName, $0.weight, $0.options, $0.onWhole) }
         }
         generator.chosenMoves = chosen
         let modelScript = try generator.generate()

@@ -20,8 +20,11 @@ class MoveSetting: NSObject, NSCoding {
     var isEnabled: Bool
     /// Any other arguments the move is given, as Rev text: "tune=TRUE, updateRoot=FALSE".
     var options: String = ""
+    /// For a variable on a plate: whether the move is on all its elements together, and not one on each.
+    var onWhole: Bool = false
 
-    init(variable: String, revName: String, weight: Double, isEnabled: Bool = true, options: String = "") {
+    init(variable: String, revName: String, weight: Double, isEnabled: Bool = true, options: String = "", onWhole: Bool = false) {
+        self.onWhole = onWhole
         self.variable = variable
         self.revName = revName
         self.weight = weight
@@ -35,6 +38,7 @@ class MoveSetting: NSObject, NSCoding {
         coder.encode(weight, forKey: "weight")
         coder.encode(isEnabled, forKey: "isEnabled")
         coder.encode(options, forKey: "options")
+        coder.encode(onWhole, forKey: "onWhole")
     }
 
     required init?(coder: NSCoder) {
@@ -43,6 +47,7 @@ class MoveSetting: NSObject, NSCoding {
         weight = coder.decodeDouble(forKey: "weight")
         isEnabled = coder.decodeBool(forKey: "isEnabled")
         options = coder.decodeObject(forKey: "options") as? String ?? ""
+        onWhole = coder.decodeBool(forKey: "onWhole")
     }
 }
 

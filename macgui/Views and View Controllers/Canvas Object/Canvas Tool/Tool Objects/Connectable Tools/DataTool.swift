@@ -224,6 +224,10 @@ class DataTool: Connectable {
                     let decoder = JSONDecoder()
                     decoder.nonConformingFloatDecodingStrategy = .convertFromString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan")
                     let newMatrix = try decoder.decode(DataMatrix.self, from: data)
+                    // A matrix is known by the name of its file. (RevBayes gives
+                    // the folder, which is the same for every file in it.)
+                    let stem = fileURL.deletingPathExtension().lastPathComponent
+                    newMatrix.matrixName = readMatrices.isEmpty ? stem : "\(stem)_\(readMatrices.count + 1)"
                     readMatrices.append(newMatrix)
                 } catch  {
                     throw ReadDataError.dataDecodingError

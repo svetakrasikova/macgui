@@ -90,8 +90,8 @@ namespace CoreIntrospection {
         for (size_t i = 0; i < rules.size(); i++)
             {
             const RevLanguage::ArgumentRule& rule = rules[i];
-            if (rule.isEllipsis() == true)
-                continue;
+            // "..." stands for any number of further values (v(a, b, c), simplex(a, b, c))
+            const bool ellipsis = rule.isEllipsis();
 
             // An argument may accept several types. The first is the primary
             // one; all of them are listed in "acceptedTypes".
@@ -116,11 +116,14 @@ namespace CoreIntrospection {
                 }
 
             json p;
-            p["name"] = rule.getArgumentLabel();
+            p["name"] = (ellipsis == true ? std::string("...") : rule.getArgumentLabel());
+            p["isEllipsis"] = ellipsis;
+            // the other names the argument can be given by (origin or rootAge, psi or phi)
+            p["aliases"] = rule.getArgumentAliases();
             p["type"] = type;
             p["dimension"] = dimension;
             p["descriptiveString"] = rule.getArgumentDescription();
-            p["isOptional"] = rule.hasDefault();
+            p["isOptional"] = (ellipsis == true ? true : rule.hasDefault());
             p["acceptedTypes"] = accepted;
             parameters.push_back(p);
             }
@@ -339,6 +342,8 @@ namespace CoreIntrospection {
             j["domainDimension"] = 0;
             j["descriptiveString"] = helpDescription(revName);
             j["parameters"] = describeParameters(object->getParameterRules());
+            // the other names a move goes by (mvFossilTimeSlideUniform)
+            j["aliases"] = constructor->getFunctionNameAliases();
             if (seen.insert(j.dump()).second == true)
                 (isMove ? moves : monitors).push_back(j);
             }

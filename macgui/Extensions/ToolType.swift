@@ -14,6 +14,7 @@ enum ToolType: String, CaseIterable {
     case model
     case readdata
     case readtree
+    case readtaxa
     case simulate
     case treeset
     case parsimony
@@ -38,6 +39,8 @@ extension CanvasViewController {
             return ReadData(frameOnCanvas: frame, analysis: analysis)
         case .readtree:
             return ReadTree(frameOnCanvas: frame, analysis: analysis)
+        case .readtaxa:
+            return ReadTaxa(frameOnCanvas: frame, analysis: analysis)
         case .treeset:
             return TreeSet(frameOnCanvas: frame, analysis: analysis)
         case .simulate:
@@ -75,6 +78,8 @@ extension ToolObject {
             return "Read Data Tool"
         case .readtree:
             return "Read Tree Tool"
+        case .readtaxa:
+            return "Read Taxa Tool"
         case .treeset:
             return "Tree Set Tool"
         case .simulate:

@@ -93,7 +93,7 @@ class Model: DataTool {
         let green = Connector(type: .alignedData)
         let purple = Connector(type: .purple)
         let olive = Connector(type: .readnumbers)
-        self.inlets = [green, olive, Connector(type: .treedata)]
+        self.inlets = [green, olive, Connector(type: .treedata), Connector(type: .taxa)]
         self.outlets = [purple]
         
         loadCatalog()
@@ -108,6 +108,9 @@ class Model: DataTool {
         // models saved before trees could be given to a model have no inlet for them
         if !inlets.contains(where: { $0.type == .treedata }) {
             inlets.append(Connector(type: .treedata))
+        }
+        if !inlets.contains(where: { $0.type == .taxa }) {
+            inlets.append(Connector(type: .taxa))
         }
         loadCatalog()
         

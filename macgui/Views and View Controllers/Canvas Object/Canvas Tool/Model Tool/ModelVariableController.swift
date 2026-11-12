@@ -68,6 +68,24 @@ class ModelVariableController: ModelPaletteItemController {
     }
     
     
+    /// For a function that holds only under a condition: the condition and
+    /// what the variable is otherwise, as the script the model was read from wrote them.
+    private var alternativeLabel: NSTextField?
+
+    func showAlternative() {
+        alternativeLabel?.removeFromSuperview()
+        alternativeLabel = nil
+        guard let node = modelNode, let alternative = node.alternative else { return }
+        let index = (delegate as? ModelCanvasViewController)?.model?.plates.first(where: { $0.contains(node: node) })?.index ?? "i"
+        let label = NSTextField(wrappingLabelWithString: "This function holds \(alternative.summary(index: index)).")
+        label.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+        label.textColor = NSColor.secondaryLabelColor
+        label.toolTip = "The condition was read from a Rev script and is kept as it was written."
+        label.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(1), for: NSLayoutConstraint.Orientation.horizontal)
+        distributionParametersStackView.addArrangedSubview(label)
+        alternativeLabel = label
+    }
+
     var parametersStackShouldBeHidden: Bool = true {
         didSet {
             distributionParametersTopConstraint.constant = parametersStackShouldBeHidden ? 0 : 15.0
@@ -121,6 +139,7 @@ class ModelVariableController: ModelPaletteItemController {
         }
         
         ensureParameterRows(parameters.count)
+        showAlternative()
         for (index, parameter) in parameters.enumerated() {
             guard index < parametersStack.count else { return }
             let parameterStackView = parametersStack[index]
@@ -296,7 +315,8 @@ class ModelVariableController: ModelPaletteItemController {
     
     override func applyPendingChanges() -> Bool {
         
-        if let delegate = self.delegate as? ModelCanvasViewController, let modelNode = self.modelNode, let selectedDistribution = distributions.first(where: { $0.name == distributionPopup.selectedItem?.title}) {
+        if let delegate = self.delegate as? ModelCanvasViewController, let modelNode = self.modelNode, let selectedDistribution = (modelNode.distribution?.name == distributionPopup.selectedItem?.title ? modelNode.distribution : nil)
+            ?? distributions.first(where: { $0.name == distributionPopup.selectedItem?.title}) {
             // the choices made before, if the same distribution is kept
             let previousParameters: [Any] = modelNode.distribution?.name == selectedDistribution.name ? modelNode.distributionParameters : []
             modelNode.distribution = selectedDistribution

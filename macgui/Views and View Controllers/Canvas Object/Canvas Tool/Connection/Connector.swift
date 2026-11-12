@@ -43,6 +43,7 @@ class Connector: NSObject, NSCoding {
         case .modelParameter: return NSColor.black
         case .readnumbers: return Color.cyan.rawValue
         case .numberSummary: return NSColor.brown
+        case .taxa: return NSColor.systemTeal
         case .generic: return NSColor.clear
         }
     }
@@ -60,6 +61,8 @@ enum ConnectorType: String {
     case readnumbers = "cyan"
     /// From a Number Set tool to the tool that summarizes its samples.
     case numberSummary = "brown"
+    /// From a Read Taxa tool to the Model Tool: the taxa of the analysis, with their ages.
+    case taxa = "teal"
     case generic = "clear"
 }
 

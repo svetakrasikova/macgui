@@ -40,6 +40,8 @@ struct RevStatement {
         case assignment(target: RevExpr, op: String, value: RevExpr)
         /// `for (index in range) { body }`
         case loop(index: String, range: RevExpr, body: [RevStatement])
+        /// `if (condition) { then } else { otherwise }`
+        case conditional(condition: RevExpr, then: [RevStatement], otherwise: [RevStatement])
         /// An expression on its own, such as `x.clamp(data)`.
         case expression(RevExpr)
         /// Something that could not be read, or is not dealt with (if, while, function definitions).
@@ -237,22 +239,30 @@ struct RevParser {
             if token == .name("if") || token == .name("while") {
                 position += 1
                 try expect("(")
-                _ = try expression()
+                let condition = try expression()
                 try expect(")")
-                _ = try block()
+                let then = try block()
+                var otherwise: [RevStatement] = []
+                var chained = false
+                var mark = position
                 skipNewlines()
+                if current != .name("else") { position = mark }
                 while current == .name("else") {
                     position += 1
                     if current == .name("if") {
+                        chained = true
                         position += 1
                         try expect("(")
                         _ = try expression()
                         try expect(")")
                     }
-                    _ = try block()
-                    let mark = position
+                    otherwise = try block()
+                    mark = position
                     skipNewlines()
                     if current != .name("else") { position = mark }
+                }
+                if token == .name("if") && !chained {
+                    return RevStatement(kind: .conditional(condition: condition, then: then, otherwise: otherwise), line: line, text: text)
                 }
                 let word = token == .name("if") ? "Conditions (if)" : "Loops with a condition (while)"
                 return RevStatement(kind: .other(reason: "\(word) cannot be shown in a model graph."), line: line, text: text)

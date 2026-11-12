@@ -170,6 +170,9 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
     
     // MARK: - Tree Inspector Window
     
+    /// The window that lists the taxa of a Read Taxa tool.
+    private var taxaViewer: NSWindowController?
+
     private var _treeInspectorWindowController: TreeInspectorWindowController? = nil
     
     func resetTreeInspectorWindowController(){
@@ -272,6 +275,8 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
             return !summary.traces.isEmpty
         case let summary as TreeSetSummary:
             return !summary.trees.isEmpty
+        case let taxa as ReadTaxa:
+            return !taxa.taxa.isEmpty
         case let tool as DataTool:
             switch tool.dataToolType {
             case .matrixData: return isDisplayDataTool() && !tool.dataMatrices.isEmpty
@@ -436,6 +441,8 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
                     (tool as! ReadNumbers).openFileBrowser()
                 case .readtree?:
                     (tool as? ReadTree)?.openFileBrowser()
+                case .readtaxa?:
+                    (tool as? ReadTaxa)?.openFileBrowser()
                 case .model?:
                     // one window for the model, however often it is opened:
                     // a second window on the same model would hold its own
@@ -480,6 +487,12 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
         }
         if self.tool is TreeSetSummary {
             showConsensusTree()
+            return
+        }
+        if let taxa = self.tool as? ReadTaxa {
+            taxaViewer?.close()
+            taxaViewer = taxa.makeViewer()
+            taxaViewer?.showWindow(self)
             return
         }
         guard let tool = self.tool as? DataTool else { return }

@@ -62,6 +62,7 @@ class Distribution: NSObject, Codable, NSCoding {
     
     /// What the user reads for the function: its Rev name, or for an operator how it is written.
     var displayName: String {
+        if isAlias { return "a (the same value, under another name)" }
         if let method = methodName { return "a.\(method)()" }
         guard let symbol = operatorSymbol else { return revName }
         if symbol == "[]" { return "a[i]  (one element)" }
@@ -121,6 +122,30 @@ class Distribution: NSObject, Codable, NSCoding {
         }
     }
     
+
+    /// A copy whose parameters go by other names of theirs (originAge for
+    /// rootAge), as a script gave them. The same distribution if none differs.
+    func naming(_ names: [Int: String]) -> Distribution {
+        let changed = names.filter { $0.key < parameters.count && parameters[$0.key].name != $0.value }
+        guard !changed.isEmpty,
+              let data = try? NSKeyedArchiver.archivedData(withRootObject: self, requiringSecureCoding: false),
+              let unarchiver = try? NSKeyedUnarchiver(forReadingFrom: data) else { return self }
+        unarchiver.requiresSecureCoding = false
+        guard let made = unarchiver.decodeObject(forKey: NSKeyedArchiveRootObjectKey) as? Distribution else { return self }
+        for (index, name) in changed { made.parameters[index].name = name }
+        return made
+    }
+
+    /// A copy with the "..." parameter written out as so many parameters, for
+    /// a variable defined by a function that was given that many values there.
+    func expandingEllipsis(to count: Int) -> Distribution? {
+        guard let index = parameters.firstIndex(where: { $0.isEllipsis }),
+              let data = try? NSKeyedArchiver.archivedData(withRootObject: self, requiringSecureCoding: false),
+              let unarchiver = try? NSKeyedUnarchiver(forReadingFrom: data) else { return nil }
+        unarchiver.requiresSecureCoding = false
+        guard let made = unarchiver.decodeObject(forKey: NSKeyedArchiveRootObjectKey) as? Distribution else { return nil }
+        let pattern = made.parameters[index]
+        made.parameters.replaceSubrange(index...index, with: (0..<max(count, 0)).map { _ in pattern.copy() })
+        return made
+    }
 }
-
-

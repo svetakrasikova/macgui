@@ -226,7 +226,370 @@ class ReadTreeTests: XCTestCase {
         XCTAssertEqual(ToolType(rawValue: "readtree"), .readtree)
     }
 
+    // MARK: - Taxa with ages (Read Taxa)
+
+    static let taxaTable = """
+    taxon\tmin_age\tmax_age
+    Human\t0\t0
+    Chimp\t0\t0
+    Gorilla\t0\t0
+    Orangutan\t0\t0
+    Gibbon\t0\t0
+    Fossil_A\t5.0\t8.0
+    Fossil_B\t11.0\t12.0
+
+    """
+
+    static let fossilScript = """
+    taxa <- readTaxonData("data/taxa.tsv")
+    speciation_rate ~ dnExponential(10)
+    extinction_rate ~ dnExponential(10)
+    psi ~ dnExponential(10)
+    origin_time ~ dnUnif(20.0, 30.0)
+    fbd_tree ~ dnFBDP(origin=origin_time, lambda=speciation_rate, mu=extinction_rate, psi=psi, rho=1.0, taxa=taxa)
+    """
+
+    func testATableOfTaxaIsReadWithAgesOrRangesOfAges() throws {
+        let ranges = try TaxonAge.table(in: ReadTreeTests.taxaTable)
+        XCTAssertEqual(ranges.map { $0.name }, ["Human", "Chimp", "Gorilla", "Orangutan", "Gibbon", "Fossil_A", "Fossil_B"])
+        XCTAssertEqual(ranges[5].minAge, 5.0)
+        XCTAssertEqual(ranges[5].maxAge, 8.0)
+
+        // one age for each taxon, the columns in another order, spaces between them, a comment, old line ends
+        let ages = try TaxonAge.table(in: "# sampled at different times\r\nage taxon\r\n0 A\r\n2.5 B\r\n")
+        XCTAssertEqual(ages.map { $0.name }, ["A", "B"])
+        XCTAssertEqual(ages[1].minAge, 2.5)
+        XCTAssertEqual(ages[1].maxAge, 2.5)
+
+        // written and read again
+        let again = try TaxonAge.table(in: TaxonAge.tableText(of: ranges))
+        XCTAssertEqual(again.map { $0.maxAge }, ranges.map { $0.maxAge })
+
+        // what is not a table of taxa is said to be none
+        XCTAssertThrowsError(try TaxonAge.table(in: "((A,B),C);", fileName: "a.tre")) { XCTAssertTrue($0.localizedDescription.contains("a.tre")) }
+        XCTAssertThrowsError(try TaxonAge.table(in: "taxon\tage\nA\told\n"))
+        XCTAssertThrowsError(try TaxonAge.table(in: "taxon\tage\n"))
+    }
+
+    func testTheReadTaxaToolKeepsItsTaxaWhenSaved() throws {
+        let analysis = Analysis(name: "taxa")
+        let tool = ReadTaxa(frameOnCanvas: frame, analysis: analysis)
+        let model = Model(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [tool, model]
+        XCTAssertEqual(tool.summary, "No taxa have been read in.")
+        try tool.read(try file("taxa.tsv", ReadTreeTests.taxaTable))
+        XCTAssertEqual(tool.taxa.count, 7)
+        XCTAssertEqual(tool.pastCount, 2)
+        XCTAssertTrue(tool.summary.contains("7 taxa from \"taxa.tsv\""), tool.summary)
+
+        // a file that cannot be read leaves what it has
+        XCTAssertThrowsError(try tool.read(try file("bad.tsv", "nothing here")))
+        XCTAssertEqual(tool.taxa.count, 7)
+
+        // only a taxa outlet goes into the taxa inlet of the Model Tool
+        XCTAssertTrue(ToolType.allCases.contains(.readtaxa))
+        XCTAssertEqual(tool.outlets.map { $0.type }, [.taxa])
+        XCTAssertEqual(model.inlets.filter { $0.type == .taxa }.count, 1)
+        XCTAssertTrue(model.inputTaxa.isEmpty)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: tool, type: .taxa)))
+        XCTAssertEqual(model.inputTaxa.count, 7)
+
+        let data = try NSKeyedArchiver.archivedData(withRootObject: analysis, requiringSecureCoding: false)
+        let unarchiver = try NSKeyedUnarchiver(forReadingFrom: data)
+        unarchiver.requiresSecureCoding = false
+        let restored = try XCTUnwrap(unarchiver.decodeObject(forKey: NSKeyedArchiveRootObjectKey) as? Analysis)
+        let restoredTool = try XCTUnwrap(restored.tools.first as? ReadTaxa)
+        let restoredModel = try XCTUnwrap(restored.tools.last as? Model)
+        XCTAssertEqual(restoredTool.fileName, "taxa.tsv")
+        XCTAssertEqual(restoredTool.taxa.map { $0.name }, tool.taxa.map { $0.name })
+        XCTAssertEqual(restoredTool.taxa[5].maxAge, 8.0)
+        XCTAssertEqual(restoredModel.inputTaxa.count, 7)
+    }
+
+    func testAModelOfFossilsTakesItsTaxaFromTheReadTaxaTool() throws {
+        // nothing connected: the model says what it is waiting for
+        let bare = Analysis(name: "waiting")
+        keptAnalyses.append(bare)
+        let waiting = Model(frameOnCanvas: frame, analysis: bare)
+        let first = waiting.readRev(ReadTreeTests.fossilScript)
+        XCTAssertTrue(first.notes.contains { $0.needsData && $0.reason.contains("Connect a Read Taxa tool") }, first.notesText)
+
+        let analysis = Analysis(name: "fossils")
+        keptAnalyses.append(analysis)
+        let tool = ReadTaxa(frameOnCanvas: frame, analysis: analysis)
+        let model = Model(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [tool, model]
+        try tool.read(try file("taxa.tsv", ReadTreeTests.taxaTable))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: tool, type: .taxa)))
+        let imported = model.readRev(ReadTreeTests.fossilScript)
+        XCTAssertFalse(imported.notes.contains { $0.reason.contains("Read Taxa") }, imported.notesText)
+        XCTAssertNotNil(model.nodes.first { $0.parameterName == "fbd_tree" })
+
+        // RevBayes reads the table the model writes, and runs a chain on the tree with its fossils
+        let text = try build(model, named: "fossils")
+        XCTAssertTrue(text.contains("taxa_read <- readTaxonData("), text)
+        XCTAssertTrue(text.contains("taxa=taxa_read"), text)
+        // the tree is given the age of its origin, as the script gave it, not the age of its root; psi keeps the name it was given by
+        XCTAssertTrue(text.contains("originAge=origin_time"), text)
+        XCTAssertFalse(text.contains("rootAge="), text)
+        XCTAssertTrue(text.contains("psi=psi"), text)
+        XCTAssertFalse(text.contains("addMissingTaxa"), text)
+    }
+
+    func testTheAgesOfTheFossilsAreUncertainWithinTheirRanges() throws {
+        let script = ReadTreeTests.fossilScript + """
+
+        fossils = fbd_tree.getFossils()
+        for(i in 1:fossils.size())
+        {
+            t[i] := tmrca(fbd_tree, clade(fossils[i]))
+            a_i = fossils[i].getMinAge()
+            b_i = fossils[i].getMaxAge()
+            F[i] ~ dnUniform(t[i] - b_i, t[i] - a_i)
+            F[i].clamp( 0 )
+        }
+        moves.append( mvFossilTimeSlideUniform(fbd_tree, origin_time, weight=5.0) )
+        """
+        // without the table of taxa the number of fossils is not known
+        let bare = Analysis(name: "waiting")
+        keptAnalyses.append(bare)
+        let first = Model(frameOnCanvas: frame, analysis: bare).readRev(script)
+        XCTAssertTrue(first.notes.contains { $0.needsData }, first.notesText)
+        XCTAssertTrue(first.problems.isEmpty, first.notesText)
+
+        let analysis = Analysis(name: "fossil ages")
+        keptAnalyses.append(analysis)
+        let tool = ReadTaxa(frameOnCanvas: frame, analysis: analysis)
+        let model = Model(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [tool, model]
+        try tool.read(try file("taxa.tsv", ReadTreeTests.taxaTable))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: tool, type: .taxa)))
+        let imported = model.readRev(script)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+
+        // a plate over the two fossils, with the age of each and what is known of it
+        XCTAssertEqual(model.plates.count, 1)
+        XCTAssertEqual(model.plates.first?.upperRange, 2)
+        XCTAssertNotNil(model.nodes.first { $0.parameterName == "t" })
+        XCTAssertNotNil(model.nodes.first { $0.parameterName == "F" })
+
+        // RevBayes takes the fossils from the tree, and the chain moves their ages
+        let text = try build(model, named: "fossil-ages")
+        XCTAssertTrue(text.contains("clade(fbd_tree.getFossils()[i])"), text)
+        XCTAssertTrue(text.contains("fbd_tree.getFossils()[i].getMinAge()"), text)
+        XCTAssertTrue(text.contains("fbd_tree.getFossils()[i].getMaxAge()"), text)
+        XCTAssertTrue(text.contains("F[i].clamp(0"), text)
+        XCTAssertTrue(text.contains("mvFossilTipTimeSlideUniform(fbd_tree, weight=5.0, origin=origin_time)"), text)
+
+        // and the model is read again from what was written
+        let second = Model(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools.append(second)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: second, from: tool, type: .taxa)))
+        let again = second.readRev(text)
+        XCTAssertTrue(again.problems.isEmpty, again.notesText)
+        XCTAssertEqual(second.plates.first?.upperRange, 2)
+    }
+
+    func testTheLibraryModelOfFossilsAndMorphology() throws {
+        let library = ModelLibrary(downloadFolder: directory.appendingPathComponent("downloaded"))
+        let entry = try XCTUnwrap(library.model(withID: "FossilizedBirthDeath"))
+
+        // as it comes from the library: drawn, and waiting for the taxa and the data
+        let bare = Analysis(name: "waiting")
+        keptAnalyses.append(bare)
+        let waiting = Model(frameOnCanvas: frame, analysis: bare)
+        let first = waiting.readRev(entry.text)
+        XCTAssertTrue(first.problems.isEmpty, first.notesText)
+        XCTAssertTrue(first.notes.contains { $0.reason.contains("Read Taxa") }, first.notesText)
+
+        // with a table of taxa and characters of the living species: RevBayes runs it
+        let analysis = Analysis(name: "fossils and morphology")
+        keptAnalyses.append(analysis)
+        let tool = ReadTaxa(frameOnCanvas: frame, analysis: analysis)
+        let model = Model(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [tool, model]
+        try tool.read(try file("taxa.tsv", ReadTreeTests.taxaTable))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: tool, type: .taxa)))
+        model.alignedDataMatrices = try ReadData(frameOnCanvas: frame, analysis: analysis)
+            .readMatrixDataTask(try file("morphology.nex", ReadTreeTests.morphology))
+        let second = model.readRev(entry.text)
+        XCTAssertTrue(second.notes.isEmpty, second.notesText)
+        let text = try build(model, named: "library-fossils")
+        XCTAssertTrue(text.contains(".addMissingTaxa(taxa_read)"), text)
+        for move in ["mvFossilTipTimeSlideUniform", "mvCollapseExpandFossilBranch", "mvRootTimeSlideUniform"] {
+            XCTAssertTrue(text.contains("\(move)(fbd_tree, weight="), "\(move): \(text)")
+            XCTAssertTrue(text.contains("origin=origin_time"), text)
+        }
+    }
+
+    func testATreeIsHeldToGroupsOfTaxa() throws {
+        let script = """
+        taxa <- readTaxonData("data/taxa.tsv")
+        speciation_rate ~ dnExponential(10)
+        extinction_rate ~ dnExponential(10)
+        rho <- 1.0
+        psi ~ dnExponential(10)
+        origin_time ~ dnUnif(20.0, 30.0)
+        tree_dist = dnFBDP(lambda=speciation_rate, mu=extinction_rate, psi=psi, rho=rho, originAge=origin_time, taxa=taxa)
+        clade_apes = clade("Human", "Chimp", "Gorilla", "Fossil_A")
+        clade_asia = clade("Orangutan", "Gibbon")
+        constraints = v(clade_apes, clade_asia)
+        timetree ~ dnConstrainedTopology(tree_dist, constraints=constraints)
+        age_apes := tmrca(timetree, clade_apes)
+        extinct = v("Fossil_A", "Fossil_B")
+        pruned_tree := fnPruneTree(timetree, prune=extinct)
+        """
+        // without the table of taxa the model waits for it
+        let bare = Analysis(name: "waiting")
+        keptAnalyses.append(bare)
+        let first = Model(frameOnCanvas: frame, analysis: bare).readRev(script)
+        XCTAssertTrue(first.notes.contains { $0.needsData && $0.reason.contains("Read Taxa") }, first.notesText)
+        XCTAssertTrue(first.problems.isEmpty, first.notesText)
+
+        let analysis = Analysis(name: "constraints")
+        keptAnalyses.append(analysis)
+        let tool = ReadTaxa(frameOnCanvas: frame, analysis: analysis)
+        let model = Model(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [tool, model]
+        try tool.read(try file("taxa.tsv", ReadTreeTests.taxaTable))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: tool, type: .taxa)))
+        let imported = model.readRev(script)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+
+        // the tree is drawn as depending on what its prior depends on
+        let tree = try XCTUnwrap(model.nodes.first { $0.parameterName == "timetree" })
+        let parents = model.edges.filter { $0.to === tree }.compactMap { ($0.from as? ModelNode)?.parameterName }
+        for name in ["speciation_rate", "extinction_rate", "psi", "origin_time"] { XCTAssertTrue(parents.contains(name), "\(name): \(parents)") }
+
+        // RevBayes builds the tree with its groups, and a chain runs on it
+        let text = try build(model, named: "constraints")
+        XCTAssertTrue(text.contains("timetree ~ dnConstrainedTopology(treeDistribution=dnFBDP(lambda=speciation_rate, mu=extinction_rate, psi=psi, rho=1.0, originAge=origin_time, taxa=taxa_read), constraints=v(clade(\"Human\", \"Chimp\", \"Gorilla\", \"Fossil_A\"), clade(\"Orangutan\", \"Gibbon\")))"), text)
+        XCTAssertTrue(text.contains("prune=v(\"Fossil_A\", \"Fossil_B\")"), text)
+        // a time tree, as its prior gives one: with the moves of a time tree
+        XCTAssertEqual(tree.node.type, "TimeTree")
+        XCTAssertTrue(text.contains("mvNodeTimeSlideUniform(timetree"), text)
+        XCTAssertFalse(text.contains("mvNNI(timetree"), text)
+
+        // and it is read again from what was written
+        let second = Model(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools.append(second)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: second, from: tool, type: .taxa)))
+        let again = second.readRev(text)
+        XCTAssertTrue(again.problems.isEmpty, again.notesText)
+        XCTAssertNotNil(second.nodes.first { $0.parameterName == "timetree" })
+    }
+
+    func testFossilsWithoutSequencesAreAddedToTheAlignment() throws {
+        let analysis = Analysis(name: "fossils and sequences")
+        keptAnalyses.append(analysis)
+        let tool = ReadTaxa(frameOnCanvas: frame, analysis: analysis)
+        let model = Model(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [tool, model]
+        try tool.read(try file("taxa.tsv", ReadTreeTests.taxaTable))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: tool, type: .taxa)))
+        model.alignedDataMatrices = try ReadData(frameOnCanvas: frame, analysis: analysis)
+            .readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
+        let imported = model.readRev(ReadTreeTests.fossilScript + """
+
+        data <- readDiscreteCharacterData("data/primates.nex")
+        data.addMissingTaxa(taxa)
+        Q <- fnJC(4)
+        clock_rate ~ dnExponential(10)
+        seq ~ dnPhyloCTMC(tree=fbd_tree, Q=Q, branchRates=clock_rate, type="DNA")
+        seq.clamp(data)
+        """)
+        XCTAssertNotNil(model.nodes.first { $0.parameterName == "seq" }, imported.notesText)
+
+        // the fossils have no sequences: they are added as missing, or the tree and the data would not match
+        let text = try build(model, named: "fossils-and-sequences")
+        XCTAssertTrue(text.contains(".addMissingTaxa(taxa_read)"), text)
+    }
+
     // MARK: - What a tool says when the pointer is over it
+
+    // MARK: - A condition in a loop
+
+    static let relaxedScript = """
+    T <- readTrees("data/primates.tre")[1]
+    ntips     <- T.ntips()
+    nbranches <- 2 * ntips - 2
+    data <- readContinuousCharacterData("data/traits.nex")
+    moves    = VectorMoves()
+    monitors = VectorMonitors()
+    tree <- T
+    sigma2_root ~ dnLoguniform(1e-5, 1e-1)
+    moves.append( mvScale(sigma2_root, weight=1.0) )
+    expected_number_of_shifts <- 2
+    rate_shift_probability    <- expected_number_of_shifts / nbranches
+    sd = 0.578
+    rate_shift_distribution = dnLognormal(0, sd)
+    for(i in nbranches:1) {
+        branch_rate_multiplier[i] ~ dnReversibleJumpMixture(1, rate_shift_distribution, Probability(1 - rate_shift_probability) )
+        if ( tree.isRoot( tree.parent(i) ) ) {
+           branch_rates[i] := sigma2_root * branch_rate_multiplier[i]
+        } else {
+           branch_rates[i] := branch_rates[tree.parent(i)] * branch_rate_multiplier[i]
+        }
+        branch_rate_shift[i] := ifelse( branch_rate_multiplier[i] == 1, 0, 1 )
+        moves.append( mvRJSwitch(branch_rate_multiplier[i], weight=1) )
+        moves.append( mvScale(branch_rate_multiplier[i], weight=1) )
+    }
+    num_rate_changes := sum( branch_rate_shift )
+    X ~ dnPhyloBrownianREML(tree, branchRates=branch_rates^0.5)
+    X.clamp(data)
+    if ( fileExists("output/relaxed.state") ) {
+        mymcmc.initializeFromCheckpoint("output/relaxed.state")
+    }
+    """
+
+    func testTheRateOfABranchIsWorkedOutFromTheBranchBelowIt() throws {
+        let analysis = Analysis(name: "relaxed")
+        keptAnalyses.append(analysis)
+        let model = Model(frameOnCanvas: frame, analysis: analysis)
+        let reader = ReadTree(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [reader, model]
+        try reader.read(try file("primates.tre", ReadTreeTests.clockTree))
+        model.alignedDataMatrices = try ReadData(frameOnCanvas: frame, analysis: analysis).readMatrixDataTask(try file("traits.nex", ReadTreeTests.traits))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: reader, type: .treedata)))
+
+        let imported = model.readRev(ReadTreeTests.relaxedScript)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        let rates = try XCTUnwrap(model.nodes.first { $0.parameterName == "branch_rates" })
+        XCTAssertEqual(rates.nodeType, .function)
+        let alternative = try XCTUnwrap(rates.alternative, "the condition is kept with the variable")
+        XCTAssertEqual(alternative.condition, "tree.isRoot(tree.parent(@plate@))")
+        XCTAssertEqual(alternative.otherwise, "(branch_rates[tree.parent(@plate@)] * branch_rate_multiplier[@plate@])")
+        XCTAssertTrue(alternative.countsDown, "the script counts down, from the root to the tips")
+        XCTAssertEqual(Set(alternative.nodes.compactMap { $0.parameterName }), ["tree", "branch_rate_multiplier"])
+        // drawn as depending on what either way uses
+        let from = Set(model.edges.filter { $0.to === rates }.compactMap { ($0.from as? ModelNode)?.parameterName })
+        XCTAssertEqual(from, ["sigma2_root", "branch_rate_multiplier", "tree"])
+        let plate = try XCTUnwrap(model.plates.first { $0.contains(node: rates) })
+        XCTAssertEqual(plate.upperRange, 8)
+
+        let text = try build(model, named: "relaxed")
+        XCTAssertTrue(text.contains("for (i in 8:1) {\n    if ( tree.isRoot(tree.parent(i)) ) {\n        branch_rates[i] := sigma2_root * branch_rate_multiplier[i]\n    } else {\n        branch_rates[i] := (branch_rates[tree.parent(i)] * branch_rate_multiplier[i])\n    }\n}"), text)
+
+        // what is written is read back the same, and a saved document keeps the condition
+        let again = Model(frameOnCanvas: frame, analysis: analysis)
+        again.alignedDataMatrices = model.alignedDataMatrices
+        analysis.tools.append(again)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: again, from: reader, type: .treedata)))
+        let second = again.readRev(text)
+        XCTAssertTrue(second.problems.isEmpty, second.notesText)
+        XCTAssertEqual(again.nodes.first { $0.parameterName == "branch_rates" }?.alternative?.otherwise, alternative.otherwise)
+        let data = try NSKeyedArchiver.archivedData(withRootObject: rates, requiringSecureCoding: false)
+        let unarchiver = try NSKeyedUnarchiver(forReadingFrom: data)
+        unarchiver.requiresSecureCoding = false
+        let restored = try XCTUnwrap(unarchiver.decodeObject(forKey: NSKeyedArchiveRootObjectKey) as? ModelNode)
+        XCTAssertEqual(restored.alternative?.condition, alternative.condition)
+        XCTAssertEqual(restored.alternative?.countsDown, true)
+
+        // a condition of another shape is still said to be one the graph cannot show
+        let other = Model(frameOnCanvas: frame, analysis: analysis)
+        let third = other.readRev("for (i in 1:3) {\n    if (i > 1) {\n        x[i] ~ dnExponential(1.0)\n    }\n}\n")
+        XCTAssertTrue(third.problems.contains { $0.reason.contains("Conditions (if)") }, third.notesText)
+    }
 
     func testOnlyToolsThatKeepTreesSayHowManyTheyHave() throws {
         let analysis = Analysis(name: "roll over")
@@ -593,7 +956,7 @@ class ReadTreeTests: XCTestCase {
     func testTheLibraryModelsThatNeedATree() throws {
         let library = ModelLibrary(downloadFolder: directory.appendingPathComponent("downloaded"))
         // (those of DNA, or of no data; morphological and continuous characters have a test of their own)
-        let entries = library.models.filter { $0.needsTree && ["DNA", "none"].contains($0.dataType) }
+        let entries = library.models.filter { $0.needsTree && ["DNA", "none"].contains($0.dataType) && $0.source.isEmpty }
         XCTAssertEqual(Set(entries.map { $0.id }), ["RJ_NonReversible", "NonReversible", "Yule_ObservedTree", "BirthDeath_ObservedTree"])
         for entry in entries {
             // without the tree: the model is drawn, and waits for it
@@ -651,6 +1014,51 @@ class ReadTreeTests: XCTestCase {
        Gorilla    1
        Orangutan  2
        Gibbon     2
+       ;
+    end;
+    """
+
+    static let binaryCharacter = """
+    #NEXUS
+    begin data;
+       dimensions ntax=5 nchar=1;
+       format datatype=Standard symbols="01" missing=? gap=-;
+       matrix
+       Human      0
+       Chimp      0
+       Gorilla    1
+       Orangutan  1
+       Gibbon     0
+       ;
+    end;
+    """
+
+    static let otherBinaryCharacter = """
+    #NEXUS
+    begin data;
+       dimensions ntax=5 nchar=1;
+       format datatype=Standard symbols="01" missing=? gap=-;
+       matrix
+       Human      1
+       Chimp      0
+       Gorilla    1
+       Orangutan  0
+       Gibbon     0
+       ;
+    end;
+    """
+
+    static let codingGene = """
+    #NEXUS
+    begin data;
+       dimensions ntax=5 nchar=12;
+       format datatype=dna missing=? gap=-;
+       matrix
+       Human      ATGGCTAAAGGT
+       Chimp      ATGGCTAAGGGT
+       Gorilla    ATGGCAAAAGGC
+       Orangutan  ATGGCCAAAGGA
+       Gibbon     ATGTCTAAAGGT
        ;
     end;
     """
@@ -714,8 +1122,11 @@ class ReadTreeTests: XCTestCase {
     /// The library's models of morphological and of continuous characters, each with data of its kind.
     func testTheLibraryModelsOfMorphologicalAndContinuousCharacters() throws {
         let library = ModelLibrary(downloadFolder: directory.appendingPathComponent("downloaded"))
-        let entries = library.models.filter { ["Standard", "Continuous"].contains($0.dataType) }
-        XCTAssertEqual(Set(entries.map { $0.id }), ["Mk", "Mkv", "Mkv_Gamma", "Covariomorph", "Mk_AncestralStates", "BrownianMotion", "BrownianMotion_Multivariate"])
+        // (and the codon model, whose data is DNA that is translated)
+        let entries = library.models.filter { (["Standard", "Continuous"].contains($0.dataType) || $0.id == "Codon_dNdS") && $0.id != "FossilizedBirthDeath" }
+        XCTAssertEqual(Set(entries.map { $0.id }), ["Mk", "Mkv", "Mkv_Gamma", "Covariomorph", "Mk_AncestralStates", "BrownianMotion", "BrownianMotion_Multivariate",
+                                                    "OrnsteinUhlenbeck", "BrownianMotion_Relaxed", "FreeK_AncestralStates", "FreeK_Irreversible", "FreeK_ThreeStates", "FreeK_ThreeStates_RJ",
+                                                    "Codon_dNdS", "CorrelatedCharacters", "CorrelatedCharacters_RJ", "HiddenRates_RJ"])
         for entry in entries {
             // as it comes from the library, with nothing connected: drawn, and waiting
             let (waiting, _) = try modelAnalysis(withData: false, connected: false)
@@ -723,18 +1134,31 @@ class ReadTreeTests: XCTestCase {
             XCTAssertTrue(first.problems.isEmpty, "\(entry.id): \(first.notesText)")
             XCTAssertFalse(first.nodes.isEmpty, entry.id)
             XCTAssertFalse(waiting.isResolved, entry.id)
+            XCTAssertFalse(first.notes.isEmpty, "\(entry.id) says what it waits for")
 
             // with data of its kind (and a tree, if it is given one): RevBayes runs it
             let (model, _) = try modelAnalysis(withData: false, connected: entry.needsTree)
             // (traits measured in every species: RevBayes cannot work out the probability of several traits together if one is missing)
             let complete = ReadTreeTests.traits.replacingOccurrences(of: "1.62  ?", with: "1.62  0.33")
-            let fixture = entry.dataType == "Continuous" ? complete : (entry.id == "Mk_AncestralStates" ? ReadTreeTests.oneCharacter : ReadTreeTests.morphology)
-            let dataFile = try file("\(entry.id).nex", fixture)
-            model.alignedDataMatrices = try ReadData(frameOnCanvas: frame, analysis: model.analysis).readMatrixDataTask(dataFile)
+            let fixture = entry.dataType == "Continuous" ? complete : (["Mk_AncestralStates", "FreeK_ThreeStates", "FreeK_ThreeStates_RJ"].contains(entry.id) ? ReadTreeTests.oneCharacter : ReadTreeTests.morphology)
+            // (one matrix, or the two characters of a model of two, or a gene that codes for protein)
+            var fixtures = [fixture]
+            if entry.id.hasPrefix("CorrelatedCharacters") { fixtures = [ReadTreeTests.binaryCharacter, ReadTreeTests.otherBinaryCharacter] }
+            if entry.id == "HiddenRates_RJ" { fixtures = [ReadTreeTests.binaryCharacter] }
+            if entry.id == "Codon_dNdS" { fixtures = [ReadTreeTests.codingGene] }
+            let reader = ReadData(frameOnCanvas: frame, analysis: model.analysis)
+            model.alignedDataMatrices = try fixtures.enumerated().map { index, text in
+                try XCTUnwrap(try reader.readMatrixDataTask(try file("\(entry.id)_\(index + 1).nex", text)).first)
+            }
+            XCTAssertEqual(Set(model.alignedDataMatrices.map { $0.matrixName }).count, fixtures.count, "each matrix is known by the name of its file")
             let second = model.readRev(entry.text)
             XCTAssertTrue(second.notes.isEmpty, "\(entry.id): \(second.notesText)")
             let text = try build(model, named: entry.id)
             XCTAssertTrue(text.contains(entry.dataType == "Continuous" ? "readContinuousCharacterData(" : "readDiscreteCharacterData("), text)
+            // data made from what was read is made again where the variable is clamped
+            if entry.id == "Codon_dNdS" { XCTAssertTrue(text.contains(".clamp(data_1.translateCharacters(\"Codon\"))"), text) }
+            if entry.id == "HiddenRates_RJ" { XCTAssertTrue(text.contains(".clamp(data_1.expandCharacters(2))"), text) }
+            if entry.id == "CorrelatedCharacters" { XCTAssertTrue(text.contains(".clamp(combineCharacter(data_1, data_2))"), text) }
             if entry.id == "BrownianMotion" {
                 // the script uses the first trait only: the others are set aside in the data, and left out of the analysis
                 XCTAssertEqual(model.alignedDataMatrices[0].getActiveCharacters().filter { $0 < 3 }, [0])
@@ -1217,10 +1641,16 @@ class ReadTreeTests: XCTestCase {
 
     /// The first file a script reads with one of the given functions, if its name is written out.
     func fileRead(by functions: [String], in text: String, root: URL) -> URL? {
+        return filesRead(by: functions, in: text, root: root).first
+    }
+
+    /// Every file a script reads with one of the given functions, in the order it reads them.
+    func filesRead(by functions: [String], in text: String, root: URL) -> [URL] {
+        var found: [(String.Index, URL)] = []
         for function in functions {
             var search = text.startIndex..<text.endIndex
-            while let found = text.range(of: function + "(", range: search) {
-                let rest = text[found.upperBound...]
+            while let foundAt = text.range(of: function + "(", range: search) {
+                let rest = text[foundAt.upperBound...]
                 // the name of the file: words in quotes, and names the script gave to words, joined by +
                 let argument = rest.prefix(200).prefix { $0 != ")" && $0 != "," }
                 var path = ""
@@ -1238,18 +1668,22 @@ class ReadTreeTests: XCTestCase {
                 }
                 if known, !path.isEmpty {
                     let file = root.appendingPathComponent(path)
-                    if FileManager.default.fileExists(atPath: file.path) { return file }
+                    if FileManager.default.fileExists(atPath: file.path), !found.contains(where: { $0.1 == file }) { found.append((foundAt.lowerBound, file)) }
                 }
-                search = found.upperBound..<text.endIndex
+                search = foundAt.upperBound..<text.endIndex
             }
         }
-        return nil
+        return found.sorted { $0.0 < $1.0 }.map { $0.1 }
     }
 
     func testEveryTutorialScriptWithItsOwnData() throws {
         let tutorials = FileManager.default.temporaryDirectory.appendingPathComponent("tutorials")
         let folders = ((try? FileManager.default.contentsOfDirectory(at: tutorials, includingPropertiesForKeys: nil)) ?? []).sorted { $0.lastPathComponent < $1.lastPathComponent }
         try XCTSkipIf(folders.isEmpty, "The tutorials are not at hand.")
+        // It runs every model that imports cleanly in RevBayes, which takes many minutes: only when asked for,
+        // by a file called "run-tutorial-survey" beside the tutorials.
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: FileManager.default.temporaryDirectory.appendingPathComponent("run-tutorial-survey").path),
+                          "The survey of the tutorials was not asked for.")
         let only = ProcessInfo.processInfo.environment["TUTORIAL_ONLY"]
         let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
         let candidates = FileManager.default.temporaryDirectory.appendingPathComponent("tutorial-candidates")
@@ -1262,7 +1696,8 @@ class ReadTreeTests: XCTestCase {
                 .filter { $0.pathExtension == "Rev" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
             for script in scripts {
                 let id = folder.lastPathComponent + "__" + script.deletingPathExtension().lastPathComponent
-                if let only = only, !id.contains(only) { continue }
+                // (several, with commas between them)
+                if let only = only, !only.components(separatedBy: ",").contains(where: { id.contains($0) }) { continue }
                 let text = inlined(script, root: folder)
                 let dataFile = fileRead(by: ["readDiscreteCharacterData", "readContinuousCharacterData"], in: text, root: folder)
                 let continuous = fileRead(by: ["readContinuousCharacterData"], in: text, root: folder) != nil
@@ -1281,20 +1716,47 @@ class ReadTreeTests: XCTestCase {
                 let model = Model(frameOnCanvas: frame, analysis: analysis)
                 analysis.tools = [model]
                 var connected: [String] = []
-                if let dataFile = dataFile {
+                // every matrix the script reads, in the order it reads them
+                var all: [DataMatrix] = []
+                for dataFile in filesRead(by: ["readDiscreteCharacterData", "readContinuousCharacterData"], in: text, root: folder) {
                     if let matrices = try? ReadData(frameOnCanvas: frame, analysis: analysis).readMatrixDataTask(dataFile), !matrices.isEmpty {
-                        model.alignedDataMatrices = [matrices[0]]
+                        all.append(matrices[0])
                         connected.append("data \(dataFile.lastPathComponent) (\(matrices[0].dataType))")
                     } else {
                         connected.append("data \(dataFile.lastPathComponent) NOT READ BY READ DATA")
                     }
                 }
+                if all.isEmpty && dataFile == nil {
+                    // files named in a list, to be read in a loop: every data file the script names
+                    var searched = text.startIndex..<text.endIndex
+                    while let quote = text.range(of: "\"data/", range: searched), let end = text[quote.upperBound...].firstIndex(of: "\"") {
+                        let path = "data/" + text[quote.upperBound..<end]
+                        let file = folder.appendingPathComponent(path)
+                        if ["nex", "fas", "fasta", "phy"].contains(file.pathExtension.lowercased()), FileManager.default.fileExists(atPath: file.path),
+                           !connected.contains(where: { $0.contains(file.lastPathComponent) }),
+                           let matrices = try? ReadData(frameOnCanvas: frame, analysis: analysis).readMatrixDataTask(file), !matrices.isEmpty {
+                            all.append(matrices[0])
+                            connected.append("data \(file.lastPathComponent) (\(matrices[0].dataType))")
+                        }
+                        searched = end..<text.endIndex
+                    }
+                }
+                if !all.isEmpty { model.alignedDataMatrices = all }
+                _ = dataFile
                 if let treeFile = treeFile {
                     let reader = ReadTree(frameOnCanvas: frame, analysis: analysis)
                     if (try? reader.read(treeFile)) != nil, let connection = Connection(to: model, from: reader, type: .treedata) {
                         analysis.tools.append(reader)
                         analysis.arrows.append(connection)
                         connected.append("tree \(treeFile.lastPathComponent)")
+                    }
+                }
+                if let taxaFile = fileRead(by: ["readTaxonData"], in: text, root: folder) {
+                    let reader = ReadTaxa(frameOnCanvas: frame, analysis: analysis)
+                    if (try? reader.read(taxaFile)) != nil, let connection = Connection(to: model, from: reader, type: .taxa) {
+                        analysis.tools.append(reader)
+                        analysis.arrows.append(connection)
+                        connected.append("taxa \(taxaFile.lastPathComponent)")
                     }
                 }
                 let second = model.readRev(text)
@@ -1319,7 +1781,9 @@ class ReadTreeTests: XCTestCase {
                         try script.writeTreeFiles()
                         let hasMoves = script.text.contains("moves.append(")
                         var run = "clear()\n" + script.text + "\nmymodel = model(\(script.anyVariable))\n"
-                        if hasMoves { run += "mymcmc = mcmc(mymodel, [mnScreen(printgen=1000)], moves)\nmymcmc.run(generations=3)\n" }
+                        // a codon model on a whole gene takes hours for a few generations: it is only built
+                        let slow = script.text.contains("fnCodon")
+                        if hasMoves && !slow { run += "mymcmc = mcmc(mymodel, [mnScreen(printgen=1000)], moves)\nmymcmc.run(generations=3)\n" }
                         let file = out.appendingPathComponent("model.Rev")
                         try run.write(to: file, atomically: true, encoding: .utf8)
                         _ = bridge.takeOutput()
@@ -1341,6 +1805,10 @@ class ReadTreeTests: XCTestCase {
                         detail = "\(error)"
                     }
                 }
+                // everything that was said of the script, with nothing connected and with its data
+                let said = ["NOTHING CONNECTED"] + first.notes.map { "\($0.line)\t[\($0.text)]\t\($0.reason)" }
+                    + ["WITH ITS DATA"] + second.notes.map { "\($0.line)\t[\($0.text)]\t\($0.reason)" }
+                try? said.joined(separator: "\n").write(to: candidates.appendingPathComponent(id + ".notes.txt"), atomically: true, encoding: .utf8)
                 tally[status, default: 0] += 1
                 report += "\(status)\t\(id)\t\(second.nodes.count) nodes\t\(connected.joined(separator: ", "))\(continuous ? " [continuous data]" : "")\t\(detail)\n"
             }

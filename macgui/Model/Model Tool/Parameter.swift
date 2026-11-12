@@ -17,6 +17,7 @@ class Parameter: NSObject, NSCoding, Codable {
         case descriptiveString = "descriptiveString"
         case isOptional = "isOptional"
         case acceptedTypes = "acceptedTypes"
+        case isEllipsis = "isEllipsis"
     }
     
     private enum CodingKeys: String, CodingKey {
@@ -26,6 +27,8 @@ class Parameter: NSObject, NSCoding, Codable {
         case descriptiveString
         case isOptional
         case acceptedTypes
+        case isEllipsis
+        case aliases
     }
     
     /// A type that RevBayes accepts for the parameter.
@@ -50,6 +53,24 @@ class Parameter: NSObject, NSCoding, Codable {
     /// The types RevBayes accepts besides the primary one, in Rev notation
     /// (e.g. "RealPos[]"). Empty if only `type` and `dimension` are accepted.
     var acceptedTypes: [String] = []
+
+    /// Whether the parameter stands for any number of further values ("..."),
+    /// which are written without a name: v(a, b, c).
+    var isEllipsis: Bool = false
+
+    /// Every name RevBayes takes the parameter by, the first being its usual
+    /// one. Which is used can matter: a tree's "rootAge" or its "originAge".
+    var aliases: [String] = []
+
+    /// A copy, for a function that is given several values where it says "...".
+    func copy() -> Parameter {
+        let made = Parameter(name: name, type: type, dimension: dimension, description: descriptiveString)
+        made.isOptional = isOptional
+        made.acceptedTypes = acceptedTypes
+        made.isEllipsis = isEllipsis
+        made.aliases = aliases
+        return made
+    }
     
     /// Whether a variable of the given type and dimension can be used for the parameter.
     func accepts(type variableType: String, superclasses: [String], dimension variableDimension: Int) -> Bool {
@@ -86,6 +107,8 @@ class Parameter: NSObject, NSCoding, Codable {
         coder.encode(descriptiveString, forKey: Key.descriptiveString.rawValue)
         coder.encode(isOptional, forKey: Key.isOptional.rawValue)
         coder.encode(acceptedTypes, forKey: Key.acceptedTypes.rawValue)
+        coder.encode(isEllipsis, forKey: Key.isEllipsis.rawValue)
+        coder.encode(aliases, forKey: "aliases")
     }
     
     required init?(coder: NSCoder) {
@@ -95,6 +118,8 @@ class Parameter: NSObject, NSCoding, Codable {
         descriptiveString = coder.decodeObject(forKey: Key.descriptiveString.rawValue) as! String
         isOptional = coder.decodeBool(forKey: Key.isOptional.rawValue)
         acceptedTypes = coder.decodeObject(forKey: Key.acceptedTypes.rawValue) as? [String] ?? []
+        isEllipsis = coder.decodeBool(forKey: Key.isEllipsis.rawValue)
+        aliases = coder.decodeObject(forKey: "aliases") as? [String] ?? []
     }
     
     func encode(to encoder: Encoder) throws {
@@ -116,6 +141,8 @@ class Parameter: NSObject, NSCoding, Codable {
                self.isOptional = try container.decodeIfPresent(Bool.self, forKey: .isOptional) ?? false
                let accepted = try container.decodeIfPresent([AcceptedType].self, forKey: .acceptedTypes) ?? []
                self.acceptedTypes = accepted.map { $0.type + String(repeating: "[]", count: $0.dimension) }
+               self.isEllipsis = try container.decodeIfPresent(Bool.self, forKey: .isEllipsis) ?? false
+               self.aliases = try container.decodeIfPresent([String].self, forKey: .aliases) ?? []
                
            }
            catch {

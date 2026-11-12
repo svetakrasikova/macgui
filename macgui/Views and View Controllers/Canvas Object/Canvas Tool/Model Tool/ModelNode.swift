@@ -74,9 +74,21 @@ class ModelNode: Connectable {
         didSet { NotificationCenter.default.post(name: .didUpdateDocument, object: self) }
     }
 
+    /// For a variable observed to be data that is made from what was read
+    /// (translated, expanded, combined): how it is made.
+    var observedDataExpression: DataExpression? {
+        didSet { NotificationCenter.default.post(name: .didUpdateDocument, object: self) }
+    }
+
     /// The moves the model itself proposes for the variable (those of the
     /// script it was read from), used in place of the usual ones for its type.
     var preferredMoves: [MoveSetting]? {
+        didSet { NotificationCenter.default.post(name: .didUpdateDocument, object: self) }
+    }
+
+    /// For a function that holds only under a condition: the condition, and
+    /// what the variable is otherwise.
+    var alternative: RevAlternative? {
         didSet { NotificationCenter.default.post(name: .didUpdateDocument, object: self) }
     }
 
@@ -115,6 +127,8 @@ class ModelNode: Connectable {
         self.loopEmbedLevel = aDecoder.decodeInteger(forKey: CodingKeys.loopEmbedLevel.rawValue)
         self.startingValue = aDecoder.decodeObject(forKey: "startingValue") as? TypeBundle
         self.preferredMoves = aDecoder.decodeObject(forKey: "preferredMoves") as? [MoveSetting]
+        self.observedDataExpression = aDecoder.decodeObject(forKey: "observedDataExpression") as? DataExpression
+        self.alternative = aDecoder.decodeObject(forKey: "alternative") as? RevAlternative
         super.init(coder: aDecoder)
     }
     
@@ -129,6 +143,8 @@ class ModelNode: Connectable {
         coder.encode(loopEmbedLevel, forKey: CodingKeys.loopEmbedLevel.rawValue)
         coder.encode(startingValue, forKey: "startingValue")
         coder.encode(preferredMoves, forKey: "preferredMoves")
+        coder.encode(observedDataExpression, forKey: "observedDataExpression")
+        coder.encode(alternative, forKey: "alternative")
         super.encode(with: coder)
     }
     
@@ -147,6 +163,7 @@ class ModelNode: Connectable {
             observedValue = data
         } else {
             observedValue = nil
+            observedDataExpression = nil    // no longer observed: nothing is made of the data for it
         }
     }
     

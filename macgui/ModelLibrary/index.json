@@ -25,6 +25,30 @@
       "sha256": "f18d09da25d0d23363efb8bdb12563aa38fdd8738e217548de6bdd9abd625297"
     },
     {
+      "id": "BrownianMotion_Relaxed",
+      "file": "BrownianMotion_Relaxed.Rev",
+      "version": 1,
+      "sha256": "d7aed92f1259faca3f8729ad6249bbd89bbea95b0705b3ca2184f1541cf0e8d1"
+    },
+    {
+      "id": "Codon_dNdS",
+      "file": "Codon_dNdS.Rev",
+      "version": 1,
+      "sha256": "d93e8d9a034790c32981692fb3ed94d34cd11b831ed5953956e0dd7e18f81a3c"
+    },
+    {
+      "id": "CorrelatedCharacters",
+      "file": "CorrelatedCharacters.Rev",
+      "version": 1,
+      "sha256": "7bd2f3aecfe1942531c136168e3a688a20b110a7c89234a71e39ae08c555ce82"
+    },
+    {
+      "id": "CorrelatedCharacters_RJ",
+      "file": "CorrelatedCharacters_RJ.Rev",
+      "version": 1,
+      "sha256": "951ca7c87106e0e30b4bf0aab152db294516936e8eb55932e179c58ea1c9273e"
+    },
+    {
       "id": "Covariomorph",
       "file": "Covariomorph.Rev",
       "version": 1,
@@ -35,6 +59,36 @@
       "file": "F81.Rev",
       "version": 1,
       "sha256": "1ef14fa90772b4ca7c75996b92f6d69bd73ffa5483fb403c100137ac29a31437"
+    },
+    {
+      "id": "FossilizedBirthDeath",
+      "file": "FossilizedBirthDeath.Rev",
+      "version": 1,
+      "sha256": "c10a077b4f4c476b42eff6ce007e2591e264f3f7efa1655c7b9723e66d1905fa"
+    },
+    {
+      "id": "FreeK_AncestralStates",
+      "file": "FreeK_AncestralStates.Rev",
+      "version": 1,
+      "sha256": "4c434c71ff97deeb64c95e62ecedfc48ced500143e39f6f868051bfa8367bb3a"
+    },
+    {
+      "id": "FreeK_Irreversible",
+      "file": "FreeK_Irreversible.Rev",
+      "version": 1,
+      "sha256": "591203a054ee9706e77e25b79f9e9dfaa0e570860a607502e2992fce05da60a8"
+    },
+    {
+      "id": "FreeK_ThreeStates",
+      "file": "FreeK_ThreeStates.Rev",
+      "version": 1,
+      "sha256": "4580946e93585d1ef1c0204930ce00c0c7f01b828895760519188e5326c4c280"
+    },
+    {
+      "id": "FreeK_ThreeStates_RJ",
+      "file": "FreeK_ThreeStates_RJ.Rev",
+      "version": 1,
+      "sha256": "2353bc6339cd4eeaa708e7c76046c6a44eaa7a73538f71534157d0ea3ef03181"
     },
     {
       "id": "GTR",
@@ -77,6 +131,12 @@
       "file": "HKY_Gamma.Rev",
       "version": 1,
       "sha256": "e82417da945f56f51e7dd1c33733c6eae1e7c882f1a00743c66bfa7738493bea"
+    },
+    {
+      "id": "HiddenRates_RJ",
+      "file": "HiddenRates_RJ.Rev",
+      "version": 1,
+      "sha256": "de467285c8242a35ef50359702e5932e273486f68616dbce243b1d8adc243464"
     },
     {
       "id": "JC",
@@ -127,6 +187,30 @@
       "sha256": "71cea4638b75e570e6f224fb7a28d31f4a5424871fbb8b0b1fc305441aee98cc"
     },
     {
+      "id": "OrnsteinUhlenbeck",
+      "file": "OrnsteinUhlenbeck.Rev",
+      "version": 1,
+      "sha256": "08fdf803f25d15e8df1d67ffd0a044591dd49d32c0df2607cd989cd6612fe4c7"
+    },
+    {
+      "id": "Partition_ByCodon",
+      "file": "Partition_ByCodon.Rev",
+      "version": 1,
+      "sha256": "a484af002a7a95420ceac2577dac84b46c8422ef275bd533d80740be876253a4"
+    },
+    {
+      "id": "Partition_ByGene",
+      "file": "Partition_ByGene.Rev",
+      "version": 1,
+      "sha256": "3db99cb85e7c4c28fb89918a6352dee0018ce36cea5651b35b412727b9913074"
+    },
+    {
+      "id": "Partition_Uniform",
+      "file": "Partition_Uniform.Rev",
+      "version": 1,
+      "sha256": "caa63afe4171add22c07b9f275e547fd2be09f5b76cacce145294c0b86c175f7"
+    },
+    {
       "id": "RJ_NonReversible",
       "file": "RJ_NonReversible.Rev",
       "version": 1,
@@ -143,6 +227,12 @@
       "file": "StrictClock_BirthDeath.Rev",
       "version": 1,
       "sha256": "06544be436a3320dbd2e3e3c1ec64f26e6328d9829dd4ecde3447f452d1a17a4"
+    },
+    {
+      "id": "SubstitutionModelAveraging",
+      "file": "SubstitutionModelAveraging.Rev",
+      "version": 1,
+      "sha256": "3e22b326d0f76506c326e4a859b2e0d7be32ce223135f752415e6f1715685d78"
     },
     {
       "id": "Yule_ObservedTree",

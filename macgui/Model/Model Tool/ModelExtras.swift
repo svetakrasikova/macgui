@@ -10,6 +10,54 @@
 
 import Foundation
 
+/// A function that holds only under a condition, with what the variable is
+/// otherwise: `if (tree.isRoot(tree.parent(i))) { x[i] := a * m[i] } else { x[i] := x[tree.parent(i)] * m[i] }`.
+/// The function for the condition is the variable's own; the condition and
+/// the alternative are kept as the Rev text that makes them.
+@objc(RevAlternative)
+class RevAlternative: NSObject, NSCoding {
+
+    /// The condition, as Rev text, under which the variable is worked out by its function.
+    let condition: String
+
+    /// What the variable is worked out as otherwise, as Rev text.
+    let otherwise: String
+
+    /// The variables of the model the condition and the alternative mention.
+    let nodes: [ModelNode]
+
+    /// Whether the loop of the plate has to count down (an element is worked
+    /// out from one with a higher number: a branch from the branch below it).
+    let countsDown: Bool
+
+    init(condition: String, otherwise: String, nodes: [ModelNode], countsDown: Bool) {
+        self.condition = condition
+        self.otherwise = otherwise
+        self.nodes = nodes
+        self.countsDown = countsDown
+    }
+
+    func encode(with coder: NSCoder) {
+        coder.encode(condition, forKey: "condition")
+        coder.encode(otherwise, forKey: "otherwise")
+        coder.encode(nodes, forKey: "nodes")
+        coder.encode(countsDown, forKey: "countsDown")
+    }
+
+    required init?(coder: NSCoder) {
+        condition = coder.decodeObject(forKey: "condition") as? String ?? ""
+        otherwise = coder.decodeObject(forKey: "otherwise") as? String ?? ""
+        nodes = coder.decodeObject(forKey: "nodes") as? [ModelNode] ?? []
+        countsDown = coder.decodeBool(forKey: "countsDown")
+    }
+
+    /// The condition and the alternative as they are shown, with the index of the plate.
+    func summary(index: String) -> String {
+        let shown = { (text: String) in text.replacingOccurrences(of: RevLiteral.platePlaceholder, with: index) }
+        return "if \(shown(condition)); otherwise \(shown(otherwise))"
+    }
+}
+
 /// A value of a parameter that is kept as the Rev text that makes it, such as
 /// `dnExponential(10.0)` for a parameter that takes a distribution.
 @objc(RevLiteral)
@@ -17,16 +65,32 @@ class RevLiteral: NSObject, NSCoding {
 
     let text: String
 
-    init(text: String) {
+    /// The variables of the model the text mentions: what it depends on.
+    let nodes: [ModelNode]
+
+    /// Where the text says this, the generator writes the name it gives the
+    /// data connected to the Model Tool.
+    static let dataPlaceholder = "@data@"
+
+    /// Where the text says this, the generator writes the index of the plate
+    /// the variable is on: `part_rate[@plate@]` is the element for each pass.
+    static let platePlaceholder = "@plate@"
+
+    var usesData: Bool { return text.contains(RevLiteral.dataPlaceholder) }
+
+    init(text: String, nodes: [ModelNode] = []) {
         self.text = text
+        self.nodes = nodes
     }
 
     func encode(with coder: NSCoder) {
         coder.encode(text, forKey: "text")
+        coder.encode(nodes, forKey: "nodes")
     }
 
     required init?(coder: NSCoder) {
         text = coder.decodeObject(forKey: "text") as? String ?? ""
+        nodes = coder.decodeObject(forKey: "nodes") as? [ModelNode] ?? []
     }
 
     override func isEqual(_ object: Any?) -> Bool {
@@ -38,9 +102,78 @@ class RevLiteral: NSObject, NSCoding {
     }
 }
 
+/// Data as a variable is clamped to it when it is not a matrix as it was read
+/// but something made from one or more: characters translated into codons,
+/// expanded with hidden states, two characters combined into one.
+@objc(DataExpression)
+class DataExpression: NSObject, NSCoding {
+
+    /// How the data is made, in Rev, with @0@, @1@, ... where the matrices
+    /// are named: "@0@.expandCharacters(2)", "combineCharacter(@0@, @1@)".
+    let template: String
+
+    /// The template of a variable on a plate over the parts of a partitioned
+    /// analysis: each element is observed to be the matrix of its part.
+    static let eachPart = "@each@"
+    var isEachPart: Bool { return template == DataExpression.eachPart }
+
+    /// The matrices, in the order of their numbers. Fewer than the template
+    /// names if they were not connected when the script was read.
+    let matrices: [DataMatrix]
+
+    /// For one matrix for each part: which of the matrices each part is of
+    /// (two parts can be of one matrix: its first two codon positions, and
+    /// its third), and what is done to each part once it is taken
+    /// (".setCodonPartition(3)"). Empty if each part is simply a matrix.
+    let partIndices: [Int]
+    let partModifiers: [[String]]
+
+    init(template: String, matrices: [DataMatrix], partIndices: [Int] = [], partModifiers: [[String]] = []) {
+        self.template = template
+        self.matrices = matrices
+        self.partIndices = partIndices
+        self.partModifiers = partModifiers
+    }
+
+    /// How many matrices the template names.
+    var matrixCount: Int {
+        var count = 0
+        while template.contains("@\(count)@") { count += 1 }
+        return count
+    }
+
+    /// What is done to the data, for a person to read.
+    var summary: String {
+        if isEachPart { return matrices.isEmpty ? "one matrix for each part" : matrices.map { $0.matrixName }.joined(separator: ", ") }
+        var text = template
+        for index in 0..<matrixCount {
+            text = text.replacingOccurrences(of: "@\(index)@", with: index < matrices.count ? matrices[index].matrixName : "data")
+        }
+        return text
+    }
+
+    func encode(with coder: NSCoder) {
+        coder.encode(template, forKey: "template")
+        coder.encode(matrices, forKey: "matrices")
+        coder.encode(partIndices, forKey: "partIndices")
+        coder.encode(partModifiers, forKey: "partModifiers")
+    }
+
+    required init?(coder: NSCoder) {
+        template = coder.decodeObject(forKey: "template") as? String ?? ""
+        matrices = coder.decodeObject(forKey: "matrices") as? [DataMatrix] ?? []
+        partIndices = coder.decodeObject(forKey: "partIndices") as? [Int] ?? []
+        partModifiers = coder.decodeObject(forKey: "partModifiers") as? [[String]] ?? []
+    }
+}
+
 /// A move for a variable: its Rev name, how often it is tried, and any other
 /// arguments it is given, as Rev text ("tune=TRUE, tuneModelPrior=TRUE").
-typealias MoveChoice = (revName: String, weight: Double, options: String)
+///
+/// `onWhole` says that the move is on the whole of a variable that is on a
+/// plate (mvVectorScale on all the rates of the branches together), not one
+/// on each of its elements.
+typealias MoveChoice = (revName: String, weight: Double, options: String, onWhole: Bool)
 
 extension RevBayesCatalog {
 
@@ -74,7 +207,26 @@ extension RevBayesCatalog {
     }()
 }
 
+extension RevBayesCatalog {
+
+    /// The name, in a model, of a variable that is another variable under
+    /// another name: `y := x`. It is kept as a function of that variable.
+    static let aliasName = "_alias"
+
+    /// The "function" that makes a variable another name for a variable of the given type.
+    static func alias(type: String, dimension: Int) -> Distribution? {
+        let entry: [String: Any] = ["name": "a (the same value, under another name)", "revName": aliasName, "domain": type, "domainDimension": dimension,
+                                    "descriptiveString": "The variable is another name for the variable it is given.",
+                                    "parameters": [["name": "of", "type": type, "dimension": dimension, "descriptiveString": "The variable this is another name for."]]]
+        guard let data = try? JSONSerialization.data(withJSONObject: entry) else { return nil }
+        return try? JSONDecoder().decode(Distribution.self, from: data)
+    }
+}
+
 extension Distribution {
+
+    /// Whether this makes a variable another name for the variable it is given.
+    var isAlias: Bool { return revName == RevBayesCatalog.aliasName }
 
     /// The name of the method, if this stands for a method of a variable
     /// (see `RevBayesCatalog.methods`) and not a function called by name.

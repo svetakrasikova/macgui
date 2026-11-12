@@ -217,6 +217,7 @@
 		C0FFEE000000000000000A16 /* ModelInputTrees.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A15 /* ModelInputTrees.swift */; };
 		C0FFEE000000000000000A18 /* ModelExtras.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A17 /* ModelExtras.swift */; };
 		C0FFEE000000000000000A1A /* TreeViewOptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A19 /* TreeViewOptions.swift */; };
+		C0FFEE000000000000000A1C /* ReadTaxa.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A1B /* ReadTaxa.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -450,6 +451,7 @@
 		C0FFEE000000000000000A15 /* ModelInputTrees.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Model/Model Tool/ModelInputTrees.swift"; sourceTree = SOURCE_ROOT; };
 		C0FFEE000000000000000A17 /* ModelExtras.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Model/Model Tool/ModelExtras.swift"; sourceTree = SOURCE_ROOT; };
 		C0FFEE000000000000000A19 /* TreeViewOptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreeViewOptions.swift"; sourceTree = SOURCE_ROOT; };
+		C0FFEE000000000000000A1B /* ReadTaxa.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/ReadTaxa.swift"; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -494,6 +496,7 @@
 				C0FFEE000000000000000A15 /* ModelInputTrees.swift */,
 				C0FFEE000000000000000A17 /* ModelExtras.swift */,
 				C0FFEE000000000000000A19 /* TreeViewOptions.swift */,
+				C0FFEE000000000000000A1B /* ReadTaxa.swift */,
 				C0FFEE000000000000000A0D /* OutgroupChooser.swift */,
 				C0FFEE000000000000000A0B /* TreeRooting.swift */,
 				C0FFEE000000000000000A09 /* ToolProgressViews.swift */,
@@ -1229,6 +1232,7 @@
 				C0FFEE000000000000000A16 /* ModelInputTrees.swift in Sources */,
 				C0FFEE000000000000000A18 /* ModelExtras.swift in Sources */,
 				C0FFEE000000000000000A1A /* TreeViewOptions.swift in Sources */,
+				C0FFEE000000000000000A1C /* ReadTaxa.swift in Sources */,
 				C0FFEE000000000000000A0E /* OutgroupChooser.swift in Sources */,
 				C0FFEE000000000000000A0C /* TreeRooting.swift in Sources */,
 				C0FFEE000000000000000A0A /* ToolProgressViews.swift in Sources */,

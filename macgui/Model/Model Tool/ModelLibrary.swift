@@ -40,6 +40,10 @@ struct LibraryModel {
     var needsTree: Bool { return !treeKind.isEmpty }
     /// Whether the model is of an alignment.
     var needsAlignment: Bool { return dataType.lowercased() != "none" }
+    /// The script of a tutorial the model is, as it is written there; empty for a model written for the library.
+    var source: String
+    /// How many matrices the model is of, if more than one (a model of partitioned data).
+    var matrixCount: Int
     var version: Int
     /// The Rev script.
     var text: String
@@ -78,6 +82,8 @@ struct LibraryModel {
         self.summary = header["description"] ?? ""
         self.dataType = header["data"] ?? ""
         self.treeKind = header["tree"] ?? ""
+        self.source = header["source"] ?? ""
+        self.matrixCount = max(header["matrices"].flatMap { Int($0) } ?? 1, 1)
         self.version = header["version"].flatMap { Int($0) } ?? 1
         self.text = text
     }

@@ -65,7 +65,9 @@ class RevImportTests: XCTestCase {
         XCTAssertEqual(body[0].line, 6)
         guard case .expression(.call(.member(.index(.name("z"), _), "clamp"), _)) = statements[3].kind else { return XCTFail("clamp") }
         guard case .assignment(.name("w"), "=", .call(.name("v"), _)) = statements[4].kind else { return XCTFail("w") }
-        guard case .other = statements[5].kind else { return XCTFail("if") }
+        guard case .conditional(_, let then, let otherwise) = statements[5].kind else { return XCTFail("if") }
+        XCTAssertEqual(then.count, 1)
+        XCTAssertEqual(otherwise.count, 1)
     }
 
     // MARK: - A script as the tutorials write them
@@ -258,7 +260,8 @@ class RevImportTests: XCTestCase {
         // (where they are used: one tree of a file can be given to a model, but not all of them)
         XCTAssertEqual(imported.notes.map { $0.line }, [6])
         XCTAssertTrue(imported.notes[0].reason.contains("all the trees of a file"), imported.notes[0].reason)
-        XCTAssertEqual(imported.otherStatements, 2)
+        // (the name of a file joined from its parts is a word now, not a statement that is passed over)
+        XCTAssertEqual(imported.otherStatements, 1)
         // the variable that is missing its tree is in the graph, and the model says what it still needs
         XCTAssertThrowsError(try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate()) { error in
             XCTAssertTrue(error.localizedDescription.contains("tmrca needs a value for tree"), error.localizedDescription)
@@ -374,14 +377,19 @@ class RevImportTests: XCTestCase {
         XCTAssertEqual(try parents("mu[2]"), ["mu[1]"])
         XCTAssertNotNil(try node("mu[2]").observedValue)
         XCTAssertEqual(try parents("total"), ["mu[1]", "mu[2]"])
-        // the elements cannot be used all together
-        XCTAssertEqual(imported.notes.map { $0.line }, [8])
-        XCTAssertTrue(imported.notes[0].reason.contains("one element at a time"))
+        // the elements all together, under the name of the vector: drawn as depending on each of them
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        let both = try node("both")
+        XCTAssertEqual(both.distributionParameters.compactMap { ($0 as? RevLiteral)?.text }, ["mu"])
+        XCTAssertEqual(Set(model.edges.filter { $0.to === both }.compactMap { ($0.from as? ModelNode)?.parameterName }), ["mu[1]", "mu[2]"])
 
-        model.nodes.removeAll { $0.parameterName == "both" }
-        model.edges.removeAll { ($0.to as? ModelNode)?.parameterName == "both" }
         let written = try model.revScript().text
         print(written)
+        // (the elements are written before what uses them all)
+        let lines = written.components(separatedBy: "\n")
+        let whole = try XCTUnwrap(lines.firstIndex { $0.hasPrefix("both := sum(") })
+        XCTAssertGreaterThan(whole, try XCTUnwrap(lines.firstIndex { $0.hasPrefix("mu[2] ~") }))
+        XCTAssertTrue(lines[whole].contains("mu)"), lines[whole])
         for line in ["first := rates[first_index]", "scaled_first := rates[scaled_first_index]", "mu[1] ~ dnExponential(",
                      "mu[2] ~ dnExponential(lambda=mu[1])", "mu[2].clamp(0.5)", "total := mu[1] + mu[2]"] {
             XCTAssertTrue(written.contains(line), "missing: " + line)
@@ -434,6 +442,53 @@ class RevImportTests: XCTestCase {
     }
 
     // MARK: - Vectors, nested plates, positional arguments
+
+    func testASizeTheScriptCountsOutIsTheSizeOfItsLoops() throws {
+        let imported = model.readRev("""
+        n_parts <- 3
+        NUM_INTERVALS = 10
+        NUM_BREAKS := NUM_INTERVALS - 1
+        timeline <- v(100, 145, 201) - 66
+        weights ~ dnDirichlet( rep(1.0, n_parts) )
+        for (i in 1:n_parts) {
+            rate[i] := weights[i] * n_parts
+        }
+        for (i in 1:n_parts) {
+            shape[i] ~ dnExponential(1.0)
+        }
+        for (j in 1:NUM_BREAKS) {
+            sigma[j] ~ dnHalfCauchy(0, 1)
+        }
+        for (k in 1:(timeline.size() + 1)) {
+            mu[k] ~ dnExponential(10)
+        }
+        n_twice <- 2 * n_parts
+        for (m in 1:n_twice) {
+            w[m] ~ dnNormal(0.0, 1.0)
+        }
+        """)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        func plate(of name: String) throws -> Plate {
+            return try XCTUnwrap(model.plates.first { $0.contains(node: try! node(name)) }, "no plate holds \(name)")
+        }
+        XCTAssertEqual(try plate(of: "rate").upperRange, 3)
+        XCTAssertEqual(try plate(of: "shape").upperRange, 3, "the count is still known once it is a constant of the graph")
+        XCTAssertTrue(try plate(of: "shape") === plate(of: "rate"), "two loops over the same things are one plate")
+        XCTAssertEqual(try plate(of: "sigma").upperRange, 9, "a count worked out with := is a number")
+        XCTAssertEqual(try plate(of: "mu").upperRange, 4, "one more than the boundaries of the timeline")
+        XCTAssertEqual(try plate(of: "w").upperRange, 6)
+        XCTAssertEqual(try node("n_parts").nodeType, .constant)
+        XCTAssertEqual(try parents("rate"), ["n_parts"], "the count is one constant, used where the script uses it")
+        XCTAssertNil(model.nodes.first { $0.parameterName == "NUM_BREAKS" }, "a count nothing in the model uses is not drawn")
+
+        // and RevBayes takes the model as it is written out again
+        let script = try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate()
+        let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
+        let file = directory.appendingPathComponent("counts.Rev")
+        try ("clear()\n" + script.text + "\nmymodel = model(\(script.anyVariable))\n").write(to: file, atomically: true, encoding: .utf8)
+        _ = bridge.takeOutput()
+        XCTAssertEqual(bridge.sourceFile(file.path), 0, (bridge.takeOutput() ?? "") + script.text)
+    }
 
     func testVectorsAndNestedPlates() throws {
         let imported = model.readRev("""
@@ -520,6 +575,78 @@ class RevImportTests: XCTestCase {
         XCTAssertEqual(moves.map { $0.revName }, ["mvScale", "mvSlide"])
         XCTAssertEqual(moves.map { $0.weight }, [3, 1])
         XCTAssertEqual(moves[0].options, "lambda=0.5")
+    }
+
+    func testSeveralValuesShortNamesAndAVariableSaidTwice() throws {
+        let imported = model.readRev("""
+        a ~ dnExponential(1.0)
+        b ~ dnExponential(1.0)
+        c ~ dnExponential(1.0)
+        rates := v(a, b, c)
+        also := [a, b]
+        scale ~ dnGamma(2.0, 4.0)
+        halved := scale / 2.0
+        scale ~ dnGamma(shape=3.0, rate=4.0)
+        mix ~ dnNormal(me=halved, sd=1.0)
+        """)
+        XCTAssertTrue(imported.problems.isEmpty, imported.notesText)
+        // any number of values where a function says "...": each is a parameter, written without a name
+        XCTAssertEqual(try parents("rates"), ["a", "b", "c"])
+        XCTAssertEqual(try parents("also"), ["a", "b"])
+        XCTAssertEqual((try node("rates").node as? PaletteVariable)?.dimension, 1)
+        // a name cut short is the parameter that starts that way
+        XCTAssertTrue(try parents("mix").contains("halved"))
+        // a variable said twice: the later definition stands, and what used it before uses it still
+        XCTAssertTrue(try parents("halved").contains("scale"))
+        XCTAssertEqual(model.nodes.filter { $0.parameterName == "scale" }.count, 1)
+        let text = try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate().text
+        XCTAssertTrue(text.contains("rates := v(a, b, c)"), text)
+        XCTAssertTrue(text.contains("also := v(a, b)"), text)
+        XCTAssertTrue(text.contains("scale ~ dnGamma(shape=scale_shape"), text)
+        XCTAssertTrue(text.contains("halved := scale / "), text)
+    }
+
+    func testAMatrixFilledInOneElementAtATime() throws {
+        let imported = model.readRev("""
+        gain ~ dnExponential(10.0)
+        loss ~ dnExponential(10.0)
+        for (i in 1:2) {
+            for (j in 1:2) {
+                rates[i][j] <- 0.0
+            }
+        }
+        rates[1][2] := gain
+        rates[2][1] := loss
+        Q := fnFreeK(rates, rescale=false)
+        same := gain
+        """)
+        XCTAssertTrue(imported.problems.isEmpty, imported.notesText)
+        // an element that is another variable is that variable under another name
+        XCTAssertEqual(try node("rates[1][2]").distribution?.isAlias, true)
+        XCTAssertEqual(try parents("rates[1][2]"), ["gain"])
+        XCTAssertEqual(try parents("same"), ["gain"])
+        // the matrix is used whole, and depends on what fills it
+        let q = try node("Q")
+        XCTAssertEqual(q.distribution?.revName, "fnFreeK")
+        XCTAssertEqual(Set(model.edges.filter { $0.to === q }.compactMap { ($0.from as? ModelNode)?.parameterName }).intersection(["rates", "rates[1][2]", "rates[2][1]"]),
+                       ["rates", "rates[1][2]", "rates[2][1]"])
+
+        // written: the loop that fills the matrix, then the elements of their own, then what uses it
+        let text = try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate().text
+        let lines = text.components(separatedBy: "\n")
+        let fill = try XCTUnwrap(lines.firstIndex { $0.contains("rates[i][j] <- 0.0") }, text)
+        let element = try XCTUnwrap(lines.firstIndex { $0 == "rates[1][2] := gain" }, text)
+        let use = try XCTUnwrap(lines.firstIndex { $0.hasPrefix("Q := fnFreeK(") }, text)
+        XCTAssertLessThan(fill, element, text)
+        XCTAssertLessThan(element, use, text)
+        XCTAssertTrue(text.contains("same := gain"), text)
+
+        // RevBayes builds it: a two-state matrix of rates
+        let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
+        let file = directory.appendingPathComponent("matrix.Rev")
+        try ("clear()\n" + text + "\nmymodel = model(Q)\n").write(to: file, atomically: true, encoding: .utf8)
+        _ = bridge.takeOutput()
+        XCTAssertEqual(bridge.sourceFile(file.path), 0, (bridge.takeOutput() ?? "") + "\n" + text)
     }
 
     // MARK: - Out and back

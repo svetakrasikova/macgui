@@ -130,6 +130,14 @@ class ModelRevGenerator {
 
         // data first, so that taxa and observed values can refer to it
         var dataLines: [String] = []
+        // the taxa of the analysis with their ages, if a Read Taxa tool gives them
+        let inputTaxa = model.inputTaxa
+        if !inputTaxa.isEmpty {
+            let url = dataDirectory.appendingPathComponent("taxa.tsv")
+            script.treeFiles.append((TaxonAge.tableText(of: inputTaxa).trimmingCharacters(in: .newlines), url))
+            dataLines.append("\(ModelRevGenerator.taxaTableName) <- readTaxonData(\(ModelRevGenerator.quoted(url.path)))")
+            usesTaxaTable = true
+        }
         for node in ordered {
             for matrix in matrices(usedBy: node) where dataNames[ObjectIdentifier(matrix)] == nil {
                 let index = dataNames.count + 1
@@ -139,6 +147,10 @@ class ModelRevGenerator {
                 script.dataFiles.append((matrix, url))
                 let reader = matrix.dataType == .Continuous ? "readContinuousCharacterData" : "readDiscreteCharacterData"
                 dataLines.append("\(dataName) <- \(reader)(\(ModelRevGenerator.quoted(url.path)))")
+                // taxa of the table that the matrix has no characters for (fossils without sequences) are added, all unknown
+                if usesTaxaTable, inputTaxa.contains(where: { !matrix.taxonNames.contains($0.name) }) {
+                    dataLines.append("\(dataName).addMissingTaxa(\(ModelRevGenerator.taxaTableName))")
+                }
                 // characters that are set aside in the data are left out of the analysis
                 let total = matrix.getNumCharacters().1
                 let active = Set(matrix.getActiveCharacters())
@@ -174,16 +186,38 @@ class ModelRevGenerator {
             }
         }
 
+        // Taxa that are left open, with no alignment to take them from and no
+        // tree read yet: they are those of the first tree given to the model.
+        if treeNames.isEmpty, model.dataMatrices.isEmpty, !inputTrees.isEmpty, !usesTaxaTable,
+           let needing = ordered.first(where: { node in
+               guard let distribution = node.distribution else { return false }
+               return distribution.parameters.enumerated().contains { index, parameter in
+                   let value: Any? = index < node.distributionParameters.count ? node.distributionParameters[index] : nil
+                   return ModelRevGenerator.isTaxa(parameter) && !parameter.isOptional && !(value is ModelNode) && !(value is MatrixTaxaPair)
+               }
+           }) {
+            let treeName = "tree_1"
+            treeNames[treeKey(1, for: needing)] = treeName
+            let url = dataDirectory.appendingPathComponent("\(treeName).tre")
+            script.treeFiles.append((inputTrees[0].newick, url))
+            let reader = treeKind(for: needing) == "clock" ? "readTrees" : "readBranchLengthTrees"
+            dataLines.append("\(treeName) <- \(reader)(\(ModelRevGenerator.quoted(url.path)))[1]")
+        }
+
         var body: [String] = []
+        movesAfterModel = []
         for node in ordered {
             body.append(contentsOf: declaration(of: node))
+        }
+        if !movesAfterModel.isEmpty {
+            body.append(contentsOf: movesAfterModel + [""])
         }
 
         if !problems.isEmpty {
             throw ModelRevError.problems(problems)
         }
 
-        script.lines = dataLines
+        script.lines = dataLines + partsLines
         if !dataLines.isEmpty { script.lines.append("") }
         if includeMoves || body.contains(where: { $0.contains("moves.append(") }) {
             script.lines.append("moves = VectorMoves()")
@@ -254,7 +288,24 @@ class ModelRevGenerator {
 
     /// The nodes whose value a node is defined from.
     private func parents(of node: ModelNode) -> [ModelNode] {
-        return node.distributionParameters.compactMap { $0 as? ModelNode }
+        // (a value kept as Rev text depends on the variables the text mentions)
+        var list = node.distributionParameters.flatMap { value -> [ModelNode] in
+            if let parent = value as? ModelNode { return [parent] }
+            return (value as? RevLiteral)?.nodes ?? []
+        }
+        // (and so does what the variable is when its condition does not hold)
+        for other in node.alternative?.nodes ?? [] where other !== node && !list.contains(other) { list.append(other) }
+        // One element given a value of its own (x[4][3]) comes after the
+        // variable that gives all the elements theirs (x, on a plate), so
+        // that it is the element's own value that stands.
+        if let name = node.parameterName, let bracket = name.firstIndex(of: "["),
+           name.range(of: "(\\[[0-9]+\\])+$", options: .regularExpression) != nil {
+            let base = String(name[..<bracket])
+            if let whole = model.nodes.first(where: { $0.parameterName == base }), whole !== node, !list.contains(whole) {
+                list.append(whole)
+            }
+        }
+        return list
     }
 
     /// Parents before children.
@@ -309,16 +360,88 @@ class ModelRevGenerator {
         return model.dataMatrices.first { $0.matrixName == matrix.matrixName } ?? matrix
     }
 
+    /// The matrices the data a variable is observed to be is made from, in the
+    /// order the way of making it names them: those it was read with, and for
+    /// any that were not connected then, the matrix the variable is clamped
+    /// to and the others connected to the model, in order.
+    private func observedMatrices(of node: ModelNode) -> [DataMatrix] {
+        guard let expression = node.observedDataExpression else { return [] }
+        if expression.isEachPart {
+            // one for each pass of the plate: those it was read with, or those connected now, in order
+            let distinct = expression.matrices.isEmpty ? model.dataMatrices : expression.matrices.map { current($0) }
+            if expression.partIndices.isEmpty { return distinct }
+            // (several parts can be of one matrix)
+            guard expression.partIndices.allSatisfy({ $0 < distinct.count }) else { return [] }
+            return expression.partIndices.map { distinct[$0] }
+        }
+        var list = expression.matrices.map { current($0) }
+        let clamped = ((node.observedValue as? TypeBundle)?.value as? DataMatrix).map { current($0) }
+        var spare = ([clamped].compactMap { $0 } + model.dataMatrices).filter { candidate in !list.contains { $0 === candidate } }
+        while list.count < expression.matrixCount, !spare.isEmpty {
+            let next = spare.removeFirst()
+            if !list.contains(where: { $0 === next }) { list.append(next) }
+        }
+        return list
+    }
+
+    /// The Rev names of vectors of matrices, one matrix for each part of a
+    /// partitioned analysis, by the names of the matrices in them; and the
+    /// lines that put them together.
+    /// The Rev name of the taxa read from a Read Taxa tool's table, and whether there is one.
+    static let taxaTableName = "taxa_read"
+
+    /// The moves that are written after the whole model.
+    private var movesAfterModel: [String] = []
+
+    /// Whether the options of a move give it a variable by name (origin=origin_time), not just numbers and words.
+    static func namesAVariable(_ options: String) -> Bool {
+        for option in options.components(separatedBy: ",") {
+            let parts = option.components(separatedBy: "=")
+            guard parts.count == 2 else { continue }
+            let value = parts[1].trimmingCharacters(in: .whitespaces)
+            guard let first = value.unicodeScalars.first, CharacterSet.letters.contains(first) || first == "_" else { continue }
+            if ["TRUE", "FALSE", "true", "false", "NULL"].contains(value) { continue }
+            if value.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" }) { return true }
+        }
+        return false
+    }
+    private var usesTaxaTable = false
+
+    private var partsVectors: [String: String] = [:]
+    private var partsLines: [String] = []
+
+    private func partsVector(for parts: [DataMatrix], modifiers: [[String]] = []) -> String {
+        let members = parts.map { dataNames[ObjectIdentifier($0)] ?? "?" }
+        let key = members.joined(separator: ",") + "|" + modifiers.map { $0.joined() }.joined(separator: ",")
+        if let known = partsVectors[key] { return known }
+        let name = partsVectors.isEmpty ? "data_parts" : "data_parts_\(partsVectors.count + 1)"
+        partsVectors[key] = name
+        for (index, member) in members.enumerated() {
+            partsLines.append("\(name)[\(index + 1)] <- \(member)")
+            // what is done to the part once it is taken: its codon positions, say
+            for modifier in (index < modifiers.count ? modifiers[index] : []) {
+                partsLines.append("\(name)[\(index + 1)]\(modifier)")
+            }
+        }
+        return name
+    }
+
     private func matrices(usedBy node: ModelNode) -> [DataMatrix] {
         var list: [DataMatrix] = []
         if let matrix = (node.observedValue as? TypeBundle)?.value as? DataMatrix { list.append(current(matrix)) }
         if let matrix = (node.constantValue as? TypeBundle)?.value as? DataMatrix { list.append(current(matrix)) }
+        for matrix in observedMatrices(of: node) where !list.contains(where: { $0 === matrix }) { list.append(matrix) }
         for case let pair as MatrixTaxaPair in node.distributionParameters {
             if let matrix = model.dataMatrices.first(where: { $0.matrixName == pair.matrixName }) {
                 list.append(matrix)
             } else {
                 problems.append("\(node.descriptiveName): the alignment \(pair.matrixName) is no longer connected to the model.")
             }
+        }
+        // something worked out from the data, kept as Rev text
+        if node.distributionParameters.contains(where: { ($0 as? RevLiteral)?.usesData == true }), let matrix = onlyMatrix,
+           !list.contains(where: { $0 === matrix }) {
+            list.append(matrix)
         }
         // taxa that were left open are those of the alignment that is connected
         if let distribution = node.distribution, let matrix = onlyMatrix {
@@ -357,6 +480,7 @@ class ModelRevGenerator {
         let plates = self.plates(of: node)
         let target = reference(to: node, from: plates)
         var statements: [String] = []
+        var afterLoops: [String] = []
 
         switch node.nodeType {
         case .constant?:
@@ -373,7 +497,12 @@ class ModelRevGenerator {
                 return []
             }
             let arguments = self.arguments(of: node, distribution: distribution, plates: plates)
-            if let method = distribution.methodName {
+            if distribution.isAlias {
+                // another name for a variable
+                if let operand = arguments.first.map({ String($0[$0.index(after: $0.firstIndex(of: "=") ?? $0.startIndex)...]) }) {
+                    statements.append("\(target) := \(operand)")
+                }
+            } else if let method = distribution.methodName {
                 // a method of a variable: the variable first, then what the method is given
                 let operands = arguments.map { String($0[$0.index(after: $0.firstIndex(of: "=") ?? $0.startIndex)...]) }
                 if let base = operands.first {
@@ -388,7 +517,16 @@ class ModelRevGenerator {
                     statements.append(operands.count == 1 ? "\(target) := \(symbol)\(operands[0])" : "\(target) := \(operands[0]) \(symbol) \(operands[1])")
                 }
             } else {
-            statements.append("\(target) \(isRandom ? "~" : ":=") \(distribution.revName)(\(arguments.joined(separator: ", ")))")
+            let written = arguments.map { $0.hasPrefix("=") ? String($0.dropFirst()) : $0 }
+            statements.append("\(target) \(isRandom ? "~" : ":=") \(distribution.revName)(\(written.joined(separator: ", ")))")
+            }
+
+            // a function that holds under a condition, with what the variable is otherwise
+            if !isRandom, let alternative = node.alternative, statements.count == 1 {
+                let index = plates.last?.index ?? "i"
+                let condition = alternative.condition.replacingOccurrences(of: RevLiteral.platePlaceholder, with: index)
+                let otherwise = alternative.otherwise.replacingOccurrences(of: RevLiteral.platePlaceholder, with: index)
+                statements = ["if ( \(condition) ) {", "    " + statements[0], "} else {", "    \(target) := \(otherwise)", "}"]
             }
 
             if isRandom, ModelRevGenerator.isCharacterData(node) {
@@ -396,7 +534,29 @@ class ModelRevGenerator {
             }
             if isRandom, !ignoreObservations || node.observedValue == nil {
                 if let observed = node.observedValue as? TypeBundle {
-                    if let matrix = observed.value as? DataMatrix, let dataName = dataNames[ObjectIdentifier(current(matrix))] {
+                    if let expression = node.observedDataExpression, expression.isEachPart, observed.value is DataMatrix {
+                        // each element of the variable is observed to be the matrix of its part
+                        let parts = observedMatrices(of: node)
+                        if let plate = plates.last, parts.count == size(of: plate), !parts.isEmpty {
+                            let vector = partsVector(for: parts, modifiers: expression.partModifiers)
+                            statements.append("\(target).clamp(\(vector)[\(plate.index)])")
+                        } else {
+                            let wanted = plates.last.map { size(of: $0) } ?? 0
+                            problems.append("\(node.descriptiveName): it is observed to be one matrix for each of its \(wanted) parts, but \(parts.count) \(parts.count == 1 ? "matrix is" : "matrices are") connected to the Model Tool.")
+                        }
+                    } else if let expression = node.observedDataExpression, observed.value is DataMatrix {
+                        // data made from what was read: the matrices are named where the way of making it says
+                        let used = observedMatrices(of: node)
+                        if used.count >= expression.matrixCount {
+                            var text = expression.template
+                            for index in 0..<expression.matrixCount {
+                                text = text.replacingOccurrences(of: "@\(index)@", with: dataNames[ObjectIdentifier(used[index])] ?? "?")
+                            }
+                            statements.append("\(target).clamp(\(text))")
+                        } else {
+                            problems.append("\(node.descriptiveName): it is observed to be \(expression.summary), which takes \(expression.matrixCount) matrices. Connect them to the Model Tool.")
+                        }
+                    } else if let matrix = observed.value as? DataMatrix, let dataName = dataNames[ObjectIdentifier(current(matrix))] {
                         statements.append("\(target).clamp(\(dataName))")
                     } else if observed.inputTreeNumber != nil {
                         // (a tree that is not there has been reported already)
@@ -423,9 +583,17 @@ class ModelRevGenerator {
                         if proposed.isEmpty {
                             script.variablesWithoutMoves.append(name)
                         }
-                        statements.append(contentsOf: proposed.map {
-                            "moves.append( \($0.revName)(\(target), weight=\(ModelRevGenerator.number($0.weight))\($0.options.isEmpty ? "" : ", " + $0.options)) )"
-                        })
+                        func line(_ move: MoveChoice, on variable: String) -> String {
+                            return "moves.append( \(move.revName)(\(variable), weight=\(ModelRevGenerator.number(move.weight))\(move.options.isEmpty ? "" : ", " + move.options)) )"
+                        }
+                        // a move that is told of another variable (the origin, the rates of the branches) comes
+                        // after the whole model, where that variable is sure to be defined
+                        let late = proposed.filter { plates.isEmpty && ModelRevGenerator.namesAVariable($0.options) }
+                        movesAfterModel.append(contentsOf: late.map { line($0, on: target) })
+                        statements.append(contentsOf: proposed.filter { (!$0.onWhole || plates.isEmpty) && !(plates.isEmpty && ModelRevGenerator.namesAVariable($0.options)) }
+                            .map { line($0, on: target) })
+                        // moves on all the elements of a variable on a plate together come after its loop
+                        afterLoops = proposed.filter { $0.onWhole && !plates.isEmpty }.map { line($0, on: name) }
                     }
                 }
             }
@@ -438,9 +606,12 @@ class ModelRevGenerator {
         // wrap in the loops of the plates, innermost last
         var lines = statements
         for plate in plates.reversed() {
-            lines = ["for (\(plate.index) in 1:\(size(of: plate))) {"] + lines.map { "    " + $0 } + ["}"]
+            // (counting down where an element is worked out from one with a higher number)
+            let down = plate === plates.last && node.alternative?.countsDown == true
+            let range = down ? "\(size(of: plate)):1" : "1:\(size(of: plate))"
+            lines = ["for (\(plate.index) in \(range)) {"] + lines.map { "    " + $0 } + ["}"]
         }
-        return lines + [""]
+        return lines + afterLoops + [""]
     }
 
     /// The alignment a part of the model that names none is about: the one
@@ -531,10 +702,29 @@ class ModelRevGenerator {
                 text = reference(to: parent, from: plates)
             } else if let literal = value as? RevLiteral {
                 text = literal.text
+                if literal.text.contains(RevLiteral.platePlaceholder) {
+                    // the element that goes with each pass of the plate the variable is on
+                    text = plates.last.map { literal.text.replacingOccurrences(of: RevLiteral.platePlaceholder, with: $0.index) }
+                    if text == nil {
+                        problems.append("\(node.descriptiveName): \(parameter.name) is one element for each pass of a plate, but the variable is on no plate.")
+                    }
+                }
+                if literal.usesData {
+                    // the data connected to the Model Tool, by the name it is read under
+                    if let matrix = matrixOfTaxa(of: node), let dataName = dataNames[ObjectIdentifier(matrix)] {
+                        text = literal.text.replacingOccurrences(of: RevLiteral.dataPlaceholder, with: dataName)
+                    } else {
+                        text = nil
+                        problems.append("\(node.descriptiveName): \(parameter.name) is worked out from the data. Connect the data to the Model Tool.")
+                    }
+                }
             } else if let pair = value as? MatrixTaxaPair {
                 if let matrix = model.dataMatrices.first(where: { $0.matrixName == pair.matrixName }), let dataName = dataNames[ObjectIdentifier(matrix)] {
                     text = "taxa_" + dataName.dropFirst("data_".count)
                 }
+            } else if value as? ModelNode == nil, value as? String == nil, ModelRevGenerator.isTaxa(parameter), usesTaxaTable {
+                // the taxa of the analysis are those of the table, which has the fossils too
+                text = ModelRevGenerator.taxaTableName
             } else if value as? ModelNode == nil, value as? String == nil, ModelRevGenerator.isTaxa(parameter), !parameter.isOptional,
                       let matrix = onlyMatrix, let dataName = dataNames[ObjectIdentifier(matrix)] {
                 text = "taxa_" + dataName.dropFirst("data_".count)
@@ -562,7 +752,8 @@ class ModelRevGenerator {
                 if sites > 0 { text = String(sites) }
             }
             if let text = text {
-                arguments.append("\(parameter.name)=\(text)")
+                // (one of any number of values is written without a name)
+                arguments.append(parameter.isEllipsis ? "=\(text)" : "\(parameter.name)=\(text)")
             } else if !parameter.isOptional {
                 missing.append(parameter.name)
             }
@@ -597,9 +788,9 @@ class ModelRevGenerator {
     class func defaultMoves(for node: ModelNode) -> [MoveChoice] {
         // the moves of the script the model was read from, if it gave any
         if let preferred = node.preferredMoves {
-            return preferred.map { ($0.revName, $0.weight, $0.options) }
+            return preferred.map { ($0.revName, $0.weight, $0.options, $0.onWhole) }
         }
-        return standardMoves(for: node).map { ($0.revName, $0.weight, "") }
+        return standardMoves(for: node).map { ($0.revName, $0.weight, "", false) }
     }
 
     /// The moves that are proposed for a variable of a type when the model says nothing.
@@ -608,6 +799,10 @@ class ModelRevGenerator {
         let type = node.node.type
         let dimension = (node.node as? PaletteVariable)?.dimension ?? 0
 
+        // drawn from a prior that is sometimes a fixed value: the move that switches between the two
+        if ["dnReversibleJumpMixture", "dnRJMixture"].contains(node.distribution?.revName ?? "") {
+            return [("mvRJSwitch", 1.0)]
+        }
         if treeTypes.contains(type) {
             guard dimension == 0 else { return [] }
             if type == "TimeTree" {

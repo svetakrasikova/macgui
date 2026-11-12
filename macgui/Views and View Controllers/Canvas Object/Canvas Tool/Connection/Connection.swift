@@ -46,7 +46,7 @@ class Connection: NSObject, NSCoding {
             to.connectTreeData(from: from)
         case .parameterSamples:
             break   // the Number Set is filled when the chain is run
-        case .purple, .numberSummary, .treeSummary:
+        case .purple, .numberSummary, .treeSummary, .taxa:
             break   // the tool at the end reads from the tool at the start when it needs to
         case .modelParameter:
             break   // an arrow of a model's graph: the variable holds its parameter itself

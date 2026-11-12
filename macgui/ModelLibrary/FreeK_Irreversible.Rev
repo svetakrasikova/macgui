@@ -1,0 +1,128 @@
+#@ title: Is the character irreversible? (reversible jump)
+#@ category: Morphological models
+#@ description: The free-rates model with each rate either zero or drawn from an exponential prior, switched by reversible-jump MCMC: the share of samples in which a rate is zero is the probability that the change it stands for does not happen. From the tutorial on ancestral state estimation. Needs a matrix with the character and a Read Tree tool holding the tree.
+#@ data: Standard
+#@ tree: rooted
+#@ source: tutorials/morph_ase/scripts/mcmc_ase_irrev.Rev
+#@ version: 1
+
+# The script of the RevBayes tutorial, with the scripts it sources written into it. The files it
+# reads stand for the data and the tree connected to the Model Tool; what it says about monitors
+# and running the analysis is passed over (those are set in the MCMC Tool).
+
+################################################################################
+#
+# RevBayes Example: Inferring ancestral states and rates of morphological evolution and testing for irreversibility.
+#
+# authors: Sebastian Höhna and Will Freyman
+#
+################################################################################
+
+#######################
+# Reading in the Data #
+#######################
+
+CHARACTER = "solitariness"
+NUM_STATES = 2
+
+# Import the morphological character matrix #
+morpho <- readDiscreteCharacterData("data/primates_"+CHARACTER+".nex")
+
+
+# Create some vector for the moves and monitors of this analysis
+moves    = VectorMoves()
+monitors = VectorMonitors()
+
+
+##############
+# Tree model #
+##############
+
+# Here we use a fixed tree topology of mammals on a family level sampling
+# Note that the readTrees function always returns a vector of trees,
+# so we simple take the first tree
+phylogeny <- readTrees("data/primates_tree.nex")[1]
+
+
+#########################
+# Set up the rate model #
+#########################
+
+# we assume every rate i <-> j to be either
+# (a) independent and exponentially distributed, or
+# (b) 0.0
+
+rate_pr := phylogeny.treeLength() / 10
+mix_pr <- 0.5
+NUM_RATES = NUM_STATES * (NUM_STATES-1)
+for ( i in 1:NUM_RATES ) {
+    rate[i] ~ dnRJMixture(0.0, dnExp(rate_pr), p=mix_pr)
+    prob_rate[i] := ifelse( rate[i] == 0, 1.0, 0.0 )
+    moves.append( mvScale( rate[i], weight=2 ) )
+    moves.append( mvRJSwitch( rate[i], weight=2 ) )
+}
+
+
+##########################
+# Set up the rate matrix #
+##########################
+
+Q_morpho := fnFreeK( rate, rescaled=false )
+
+
+
+#####################################
+# Set up the root state frequencies #
+#####################################
+
+rf_prior <- rep(1,NUM_STATES)
+rf ~ dnDirichlet( rf_prior )
+moves.append( mvBetaSimplex( rf, weight=2 ) )
+moves.append( mvDirichletSimplex( rf, weight=2 ) )
+
+
+
+###################
+# Set up the CTMC #
+###################
+
+# Combine all of our elements into a CTMC.
+
+phyMorpho ~ dnPhyloCTMC(tree=phylogeny, Q=Q_morpho, rootFrequencies=rf, type="Standard")
+phyMorpho.clamp(morpho)
+
+
+
+########
+# MCMC #
+########
+
+# initialize the model object #
+mymodel = model(phylogeny)
+# Create a vector of monitors #
+# 1. for the full model #
+monitors.append( mnModel(filename="output/"+CHARACTER+"_irrev.log", printgen=1) )
+# 2. and a few select parameters to be printed to the screen #
+monitors.append( mnScreen(printgen=100) )
+# 3. add an ancestral state monitor
+monitors.append( mnJointConditionalAncestralState(tree=phylogeny,
+                                                   ctmc=phyMorpho,
+                                                   filename="output/"+CHARACTER+"_irrev.states.txt",
+                                                   type="Standard",
+                                                   printgen=1,
+                                                   withTips=true,
+                                                   withStartStates=false) )
+
+# Initialize the MCMC object #
+mymcmc = mcmc(mymodel, monitors, moves, nruns=2, combine="mixed")
+
+# Run the MCMC #
+mymcmc.run(generations=25000, tuningInterval=200)
+
+
+# Read in the tree trace and construct the ancestral states (ASE) #
+anc_states = readAncestralStateTrace("output/"+CHARACTER+"_irrev.states.txt")
+anc_tree = ancestralStateTree(tree=phylogeny, ancestral_state_trace_vector=anc_states, include_start_states=false, file="output/"+CHARACTER+"_ase_irrev.tree", burnin=0.25, summary_statistic="MAP", site=1)
+
+# Quit RevBayes #
+q()
