@@ -301,7 +301,9 @@ class ModelRevGenerator {
         if let name = node.parameterName, let bracket = name.firstIndex(of: "["),
            name.range(of: "(\\[[0-9]+\\])+$", options: .regularExpression) != nil {
             let base = String(name[..<bracket])
-            if let whole = model.nodes.first(where: { $0.parameterName == base }), whole !== node, !list.contains(whole) {
+            // (unless the loop goes on from the element: x[i] from x[i-1], from 2 on)
+            if let whole = model.nodes.first(where: { $0.parameterName == base }), whole !== node, !list.contains(whole),
+               (plates(of: whole).last?.lowerRange ?? 1) <= 1 {
                 list.append(whole)
             }
         }
@@ -611,7 +613,8 @@ class ModelRevGenerator {
         for plate in plates.reversed() {
             // (counting down where an element is worked out from one with a higher number)
             let down = plate === plates.last && node.alternative?.countsDown == true
-            let range = down ? "\(size(of: plate)):1" : "1:\(size(of: plate))"
+            let first = max(plate.lowerRange, 1)
+            let range = down ? "\(size(of: plate)):\(first)" : "\(first):\(size(of: plate))"
             lines = ["for (\(plate.index) in \(range)) {"] + lines.map { "    " + $0 } + ["}"]
         }
         return lines + afterLoops + [""]

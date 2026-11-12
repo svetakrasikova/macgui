@@ -583,7 +583,15 @@ class DataMatrix : NSObject,Codable, NSCoding {
         str += "   matrix\n"
         for i in 0..<taxonNames.count {
             if let td = getTaxonData(name: taxonNames[i]) {
-                str += "   \(paddedTaxonName(index: i, underscore: true))   \(td.characterDataString())\n"
+                // A name with punctuation that means something in a Nexus file (a slash, an at-sign)
+                // is written between quotes, or the file is not read back.
+                var written = paddedTaxonName(index: i, underscore: true)
+                if written.contains(where: { "/@()[]{};:,=*'\"`+<>\\".contains($0) }) {
+                    let bare = written.trimmingCharacters(in: .whitespaces)
+                    let padding = String(repeating: " ", count: max(written.count - bare.count, 0))
+                    written = "'" + bare.replacingOccurrences(of: "'", with: "''") + "'" + padding
+                }
+                str += "   \(written)   \(td.characterDataString())\n"
             }
             else {
             str += "   \(paddedTaxonName(index: i, underscore: true))   Could not find data!!!)\n"

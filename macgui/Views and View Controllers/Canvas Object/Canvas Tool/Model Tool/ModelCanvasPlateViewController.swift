@@ -93,7 +93,7 @@ class ModelCanvasPlateViewController: ResizableCanvasObjectViewController {
             range = "\(loop.upperRange)"
         case Plate.IteratorRange.number.rawValue:
             range =  loop.upperRange == 1 ?
-                "\(loop.upperRange)" : "(1,...,\(loop.upperRange))"
+                "\(loop.upperRange)" : "(\(max(loop.lowerRange, 1)),...,\(loop.upperRange))"
         default: break
         }
         return range

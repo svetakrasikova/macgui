@@ -165,7 +165,9 @@ struct RevParser {
     // MARK: - Statements
 
     /// The statements of a script.
-    static func parse(_ text: String) -> [RevStatement] {
+    static func parse(_ script: String) -> [RevStatement] {
+        // (a file from Windows ends its lines with a return and a line feed, which Swift takes as one character)
+        let text = script.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
         var parser = RevParser()
         parser.tokens = tokenize(text)
         parser.sourceLines = text.components(separatedBy: "\n")

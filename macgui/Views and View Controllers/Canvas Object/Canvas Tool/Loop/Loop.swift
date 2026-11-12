@@ -41,6 +41,14 @@ class Loop: ToolObject {
     }
     
     
+    /// The first value of the index: 1, unless the first elements are given
+    /// on their own and the loop goes on from them (x[i] from x[i-1], from 2).
+    dynamic var lowerRange: Int = 1 {
+        didSet {
+            NotificationCenter.default.post(name: .didUpdateDocument, object: self)
+        }
+    }
+
     init(frameOnCanvas: NSRect, analysis: Analysis, index: String){
         self.index = index
         super.init(name: ToolType.loop.rawValue, frameOnCanvas: frameOnCanvas, analysis: analysis)
@@ -52,6 +60,7 @@ class Loop: ToolObject {
         coder.encode(embeddedNodes, forKey: CodingKeys.embeddedNodes.rawValue)
         coder.encode(index, forKey: CodingKeys.index.rawValue)
         coder.encode(upperRange, forKey: CodingKeys.upperRange.rawValue)
+        coder.encode(lowerRange, forKey: "lowerRange")
         super.encode(with: coder)
     }
     
@@ -60,6 +69,7 @@ class Loop: ToolObject {
         embeddedNodes = decoder.decodeObject(forKey: CodingKeys.embeddedNodes.rawValue) as? [Connectable] ?? []
         index = decoder.decodeObject(forKey: CodingKeys.index.rawValue) as? String ?? "i"
         upperRange = decoder.decodeInteger(forKey: CodingKeys.upperRange.rawValue)
+        lowerRange = max(decoder.decodeInteger(forKey: "lowerRange"), 1)     // (a document from before has none)
         super.init(coder: decoder)
     }
     

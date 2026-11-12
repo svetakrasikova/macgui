@@ -225,7 +225,7 @@ class RevImportTests: XCTestCase {
         XCTAssertEqual(Set(model.nodes.compactMap { $0.parameterName }).intersection(["rate", "scale", "other"]), ["rate", "scale", "other"])
         XCTAssertEqual(imported.notes.map { $0.line }, [2, 6])
         XCTAssertEqual(try node("rates[1]").nodeType, .randomVariable, "one element of a vector is a variable of its own")
-        XCTAssertTrue(imported.notes[0].reason.contains("expression"))
+        XCTAssertTrue(imported.notes[0].reason.contains("method"), "said because the model uses it; left out quietly if it were only watched")
         XCTAssertTrue(imported.notes[1].reason.contains("dnNoSuchDistribution"))
         // the value a variable starts from is kept with the variable
         XCTAssertEqual(try node("scale").startingValue?.valueString, "1.0")
@@ -437,7 +437,9 @@ class RevImportTests: XCTestCase {
         XCTAssertEqual(try plate(of: "w").upperRange, 7, "the size of a variable on a plate")
         XCTAssertEqual(try plate(of: "w").rangeType, Plate.IteratorRange.number.rawValue)
         XCTAssertEqual(try plate(of: "z").upperRange, 4, "the size of a vector of numbers")
-        XCTAssertEqual(imported.notes.map { $0.line }, [13], "a loop that does not start at 1 is not a plate")
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        XCTAssertEqual(try plate(of: "y").lowerRange, 2, "a loop that starts later is a plate that starts later")
+        XCTAssertEqual(try plate(of: "y").upperRange, 5)
         XCTAssertTrue(try model.revScript().text.contains("for (i in 1:7) {"))
     }
 
@@ -488,6 +490,67 @@ class RevImportTests: XCTestCase {
         try ("clear()\n" + script.text + "\nmymodel = model(\(script.anyVariable))\n").write(to: file, atomically: true, encoding: .utf8)
         _ = bridge.takeOutput()
         XCTAssertEqual(bridge.sourceFile(file.path), 0, (bridge.takeOutput() ?? "") + script.text)
+    }
+
+    func testAScriptFromWindowsIsReadLineByLine() throws {
+        let imported = model.readRev("# a comment\r\nrate ~ dnExponential(10.0)\r\nfor (i in 1:3) {\r\n    x[i] ~ dnNormal(0.0, rate)\r\n}\r\n")
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        XCTAssertEqual(Set(model.nodes.compactMap { $0.parameterName }).intersection(["rate", "x"]), ["rate", "x"])
+        XCTAssertEqual(model.plates.count, 1)
+    }
+
+    func testEachElementIsDrawnFromTheOneBeforeIt() throws {
+        let imported = model.readRev("""
+        NUM_INTERVALS = 5
+        MAX_AGE <- 100
+        tau ~ dnGamma(0.001, 0.001)
+        sd := 1.0 / sqrt( tau )
+        ln_pop_size[1] ~ dnUniform(ln(1E-2), ln(1E8))
+        moves.append( mvSlide(ln_pop_size[1], delta=0.1, weight=2.0) )
+        for (i in 2:NUM_INTERVALS) {
+            ln_pop_size[i] ~ dnNormal( ln_pop_size[i-1], sd )
+            moves.append( mvSlide(ln_pop_size[i], delta=0.1, weight=2.0) )
+        }
+        for (i in 1:(NUM_INTERVALS-1)) {
+            changePoints[i] <- i * ((MAX_AGE)/NUM_INTERVALS)
+        }
+        total := sum(ln_pop_size)
+        times ~ dnDirichlet(changePoints)
+        watched := total.methodTheGraphHasNot()
+        """)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        let walk = try node("ln_pop_size")
+        let plate = try XCTUnwrap(model.plates.first { $0.contains(node: walk) })
+        XCTAssertEqual(plate.lowerRange, 2)
+        XCTAssertEqual(plate.upperRange, 5)
+        XCTAssertEqual((walk.distributionParameters.first as? RevLiteral)?.text, "ln_pop_size[(@plate@ - 1)]")
+        XCTAssertTrue(model.edges.contains { $0.to === walk && ($0.from as? ModelNode)?.parameterName == "ln_pop_size[1]" },
+                      "the loop goes on from the first element")
+        // numbers worked out from the index of a loop are a vector of numbers
+        XCTAssertEqual((try node("changePoints").constantValue as? TypeBundle)?.valueString, "[20.0, 40.0, 60.0, 80.0]")
+        XCTAssertNil(model.nodes.first { $0.parameterName == "watched" }, "what is only watched, and cannot be shown, is left out")
+
+        let script = try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate()
+        let text = script.text
+        XCTAssertTrue(text.contains("for (i in 2:5) {\n    ln_pop_size[i] ~ dnNormal(mean=ln_pop_size[(i - 1)], sd=sd)"), text)
+        let first = try XCTUnwrap(text.range(of: "ln_pop_size[1] ~"))
+        let loop = try XCTUnwrap(text.range(of: "for (i in 2:5) {\n    ln_pop_size[i]"))
+        XCTAssertTrue(first.lowerBound < loop.lowerBound, "the first element is defined before the loop that goes on from it")
+        let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
+        let file = directory.appendingPathComponent("walk.Rev")
+        try ("clear()\n" + text + "\nmymodel = model(\(script.anyVariable))\n").write(to: file, atomically: true, encoding: .utf8)
+        _ = bridge.takeOutput()
+        XCTAssertEqual(bridge.sourceFile(file.path), 0, (bridge.takeOutput() ?? "") + text)
+
+        // read back the same, and the plate keeps where it starts in a saved document
+        let again = Model(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)
+        let second = again.readRev(text)
+        XCTAssertTrue(second.problems.isEmpty, second.notesText)
+        XCTAssertEqual(again.plates.first { $0.lowerRange == 2 }?.upperRange, 5)
+        let data = try NSKeyedArchiver.archivedData(withRootObject: plate, requiringSecureCoding: false)
+        let unarchiver = try NSKeyedUnarchiver(forReadingFrom: data)
+        unarchiver.requiresSecureCoding = false
+        XCTAssertEqual((unarchiver.decodeObject(forKey: NSKeyedArchiveRootObjectKey) as? Plate)?.lowerRange, 2)
     }
 
     func testVectorsAndNestedPlates() throws {
