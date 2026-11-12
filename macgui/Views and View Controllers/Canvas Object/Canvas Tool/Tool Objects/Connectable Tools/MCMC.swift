@@ -431,7 +431,7 @@ class MCMC: DataTool {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let script = try self.script(outputDirectory: directory)
         for (matrix, url) in script.dataFiles {
-            try matrix.writeNexusFile(dataFileURL: url)
+            try matrix.writeDataFile(dataFileURL: url)
         }
         let scriptFile = directory.appendingPathComponent("analysis.Rev")
         try script.text.write(to: scriptFile, atomically: true, encoding: .utf8)

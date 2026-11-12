@@ -74,6 +74,12 @@ class ModelNode: Connectable {
         didSet { NotificationCenter.default.post(name: .didUpdateDocument, object: self) }
     }
 
+    /// For a tree that carries a character (a birth-death process whose rates depend on a state):
+    /// the data the character is observed to be at the tips, besides the tree itself.
+    var observedCharacters: DataExpression? {
+        didSet { NotificationCenter.default.post(name: .didUpdateDocument, object: self) }
+    }
+
     /// For a variable observed to be data that is made from what was read
     /// (translated, expanded, combined): how it is made.
     var observedDataExpression: DataExpression? {
@@ -129,6 +135,7 @@ class ModelNode: Connectable {
         self.preferredMoves = aDecoder.decodeObject(forKey: "preferredMoves") as? [MoveSetting]
         self.observedDataExpression = aDecoder.decodeObject(forKey: "observedDataExpression") as? DataExpression
         self.alternative = aDecoder.decodeObject(forKey: "alternative") as? RevAlternative
+        self.observedCharacters = aDecoder.decodeObject(forKey: "observedCharacters") as? DataExpression
         super.init(coder: aDecoder)
     }
     
@@ -144,6 +151,7 @@ class ModelNode: Connectable {
         coder.encode(startingValue, forKey: "startingValue")
         coder.encode(preferredMoves, forKey: "preferredMoves")
         coder.encode(observedDataExpression, forKey: "observedDataExpression")
+        coder.encode(observedCharacters, forKey: "observedCharacters")
         coder.encode(alternative, forKey: "alternative")
         super.encode(with: coder)
     }

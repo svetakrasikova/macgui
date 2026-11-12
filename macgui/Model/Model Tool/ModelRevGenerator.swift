@@ -143,10 +143,15 @@ class ModelRevGenerator {
                 let index = dataNames.count + 1
                 let dataName = "data_\(index)"
                 dataNames[ObjectIdentifier(matrix)] = dataName
-                let url = dataDirectory.appendingPathComponent("\(dataName).nex")
+                let url = dataDirectory.appendingPathComponent("\(dataName).\(matrix.revFileExtension)")
                 script.dataFiles.append((matrix, url))
-                let reader = matrix.dataType == .Continuous ? "readContinuousCharacterData" : "readDiscreteCharacterData"
-                dataLines.append("\(dataName) <- \(reader)(\(ModelRevGenerator.quoted(url.path)))")
+                if matrix.dataType == .NaturalNumbers {
+                    // counts, from a table
+                    dataLines.append("\(dataName) <- readCharacterDataDelimited(\(ModelRevGenerator.quoted(url.path)), stateLabels=\(matrix.numberOfCountStates), type=\"NaturalNumbers\", delimiter=\"\\t\", header=FALSE)")
+                } else {
+                    let reader = matrix.dataType == .Continuous ? "readContinuousCharacterData" : "readDiscreteCharacterData"
+                    dataLines.append("\(dataName) <- \(reader)(\(ModelRevGenerator.quoted(url.path)))")
+                }
                 // taxa of the table that the matrix has no characters for (fossils without sequences) are added, all unknown
                 if usesTaxaTable, inputTaxa.contains(where: { !matrix.taxonNames.contains($0.name) }) {
                     dataLines.append("\(dataName).addMissingTaxa(\(ModelRevGenerator.taxaTableName))")
@@ -428,12 +433,21 @@ class ModelRevGenerator {
         return name
     }
 
+    /// The matrices the character a tree carries is observed to be made from: those it was read with,
+    /// or, if they were not connected then, those connected now, in order.
+    private func characterMatrices(of node: ModelNode) -> [DataMatrix] {
+        guard let expression = node.observedCharacters else { return [] }
+        if expression.matrices.count >= expression.matrixCount { return expression.matrices.map { current($0) } }
+        return Array(model.dataMatrices.prefix(expression.matrixCount))
+    }
+
     private func matrices(usedBy node: ModelNode) -> [DataMatrix] {
         var list: [DataMatrix] = []
         if let matrix = (node.observedValue as? TypeBundle)?.value as? DataMatrix { list.append(current(matrix)) }
         if let matrix = (node.constantValue as? TypeBundle)?.value as? DataMatrix { list.append(current(matrix)) }
         if let matrix = node.startingValue?.value as? DataMatrix, !list.contains(where: { $0 === current(matrix) }) { list.append(current(matrix)) }
         for matrix in observedMatrices(of: node) where !list.contains(where: { $0 === matrix }) { list.append(matrix) }
+        for matrix in characterMatrices(of: node) where !list.contains(where: { $0 === matrix }) { list.append(matrix) }
         for case let pair as MatrixTaxaPair in node.distributionParameters {
             if let matrix = model.dataMatrices.first(where: { $0.matrixName == pair.matrixName }) {
                 list.append(matrix)
@@ -483,6 +497,7 @@ class ModelRevGenerator {
         let plates = self.plates(of: node)
         let target = reference(to: node, from: plates)
         var statements: [String] = []
+        var characterClamp: String?
         var afterLoops: [String] = []
 
         switch node.nodeType {
@@ -535,6 +550,19 @@ class ModelRevGenerator {
             if isRandom, ModelRevGenerator.isCharacterData(node) {
                 script.dataVariables.append(names[ObjectIdentifier(node)] ?? target)
             }
+            if isRandom, !ignoreObservations, let expression = node.observedCharacters {
+                // the character the tree carries, observed at its tips
+                let used = characterMatrices(of: node)
+                if used.count >= expression.matrixCount, expression.matrixCount > 0 {
+                    var text = expression.template
+                    for index in 0..<expression.matrixCount {
+                        text = text.replacingOccurrences(of: "@\(index)@", with: dataNames[ObjectIdentifier(used[index])] ?? "?")
+                    }
+                    characterClamp = "\(target).clampCharData(\(text))"
+                } else {
+                    problems.append("\(node.descriptiveName): its character is observed to be \(expression.summary). Connect the data to the Model Tool.")
+                }
+            }
             if isRandom, !ignoreObservations || node.observedValue == nil {
                 if let observed = node.observedValue as? TypeBundle {
                     if let expression = node.observedDataExpression, expression.isEachPart, observed.value is DataMatrix {
@@ -575,7 +603,9 @@ class ModelRevGenerator {
                         } else if let matrix = start.value as? DataMatrix {
                             if let dataName = dataNames[ObjectIdentifier(current(matrix))] { statements.append("\(target).setValue(\(dataName))") }
                         } else if !start.valueString.isEmpty {
-                            statements.append("\(target).setValue(\(start.valueString))")
+                            // (worked out from an element of another variable on the plate: by the index of its loop)
+                            let text = start.valueString.replacingOccurrences(of: RevLiteral.platePlaceholder, with: plates.last?.index ?? "1")
+                            statements.append("\(target).setValue(\(text))")
                         }
                     }
                     let name = names[ObjectIdentifier(node)] ?? target
@@ -609,6 +639,7 @@ class ModelRevGenerator {
         }
 
         // wrap in the loops of the plates, innermost last
+        if let line = characterClamp { statements.append(line) }
         var lines = statements
         for plate in plates.reversed() {
             // (counting down where an element is worked out from one with a higher number)
@@ -780,6 +811,7 @@ class ModelRevGenerator {
         case .Protein: return "AA"
         case .RNA: return "RNA"
         case .Standard: return "Standard"
+        case .NaturalNumbers: return "NaturalNumbers"
         default: return "DNA"
         }
     }

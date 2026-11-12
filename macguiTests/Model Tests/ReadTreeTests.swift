@@ -727,6 +727,126 @@ class ReadTreeTests: XCTestCase {
         XCTAssertTrue(waiting.notes.contains { $0.needsData }, waiting.notesText)
     }
 
+    static let bisseScript = """
+    observed_phylogeny <- readTrees("data/primates.tre")[1]
+    data <- readCharacterData("data/morphology.nex")
+    num_states <- 2
+    root <- observed_phylogeny.rootAge()
+    moves = VectorMoves()
+    for (i in 1:num_states) {
+        speciation[i] ~ dnLoguniform(1E-6, 1E2)
+        moves.append( mvScale(speciation[i], weight=1.0) )
+        extinction[i] ~ dnLoguniform(1E-6, 1E2)
+        moves.append( mvScale(extinction[i], weight=1.0) )
+    }
+    for (i in 1:(num_states * (num_states - 1))) {
+        q[i] ~ dnExp(10.0)
+        moves.append( mvScale(q[i], weight=1.0) )
+    }
+    rate_matrix := fnFreeK(q, rescaled=false)
+    root_frequencies ~ dnDirichlet(rep(1, num_states))
+    moves.append( mvDirichletSimplex(root_frequencies, weight=2) )
+    timetree ~ dnCDBDP(rootAge=root, lambda=speciation, mu=extinction, Q=rate_matrix, pi=root_frequencies, rho=1.0)
+    timetree.clamp( observed_phylogeny )
+    timetree.clampCharData( data )
+    mymodel = model(timetree)
+    """
+
+    func testATreeCarriesACharacterObservedAtItsTips() throws {
+        let analysis = Analysis(name: "bisse")
+        keptAnalyses.append(analysis)
+        let model = Model(frameOnCanvas: frame, analysis: analysis)
+        let reader = ReadTree(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [reader, model]
+        try reader.read(try file("primates.tre", ReadTreeTests.clockTree))
+        let morphology = try ReadData(frameOnCanvas: frame, analysis: analysis).readMatrixDataTask(try file("morphology.nex", ReadTreeTests.morphology))
+        model.alignedDataMatrices = morphology
+        analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: reader, type: .treedata)))
+
+        let imported = model.readRev(ReadTreeTests.bisseScript)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        let tree = try XCTUnwrap(model.nodes.first { $0.parameterName == "timetree" })
+        // the tree is observed, and so is the character it carries
+        XCTAssertNotNil((tree.observedValue as? TypeBundle)?.inputTreeNumber)
+        XCTAssertEqual(tree.observedCharacters?.template, "@0@")
+        XCTAssertTrue(tree.observedCharacters?.matrices.first === morphology[0])
+
+        let text = try build(model, named: "bisse")
+        let lines = text.components(separatedBy: "\n")
+        let clamp = try XCTUnwrap(lines.firstIndex { $0.hasPrefix("timetree.clamp(tree_") }, text)
+        XCTAssertEqual(lines[clamp + 1], "timetree.clampCharData(data_1)", text)
+
+        // it is kept with the document
+        let copy = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: NSKeyedArchiver.archivedData(withRootObject: tree)) as? ModelNode)
+        XCTAssertEqual(copy.observedCharacters?.template, "@0@")
+
+        // without the data, the model waits for it
+        let bare = Model(frameOnCanvas: frame, analysis: analysis)
+        let waiting = bare.readRev(ReadTreeTests.bisseScript)
+        XCTAssertTrue(waiting.problems.isEmpty, waiting.notesText)
+        XCTAssertTrue(waiting.notes.contains { $0.needsData && $0.reason.contains("character of timetree") }, waiting.notesText)
+    }
+
+    static let startingValuesScript = """
+    observed_phylogeny <- readTrees("data/primates.tre")[1]
+    moves = VectorMoves()
+    for (i in 1:2) {
+        speciation[i] ~ dnLoguniform(1E-6, 1E2)
+        speciation[i].setValue( ln(367.0/2.0) / observed_phylogeny.rootAge() )
+        moves.append( mvScale(speciation[i], weight=1.0) )
+        extinction[i] ~ dnLoguniform(1E-6, 1E2)
+        extinction[i].setValue( speciation[i] / 10.0 )
+        moves.append( mvScale(extinction[i], weight=1.0) )
+    }
+    rate_pr := observed_phylogeny.treeLength() / 10
+    q ~ dnExponential(rate_pr)
+    moves.append( mvScale(q, weight=1.0) )
+    root_age <- observed_phylogeny.rootAge()
+    scaled ~ dnUniform(0, root_age)
+    moves.append( mvSlide(scaled, weight=1.0) )
+    for (i in 1:2) {
+        diversification[i] := speciation[i] - extinction[i]
+    }
+    total := sum(diversification)
+    spread := q + scaled
+    y ~ dnNormal(total, spread)
+    moves.append( mvSlide(y, weight=1.0) )
+    mymodel = model(q)
+    """
+
+    func testAStartingValueIsWorkedOutFromTheTree() throws {
+        let analysis = Analysis(name: "starting values")
+        keptAnalyses.append(analysis)
+        let model = Model(frameOnCanvas: frame, analysis: analysis)
+        let reader = ReadTree(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [reader, model]
+        try reader.read(try file("primates.tre", ReadTreeTests.clockTree))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: reader, type: .treedata)))
+
+        let imported = model.readRev(ReadTreeTests.startingValuesScript)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        func node(_ name: String) throws -> ModelNode {
+            return try XCTUnwrap(model.nodes.first { $0.parameterName == name }, "no variable called \(name)")
+        }
+        // a number, from the age of the root of the tree that is connected
+        let start = try XCTUnwrap(Double(try XCTUnwrap(try node("speciation").startingValue?.valueString)))
+        XCTAssertGreaterThan(start, 0)
+        // a tree that is asked its age is a tree with a root
+        XCTAssertEqual(try node("observed_phylogeny").node.type, "TimeTree")
+
+        // RevBayes takes the starting values, one worked out for each element by the index of its loop
+        let text = try build(model, named: "starting-values")
+        XCTAssertTrue(text.contains("    extinction[i].setValue((speciation[i] / 10.0))"), text)
+        XCTAssertFalse(text.contains("@plate@"), text)
+        XCTAssertFalse(text.contains("readBranchLengthTrees("), text)
+
+        // without the tree, the model waits for it
+        let bare = Model(frameOnCanvas: frame, analysis: analysis)
+        let waiting = bare.readRev(ReadTreeTests.startingValuesScript)
+        XCTAssertTrue(waiting.problems.isEmpty, waiting.notesText)
+        XCTAssertTrue(waiting.notes.contains { $0.needsData && $0.reason.contains("starting value of speciation") }, waiting.notesText)
+    }
+
     func testOnlyToolsThatKeepTreesSayHowManyTheyHave() throws {
         let analysis = Analysis(name: "roll over")
         keptAnalyses.append(analysis)
@@ -970,7 +1090,7 @@ class ReadTreeTests: XCTestCase {
         let folder = directory.appendingPathComponent(name)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let script = try ModelRevGenerator(model: model, dataDirectory: folder).generate()
-        for (matrix, url) in script.dataFiles { try matrix.writeNexusFile(dataFileURL: url) }
+        for (matrix, url) in script.dataFiles { try matrix.writeDataFile(dataFileURL: url) }
         try script.writeTreeFiles()
         let scriptFile = folder.appendingPathComponent("model.Rev")
         try ("clear()\n" + script.text + "\nmymodel = model(\(script.anyVariable))\nmymcmc = mcmc(mymodel, [mnScreen(printgen=1000)], moves)\nmymcmc.run(generations=20)\n")
@@ -1464,7 +1584,7 @@ class ReadTreeTests: XCTestCase {
         let out = directory.appendingPathComponent("run")
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         let script = try mcmc.script(outputDirectory: out)
-        for (matrix, url) in script.dataFiles { try matrix.writeNexusFile(dataFileURL: url) }
+        for (matrix, url) in script.dataFiles { try matrix.writeDataFile(dataFileURL: url) }
         let scriptFile = out.appendingPathComponent("analysis.Rev")
         try script.text.write(to: scriptFile, atomically: true, encoding: .utf8)
         _ = bridge.takeOutput()
@@ -1656,7 +1776,7 @@ class ReadTreeTests: XCTestCase {
                     mcmc.generations = 60; mcmc.burnin = min(burnin, 100)
                     let script = try mcmc.script(outputDirectory: out)
                     mcmc.generations = generations; mcmc.burnin = burnin
-                    for (matrix, url) in script.dataFiles { try matrix.writeNexusFile(dataFileURL: url) }
+                    for (matrix, url) in script.dataFiles { try matrix.writeDataFile(dataFileURL: url) }
                     let scriptFile = out.appendingPathComponent("analysis.Rev")
                     try script.text.write(to: scriptFile, atomically: true, encoding: .utf8)
                     let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
@@ -1835,7 +1955,7 @@ class ReadTreeTests: XCTestCase {
                 // (several, with commas between them)
                 if let only = only, !only.components(separatedBy: ",").contains(where: { id.contains($0) }) { continue }
                 let text = inlined(script, root: folder)
-                let dataFile = fileRead(by: ["readDiscreteCharacterData", "readContinuousCharacterData"], in: text, root: folder)
+                let dataFile = fileRead(by: ["readDiscreteCharacterData", "readContinuousCharacterData", "readCharacterDataDelimited"], in: text, root: folder)
                 let continuous = fileRead(by: ["readContinuousCharacterData"], in: text, root: folder) != nil
                 let treeFile = fileRead(by: ["readTrees", "readBranchLengthTrees"], in: text, root: folder)
 
@@ -1854,7 +1974,7 @@ class ReadTreeTests: XCTestCase {
                 var connected: [String] = []
                 // every matrix the script reads, in the order it reads them
                 var all: [DataMatrix] = []
-                for dataFile in filesRead(by: ["readDiscreteCharacterData", "readContinuousCharacterData"], in: text, root: folder) {
+                for dataFile in filesRead(by: ["readDiscreteCharacterData", "readContinuousCharacterData", "readCharacterDataDelimited"], in: text, root: folder) {
                     if let matrices = try? ReadData(frameOnCanvas: frame, analysis: analysis).readMatrixDataTask(dataFile), !matrices.isEmpty {
                         all.append(matrices[0])
                         connected.append("data \(dataFile.lastPathComponent) (\(matrices[0].dataType))")
@@ -1913,7 +2033,7 @@ class ReadTreeTests: XCTestCase {
                     try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
                     do {
                         let script = try ModelRevGenerator(model: model, dataDirectory: out).generate()
-                        for (matrix, url) in script.dataFiles { try matrix.writeNexusFile(dataFileURL: url) }
+                        for (matrix, url) in script.dataFiles { try matrix.writeDataFile(dataFileURL: url) }
                         try script.writeTreeFiles()
                         let hasMoves = script.text.contains("moves.append(")
                         var run = "clear()\n" + script.text + "\nmymodel = model(\(script.anyVariable))\n"
@@ -1931,6 +2051,9 @@ class ReadTreeTests: XCTestCase {
                             try text.write(to: candidates.appendingPathComponent(id + ".Rev"), atomically: true, encoding: .utf8)
                         } else {
                             status = "REVBAYES"
+                            // what was run and what RevBayes said, to look into
+                            try? run.write(to: candidates.appendingPathComponent(id + ".failed.Rev"), atomically: true, encoding: .utf8)
+                            try? output.write(to: candidates.appendingPathComponent(id + ".output.txt"), atomically: true, encoding: .utf8)
                             detail = String(MCMC.errorReport(in: output).suffix(300)).replacingOccurrences(of: "\n", with: " | ")
                         }
                     } catch ModelRevError.problems(let problems) {

@@ -577,7 +577,7 @@ class RevImportTests: XCTestCase {
         XCTAssertNil(model.nodes.first { $0.parameterName == "dem_const" }, "what is only a name in the script is not a variable of the graph")
 
         let script = try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate()
-        for (matrix, url) in script.dataFiles { try matrix.writeNexusFile(dataFileURL: url) }
+        for (matrix, url) in script.dataFiles { try matrix.writeDataFile(dataFileURL: url) }
         let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
         let file = directory.appendingPathComponent("demography.Rev")
         try ("clear()\n" + script.text + "\nmymodel = model(\(script.anyVariable))\n").write(to: file, atomically: true, encoding: .utf8)
@@ -613,6 +613,54 @@ class RevImportTests: XCTestCase {
         let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
         let file = directory.appendingPathComponent("simplex.Rev")
         try ("clear()\n" + script.text + "\nmymodel = model(\(script.anyVariable))\n").write(to: file, atomically: true, encoding: .utf8)
+        _ = bridge.takeOutput()
+        XCTAssertEqual(bridge.sourceFile(file.path), 0, (bridge.takeOutput() ?? "") + script.text)
+    }
+
+    func testCountsAreReadFromATableAndWrittenBackAsOne() throws {
+        // chromosome numbers: a taxon and its count on each line, after a heading
+        let table = directory.appendingPathComponent("counts.tsv")
+        try "taxon count\nA\t7\nB\t11\nC\t?\nD\t3\nE\t7\n".write(to: table, atomically: true, encoding: .utf8)
+        let counts = try XCTUnwrap(try ReadData(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis).readMatrixDataTask(table).first)
+        XCTAssertEqual(counts.dataType, .NaturalNumbers)
+        XCTAssertEqual(counts.taxonNames, ["A", "B", "C", "D", "E"])
+        XCTAssertEqual(counts.getNumCharacters().1, 1)
+        XCTAssertEqual(counts.numberOfCountStates, 12, "one more than the greatest count")
+        XCTAssertEqual(counts.getTaxonData(name: "C")?.characterDataString(), "?")
+        // an alignment is not taken for a table
+        XCTAssertNil(DataMatrix.countsTable(at: directory.appendingPathComponent("primates.nex")))
+
+        model.alignedDataMatrices = [counts]
+        let imported = model.readRev("""
+        max_chromo = 15
+        chromo_data = readCharacterDataDelimited("data/counts.tsv", stateLabels=(max_chromo + 1), type="NaturalNumbers", delimiter="\\t", header=FALSE)
+        taxa <- chromo_data.taxa()
+        topology ~ dnUniformTopology(taxa)
+        for (i in 1:7) {
+            bl[i] ~ dnExponential(10.0)
+        }
+        phylogeny := treeAssembly(topology, bl)
+        gamma ~ dnExponential(10.0)
+        delta ~ dnExponential(10.0)
+        rho ~ dnExponential(10.0)
+        Q := fnChromosomes(max_chromo, gamma, delta, rho)
+        root_frequencies := simplex(rep(1, max_chromo + 1))
+        chromo_ctmc ~ dnPhyloCTMC(Q=Q, tree=phylogeny, rootFreq=root_frequencies, type="NaturalNumbers")
+        chromo_ctmc.clamp(chromo_data)
+        """)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        XCTAssertEqual(counts.numberOfCountStates, 16, "as many states as the script allows for")
+
+        let script = try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate()
+        XCTAssertTrue(script.text.contains("readCharacterDataDelimited(\"\(directory.path)/data_1.tsv\", stateLabels=16, type=\"NaturalNumbers\", delimiter=\"\\t\", header=FALSE)"), script.text)
+        XCTAssertTrue(script.text.contains("type=\"NaturalNumbers\")"), script.text)
+        for (matrix, url) in script.dataFiles { try matrix.writeDataFile(dataFileURL: url) }
+        XCTAssertEqual(try String(contentsOf: directory.appendingPathComponent("data_1.tsv"), encoding: .utf8), "A\t7\nB\t11\nC\t?\nD\t3\nE\t7\n")
+
+        // RevBayes reads the table and builds the model on it
+        let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
+        let file = directory.appendingPathComponent("counts.Rev")
+        try ("clear()\n" + script.text + "\nmymodel = model(\(script.anyVariable))\nprint(chromo_ctmc.lnProbability())\n").write(to: file, atomically: true, encoding: .utf8)
         _ = bridge.takeOutput()
         XCTAssertEqual(bridge.sourceFile(file.path), 0, (bridge.takeOutput() ?? "") + script.text)
     }

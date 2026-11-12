@@ -75,12 +75,21 @@ class ModelVariableController: ModelPaletteItemController {
     func showAlternative() {
         alternativeLabel?.removeFromSuperview()
         alternativeLabel = nil
-        guard let node = modelNode, let alternative = node.alternative else { return }
-        let index = (delegate as? ModelCanvasViewController)?.model?.plates.first(where: { $0.contains(node: node) })?.index ?? "i"
-        let label = NSTextField(wrappingLabelWithString: "This function holds \(alternative.summary(index: index)).")
+        guard let node = modelNode else { return }
+        let label: NSTextField
+        if let alternative = node.alternative {
+            let index = (delegate as? ModelCanvasViewController)?.model?.plates.first(where: { $0.contains(node: node) })?.index ?? "i"
+            label = NSTextField(wrappingLabelWithString: "This function holds \(alternative.summary(index: index)).")
+            label.toolTip = "The condition was read from a Rev script and is kept as it was written."
+        } else if let characters = node.observedCharacters {
+            // a tree that carries a character: what the character is observed to be at the tips
+            label = NSTextField(wrappingLabelWithString: "The character it carries is observed to be \(characters.summary).")
+            label.toolTip = "This was read from a Rev script (clampCharData) and is kept as it was written."
+        } else {
+            return
+        }
         label.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
         label.textColor = NSColor.secondaryLabelColor
-        label.toolTip = "The condition was read from a Rev script and is kept as it was written."
         label.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(1), for: NSLayoutConstraint.Orientation.horizontal)
         distributionParametersStackView.addArrangedSubview(label)
         alternativeLabel = label

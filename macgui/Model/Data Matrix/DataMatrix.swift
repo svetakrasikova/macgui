@@ -16,6 +16,8 @@ enum DataType: String, Codable, CaseIterable {
     case Protein = "Protein"
     case Standard = "Standard"
     case Continuous = "Continuous"
+    /// Counts (chromosome numbers, numbered areas): whole numbers from 0, read from a table.
+    case NaturalNumbers = "NaturalNumbers"
     case Unknown = "Unknown"
 }
 
@@ -164,7 +166,7 @@ class DataMatrix : NSObject,Codable, NSCoding {
                 self.taxonData = try values.decode([String:TaxonDataProtein].self, forKey: .taxonData)
             case . Standard:
                 self.taxonData = try values.decode([String:TaxonDataStandard].self, forKey: .taxonData)
-            case .Continuous:
+            case .Continuous, .NaturalNumbers:
                 self.taxonData = try values.decode([String:TaxonDataContinuous].self, forKey: .taxonData)
             default:
                 throw DataMatrixError.decodingError
@@ -556,6 +558,85 @@ class DataMatrix : NSObject,Codable, NSCoding {
       }
       
     
+    // MARK: - Counts read from a table
+
+    /// The extension of the file the matrix is written to for RevBayes.
+    var revFileExtension: String { return dataType == .NaturalNumbers ? "tsv" : "nex" }
+
+    /// How many states a character of counts can take: 0 up to the greatest count the model allows for.
+    /// It is at least one more than the greatest count in the data.
+    var numberOfCountStates: Int {
+        get {
+            var greatest = 0.0
+            for (_, data) in taxonData {
+                for value in (data as? TaxonDataContinuous)?.variables ?? [] where !value.isNaN { greatest = max(greatest, value) }
+            }
+            return max(Int(stateLabels) ?? 0, Int(greatest) + 1)
+        }
+        set { stateLabels = String(newValue) }
+    }
+
+    /// A matrix of counts from a table: a taxon on each line, then its counts, with tabs, spaces or
+    /// commas between them. A first line that holds no numbers is taken to be a heading. "?" and "-"
+    /// stand for a count that is not known. Nil if the file is not such a table.
+    class func countsTable(at url: URL) -> DataMatrix? {
+        guard let text = (try? String(contentsOf: url, encoding: .utf8)) ?? (try? String(contentsOf: url, encoding: .isoLatin1)) else { return nil }
+        let lines = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+            .components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        guard !lines.isEmpty, !lines[0].hasPrefix("#NEXUS"), !lines[0].hasPrefix(">") else { return nil }
+        let matrix = DataMatrix(name: url.deletingPathExtension().lastPathComponent)
+        var width: Int?
+        for (number, line) in lines.enumerated() {
+            let fields: [String]
+            if line.contains("\t") {
+                fields = line.components(separatedBy: "\t").map { $0.trimmingCharacters(in: .whitespaces) }
+            } else {
+                fields = line.components(separatedBy: CharacterSet(charactersIn: " ,")).filter { !$0.isEmpty }
+            }
+            guard fields.count >= 2, !fields[0].isEmpty else { return nil }
+            var counts: [Double] = []
+            for field in fields.dropFirst() {
+                if field == "?" || field == "-" { counts.append(Double.nan); continue }
+                guard let count = Int(field), count >= 0 else { counts = []; break }
+                counts.append(Double(count))
+            }
+            if counts.isEmpty {
+                // a heading, on the first line only
+                if number == 0 && lines.count > 1 { continue }
+                return nil
+            }
+            if let width = width, width != counts.count { return nil }
+            width = counts.count
+            guard matrix.taxonData[fields[0]] == nil, let data = try? TaxonDataContinuous(name: fields[0], characterDataVector: counts) else { return nil }
+            data.dataType = .NaturalNumbers
+            guard (try? matrix.addTaxonData(taxonData: data)) != nil else { return nil }
+        }
+        guard matrix.numTaxa > 0 else { return nil }
+        matrix.dataFileName = url.path
+        matrix.numberOfCountStates = matrix.numberOfCountStates
+        return matrix
+    }
+
+    /// The matrix as a table of counts, a taxon on each line.
+    func writeCountsTable(dataFileURL: URL) throws {
+        var text = ""
+        for name in taxonNames {
+            guard let data = getTaxonData(name: name) as? TaxonDataContinuous else { throw DataMatrixError.writeError }
+            text += name.replacingOccurrences(of: " ", with: "_") + "\t"
+                + data.variables.map { $0.isNaN ? "?" : String(Int($0)) }.joined(separator: "\t") + "\n"
+        }
+        do { try text.write(to: dataFileURL, atomically: true, encoding: .utf8) } catch { throw DataMatrixError.writeError }
+    }
+
+    /// Write the matrix where RevBayes will read it: counts as a table, anything else as a Nexus file.
+    func writeDataFile(dataFileURL: URL) throws {
+        if dataType == .NaturalNumbers {
+            try writeCountsTable(dataFileURL: dataFileURL)
+        } else {
+            try writeNexusFile(dataFileURL: dataFileURL)
+        }
+    }
+
     // write the data matrix to a file in NEXUS format
     func writeNexusFile(dataFileURL: URL) throws {
         

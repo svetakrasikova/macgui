@@ -87,7 +87,8 @@ class MatrixViewController: NSViewController {
     }
     
     func setDataFromSelectedMatrix(_ matrix: DataMatrix){
-        self.isContinuous = ( matrix.dataType == DataType.Continuous ? true : false )
+        // counts are shown as numbers too
+        self.isContinuous = matrix.dataType == DataType.Continuous || matrix.dataType == DataType.NaturalNumbers
         self.dataType = matrix.dataType
         self.taxaNames = matrix.getTaxaNames()
         var taxonData = [String:String]()

@@ -74,6 +74,7 @@ class TaxonDataContinuous: TaxonData {
       
           do {
               let copy = try TaxonDataContinuous(name: taxonName, characterDataVector: self.variables)
+              copy.dataType = dataType
               return copy
           }
           catch {
@@ -83,6 +84,8 @@ class TaxonDataContinuous: TaxonData {
     
     /// The values of the characters, with spaces between them; "?" for one that is missing.
     override func characterDataString() -> String {
+        // counts are whole numbers
+        if dataType == .NaturalNumbers { return variables.map { $0.isNaN ? "?" : String(Int($0)) }.joined(separator: " ") }
         return variables.map { $0.isNaN ? "?" : "\($0)" }.joined(separator: " ")
     }
 

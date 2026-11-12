@@ -96,7 +96,7 @@ class ModelLibraryTests: XCTestCase {
             }
 
             // RevBayes builds it
-            for (matrix, url) in script.dataFiles { try matrix.writeNexusFile(dataFileURL: url) }
+            for (matrix, url) in script.dataFiles { try matrix.writeDataFile(dataFileURL: url) }
             let file = folder.appendingPathComponent("model.Rev")
             // (in a workspace of its own, as the MCMC Tool runs it)
             try ("clear()\n" + script.text + "\nmymodel = model(\(script.anyVariable))\nmymcmc = mcmc(mymodel, [mnScreen(printgen=1000)], moves)\n").write(to: file, atomically: true, encoding: .utf8)
@@ -164,7 +164,7 @@ class ModelLibraryTests: XCTestCase {
             let folder = directory.appendingPathComponent(entry.id)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let script = try ModelRevGenerator(model: model, dataDirectory: folder).generate()
-            for (matrix, url) in script.dataFiles { try matrix.writeNexusFile(dataFileURL: url) }
+            for (matrix, url) in script.dataFiles { try matrix.writeDataFile(dataFileURL: url) }
             let file = folder.appendingPathComponent("model.Rev")
             try ("clear()\n" + script.text + "\nmymodel = model(\(script.anyVariable))\nmymcmc = mcmc(mymodel, [mnScreen(printgen=1000)], moves)\nmymcmc.run(generations=10)\n").write(to: file, atomically: true, encoding: .utf8)
             _ = bridge.takeOutput()

@@ -214,6 +214,8 @@ class DataTool: Connectable {
     
     func readMatrixDataTask(_ fileURL: URL) throws -> [DataMatrix] {
         var readMatrices: [DataMatrix] = []
+        // a table of counts (chromosome numbers, numbered areas), a taxon on each line
+        if let counts = DataMatrix.countsTable(at: fileURL) { return [counts] }
         guard let jsonStringArray: [String] = revbayesBridge.readMatrix(from: fileURL.path) as? [String], jsonStringArray.count != 0 else {
             throw ReadDataError.fetchDataError(fileURL: fileURL)
         }

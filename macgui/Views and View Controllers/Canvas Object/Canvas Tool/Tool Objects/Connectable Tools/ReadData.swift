@@ -33,7 +33,7 @@ class ReadData: DataTool {
     func openFileBrowser() {
         let panel = NSOpenPanel()
         let textType : UInt32 = UInt32(NSHFSTypeCodeFromFileType("TEXT"))
-        panel.allowedFileTypes = ["nex", "phy", "fasta", "fas", "in", NSFileTypeForHFSTypeCode(textType)]
+        panel.allowedFileTypes = ["nex", "phy", "fasta", "fas", "in", "tsv", "csv", "txt", NSFileTypeForHFSTypeCode(textType)]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = true
         panel.canChooseFiles = true

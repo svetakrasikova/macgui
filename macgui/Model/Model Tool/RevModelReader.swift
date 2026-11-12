@@ -784,7 +784,19 @@ class RevModelReader {
                 }
             default:
                 if RevModelReader.dataReaders.contains(function) {
-                    return .data(matrixRead(file: plain.first))
+                    let matrix = matrixRead(file: plain.first)
+                    // counts: the script says how many states the model allows for
+                    if function == "readCharacterDataDelimited", let matrix = matrix, matrix.dataType == .NaturalNumbers,
+                       let asked = arguments.first(where: { $0.label == "stateLabels" })?.value {
+                        switch evaluate(asked) {
+                        case .number(let states, _)? where states == states.rounded() && states >= 1 && states < 100000:
+                            if Int(states) > matrix.numberOfCountStates { matrix.numberOfCountStates = Int(states) }
+                        case .string(let labels)?:
+                            if labels.count > matrix.numberOfCountStates { matrix.numberOfCountStates = labels.count }
+                        default: break
+                        }
+                    }
+                    return .data(matrix)
                 }
                 if RevModelReader.treeReaders.contains(function) {
                     return .trees
@@ -868,6 +880,7 @@ class RevModelReader {
             case .data(let found)?, .modifiedData(let found, _)?: matrix = found
             default: return nil
             }
+            if let counts = matrix, counts.dataType == .NaturalNumbers { return .number(Double(counts.numberOfCountStates), isInteger: true) }
             guard let states = matrix?.stateLabels.filter({ $0 != "?" && $0 != " " && $0 != "-" }).count, states > 0 else { return nil }
             return .number(Double(states), isInteger: true)
         case .call(.member(let base, let method), let arguments):
@@ -1039,6 +1052,14 @@ class RevModelReader {
     }
 
     private func assignment(target expression: RevExpr, op: String, value: RevExpr) {
+
+        // A tree that is read and is asked its age (root_age := tree.rootAge()) is a tree with a root.
+        if case .call(.member(.name(let asked), let method), _) = value, ["rootAge", "nodeAge", "isRoot"].contains(method) {
+            if op == ":=", case .tree? = pending[asked]?.value {
+                _ = materialize(asked, for: Parameter(name: "tree", type: "TimeTree", dimension: 0, description: ""))
+            }
+            if let known = nodes[asked] { takeAsRooted(known) }
+        }
 
         // The trees an earlier analysis sampled, and the tree that sums them up
         // (trees = readTreeTrace(...); maptree = mapTree(trees)): for the model
@@ -1429,6 +1450,18 @@ class RevModelReader {
             default:
                 note("The observed value is not one the Model Tool can hold.")
             }
+        case "clampCharData":
+            // the character a tree carries, observed at its tips
+            guard node.nodeType == .randomVariable, arguments.count == 1,
+                  let (template, used) = dataTemplate(evaluate(arguments[0].value)) else {
+                note("The observed characters could not be worked out.")
+                return
+            }
+            let connected = used.compactMap { $0 }
+            node.observedCharacters = DataExpression(template: template, matrices: connected.count == used.count ? connected : [])
+            if connected.count != used.count || used.isEmpty {
+                note("The character of \(name) is observed, but the data is not connected to the Model Tool. Connect it, then read the script again.", needsData: true)
+            }
         case "setValue":
             guard node.nodeType == .randomVariable, arguments.count == 1 else {
                 note("The starting value could not be worked out.")
@@ -1438,6 +1471,9 @@ class RevModelReader {
                 // worked out from the model when the chain starts: kept as it is written
                 if let text = modelText(arguments[0].value) {
                     node.startingValue = TypeBundle(value: text as NSString, type: "RevExpression", dimension: 0, valueString: text)
+                } else if needsData(arguments[0].value) {
+                    // worked out from a tree or data that is not connected yet
+                    note("The starting value of \(name) is worked out from the data or the tree. Connect them, then read the script again.", needsData: true)
                 } else {
                     note("The starting value could not be worked out.")
                 }
@@ -1664,6 +1700,15 @@ class RevModelReader {
         var next = 0
         for argument in arguments where argument.label == nil {
             while bound[next] != nil { next += 1 }
+            // A single number is not given to a vector that has a default while a parameter that takes
+            // a number follows: fnChromosomesCladoEventsBD(rates, max_chromo) passes over rate_multipliers.
+            if next < parameters.count, parameters[next].isOptional, parameters[next].dimension >= 1, !parameters[next].isEllipsis,
+               parameters[next].acceptedTypes.allSatisfy({ $0.hasSuffix("]") }),
+               case .number? = evaluate(argument.value),
+               let later = parameters.indices.first(where: { $0 > next && bound[$0] == nil && parameters[$0].dimension == 0 && !parameters[$0].isEllipsis }) {
+                bound[later] = argument.value
+                continue
+            }
             guard next < parameters.count else { return nil }
             bound[next] = argument.value
         }
@@ -2266,7 +2311,7 @@ extension Model {
             var files: [String: FileWrapper] = [:]
             for (matrix, fileName) in script.alignments {
                 let file = scratch.appendingPathComponent(fileName)
-                try matrix.writeNexusFile(dataFileURL: file)
+                try matrix.writeDataFile(dataFileURL: file)
                 files[fileName] = FileWrapper(regularFileWithContents: try Data(contentsOf: file))
             }
             for (newick, fileName) in script.trees {
