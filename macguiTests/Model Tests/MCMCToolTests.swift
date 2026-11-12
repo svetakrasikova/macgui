@@ -1530,6 +1530,20 @@ class MCMCToolTests: XCTestCase {
     }
 
     /// When RevBayes cannot build the model, the run says what RevBayes reported and where.
+    func testAStartingTreeThatCouldNotBeDrawnIsExplained() {
+        let output = """
+           Successfully read file
+           Error:\tAfter 100000 attempts a character-dependent birth death tree could not be simulated. Try changing minNumLineages or maxNumLineages.
+           The statement that failed: timetree ~ dnCDBDP(rootAge=root, lambda=speciation, mu=extinction)
+
+        """
+        let report = MCMC.errorReport(in: output)
+        XCTAssertTrue(report.hasPrefix("Error: After 100000 attempts"), report)
+        XCTAssertTrue(report.contains("Running the analysis again usually works."), report)
+        // any other error is reported as RevBayes gave it
+        XCTAssertFalse(MCMC.errorReport(in: "   Error:\tNo function named 'dnNone'\n").contains("again"))
+    }
+
     func testAFailedRunSaysWhatRevBayesReported() throws {
         try buildGTRGamma()
         // no rate categories: RevBayes cannot discretize the gamma distribution

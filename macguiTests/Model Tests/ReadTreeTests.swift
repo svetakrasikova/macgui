@@ -2157,9 +2157,10 @@ class ReadTreeTests: XCTestCase {
                         for (matrix, url) in script.dataFiles { try matrix.writeDataFile(dataFileURL: url) }
                         try script.writeTreeFiles()
                         let hasMoves = script.text.contains("moves.append(")
-                        // (the script's own seed, or else one seed for every script: a survey that repeats, and one
-                        // under which the host repertoire model, whose start RevBayes cannot always find, starts)
-                        var run = "clear()\n" + "seed(\(script.seed ?? 2))\n" + script.text + "\nmymodel = model(\(script.anyVariable))\n"
+                        // (the script's own seed, or else one seed for every script: a survey that repeats. Under some
+                        // seeds RevBayes cannot start the host repertoire model, or draw the first tree of a model whose
+                        // rates depend on a character; the original scripts fail under those seeds too. 4 is not one.)
+                        var run = "clear()\n" + "seed(\(script.seed ?? 4))\n" + script.text + "\nmymodel = model(\(script.anyVariable))\n"
                         // a codon model on a whole gene takes hours for a few generations: it is only built
                         let slow = script.text.contains("fnCodon")
                         if hasMoves && !slow { run += "mymcmc = mcmc(mymodel, [mnScreen(printgen=1000)], moves)\nmymcmc.run(generations=3)\n" }

@@ -700,7 +700,12 @@ class MCMC: DataTool {
                 lines.append(trimmed)
             }
         }
-        let report = lines.joined(separator: "\n").replacingOccurrences(of: "Error:\t", with: "Error: ")
+        var report = lines.joined(separator: "\n").replacingOccurrences(of: "Error:\t", with: "Error: ")
+        // A tree is drawn from the priors when its variable is made, before the observed tree is set.
+        // With wide priors RevBayes can fail to draw one; another start usually finds one.
+        if report.contains("tree could not be simulated") {
+            report += "\nRevBayes draws a tree from the priors before the observed tree is set, and this time it found none. Running the analysis again usually works."
+        }
         return report.isEmpty ? "RevBayes gave no reason. The log of the MCMC Tool has what it printed." : report
     }
 
