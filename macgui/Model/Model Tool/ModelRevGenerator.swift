@@ -715,6 +715,14 @@ class ModelRevGenerator {
                     } else {
                         statements.append("\(target).clamp(\(observed.valueString))")
                     }
+                    // A variable that is observed at the tips and has histories along the branches that are
+                    // sampled (data augmentation) keeps the moves the script gave it for those histories.
+                    if includeMoves || includePreferredMoves, let kept = node.preferredMoves, plates.isEmpty {
+                        for move in kept {
+                            let text = "moves.append( \(move.revName)(\(target), weight=\(ModelRevGenerator.number(move.weight))\(move.options.isEmpty ? "" : ", " + move.options)) )"
+                            if ModelRevGenerator.namesAVariable(move.options) { movesAfterModel.append(text) } else { statements.append(text) }
+                        }
+                    }
                 } else {
                     // the value the chain starts from, if the model gives one
                     if let start = node.startingValue {

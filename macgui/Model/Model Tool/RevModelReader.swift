@@ -115,6 +115,8 @@ class RevModelReader {
         case taxonTable
         /// The trees of a file that is read.
         case trees
+        /// The trees of a file that is not the first Read Tree tool's: they come after this many trees of the tools before it.
+        case treesAfter(Int)
         /// One of the trees of a file that is read, by its number (from 1).
         case tree(Int)
         /// The taxa of a tree that is read.
@@ -192,12 +194,59 @@ class RevModelReader {
 
     /// - Parameter matrices: the alignments connected to the Model Tool; the
     ///   data the script reads is taken to be these.
-    init(analysis: Analysis, matrices: [DataMatrix], trees: [Tree] = [], treeFileName: String? = nil, taxa: [TaxonAge] = []) {
+    init(analysis: Analysis, matrices: [DataMatrix], trees: [Tree] = [], treeFileName: String? = nil, taxa: [TaxonAge] = [],
+         treeFiles: [(name: String?, count: Int)] = []) {
         self.taxaTable = taxa
         self.analysis = analysis
         self.matrices = matrices
         self.trees = trees
         self.treeSourceName = treeFileName
+        self.treeFiles = treeFiles
+    }
+
+    /// The Read Tree tools connected to the Model Tool, in order: the file each read, and how many trees it holds.
+    private let treeFiles: [(name: String?, count: Int)]
+
+    /// The files of trees the script has read so far, in order.
+    private var treeFilesRead: [String] = []
+
+    /// How many of the trees given to the model come before those of the file a script reads: the
+    /// trees of the Read Tree tool that holds that file (by its name), or else of the tool in the
+    /// same place in order (the second file the script reads is the second tool's).
+    private func treesBefore(file: RevExpr?) -> Int {
+        guard treeFiles.count > 1, let file = file, case .string(let path)? = evaluate(file) else { return 0 }
+        if !treeFilesRead.contains(path) { treeFilesRead.append(path) }
+        let wanted = URL(fileURLWithPath: path).lastPathComponent.lowercased()
+        let stem = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent.lowercased()
+        let which = treeFiles.firstIndex { source in
+            guard let name = source.name?.lowercased() else { return false }
+            return name == wanted || URL(fileURLWithPath: name).deletingPathExtension().lastPathComponent == stem
+        } ?? min(treeFilesRead.firstIndex(of: path) ?? 0, treeFiles.count - 1)
+        return treeFiles[..<which].reduce(0) { $0 + $1.count }
+    }
+
+    /// The files (by how many trees come before theirs) the script read as trees without a clock: readBranchLengthTrees.
+    private var readWithoutClock = Set<Int>()
+
+    /// Whether the script read a tree, by its number, as one without a clock.
+    private func wasReadWithoutClock(_ number: Int) -> Bool {
+        var before = 0
+        for source in treeFiles {
+            if number <= before + source.count { return readWithoutClock.contains(before) }
+            before += source.count
+        }
+        return readWithoutClock.contains(0)
+    }
+
+    /// The name of the file a tree given to the model was read from, by the number of the tree.
+    private func treeFileName(of number: Int) -> String? {
+        guard !treeFiles.isEmpty else { return number <= trees.count ? treeSourceName : nil }
+        var before = 0
+        for source in treeFiles {
+            if number <= before + source.count { return source.name }
+            before += source.count
+        }
+        return nil
     }
 
     private static let treeReaders: Set<String> = ["readTrees", "readBranchLengthTrees"]
@@ -333,7 +382,7 @@ class RevModelReader {
                  ? "\(name) is a tree that is read from a file. Connect a Read Tree tool holding that file to the Model Tool."
                  : "\(name) is tree \(number) of a file, but the Read Tree tool connected to the Model Tool holds \(trees.count).", needsData: true)
         }
-        return TypeBundle(inputTree: number, fileName: number <= trees.count ? treeSourceName : nil)
+        return TypeBundle(inputTree: number, fileName: treeFileName(of: number))
     }
 
     // MARK: - Reading
@@ -572,7 +621,7 @@ class RevModelReader {
     private func isTreeNotConnected(_ value: Value?) -> Bool {
         switch value {
         case .tree(let number)?, .treeTaxa(let number)?: return number > trees.count
-        case .trees?: return trees.isEmpty
+        case .trees?, .treesAfter?: return trees.isEmpty
         default: return false
         }
     }
@@ -819,7 +868,10 @@ class RevModelReader {
                     return .data(matrix)
                 }
                 if RevModelReader.treeReaders.contains(function) {
-                    return .trees
+                    // (of the Read Tree tool that holds the file, where several are connected)
+                    let before = treesBefore(file: plain.first)
+                    if function == "readBranchLengthTrees" { readWithoutClock.insert(before) } else { readWithoutClock.remove(before) }
+                    return before == 0 ? .trees : .treesAfter(before)
                 }
                 if function == "readTaxonData" {
                     return .taxonTable
@@ -873,6 +925,9 @@ class RevModelReader {
             }
             if case .trees? = evaluate(base), case .number(let position, _)? = evaluate(index), position == position.rounded(), position >= 1 {
                 return .tree(Int(position))
+            }
+            if case .treesAfter(let before)? = evaluate(base), case .number(let position, _)? = evaluate(index), position == position.rounded(), position >= 1 {
+                return .tree(before + Int(position))
             }
             if case .vector(let numbers, let isInteger, _)? = evaluate(base), case .number(let position, _)? = evaluate(index),
                position == position.rounded(), position >= 1, Int(position) <= numbers.count {
@@ -2346,7 +2401,7 @@ class RevModelReader {
                 note("The outgroup (\(names.joined(separator: ", "))) has taxa that are not in the alignment connected to the Model Tool.")
             }
             return nil
-        case .trees:
+        case .trees, .treesAfter:
             note("The value given for \(parameter.name) is all the trees of a file. The Model Tool can use one of them, written as the first is: readTrees(...)[1].")
             return nil
         case .modelLiteral(let text, let variables):
@@ -2447,7 +2502,9 @@ class RevModelReader {
 
         case .tree(let number):
             // a tree of the kind the parameter asks for; one measured in time if it does not say
-            let types = [parameter.type, "TimeTree", "BranchLengthTree", "Tree"].filter { ModelRevGenerator.treeTypes.contains($0) }
+            // (where any tree will do, it is the kind the script read it as: readTrees gives a tree measured in time)
+            let asked = parameter.type == "Tree" && !wasReadWithoutClock(number) ? "TimeTree" : parameter.type
+            let types = [asked, "TimeTree", "BranchLengthTree", "Tree"].filter { ModelRevGenerator.treeTypes.contains($0) }
             guard let variable = types.compactMap({ self.variable(type: $0, dimension: 0) }).first else {
                 note("The Model Tool has no constant that can hold the tree \(name).")
                 return nil
@@ -2496,7 +2553,8 @@ extension Model {
     @discardableResult
     func readRev(_ text: String, canvas: NSSize = NSSize(width: 800, height: 800)) -> RevModelImport {
         let imported = RevModelReader(analysis: analysis, matrices: dataMatrices, trees: inputTrees,
-                                      treeFileName: treeSources.count == 1 ? treeSources[0].fileName : nil, taxa: inputTaxa).read(text)
+                                      treeFileName: treeSources.count == 1 ? treeSources[0].fileName : nil, taxa: inputTaxa,
+                                      treeFiles: treeSources.map { ($0.fileName, $0.trees.count) }).read(text)
         guard !imported.nodes.isEmpty else { return imported }
         seed = imported.seed
         edges = []

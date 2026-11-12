@@ -541,6 +541,86 @@ class ReadTreeTests: XCTestCase {
         XCTAssertTrue(text.contains("for (i in 1:\(2 * all - 2)) {"), text)
     }
 
+    func testEachFileOfTreesIsTheTreeOfItsOwnTool() throws {
+        // two trees of different taxa, each in a Read Tree tool: one for the model, one a function is told of
+        let analysis = Analysis(name: "two trees")
+        keptAnalyses.append(analysis)
+        let model = Model(frameOnCanvas: frame, analysis: analysis)
+        let hosts = ReadTree(frameOnCanvas: frame, analysis: analysis)
+        let parasites = ReadTree(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [hosts, parasites, model]
+        try hosts.read(try file("hosts.tre", "((H1:1.0,H2:1.0):1.0,H3:2.0);"))
+        try parasites.read(try file("primates.tre", ReadTreeTests.clockTree))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: hosts, type: .treedata)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: parasites, type: .treedata)))
+        model.alignedDataMatrices = try ReadData(frameOnCanvas: frame, analysis: analysis).readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
+
+        let script = """
+        phy_parasite_fn = "data/primates.tre"
+        data <- readDiscreteCharacterData("data/primates.nex")
+        phy_host <- readTrees("data/hosts.tre")[1]
+        phy_parasite <- readBranchLengthTrees(phy_parasite_fn)[1]
+        beta[1] ~ dnExp(1)
+        beta[2] := beta[1]
+        modifier := fnHostSwitchRateModifier(tree=phy_host, gainScale=beta)
+        rate ~ dnExponential(10.0)
+        Q := fnJC(4)
+        seq ~ dnPhyloCTMC(tree=phy_parasite, Q=Q, branchRates=rate, type="DNA")
+        seq.clamp(data)
+        """
+        let imported = model.readRev(script)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        func node(_ name: String) throws -> ModelNode {
+            return try XCTUnwrap(model.nodes.first { $0.parameterName == name }, "no variable called \(name)")
+        }
+        // each is the tree of the tool that holds its file, whatever the order the script reads them in
+        XCTAssertEqual((try node("phy_host").constantValue as? TypeBundle)?.inputTreeNumber, 1)
+        XCTAssertEqual((try node("phy_parasite").constantValue as? TypeBundle)?.inputTreeNumber, 2)
+        // and of the kind the script read it as, where the function takes any tree
+        XCTAssertEqual(try node("phy_host").node.type, "TimeTree")
+
+        let text = try ModelRevGenerator(model: model, dataDirectory: directory).generate().text
+        XCTAssertTrue(text.contains("readTrees(\"\(directory.path)/tree_1.tre\")[1]"), text)
+        XCTAssertTrue(text.contains("readBranchLengthTrees(\"\(directory.path)/tree_2.tre\")[1]"), text)
+
+        // the other way round, the files are still matched by their names
+        let again = Model(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools.append(again)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: again, from: parasites, type: .treedata)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: again, from: hosts, type: .treedata)))
+        again.readRev(script)
+        XCTAssertEqual((again.nodes.first { $0.parameterName == "phy_host" }?.constantValue as? TypeBundle)?.inputTreeNumber, 2)
+        XCTAssertEqual((again.nodes.first { $0.parameterName == "phy_parasite" }?.constantValue as? TypeBundle)?.inputTreeNumber, 1)
+    }
+
+    func testHistoryMovesAreKeptForAVariableObservedAtTheTips() throws {
+        let (model, _) = try modelAnalysis(withData: true, connected: true)
+        let imported = model.readRev("""
+        data <- readDiscreteCharacterData("data/primates.nex")
+        phylogeny <- readTrees("data/primates.tre")[1]
+        rate ~ dnExponential(10.0)
+        Q := fnJC(4)
+        X ~ dnPhyloCTMCDASiteIID(tree=phylogeny, Q=Q, branchRates=rate, type="DNA", nSites=10)
+        X.clamp(data)
+        moves = VectorMoves()
+        moves.append( mvScale(rate, weight=1.0) )
+        moves.append( mvCharacterHistory(ctmc=X, qmap_site=Q, graph="node", proposal="rejection", weight=5.0) )
+        moves.append( mvCharacterHistory(ctmc=X, qmap_site=Q, graph="branch", proposal="rejection", weight=10.0) )
+        """)
+        XCTAssertTrue(imported.problems.isEmpty, imported.notesText)
+        let observed = try XCTUnwrap(model.nodes.first { $0.parameterName == "X" })
+        XCTAssertNotNil(observed.observedValue)
+        XCTAssertEqual(observed.preferredMoves?.count, 2)
+        // the tips are observed; the histories along the branches are still sampled, by the moves of the script
+        let text = try ModelRevGenerator(model: model, dataDirectory: directory).generate().text
+        let lines = text.components(separatedBy: "\n")
+        let clamp = try XCTUnwrap(lines.firstIndex { $0.hasPrefix("X.clamp(") }, text)
+        let moves = lines.indices.filter { lines[$0].hasPrefix("moves.append( mvCharacterHistory(X, weight=") && lines[$0].contains("qmap_site=Q") }
+        XCTAssertEqual(moves.count, 2, text)
+        XCTAssertTrue(moves.allSatisfy { $0 > clamp }, text)
+        XCTAssertTrue(lines.contains { $0.contains("graph=\"branch\"") && $0.contains("weight=10.0") }, text)
+    }
+
     // MARK: - What a tool says when the pointer is over it
 
     // MARK: - The tree of an earlier analysis
@@ -1194,7 +1274,8 @@ class ReadTreeTests: XCTestCase {
         XCTAssertTrue(second.notes.isEmpty, second.notesText)
 
         let text = try build(model, named: "fixed")
-        XCTAssertTrue(text.contains("tree_1 <- readBranchLengthTrees("), text)
+        // (read as the script read it: readTrees, a tree measured in time)
+        XCTAssertTrue(text.contains("tree_1 <- readTrees("), text)
         XCTAssertTrue(text.contains("phylogeny <- tree_1"), text)
         XCTAssertTrue(text.contains("tree=phylogeny"), text)
         XCTAssertFalse(text.contains("moves.append( mvNNI(phylogeny"), "a tree that is known is not sampled")
@@ -1219,7 +1300,7 @@ class ReadTreeTests: XCTestCase {
         let (model, reader) = try modelAnalysis(withData: true, connected: true)
         model.readRev(ReadTreeTests.fixedTreeScript)
         let written = try model.revScript()
-        XCTAssertTrue(written.text.contains("tree_1 <- readBranchLengthTrees(\"data/tree_1.tre\")[1]"), written.text)
+        XCTAssertTrue(written.text.contains("tree_1 <- readTrees(\"data/tree_1.tre\")[1]"), written.text)
         XCTAssertEqual(written.trees.map { $0.fileName }, ["tree_1.tre"])
         XCTAssertEqual(written.trees.first?.newick, ReadTreeTests.clockTree)
 
@@ -2037,7 +2118,9 @@ class ReadTreeTests: XCTestCase {
                 }
                 if !all.isEmpty { model.alignedDataMatrices = all }
                 _ = dataFile
-                if let treeFile = treeFile {
+                // every file of trees the script reads, each in a Read Tree tool of its own, in the order it reads them
+                _ = treeFile
+                for treeFile in filesRead(by: ["readTrees", "readBranchLengthTrees"], in: text, root: folder) {
                     let reader = ReadTree(frameOnCanvas: frame, analysis: analysis)
                     if (try? reader.read(treeFile)) != nil, let connection = Connection(to: model, from: reader, type: .treedata) {
                         analysis.tools.append(reader)
@@ -2074,14 +2157,20 @@ class ReadTreeTests: XCTestCase {
                         for (matrix, url) in script.dataFiles { try matrix.writeDataFile(dataFileURL: url) }
                         try script.writeTreeFiles()
                         let hasMoves = script.text.contains("moves.append(")
-                        var run = "clear()\n" + (script.seed.map { "seed(\($0))\n" } ?? "") + script.text + "\nmymodel = model(\(script.anyVariable))\n"
+                        // (the script's own seed, or else one seed for every script: a survey that repeats, and one
+                        // under which the host repertoire model, whose start RevBayes cannot always find, starts)
+                        var run = "clear()\n" + "seed(\(script.seed ?? 2))\n" + script.text + "\nmymodel = model(\(script.anyVariable))\n"
                         // a codon model on a whole gene takes hours for a few generations: it is only built
                         let slow = script.text.contains("fnCodon")
                         if hasMoves && !slow { run += "mymcmc = mcmc(mymodel, [mnScreen(printgen=1000)], moves)\nmymcmc.run(generations=3)\n" }
                         let file = out.appendingPathComponent("model.Rev")
                         try run.write(to: file, atomically: true, encoding: .utf8)
+                        // (kept while it runs: what to look at if RevBayes does not come back)
+                        let running = candidates.appendingPathComponent(id + ".running.Rev")
+                        try? run.write(to: running, atomically: true, encoding: .utf8)
                         _ = bridge.takeOutput()
                         let outcome = bridge.sourceFile(file.path)
+                        try? FileManager.default.removeItem(at: running)
                         let output = bridge.takeOutput() ?? ""
                         if outcome == 0 {
                             status = hasMoves ? "RUNS" : "BUILDS"
