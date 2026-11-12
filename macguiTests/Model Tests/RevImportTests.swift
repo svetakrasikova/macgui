@@ -553,6 +553,38 @@ class RevImportTests: XCTestCase {
         XCTAssertEqual((unarchiver.decodeObject(forKey: NSKeyedArchiveRootObjectKey) as? Plate)?.lowerRange, 2)
     }
 
+    func testThingsTheScriptNamesAreWrittenWhereTheyAreUsed() throws {
+        let imported = model.readRev("""
+        data <- readDiscreteCharacterData("data/primates.nex")
+        taxa <- data.taxa()
+        for (i in 1:3) {
+            pop_size[i] ~ dnUniform(0, 1E8)
+            moves.append( mvScale(pop_size[i], lambda=0.1, weight=2.0) )
+        }
+        change_points[1] ~ dnUniform(2E4, 1E5)
+        change_points[2] ~ dnUniform(1.5E5, 3.2E5)
+        dem_lin_1 = dfLinear(N0=pop_size[1], N1=pop_size[2], t0=0, t1=change_points[1])
+        dem_lin_2 = dfLinear(N0=pop_size[2], N1=pop_size[3], t0=change_points[1], t1=change_points[2])
+        dem_const = dfConstant(pop_size[3])
+        psi ~ dnCoalescentDemography([dem_lin_1, dem_lin_2, dem_const], changePoints=change_points, taxa=taxa)
+        """)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        let tree = try node("psi")
+        let demography = try XCTUnwrap(tree.distributionParameters.compactMap { $0 as? RevLiteral }.first { $0.text.contains("dfLinear") })
+        XCTAssertEqual(demography.text, "[dfLinear(N0=pop_size[1], N1=pop_size[2], t0=0, t1=change_points[1]), dfLinear(N0=pop_size[2], N1=pop_size[3], t0=change_points[1], t1=change_points[2]), dfConstant(pop_size[3])]")
+        let from = Set(model.edges.filter { $0.to === tree }.compactMap { ($0.from as? ModelNode)?.parameterName })
+        XCTAssertTrue(from.isSuperset(of: ["pop_size", "change_points[1]", "change_points[2]"]), "\(from)")
+        XCTAssertNil(model.nodes.first { $0.parameterName == "dem_const" }, "what is only a name in the script is not a variable of the graph")
+
+        let script = try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate()
+        for (matrix, url) in script.dataFiles { try matrix.writeNexusFile(dataFileURL: url) }
+        let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
+        let file = directory.appendingPathComponent("demography.Rev")
+        try ("clear()\n" + script.text + "\nmymodel = model(\(script.anyVariable))\n").write(to: file, atomically: true, encoding: .utf8)
+        _ = bridge.takeOutput()
+        XCTAssertEqual(bridge.sourceFile(file.path), 0, (bridge.takeOutput() ?? "") + script.text)
+    }
+
     func testVectorsAndNestedPlates() throws {
         let imported = model.readRev("""
         alpha <- v(1, 1, 1, 1)

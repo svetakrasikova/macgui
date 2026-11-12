@@ -280,6 +280,35 @@ class RevModelReader {
     /// Distributions the script gave names to, to draw variables from later: `rate_dist = dnExponential(10)`.
     private var namedDistributions: [String: RevExpr] = [:]
 
+    /// Things the script made from variables of the model with a function the
+    /// graph has no variable for, and gave names to, to use further on: the
+    /// way a population changes in size (`dem = dfLinear(N0=pop_size[1], ...)`).
+    /// They are written where they are used.
+    private var namedExpressions: [String: RevExpr] = [:]
+
+    /// The variables of the graph an expression is made from, through the things it names.
+    private func literalNodes(in expression: RevExpr) -> [ModelNode] {
+        var found: [ModelNode] = []
+        func add(_ node: ModelNode) { if !found.contains(node) { found.append(node) } }
+        func walk(_ expression: RevExpr) {
+            switch expression {
+            case .name(let name):
+                if let named = namedExpressions[name] { walk(named) } else if let node = nodes[name], pending[name] == nil { add(node) }
+            case .index(let base, let index):
+                if let key = elementKey(expression), let node = nodes[key] { add(node); return }
+                walk(base)
+                walk(index)
+            case .binary(_, let a, let b): walk(a); walk(b)
+            case .member(let a, _), .unary(_, let a): walk(a)
+            case .call(let callee, let arguments): walk(callee); arguments.forEach { walk($0.value) }
+            case .vector(let elements): elements.forEach { walk($0) }
+            default: break
+            }
+        }
+        walk(expression)
+        return found
+    }
+
     /// Every loop that was read, so that a later loop over the same things is put on the same plate.
     private var loopFrames: [LoopFrame] = []
 
@@ -1123,6 +1152,20 @@ class RevModelReader {
             }
             // another variable of the graph: another name for it
             if defineAlias(name: name, frames: targetFrames, of: value) { return }
+            // something made from variables of the model with a function the graph has no
+            // variable for (the way a population changes in size): written where it is used
+            if targetFrames.isEmpty, frames.isEmpty, case .call(.name(let function), _) = value, functionCall(value) == nil,
+               function.hasPrefix("df"), !literalNodes(in: value).isEmpty {
+                namedExpressions[name] = value
+                return
+            }
+            // a distribution RevBayes does not have (a script written for another version of it)
+            if case .call(.name(let function), _) = value, function.hasPrefix("dn"), !catalog.distributions.isEmpty,
+               candidates(named: function, in: catalog.distributions).isEmpty {
+                failedNames.insert(name)
+                note("RevBayes offers no distribution called \(function) for models.")
+                return
+            }
             // something RevBayes makes from numbers with a function: kept as it is written
             if targetFrames.isEmpty, case .call(.name, _) = value, let text = literalText(value) {
                 values[name] = .revText(text)
@@ -1469,11 +1512,18 @@ class RevModelReader {
             if case .clades(let groups)? = values[name] { return "v(" + groups.map { ModelRevGenerator.clade($0) }.joined(separator: ", ") + ")" }
             // the index of the loop the statement is in: that of the plate, when the model is written
             if frames.last?.index == name { return RevLiteral.platePlaceholder }
+            // something the script gave a name to, written out where it is used
+            if let named = namedExpressions[name] { return modelText(named) }
             if pending[name] != nil { return nil }      // a constant that is not in the graph (yet)
             return nodes[name] != nil ? ModelRevGenerator.identifier(from: name) : nil
         case .index(let base, let index):
+            // one element that is a variable of its own
+            if let key = elementKey(expression), nodes[key] != nil, pending[key] == nil { return ModelRevGenerator.identifier(from: key) }
             guard let whole = modelText(base), let position = modelText(index) else { return nil }
             return "\(whole)[\(position)]"
+        case .vector(let elements):
+            let texts = elements.compactMap { modelText($0) }
+            return texts.count == elements.count ? "[" + texts.joined(separator: ", ") + "]" : nil
         case .unary(let op, let inner):
             return modelText(inner).map { op + $0 }
         case .binary(let op, let left, let right):
@@ -1816,6 +1866,22 @@ class RevModelReader {
                 }
                 return nil
             }
+        }
+
+        // taxa picked out of the table that is read, by their numbers: v(taxa[17], taxa[20])
+        if !taxaTable.isEmpty, { if case .name = argument { return false } else { return true } }(),
+           RevModelReader.names(in: argument).contains(where: { if case .taxonTable? = values[$0] { return true } else { return false } }),
+           let text = modelText(argument) {
+            return RevLiteral(text: text, nodes: literalNodes(in: argument))
+        }
+
+        // something the script gave a name to (or several of them), written out here
+        if RevModelReader.names(in: argument).contains(where: { namedExpressions[$0] != nil }) {
+            if let text = modelText(argument) { return RevLiteral(text: text, nodes: literalNodes(in: argument)) }
+            note(needsData(argument)
+                 ? "What is given for \(parameter.name) uses taxa that are read from a file. Connect the tool that holds them to the Model Tool, then read the script again."
+                 : "What is given for \(parameter.name) is made from things the Model Tool cannot hold.", needsData: needsData(argument))
+            return nil
         }
 
         // An element reckoned from the index of the loop (x[i-1], the one before):
