@@ -776,6 +776,37 @@ class RevImportTests: XCTestCase {
         XCTAssertEqual(((try node("steps").constantValue as? TypeBundle)?.value as? [NSNumber])?.map { $0.doubleValue }, [2, 6, 10, 14])
     }
 
+    func testAModelInPiecesIsAllOfItsPieces() throws {
+        // priors side by side, with nothing between them, and one piece of two variables
+        let imported = model.readRev("""
+        moves = VectorMoves()
+        unif ~ dnUniform(37, 55)
+        moves.append( mvSlide(unif, weight=1.0) )
+        rate ~ dnExponential(10)
+        moves.append( mvScale(rate, weight=1.0) )
+        scaled ~ dnExponential(rate)
+        moves.append( mvScale(scaled, weight=1.0) )
+        alone <- 3.0
+        """)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        let script = try ModelRevGenerator(model: model, dataDirectory: directory).generate()
+        // a variable of each piece that is sampled; not the constant that stands alone
+        XCTAssertEqual(script.anyVariable, "unif, rate")
+
+        // RevBayes finds every variable its moves work on
+        let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
+        let file = directory.appendingPathComponent("pieces.Rev")
+        try ("clear()\n" + script.text + "\nmymodel = model(\(script.anyVariable))\nmymcmc = mcmc(mymodel, [mnScreen(printgen=1000)], moves)\nmymcmc.run(generations=3)\n")
+            .write(to: file, atomically: true, encoding: .utf8)
+        _ = bridge.takeOutput()
+        XCTAssertEqual(bridge.sourceFile(file.path), 0, (bridge.takeOutput() ?? "") + script.text)
+
+        // a model in one piece is named by one variable, as before
+        let whole = Model(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)
+        whole.readRev("rate ~ dnExponential(10)\nscaled ~ dnExponential(rate)")
+        XCTAssertEqual(try ModelRevGenerator(model: whole, dataDirectory: directory, includeMoves: false).generate().anyVariable, "rate")
+    }
+
     func testVectorsAndNestedPlates() throws {
         let imported = model.readRev("""
         alpha <- v(1, 1, 1, 1)

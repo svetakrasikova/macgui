@@ -232,6 +232,28 @@ class ModelRevGenerator {
         // any variable identifies the model; a random variable reads best
         let representative = ordered.first { $0.nodeType == .randomVariable } ?? ordered[0]
         script.anyVariable = names[ObjectIdentifier(representative)] ?? ""
+        // A model in several pieces that nothing connects (priors side by side) is all of them:
+        // a variable of each piece that has something to sample names the model.
+        var piece: [ObjectIdentifier: Int] = [:]
+        for (number, node) in ordered.enumerated() { piece[ObjectIdentifier(node)] = number }
+        func pieceOf(_ node: ModelNode) -> Int {
+            var at = piece[ObjectIdentifier(node)] ?? -1
+            while at >= 0, let next = piece[ObjectIdentifier(ordered[at])], next != at { at = next }
+            return at
+        }
+        for node in ordered {
+            for parent in parents(of: node) where piece[ObjectIdentifier(parent)] != nil {
+                let a = pieceOf(node), b = pieceOf(parent)
+                if a != b { piece[ObjectIdentifier(ordered[max(a, b)])] = min(a, b) }
+            }
+        }
+        var named = Set<Int>()
+        var representatives: [String] = []
+        for node in [representative] + ordered where node.nodeType == .randomVariable || node === representative {
+            guard named.insert(pieceOf(node)).inserted, let name = names[ObjectIdentifier(node)] else { continue }
+            representatives.append(name)
+        }
+        if representatives.count > 1 { script.anyVariable = representatives.joined(separator: ", ") }
         script.treeVariable = treeToSample(ordered)
         script.nodeNames = names
         script.variables = ordered.map { (names[ObjectIdentifier($0)] ?? "", $0.node.type) }

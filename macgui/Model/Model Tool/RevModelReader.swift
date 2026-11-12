@@ -952,6 +952,10 @@ class RevModelReader {
             case (.data(let matrix), "taxa"), (.data(let matrix), "names"):
                 return .taxa(matrix)
             case (.data(let matrix?), "ntaxa"), (.taxa(let matrix?), "size"), (.data(let matrix?), "size"):
+                // (with the taxa of the table that the matrix has no characters for, if the script added them)
+                if case .name(let dataName) = base, givenMissingTaxa.contains(dataName), !taxaTable.isEmpty {
+                    return .number(Double(Set(matrix.taxonNames).union(taxaTable.map { $0.name }).count), isInteger: true)
+                }
                 return .number(Double(matrix.numTaxa), isInteger: true)
             case (.data(nil), "ntaxa"), (.taxa(nil), "size"), (.data(nil), "size"):
                 return .taxaLinear(1, 0)
@@ -1422,7 +1426,14 @@ class RevModelReader {
         found.node.preferredMoves = (found.node.preferredMoves ?? []) + [setting]
     }
 
+    /// Data the script added the taxa of the table to (fossils without sequences): data.addMissingTaxa(taxa).
+    private var givenMissingTaxa = Set<String>()
+
     private func expression(_ expression: RevExpr) {
+        if case .call(.member(.name(let dataName), "addMissingTaxa"), let arguments) = expression, arguments.count == 1,
+           case .data? = values[dataName], case .taxonTable? = evaluate(arguments[0].value) {
+            givenMissingTaxa.insert(dataName)
+        }
         if RevModelReader.isAnalysis(expression) {
             noteMove(expression)
             result.analysisStatements += 1

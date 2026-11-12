@@ -505,6 +505,42 @@ class ReadTreeTests: XCTestCase {
         XCTAssertTrue(text.contains(".addMissingTaxa(taxa_read)"), text)
     }
 
+    func testARateForEachBranchCountsTheFossilsThatWereAdded() throws {
+        let analysis = Analysis(name: "fossils and branch rates")
+        keptAnalyses.append(analysis)
+        let tool = ReadTaxa(frameOnCanvas: frame, analysis: analysis)
+        let model = Model(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [tool, model]
+        try tool.read(try file("taxa.tsv", ReadTreeTests.taxaTable))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: tool, type: .taxa)))
+        let matrices = try ReadData(frameOnCanvas: frame, analysis: analysis).readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
+        model.alignedDataMatrices = matrices
+        let imported = model.readRev(ReadTreeTests.fossilScript + """
+
+        data <- readDiscreteCharacterData("data/primates.nex")
+        data.addMissingTaxa(taxa)
+        n_taxa <- data.size()
+        n_branches <- 2 * n_taxa - 2
+        Q <- fnJC(4)
+        for (i in 1:n_branches) {
+            branch_rates[i] ~ dnExponential(10)
+        }
+        seq ~ dnPhyloCTMC(tree=fbd_tree, Q=Q, branchRates=branch_rates, type="DNA")
+        seq.clamp(data)
+        """)
+        XCTAssertTrue(imported.problems.isEmpty, imported.notesText)
+        // as many taxa as the tree has: those with sequences and the fossils of the table without
+        let all = Set(matrices[0].taxonNames).union(model.inputTaxa.map { $0.name }).count
+        XCTAssertGreaterThan(all, matrices[0].numTaxa, "the table has taxa the alignment lacks")
+        let rates = try XCTUnwrap(model.nodes.first { $0.parameterName == "branch_rates" })
+        let plate = try XCTUnwrap(model.plates.first { $0.contains(node: rates) })
+        XCTAssertEqual(plate.upperRange, 2 * all - 2)
+
+        // RevBayes takes a rate for each branch of the tree
+        let text = try build(model, named: "fossils-and-branch-rates")
+        XCTAssertTrue(text.contains("for (i in 1:\(2 * all - 2)) {"), text)
+    }
+
     // MARK: - What a tool says when the pointer is over it
 
     // MARK: - The tree of an earlier analysis
