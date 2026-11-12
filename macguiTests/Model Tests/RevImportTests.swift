@@ -585,6 +585,38 @@ class RevImportTests: XCTestCase {
         XCTAssertEqual(bridge.sourceFile(file.path), 0, (bridge.takeOutput() ?? "") + script.text)
     }
 
+    func testASimplexIsMadeFromNumbersOrFromVariables() throws {
+        let imported = model.readRev("""
+        n <- 4
+        base <- rep(1, n)
+        rf <- simplex(base)
+        root ~ dnDirichlet(base)
+        mix ~ dnMultinomial(p=rf, size=10)
+        even := simplex(rep(1, n + 1))
+        flat ~ dnMultinomial(p=even, size=10)
+        p_a ~ dnExponential(1.0)
+        p_b ~ dnExponential(1.0)
+        probs := simplex(p_a, p_b)
+        both ~ dnMultinomial(p=probs, size=10)
+        direct ~ dnMultinomial(p=simplex(rep(1, 3)), size=5)
+        """)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        XCTAssertEqual((try node("rf").constantValue as? TypeBundle)?.valueString, "simplex(0.25, 0.25, 0.25, 0.25)")
+        XCTAssertEqual(try node("rf").node.type, "Simplex")
+        XCTAssertEqual(((try node("even").constantValue as? TypeBundle)?.value as? [Any])?.count, 5)
+        // a simplex of variables of the model is written where it is used, and drawn as depending on them
+        let both = try node("both")
+        XCTAssertEqual(both.distributionParameters.compactMap { ($0 as? RevLiteral)?.text }, ["simplex(p_a, p_b)"])
+        XCTAssertEqual(Set(model.edges.filter { $0.to === both }.compactMap { ($0.from as? ModelNode)?.parameterName }).intersection(["p_a", "p_b"]), ["p_a", "p_b"])
+
+        let script = try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate()
+        let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
+        let file = directory.appendingPathComponent("simplex.Rev")
+        try ("clear()\n" + script.text + "\nmymodel = model(\(script.anyVariable))\n").write(to: file, atomically: true, encoding: .utf8)
+        _ = bridge.takeOutput()
+        XCTAssertEqual(bridge.sourceFile(file.path), 0, (bridge.takeOutput() ?? "") + script.text)
+    }
+
     func testVectorsAndNestedPlates() throws {
         let imported = model.readRev("""
         alpha <- v(1, 1, 1, 1)

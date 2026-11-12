@@ -296,6 +296,10 @@ class RevModelReader {
                 if let named = namedExpressions[name] { walk(named) } else if let node = nodes[name], pending[name] == nil { add(node) }
             case .index(let base, let index):
                 if let key = elementKey(expression), let node = nodes[key] { add(node); return }
+                // (an element reckoned from the index of a loop: the first elements, which are variables of their own)
+                if case .name(let name) = base, nodes[name] == nil {
+                    for element in elementNames(of: name) { if let node = nodes[element] { add(node) } }
+                }
                 walk(base)
                 walk(index)
             case .binary(_, let a, let b): walk(a); walk(b)
@@ -751,7 +755,10 @@ class RevModelReader {
             case "v":
                 return vector(plain, isSimplex: false)
             case "simplex":
-                guard case .vector(let numbers, _, _)? = vector(plain, isSimplex: false) else { return nil }
+                // of numbers written out, or of a vector of numbers
+                var whole: Value? = vector(plain, isSimplex: false)
+                if plain.count == 1, case .vector? = evaluate(plain[0]) { whole = evaluate(plain[0]) }
+                guard case .vector(let numbers, _, _)? = whole else { return nil }
                 let total = numbers.reduce(0, +)
                 guard total > 0 else { return nil }
                 return .vector(numbers.map { $0 / total }, isInteger: false, isSimplex: true)
@@ -1210,7 +1217,11 @@ class RevModelReader {
             }
             guard let (function, arguments) = functionCall(value) else {
                 failedNames.insert(name)
-                if case .call(.name(let function), _) = value {
+                if case .call(.name("simplex"), _) = value, frames.isEmpty, !literalNodes(in: value).isEmpty, modelText(value) != nil {
+                    // a simplex of variables of the model: written where it is used
+                    namedExpressions[name] = value
+                    failedNames.remove(name)
+                } else if case .call(.name(let function), _) = value {
                     note("RevBayes offers no function called \(function) for models.")
                 } else if case .call(.member(.name(let base), _), _) = value, nodes[base] != nil, frames.isEmpty {
                     // Something read off a variable to be watched (the times of a tree's intervals):
@@ -1519,6 +1530,10 @@ class RevModelReader {
         case .index(let base, let index):
             // one element that is a variable of its own
             if let key = elementKey(expression), nodes[key] != nil, pending[key] == nil { return ModelRevGenerator.identifier(from: key) }
+            // an element of a variable whose first elements are variables of their own (the one before: x[i-1])
+            if case .name(let name) = base, nodes[name] == nil, !elementNames(of: name).isEmpty, let position = modelText(index) {
+                return "\(ModelRevGenerator.identifier(from: name))[\(position)]"
+            }
             guard let whole = modelText(base), let position = modelText(index) else { return nil }
             return "\(whole)[\(position)]"
         case .vector(let elements):
@@ -2008,7 +2023,7 @@ class RevModelReader {
         // it is written: a variable of its own would be a vector without its
         // first elements, which RevBayes does not take.
         if let innermost = ownerFrames.last, innermost.lower > 1, functionCall(argument) != nil, let text = modelText(argument) {
-            let mentioned = modelNodes(in: argument).filter { $0.parameterName != owner }
+            let mentioned = literalNodes(in: argument).filter { $0.parameterName != owner }
             return RevLiteral(text: text, nodes: mentioned)
         }
 
