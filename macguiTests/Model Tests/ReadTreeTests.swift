@@ -2106,58 +2106,10 @@ class ReadTreeTests: XCTestCase {
 
     // MARK: - Every script of every tutorial, with its own data (writes a report; asserts nothing)
 
-    /// The text a simple expression of a script stands for: words in quotes and names of
-    /// words given before, joined by +. Nil if it is anything else.
-    func joinedWords(_ expression: String, known: [String: String]) -> String? {
-        var result = ""
-        for piece in expression.components(separatedBy: "+") {
-            let part = piece.trimmingCharacters(in: .whitespaces)
-            if part.hasPrefix("\""), part.hasSuffix("\""), part.count >= 2, !part.dropFirst().dropLast().contains("\"") {
-                result += part.dropFirst().dropLast()
-            } else if let word = known[part] {
-                result += word
-            } else {
-                return nil
-            }
-        }
-        return result
-    }
-
-    /// The text of a script with the scripts it sources written into it. The name of a
-    /// sourced file may be put together from words the script gave names to before
-    /// (source("scripts/" + model_name + ".Rev"), or source(model_file_name)).
+    /// The text of a script with the scripts it sources written into it.
     func inlined(_ url: URL, root: URL, depth: Int = 0) -> String {
-        var known: [String: String] = [:]
-        return inlined(url, root: root, depth: depth, known: &known)
-    }
-
-    func inlined(_ url: URL, root: URL, depth: Int, known: inout [String: String]) -> String {
         guard let text = try? String(contentsOf: url, encoding: .utf8) else { return "" }
-        guard depth < 4 else { return text }
-        var lines: [String] = []
-        for line in text.components(separatedBy: "\n") {
-            var trimmed = line.trimmingCharacters(in: .whitespaces)
-            if let comment = trimmed.range(of: "#") { trimmed = trimmed[..<comment.lowerBound].trimmingCharacters(in: .whitespaces) }
-            if trimmed.hasPrefix("source("), let close = trimmed.lastIndex(of: ")"),
-               let path = joinedWords(String(trimmed[trimmed.index(trimmed.startIndex, offsetBy: 7)..<close]), known: known) {
-                let file = root.appendingPathComponent(path)
-                if FileManager.default.fileExists(atPath: file.path) {
-                    lines.append("# (from \(path))")
-                    lines.append(inlined(file, root: root, depth: depth + 1, known: &known))
-                    continue
-                }
-            }
-            // a word that is given a name: NAME = "word" + OTHER
-            for op in ["<-", "="] {
-                guard let found = trimmed.range(of: op) else { continue }
-                let name = trimmed[..<found.lowerBound].trimmingCharacters(in: .whitespaces)
-                guard !name.isEmpty, name.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "." }) else { continue }
-                if let word = joinedWords(String(trimmed[found.upperBound...]), known: known) { known[name] = word }
-                break
-            }
-            lines.append(line)
-        }
-        return lines.joined(separator: "\n")
+        return RevSources.inlined(text, roots: [root]).text
     }
 
     /// The words a script gives names to: NAME = "word".
@@ -2275,6 +2227,34 @@ class ReadTreeTests: XCTestCase {
         }
         XCTAssertTrue(wrong.isEmpty, wrong.prefix(10).joined(separator: "\n"))
         print("TUTORIAL DOCUMENTS CHECKED: \(files.count)")
+    }
+
+    func testAScriptIsReadWithTheScriptsItSources() throws {
+        let folder = directory.appendingPathComponent("tutorial")
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("scripts"), withIntermediateDirectories: true)
+        try "rate ~ dnExponential(10)\nmoves.append( mvScale(rate, weight=1.0) )\n".write(to: folder.appendingPathComponent("scripts/pps_JC_Model.Rev"), atomically: true, encoding: .utf8)
+        try "source( model_file_name )\nmymodel = model(rate)\n".write(to: folder.appendingPathComponent("scripts/run.Rev"), atomically: true, encoding: .utf8)
+        let script = """
+        model_name = "JC"
+        model_file_name = "scripts/pps_"+model_name+"_Model.Rev"
+        moves = VectorMoves()
+        source("scripts/run.Rev")   # the analysis
+        source("scripts/absent.Rev")
+        source(elsewhere)
+        """
+        // from the folder the names are written from; the folder of the script itself is tried first
+        let read = RevSources.inlined(script, roots: [folder.appendingPathComponent("scripts"), folder])
+        XCTAssertTrue(read.text.contains("# (from scripts/run.Rev)\n# (from scripts/pps_JC_Model.Rev)\nrate ~ dnExponential(10)"), read.text)
+        XCTAssertTrue(read.text.contains("mymodel = model(rate)"), read.text)
+        XCTAssertEqual(read.missing, ["scripts/absent.Rev"], "a file that is not there is named; a name that cannot be worked out is left")
+        XCTAssertTrue(read.text.contains("source(elsewhere)"))
+        // without the folder, the sourced scripts are missing, and are named
+        XCTAssertEqual(RevSources.inlined(script, roots: [folder.appendingPathComponent("scripts")]).missing, ["scripts/run.Rev", "scripts/absent.Rev"])
+
+        let analysis = Analysis()
+        let model = Model(frameOnCanvas: frame, analysis: analysis)
+        let imported = model.readRev(read.text)
+        XCTAssertNotNil(model.nodes.first { $0.parameterName == "rate" }, imported.notesText)
     }
 
     func testEveryTutorialScriptWithItsOwnData() throws {

@@ -430,3 +430,78 @@ struct RevParser {
         }
     }
 }
+
+
+// MARK: - Scripts that read other scripts
+
+/// A Rev script with the scripts it reads by source(...) written into it, so
+/// that the whole of a model kept in several files can be read as one text.
+enum RevSources {
+
+    /// The text a simple expression of a script stands for: words in quotes and names of
+    /// words given before, joined by +. Nil if it is anything else.
+    static func joinedWords(_ expression: String, known: [String: String]) -> String? {
+        var result = ""
+        for piece in expression.components(separatedBy: "+") {
+            let part = piece.trimmingCharacters(in: .whitespaces)
+            if part.hasPrefix("\""), part.hasSuffix("\""), part.count >= 2, !part.dropFirst().dropLast().contains("\"") {
+                result += part.dropFirst().dropLast()
+            } else if let word = known[part] {
+                result += word
+            } else {
+                return nil
+            }
+        }
+        return result
+    }
+
+    /// The text of a script with the scripts it sources written into it.
+    /// The name of a sourced file may be put together from words the script
+    /// gave names to before (source("scripts/" + model_name + ".Rev"), or
+    /// source(model_file_name)). A sourced file is looked for from each of
+    /// the folders given, in turn.
+    /// - Returns: the text, and the files that are sourced but were not found (or may not be read).
+    static func inlined(_ text: String, roots: [URL]) -> (text: String, missing: [String]) {
+        var known: [String: String] = [:]
+        var missing: [String] = []
+        let result = inlined(text, roots: roots, depth: 0, known: &known, missing: &missing)
+        return (result, missing)
+    }
+
+    private static func inlined(_ text: String, roots: [URL], depth: Int, known: inout [String: String], missing: inout [String]) -> String {
+        guard depth < 4 else { return text }
+        var lines: [String] = []
+        for line in text.components(separatedBy: "\n") {
+            var trimmed = line.trimmingCharacters(in: .whitespaces)
+            if let comment = trimmed.range(of: "#") { trimmed = trimmed[..<comment.lowerBound].trimmingCharacters(in: .whitespaces) }
+            if trimmed.hasSuffix(";") { trimmed = String(trimmed.dropLast()).trimmingCharacters(in: .whitespaces) }
+            if trimmed.hasPrefix("source("), let close = trimmed.lastIndex(of: ")"),
+               let path = joinedWords(String(trimmed[trimmed.index(trimmed.startIndex, offsetBy: 7)..<close]), known: known) {
+                var found: String?
+                for root in roots {
+                    let file = path.hasPrefix("/") ? URL(fileURLWithPath: path) : root.appendingPathComponent(path)
+                    if let data = try? Data(contentsOf: file), let sourced = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) {
+                        found = sourced
+                        break
+                    }
+                }
+                if let sourced = found {
+                    lines.append("# (from \(path))")
+                    lines.append(inlined(sourced, roots: roots, depth: depth + 1, known: &known, missing: &missing))
+                    continue
+                }
+                if !missing.contains(path) { missing.append(path) }
+            }
+            // a word that is given a name: NAME = "word" + OTHER
+            for op in ["<-", "="] {
+                guard let found = trimmed.range(of: op) else { continue }
+                let name = trimmed[..<found.lowerBound].trimmingCharacters(in: .whitespaces)
+                guard !name.isEmpty, name.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "." }) else { continue }
+                if let word = joinedWords(String(trimmed[found.upperBound...]), known: known) { known[name] = word }
+                break
+            }
+            lines.append(line)
+        }
+        return lines.joined(separator: "\n")
+    }
+}

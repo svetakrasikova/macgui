@@ -124,8 +124,36 @@ class ModelToolWindowController: InspectorWindowController {
                 NSAlert.runInfoAlert(message: "The file could not be read.", infoText: url.lastPathComponent)
                 return
             }
-            DispatchQueue.main.async { self.importRev(text: text, named: url.lastPathComponent, into: model) }
+            DispatchQueue.main.async { self.importRev(text: self.withSourcedScripts(text, of: url), named: url.lastPathComponent, into: model) }
         }
+    }
+
+    /// The text of a script with the scripts it reads by source(...) written
+    /// into it. A tutorial keeps its model in several scripts, and names them
+    /// from the folder RevBayes is run in (source("scripts/model.Rev")): they
+    /// are looked for from the folder of the script and the two above it.
+    /// The app may read only what the user chose, so if a sourced script
+    /// cannot be read, the user is asked for the folder they are found from.
+    func withSourcedScripts(_ text: String, of url: URL) -> String {
+        let folder = url.deletingLastPathComponent()
+        var roots = [folder, folder.deletingLastPathComponent(), folder.deletingLastPathComponent().deletingLastPathComponent()]
+        var read = RevSources.inlined(text, roots: roots)
+        guard !read.missing.isEmpty else { return read.text }
+        let panel = NSOpenPanel()
+        let names = read.missing.prefix(3).joined(separator: ", ") + (read.missing.count > 3 ? " and \(read.missing.count - 3) more" : "")
+        panel.message = "\(url.lastPathComponent) reads other scripts (\(names)). Choose the folder they are found from: for a tutorial, the folder that holds its scripts folder."
+        panel.prompt = "Read From Here"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = folder.deletingLastPathComponent()
+        guard panel.runModal() == .OK, let chosen = panel.url else { return read.text }
+        roots.insert(chosen, at: 0)
+        read = RevSources.inlined(text, roots: roots)
+        if !read.missing.isEmpty {
+            NSAlert.runInfoAlert(message: "Some of the scripts it reads were not found.", infoText: "What they define will be missing from the model:\n\n" + read.missing.joined(separator: "\n"))
+        }
+        return read.text
     }
     
     func importRev(text: String, named name: String, into model: Model, fromLibrary: Bool = false) {
