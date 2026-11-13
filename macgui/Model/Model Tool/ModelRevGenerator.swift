@@ -766,7 +766,8 @@ class ModelRevGenerator {
                         // (a tree that is not there has been reported already)
                         if let treeName = treeName(observed, for: node) { statements.append("\(target).clamp(\(treeName))") }
                     } else {
-                        statements.append("\(target).clamp(\(observed.valueString))")
+                        // (numbers, one for each pass of the plate, are taken by its index)
+                        statements.append("\(target).clamp(\(observed.valueString.replacingOccurrences(of: RevLiteral.platePlaceholder, with: plates.last?.index ?? "1")))")
                     }
                     // A variable that is observed at the tips and has histories along the branches that are
                     // sampled (data augmentation) keeps the moves the script gave it for those histories.

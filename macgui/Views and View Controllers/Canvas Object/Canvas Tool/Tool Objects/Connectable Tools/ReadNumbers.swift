@@ -71,7 +71,7 @@ class ReadNumbers: DataTool {
         DispatchQueue.global(qos: .background).async {
             do {
                 let readData = try self.readNumberDataTask(fileURL)
-                if !readData.isEmpty {
+                if !readData.isEmpty || !readData.tables.isEmpty {
                     DispatchQueue.main.async {
                         self.numberData.append(data: readData)
                         self.propagateNumberData(data: self.numberData)
@@ -93,12 +93,22 @@ class ReadNumbers: DataTool {
     
     func readNumberDataTask(_ url: URL) throws -> NumberData {
         let numberData = NumberData()
+        /// A file of plain rows of numbers is a table, which a model reads by
+        /// the name of the file; anything else is lists of numbers, as before.
+        func read(_ file: URL) throws {
+            if let data = try? Data(contentsOf: file), let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1),
+               let table = NumberTable(text: text, fileName: file.lastPathComponent) {
+                numberData.tables.append(table)
+            } else {
+                numberData.append(data: try NumberData(url: file))
+            }
+        }
         if url.hasDirectoryPath {
             for fileURL in try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil){
-                numberData.append(data: try NumberData(url: fileURL))
+                try read(fileURL)
             }
         } else {
-            numberData.append(data: try NumberData(url: url))
+            try read(url)
         }
 
         print(numberData.descriptionString)

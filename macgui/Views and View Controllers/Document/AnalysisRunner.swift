@@ -21,7 +21,7 @@ extension ToolObject {
         case let tool as ReadTaxa:
             return tool.taxa.isEmpty ? ["No taxa have been read in."] : []
         case let tool as ReadNumbers:
-            return tool.numberData.isEmpty ? ["No numbers have been read in."] : []
+            return tool.numberData.isEmpty && tool.numberData.tables.isEmpty ? ["No numbers have been read in."] : []
         case let tool as Model:
             if tool.nodes.isEmpty { return ["The model is empty."] }
             do {

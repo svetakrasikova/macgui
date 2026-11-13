@@ -1210,6 +1210,52 @@ class RevImportTests: XCTestCase {
         XCTAssertNil(model.scriptAnalysis)
     }
 
+    func testATableOfNumbersIsReadByTheNameOfItsFile() throws {
+        let script = """
+        x_obs <- readDataDelimitedFile(file="data/x.csv", header=FALSE, delimiter=",")[1]
+        y_obs <- readDataDelimitedFile(file="data/y.csv", header=FALSE, delimiter=",")[1]
+        beta ~ dnNormal(0, 1)
+        alpha ~ dnNormal(0, 1)
+        sigma ~ dnExponential(1)
+        for (i in 1:x_obs.size()) {
+            mu_y[i] := (beta * x_obs[i]) + alpha
+            y[i] ~ dnNormal(mu_y[i], sigma)
+            y[i].clamp(y_obs[i])
+        }
+        mymodel = model(beta)
+        """
+        // without the tables, the script waits for them
+        let waiting = model.readRev(script)
+        XCTAssertTrue(waiting.notesText.contains("Connect a Read Numbers tool that has read x.csv"), waiting.notesText)
+
+        let table = try XCTUnwrap(NumberTable(text: "1.5, 2.5, 3.5, 4.5 \n", fileName: "x.csv"))
+        XCTAssertEqual(table.rows, [[1.5, 2.5, 3.5, 4.5]])
+        XCTAssertEqual(NumberTable(text: "a b\n3.7 2.2\n1.8 1.3\n", fileName: "t.txt")?.header, ["a", "b"])
+        XCTAssertEqual(NumberTable(text: "3.7\t2.2\n1.8\t1.3\n", fileName: "t.txt")?.rows.count, 2)
+        XCTAssertNil(NumberTable(text: "#NEXUS\nbegin data;\n", fileName: "t.nex"))
+        let reader = ReadNumbers(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)
+        reader.numberData.tables = [table, try XCTUnwrap(NumberTable(text: "2, 3, 4, 5\n", fileName: "y.csv"))]
+        analysis.tools.append(reader)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: reader, type: .readnumbers)))
+        XCTAssertEqual(model.inputTables.map { $0.fileName }, ["x.csv", "y.csv"])
+        let imported = model.readRev(script)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        let written = try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate()
+        let text = written.lines.joined(separator: "\n")
+        XCTAssertTrue(text.contains("1.5") && text.contains("4.5"), text)
+        XCTAssertTrue(text.contains("mu_y_first[i] := beta * x_obs[i]"), text)
+        XCTAssertTrue(text.contains("y[i].clamp(v(2, 3, 4, 5)[i])"), text)
+        // and RevBayes takes it
+        let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
+        let file = directory.appendingPathComponent("table.Rev")
+        try ("clear()\n" + text + "\nmymodel = model(\(written.anyVariable))\n").write(to: file, atomically: true, encoding: .utf8)
+        _ = bridge.takeOutput()
+        XCTAssertEqual(bridge.sourceFile(file.path), 0, (bridge.takeOutput() ?? "") + text)
+        // kept with the document
+        let copy = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: NSKeyedArchiver.archivedData(withRootObject: reader.numberData)) as? NumberData)
+        XCTAssertEqual(copy.tables.first?.rows, [[1.5, 2.5, 3.5, 4.5]])
+    }
+
     func testVariablesRecordedToFilesOfTheirOwnAreKeptAsMonitors() throws {
         let script = """
         THINNING = 5

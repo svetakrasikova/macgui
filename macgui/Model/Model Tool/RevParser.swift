@@ -455,6 +455,24 @@ enum RevSources {
         return result
     }
 
+    /// The words a script gives names to, where a word may be put together from
+    /// words named before: geo_fn = "data/hawaii"; times_fn = geo_fn + ".times.txt".
+    static func words(in text: String) -> [String: String] {
+        var known: [String: String] = [:]
+        for line in text.components(separatedBy: "\n") {
+            var trimmed = line.trimmingCharacters(in: .whitespaces)
+            if let comment = trimmed.range(of: "#") { trimmed = trimmed[..<comment.lowerBound].trimmingCharacters(in: .whitespaces) }
+            for op in ["<-", "="] {
+                guard let found = trimmed.range(of: op) else { continue }
+                let name = trimmed[..<found.lowerBound].trimmingCharacters(in: .whitespaces)
+                guard !name.isEmpty, name.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "." }) else { continue }
+                if let word = joinedWords(String(trimmed[found.upperBound...]), known: known) { known[name] = word }
+                break
+            }
+        }
+        return known
+    }
+
     /// The text of a script with the scripts it sources written into it.
     /// The name of a sourced file may be put together from words the script
     /// gave names to before (source("scripts/" + model_name + ".Rev"), or

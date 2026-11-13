@@ -2153,7 +2153,7 @@ class ReadTreeTests: XCTestCase {
                     if let equals = piece.firstIndex(of: "="), !piece.hasPrefix("\"") { piece = String(piece[piece.index(after: equals)...]).trimmingCharacters(in: .whitespaces) }
                     if piece.hasPrefix("\""), piece.hasSuffix("\""), piece.count >= 2 {
                         path += piece.dropFirst().dropLast()
-                    } else if let value = words(in: text)[piece] {
+                    } else if let value = words(in: text)[piece] ?? RevSources.words(in: text)[piece] {
                         path += value
                     } else {
                         known = false
@@ -2357,6 +2357,28 @@ class ReadTreeTests: XCTestCase {
                         analysis.tools.append(reader)
                         analysis.arrows.append(connection)
                         connected.append("taxa \(taxaFile.lastPathComponent)")
+                    }
+                }
+                // the tables of numbers it reads: one Read Numbers tool holds them all. (A script may read
+                // further tables by names it makes in a loop, x.1.txt, x.2.txt: the tables beside those found are taken too.)
+                let tableFiles = filesRead(by: ["readDataDelimitedFile"], in: text, root: folder)
+                if !tableFiles.isEmpty {
+                    var files = tableFiles
+                    for found in tableFiles {
+                        let beside = ((try? FileManager.default.contentsOfDirectory(at: found.deletingLastPathComponent(), includingPropertiesForKeys: nil)) ?? [])
+                            .filter { ["txt", "csv", "tsv"].contains($0.pathExtension.lowercased()) }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+                        for file in beside.prefix(60) where !files.contains(file) { files.append(file) }
+                    }
+                    let reader = ReadNumbers(frameOnCanvas: frame, analysis: analysis)
+                    for file in files {
+                        guard let read = try? reader.readNumberDataTask(file) else { continue }
+                        for table in read.tables where !reader.numberData.tables.contains(where: { $0.fileName == table.fileName }) { reader.numberData.tables.append(table) }
+                    }
+                    if !reader.numberData.tables.isEmpty, let connection = Connection(to: model, from: reader, type: .readnumbers) {
+                        analysis.tools.append(reader)
+                        analysis.arrows.append(connection)
+                        connected.append("tables " + tableFiles.map { $0.lastPathComponent }.joined(separator: " + ")
+                                         + (reader.numberData.tables.count > tableFiles.count ? " and \(reader.numberData.tables.count - tableFiles.count) beside" : ""))
                     }
                 }
                 let second = model.readRev(text)

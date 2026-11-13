@@ -63,6 +63,16 @@ extension Model {
     }
 
     /// The trees given to the model by the Read Tree tools connected to it.
+    /// The tables of numbers of the Read Numbers tools connected to the model, each by the name of its file.
+    var inputTables: [NumberTable] {
+        var found: [NumberTable] = []
+        for arrow in analysis.arrows where arrow.to === self {
+            guard let reader = arrow.from as? ReadNumbers else { continue }
+            for table in reader.numberData.tables where !found.contains(where: { $0.fileName == table.fileName }) { found.append(table) }
+        }
+        return found
+    }
+
     var inputTrees: [Tree] {
         return treeSources.flatMap { $0.trees }
     }

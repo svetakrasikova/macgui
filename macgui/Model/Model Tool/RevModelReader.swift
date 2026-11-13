@@ -117,6 +117,8 @@ class RevModelReader {
         case modifiedData(DataMatrix?, [String])
         /// A number for each part in turn, in a loop over the parts: data[i].nchar().
         case perElement([Double])
+        /// A table of numbers that is read from a file, row by row.
+        case table([[Double]])
         /// The taxa of a table that is read, with their ages.
         case taxonTable
         /// The trees of a file that is read.
@@ -201,7 +203,8 @@ class RevModelReader {
     /// - Parameter matrices: the alignments connected to the Model Tool; the
     ///   data the script reads is taken to be these.
     init(analysis: Analysis, matrices: [DataMatrix], trees: [Tree] = [], treeFileName: String? = nil, taxa: [TaxonAge] = [],
-         treeFiles: [(name: String?, count: Int)] = []) {
+         treeFiles: [(name: String?, count: Int)] = [], tables: [NumberTable] = []) {
+        self.tables = tables
         self.taxaTable = taxa
         self.analysis = analysis
         self.matrices = matrices
@@ -209,6 +212,33 @@ class RevModelReader {
         self.treeSourceName = treeFileName
         self.treeFiles = treeFiles
     }
+
+    /// The tables of numbers of the Read Numbers tools connected to the Model Tool, each by the name of its file.
+    private let tables: [NumberTable]
+
+    /// The table a script reads with readDataDelimitedFile: the one connected under the name of the file.
+    /// Nil if none is; the script is then waiting for it.
+    private func tableRead(_ arguments: [RevArgument]) -> Value? {
+        let file = arguments.first(where: { $0.label == "file" })?.value ?? arguments.first(where: { $0.label == nil })?.value
+        guard let given = file, case .string(let path)? = evaluate(given) else { return nil }
+        let name = URL(fileURLWithPath: path).lastPathComponent
+        guard let table = tables.first(where: { $0.fileName == name }) else {
+            // (a table read once the chain has run is one the analysis wrote: it is not an input of the model)
+            if !chainHasRun, !tablesMissing.contains(name) {
+                tablesMissing.append(name)
+                note("Connect a Read Numbers tool that has read \(name) to the Model Tool, and read the script again: the script reads that table.", needsData: true)
+            }
+            return nil
+        }
+        var rows = table.rows
+        // a first line of titles that are themselves numbers was read as a row
+        if table.header.isEmpty, rows.count > 1, let header = arguments.first(where: { $0.label == "header" })?.value, case .bool(true)? = evaluate(header) {
+            rows.removeFirst()
+        }
+        return .table(rows)
+    }
+
+    private var tablesMissing: [String] = []
 
     /// The Read Tree tools connected to the Model Tool, in order: the file each read, and how many trees it holds.
     private let treeFiles: [(name: String?, count: Int)]
@@ -810,6 +840,11 @@ class RevModelReader {
             }
             return needsData(a) || needsData(b)
         case .unary(_, let a): return needsData(a)
+        case .call(.name("readDataDelimitedFile"), let arguments):
+            // a table of numbers that no Read Numbers tool connected to the Model Tool has read
+            let file = arguments.first(where: { $0.label == "file" })?.value ?? arguments.first(where: { $0.label == nil })?.value
+            guard !chainHasRun, let given = file, case .string(let path)? = evaluate(given) else { return false }
+            return !tables.contains { $0.fileName == URL(fileURLWithPath: path).lastPathComponent }
         case .call(let callee, let arguments): return needsData(callee) || arguments.contains { needsData($0.value) }
         case .member(let base, _):
             if case .name(let name) = base, let value = values[name] ?? constants[name] {
@@ -1029,6 +1064,7 @@ class RevModelReader {
                 default: return .number(value.rounded(), isInteger: true)
                 }
             default:
+                if function == "readDataDelimitedFile" { return tableRead(arguments) }
                 if RevModelReader.dataReaders.contains(function) {
                     // a folder of alignments, read all at once: all the alignments connected to the Model Tool, in order
                     if function != "readCharacterDataDelimited", let file = plain.first, case .string(let path)? = evaluate(file),
@@ -1095,6 +1131,17 @@ class RevModelReader {
             }
         case .index(let base, let index):
             if let key = elementKey(expression), let value = values[key] { return value }
+            // a row of a table that is read, or a number of a row
+            if case .number(let position, _)? = evaluate(index), position == position.rounded(), position >= 1 {
+                if case .table(let rows)? = evaluate(base) {
+                    guard Int(position) <= rows.count else { return nil }
+                    let row = rows[Int(position) - 1]
+                    return .vector(row, isInteger: row.allSatisfy { $0 == $0.rounded() && abs($0) < 1e15 }, isSimplex: false)
+                }
+                if case .index = base, case .vector(let numbers, let whole, _)? = evaluate(base), Int(position) <= numbers.count {
+                    return .number(numbers[Int(position) - 1], isInteger: whole)
+                }
+            }
             // one of several matrices, or of several words, by its number; or each in turn, by the index of a loop
             if case .name(let whole) = base {
                 var parts: [DataMatrix?]?
@@ -1215,6 +1262,10 @@ class RevModelReader {
                 return .modelLiteral("\(text).\(method)()", variables)
             case (.taxonTable, "size") where !taxaTable.isEmpty:
                 return .number(Double(taxaTable.count), isInteger: true)
+            case (.table(let rows), "size"), (.table(let rows), "nrows"):
+                return .number(Double(rows.count), isInteger: true)
+            case (.table(let rows), "ncolumns"), (.table(let rows), "ncols"):
+                return .number(Double(rows.first?.count ?? 0), isInteger: true)
             case (.strings(let words), "size"):
                 return .number(Double(words.count), isInteger: true)
             case (.dataVector(let parts), "size") where !parts.isEmpty:
@@ -2291,6 +2342,15 @@ class RevModelReader {
             else { node.startingValue = TypeBundle(inputTree: number, fileName: nil) }
             return
         }
+        // each element of a variable on a plate is observed to be the number of its pass, from a
+        // vector of numbers (a row of a table that is read, say): y[i].clamp(y_obs[i])
+        if method == "clamp", arguments.count == 1, case .index(let whole, .name(let loopIndex)) = arguments[0].value,
+           frames.last?.index == loopIndex, case .vector(let numbers, let isInteger, _)? = evaluate(whole), !numbers.isEmpty {
+            let written = numbers.map { isInteger && abs($0) < 1e15 ? String(Int($0)) : ModelRevGenerator.number($0) }.joined(separator: ", ")
+            node.observedValue = TypeBundle(value: (isInteger ? numbers.map { NSNumber(value: Int($0)) } : numbers.map { NSNumber(value: $0) }) as NSArray,
+                                            type: node.node.type, dimension: 1, valueString: "v(\(written))[\(RevLiteral.platePlaceholder)]")
+            return
+        }
         switch method {
         case "clamp":
             guard arguments.count == 1, let value = evaluate(arguments[0].value) else {
@@ -3051,7 +3111,8 @@ class RevModelReader {
                 }
             }
             if pending[name] != nil, let node = materialize(name, for: parameter) {
-                return node
+                // (taken by an index, it is looked at below: it may be a vector that is not on the plate)
+                if indices.isEmpty { return node }
             }
             if let node = nodes[name] {
                 let own = framesOfNode[ObjectIdentifier(node)] ?? []
@@ -3302,7 +3363,7 @@ extension Model {
     func readRev(_ text: String, canvas: NSSize = NSSize(width: 800, height: 800)) -> RevModelImport {
         let imported = RevModelReader(analysis: analysis, matrices: dataMatrices, trees: inputTrees,
                                       treeFileName: treeSources.count == 1 ? treeSources[0].fileName : nil, taxa: inputTaxa,
-                                      treeFiles: treeSources.map { ($0.fileName, $0.trees.count) }).read(text)
+                                      treeFiles: treeSources.map { ($0.fileName, $0.trees.count) }, tables: inputTables).read(text)
         guard !imported.nodes.isEmpty else { return imported }
         seed = imported.seed
         unitesTaxa = imported.unitesTaxa

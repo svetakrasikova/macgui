@@ -9,7 +9,67 @@
 import Cocoa
 
 
+/// A table of numbers read from a file: rows of numbers separated by commas,
+/// tabs or spaces, as RevBayes reads with readDataDelimitedFile. A model reads
+/// such a table by the name of its file.
+@objc(NumberTable)
+class NumberTable: NSObject, NSCoding {
+
+    /// The name of the file the table was read from.
+    let fileName: String
+    /// The titles of the columns, if the file has a first line of them.
+    let header: [String]
+    let rows: [[Double]]
+
+    init(fileName: String, header: [String] = [], rows: [[Double]]) {
+        self.fileName = fileName
+        self.header = header
+        self.rows = rows
+    }
+
+    /// The table of a text; nil if it is not rows of numbers (after a first line of titles, if there is one).
+    convenience init?(text: String, fileName: String) {
+        let lines = text.split(whereSeparator: { $0 == "\n" || $0 == "\r" }).map { String($0) }
+            .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty && !$0.hasPrefix("#") }
+        guard !lines.isEmpty else { return nil }
+        func cells(_ line: String) -> [String] {
+            let separators: CharacterSet = line.contains(",") ? [","] : (line.contains("\t") ? ["\t"] : .whitespaces)
+            return line.components(separatedBy: separators).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        }
+        var header: [String] = []
+        var rows: [[Double]] = []
+        for (index, line) in lines.enumerated() {
+            let parts = cells(line)
+            let numbers = parts.compactMap { Double($0) }
+            if numbers.count == parts.count, !parts.isEmpty {
+                rows.append(numbers)
+            } else if index == 0 {
+                header = parts
+            } else {
+                return nil
+            }
+        }
+        guard !rows.isEmpty else { return nil }
+        self.init(fileName: fileName, header: header, rows: rows)
+    }
+
+    func encode(with coder: NSCoder) {
+        coder.encode(fileName, forKey: "fileName")
+        coder.encode(header, forKey: "header")
+        coder.encode(rows.map { $0.map { NSNumber(value: $0) } }, forKey: "rows")
+    }
+
+    required init?(coder: NSCoder) {
+        fileName = coder.decodeObject(forKey: "fileName") as? String ?? ""
+        header = coder.decodeObject(forKey: "header") as? [String] ?? []
+        rows = (coder.decodeObject(forKey: "rows") as? [[NSNumber]] ?? []).map { $0.map { $0.doubleValue } }
+    }
+}
+
 class NumberData: NSObject, NSCoding {
+
+    /// The tables of numbers that were read, each by the name of its file.
+    @objc dynamic var tables: [NumberTable] = []
     
     enum NumberDataError: Error {
         case DataError, FileHeaderError
@@ -27,6 +87,7 @@ class NumberData: NSObject, NSCoding {
     
     func encode(with coder: NSCoder) {
         coder.encode(numberLists, forKey: CodingKeys.numberLists.rawValue)
+        coder.encode(tables, forKey: "tables")
     }
     
     var descriptionString: String {
@@ -40,6 +101,7 @@ class NumberData: NSObject, NSCoding {
     
     required init?(coder: NSCoder) {
         numberLists = coder.decodeObject(forKey: CodingKeys.numberLists.rawValue) as? [NumberList] ?? []
+        tables = coder.decodeObject(forKey: "tables") as? [NumberTable] ?? []
     }
     
     override init() {
@@ -108,10 +170,16 @@ class NumberData: NSObject, NSCoding {
     }
      
     func emptyList() {
+        self.tables = []
         self.numberLists = []
     }
 
     func append(data: NumberData) {
+        // a table read again takes the place of the one of its name
+        for table in data.tables {
+            tables.removeAll { $0.fileName == table.fileName }
+            tables.append(table)
+        }
         var merge = false
         for l in data.numberLists {
             for k in self.numberLists {
