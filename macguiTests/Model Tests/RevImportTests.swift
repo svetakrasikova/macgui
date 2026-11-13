@@ -867,6 +867,72 @@ class RevImportTests: XCTestCase {
         XCTAssertFalse(try model.revScript().text.contains("seed("))
     }
 
+    func testAFolderOfAlignmentsIsAllTheAlignmentsConnected() throws {
+        // a second alignment of the same taxa
+        let secondFile = directory.appendingPathComponent("locus2.nex")
+        try MCMCToolTests.alignment.write(to: secondFile, atomically: true, encoding: .utf8)
+        let second = try XCTUnwrap(try ReadData(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis).readMatrixDataTask(secondFile).first)
+        model.alignedDataMatrices = [matrix, second]
+        let script = """
+        data = readDiscreteCharacterData("data/")
+        data_concatenated = concatenate( data )
+        num_loci = data.size()
+        num_species <- data[1].ntaxa()
+        taxa <- data[1].taxa()
+        num_branches <- 2 * num_species - 3
+        topology ~ dnUniformTopology(taxa)
+        for (i in 1:num_branches) {
+            bl[i] ~ dnExponential(10.0)
+        }
+        phylogeny := treeAssembly(topology, bl)
+        for (i in 1:num_loci) {
+            pi[i] ~ dnDirichlet(v(1,1,1,1))
+            pi[i].setValue( data[i].getEmpiricalBaseFrequencies() )
+            kappa[i] ~ dnExponential(1.0)
+            kappa[i].setValue(2.0)
+            Q[i] := fnHKY(kappa[i], pi[i])
+        }
+        Q_all <- fnJC(4)
+        seq ~ dnPhyloCTMC(tree=phylogeny, Q=Q_all, type="DNA")
+        seq.clamp(data_concatenated)
+        """
+        let imported = model.readRev(script)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        XCTAssertEqual(model.plates.first { $0.contains(node: try! node("pi")) }?.upperRange, 2, "as many loci as alignments")
+        XCTAssertEqual(try node("seq").observedDataExpression?.template, "concatenate(@0@, @1@)")
+        XCTAssertEqual(try node("pi").startingValue?.valueString, "@part@.getEmpiricalBaseFrequencies()")
+
+        let written = try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate()
+        XCTAssertTrue(written.text.contains("seq.clamp(concatenate(data_1, data_2))"), written.text)
+        XCTAssertTrue(written.text.contains("pi[j].setValue(data_parts[j].getEmpiricalBaseFrequencies())"), written.text)
+        for (matrix, url) in written.dataFiles { try matrix.writeDataFile(dataFileURL: url) }
+        let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
+        let file = directory.appendingPathComponent("folder.Rev")
+        try ("clear()\n" + written.text + "\nmymodel = model(\(written.anyVariable))\n").write(to: file, atomically: true, encoding: .utf8)
+        _ = bridge.takeOutput()
+        XCTAssertEqual(bridge.sourceFile(file.path), 0, (bridge.takeOutput() ?? "") + written.text)
+
+        // with no alignment connected, the model waits for them
+        let bare = Model(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)
+        let waiting = bare.readRev(script)
+        XCTAssertTrue(waiting.problems.isEmpty, waiting.notesText)
+        XCTAssertTrue(waiting.notes.contains { $0.needsData }, waiting.notesText)
+
+        // alignments of different taxa, each given the taxa of the others, are not passed over in silence
+        let other = Model(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)
+        other.alignedDataMatrices = [matrix, second]
+        let told = other.readRev("""
+        tmp = readDiscreteCharacterData("data/")
+        all_taxa <- concatenate(tmp, merge="union").taxa()
+        for (i in 1:tmp.size()) {
+            data[i] = tmp[i]
+            data[i].addMissingTaxa( all_taxa )
+        }
+        rate ~ dnExponential(1.0)
+        """)
+        XCTAssertTrue(told.problems.contains { $0.reason.contains("addMissingTaxa") }, told.notesText)
+    }
+
     func testVectorsAndNestedPlates() throws {
         let imported = model.readRev("""
         alpha <- v(1, 1, 1, 1)

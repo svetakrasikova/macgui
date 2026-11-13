@@ -115,6 +115,9 @@ class ModelRevGenerator {
 
     static let treeTypes: Set<String> = ["Tree", "BranchLengthTree", "TimeTree"]
 
+    /// Where the text of a starting value says this, the alignment of the pass of the plate is written.
+    static let partPlaceholder = "@part@"
+
     init(model: Model, dataDirectory: URL, includeMoves: Bool = true) {
         self.model = model
         self.dataDirectory = dataDirectory
@@ -732,7 +735,16 @@ class ModelRevGenerator {
                             if let dataName = dataNames[ObjectIdentifier(current(matrix))] { statements.append("\(target).setValue(\(dataName))") }
                         } else if !start.valueString.isEmpty {
                             // (worked out from an element of another variable on the plate: by the index of its loop)
-                            let text = start.valueString.replacingOccurrences(of: RevLiteral.platePlaceholder, with: plates.last?.index ?? "1")
+                            var text = start.valueString.replacingOccurrences(of: RevLiteral.platePlaceholder, with: plates.last?.index ?? "1")
+                            if text.contains(ModelRevGenerator.partPlaceholder) {
+                                // worked out from the alignment of each part: one alignment for each pass of the plate
+                                let parts = model.dataMatrices
+                                if let plate = plates.last, parts.count == size(of: plate), !parts.isEmpty {
+                                    text = text.replacingOccurrences(of: ModelRevGenerator.partPlaceholder, with: "\(partsVector(for: parts))[\(plate.index)]")
+                                } else {
+                                    problems.append("\(node.descriptiveName): its starting value is worked out from the alignment of each part, but the alignments connected to the Model Tool are not one for each pass of its plate.")
+                                }
+                            }
                             statements.append("\(target).setValue(\(text))")
                         }
                     }

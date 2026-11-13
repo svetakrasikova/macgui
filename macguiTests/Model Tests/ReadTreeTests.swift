@@ -2095,8 +2095,10 @@ class ReadTreeTests: XCTestCase {
                 var all: [DataMatrix] = []
                 for dataFile in filesRead(by: ["readDiscreteCharacterData", "readContinuousCharacterData", "readCharacterDataDelimited", "readCharacterData"], in: text, root: folder) {
                     if let matrices = try? ReadData(frameOnCanvas: frame, analysis: analysis).readMatrixDataTask(dataFile), !matrices.isEmpty {
-                        all.append(matrices[0])
-                        connected.append("data \(dataFile.lastPathComponent) (\(matrices[0].dataType))")
+                        // (a folder of alignments gives them all)
+                        let isFolder = (try? dataFile.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
+                        all.append(contentsOf: isFolder ? matrices : [matrices[0]])
+                        connected.append("data \(dataFile.lastPathComponent) (\(matrices[0].dataType)\(isFolder ? ", \(matrices.count) alignments" : ""))")
                     } else {
                         connected.append("data \(dataFile.lastPathComponent) NOT READ BY READ DATA")
                     }

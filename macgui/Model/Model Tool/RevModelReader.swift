@@ -853,6 +853,12 @@ class RevModelReader {
                 }
             default:
                 if RevModelReader.dataReaders.contains(function) {
+                    // a folder of alignments, read all at once: all the alignments connected to the Model Tool, in order
+                    if function != "readCharacterDataDelimited", let file = plain.first, case .string(let path)? = evaluate(file),
+                       path.hasSuffix("/") || URL(fileURLWithPath: path).pathExtension.isEmpty {
+                        if boundMatrix == nil { boundMatrix = matrices.first }
+                        return .dataVector(matrices.map { Optional($0) })
+                    }
                     let matrix = matrixRead(file: plain.first)
                     // counts: the script says how many states the model allows for
                     if function == "readCharacterDataDelimited", let matrix = matrix, matrix.dataType == .NaturalNumbers,
@@ -880,12 +886,28 @@ class RevModelReader {
                 if RevModelReader.dataCombiners.contains(function), !plain.isEmpty {
                     var parts: [String] = []
                     var all: [DataMatrix?] = []
-                    for argument in plain {
-                        guard let (template, used) = dataTemplate(evaluate(argument)) else { return nil }
+                    var options: [String] = []
+                    for argument in arguments {
+                        // how they are put together: merge="union"
+                        if let label = argument.label, let text = literalText(argument.value) {
+                            options.append("\(label)=\(text)")
+                            continue
+                        }
+                        // all the alignments of a folder, one after another
+                        if case .dataVector(let several)? = evaluate(argument.value) {
+                            guard !several.isEmpty else { return .derivedData("\(function)(@0@)", [nil]) }
+                            for matrix in several {
+                                parts.append("@\(all.count)@")
+                                all.append(matrix)
+                            }
+                            continue
+                        }
+                        guard let (template, used) = dataTemplate(evaluate(argument.value)) else { return nil }
                         parts.append(RevModelReader.renumbered(template, from: all.count))
                         all.append(contentsOf: used)
                     }
-                    return .derivedData("\(function)(\(parts.joined(separator: ", ")))", all)
+                    guard !parts.isEmpty else { return nil }
+                    return .derivedData("\(function)(\((parts + options).joined(separator: ", ")))", all)
                 }
                 return nil
             }
@@ -1260,6 +1282,12 @@ class RevModelReader {
                 // In a loop over the parts of a partitioned analysis: the
                 // matrix read for each part, and a number worked out for each.
                 if targetFrames.count == 1, case .index(_, .name(let loopIndex)) = expression, targetFrames[0].index == loopIndex {
+                    // (each taken in turn from the alignments of a folder: the same alignments, under another name)
+                    if case .dataElement(let parts, _) = found, parts.count == targetFrames[0].upper {
+                        values[name] = .dataVector(parts)
+                        dataDerived.insert(name)
+                        return
+                    }
                     if case .data = found {
                         found = .dataVector(matricesOfParts(count: targetFrames[0].upper, read: value))
                         values[name] = found
@@ -1362,8 +1390,12 @@ class RevModelReader {
                 return
             }
             failedNames.insert(name)
-            deferred[name] = RevModelImport.Note(line: currentLine, text: currentText,
-                                                 reason: "The model uses \(name), but its value is not one the Model Tool can hold as a constant.")
+            // (worked out from data that is not connected yet: it waits for the data)
+            deferred[name] = needsData(value) || RevModelReader.names(in: value).contains(where: { waitingForData.contains($0) })
+                ? RevModelImport.Note(line: currentLine, text: currentText,
+                                      reason: "\(name) comes from the data. Connect the alignments to the Model Tool, then read the script again.", needsData: true)
+                : RevModelImport.Note(line: currentLine, text: currentText,
+                                      reason: "The model uses \(name), but its value is not one the Model Tool can hold as a constant.")
             result.otherStatements += 1
 
         case "~":
@@ -1510,6 +1542,13 @@ class RevModelReader {
         if case .call(.member(.name(let dataName), "addMissingTaxa"), let arguments) = expression, arguments.count == 1,
            case .data? = values[dataName], case .taxonTable? = evaluate(arguments[0].value) {
             givenMissingTaxa.insert(dataName)
+        }
+        // Alignments of different taxa, each given the taxa of the others (data[i].addMissingTaxa(all_taxa)):
+        // the model would be of the taxa of one alignment only, so this is said, not passed over.
+        if case .call(.member(_, "addMissingTaxa"), let arguments) = expression, arguments.count == 1,
+           case .taxa? = evaluate(arguments[0].value) {
+            note("The taxa of other alignments are added to this one (addMissingTaxa). The Model Tool cannot put alignments of different taxa together yet.")
+            return
         }
         // the seed of the random number generator is kept with the model
         if case .call(.name("seed"), let arguments) = expression, arguments.count == 1,
@@ -1662,6 +1701,13 @@ class RevModelReader {
                 // worked out from the model when the chain starts: kept as it is written
                 if let text = modelText(arguments[0].value) {
                     node.startingValue = TypeBundle(value: text as NSString, type: "RevExpression", dimension: 0, valueString: text)
+                } else if case .call(.member(let part, let method), let asked) = arguments[0].value, let innermost = frames.last,
+                          case .dataElement(let parts, _)? = evaluate(part), parts.count == innermost.upper, !parts.contains(where: { $0 == nil }),
+                          asked.allSatisfy({ literalText($0.value) != nil }) {
+                    // worked out from the alignment of each part: its base frequencies, say. Kept as it is written.
+                    let texts = asked.map { argument in (argument.label.map { $0 + "=" } ?? "") + (literalText(argument.value) ?? "") }
+                    let text = "\(ModelRevGenerator.partPlaceholder).\(method)(\(texts.joined(separator: ", ")))"
+                    node.startingValue = TypeBundle(value: text as NSString, type: "RevExpression", dimension: 0, valueString: text)
                 } else if needsData(arguments[0].value) {
                     // worked out from a tree or data that is not connected yet
                     note("The starting value of \(name) is worked out from the data or the tree. Connect them, then read the script again.", needsData: true)
@@ -1682,6 +1728,11 @@ class RevModelReader {
                 node.startingValue = TypeBundle(dataMatrix: matrix)
             case .data(nil):
                 note("The chain starts from the data, but no alignment is connected to the Model Tool. Connect one, then read the script again.", needsData: true)
+            case .vector(let numbers, let isInteger, let isSimplex):
+                // several numbers written out: kept as Rev writes them
+                let written = numbers.map { isInteger && !isSimplex ? String(Int($0)) : ModelRevGenerator.number($0) }.joined(separator: ", ")
+                let text = isSimplex ? "simplex(\(written))" : "v(\(written))"
+                node.startingValue = TypeBundle(value: text as NSString, type: "RevExpression", dimension: 0, valueString: text)
             default:
                 note("The starting value is not one the Model Tool can hold.")
             }
