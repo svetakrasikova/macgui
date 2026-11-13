@@ -81,6 +81,13 @@ class ModelNode: Connectable {
         didSet { NotificationCenter.default.post(name: .didUpdateDocument, object: self) }
     }
 
+    /// For a random variable drawn from a distribution that is moved or scaled by other variables
+    /// (x ~ age - dnExponential(1)): how, as Rev text with @dist@ where the distribution stands, and
+    /// the variables the text names.
+    var distributionTransform: RevLiteral? {
+        didSet { NotificationCenter.default.post(name: .didUpdateDocument, object: self) }
+    }
+
     /// For a tree that carries a character (a birth-death process whose rates depend on a state):
     /// the data the character is observed to be at the tips, besides the tree itself.
     var observedCharacters: DataExpression? {
@@ -144,6 +151,7 @@ class ModelNode: Connectable {
         self.alternative = aDecoder.decodeObject(forKey: "alternative") as? RevAlternative
         self.observedCharacters = aDecoder.decodeObject(forKey: "observedCharacters") as? DataExpression
         self.elementIndex = aDecoder.decodeObject(forKey: "elementIndex") as? String
+        self.distributionTransform = aDecoder.decodeObject(forKey: "distributionTransform") as? RevLiteral
         super.init(coder: aDecoder)
     }
     
@@ -161,6 +169,7 @@ class ModelNode: Connectable {
         coder.encode(observedDataExpression, forKey: "observedDataExpression")
         coder.encode(observedCharacters, forKey: "observedCharacters")
         coder.encode(elementIndex, forKey: "elementIndex")
+        coder.encode(distributionTransform, forKey: "distributionTransform")
         coder.encode(alternative, forKey: "alternative")
         super.encode(with: coder)
     }

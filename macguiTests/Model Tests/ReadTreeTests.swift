@@ -621,6 +621,41 @@ class ReadTreeTests: XCTestCase {
         XCTAssertTrue(lines.contains { $0.contains("graph=\"branch\"") && $0.contains("weight=10.0") }, text)
     }
 
+    func testAValueWorkedOutOnceFromFixedThingsIsAFunctionOfThem() throws {
+        let analysis = Analysis(name: "debug")
+        keptAnalyses.append(analysis)
+        let model = Model(frameOnCanvas: frame, analysis: analysis)
+        let reader = ReadTree(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [reader, model]
+        try reader.read(try file("primates.tre", ReadTreeTests.clockTree))
+        let traits = try ReadData(frameOnCanvas: frame, analysis: analysis).readMatrixDataTask(try file("traits.nex", ReadTreeTests.traits))
+        model.alignedDataMatrices = traits
+        analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: reader, type: .treedata)))
+        let imported = model.readRev("""
+        cont <- readContinuousCharacterData("data/traits.nex")
+        tree <- readTrees("data/primates.tre")[1]
+        root_age <- tree.rootAge()
+        across_species_variance <- cont.var( 1 )
+        for (i in 1:2){
+          a <- ln(2) / root_age
+          alpha[i] ~ dnLognormal(ln(a), 0.587405)
+          s <- across_species_variance * 2 * a
+          sigma2[i] ~ dnLognormal(ln(s), 0.587405)
+        }
+        """)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        func node(_ name: String) throws -> ModelNode {
+            return try XCTUnwrap(model.nodes.first { $0.parameterName == name }, "no variable called \(name)")
+        }
+        // the variance of the data is a function of the data; what is worked out from it, in the loop, is defined once
+        XCTAssertEqual(try node("across_species_variance").nodeType, .function)
+        XCTAssertEqual(try node("s").nodeType, .function)
+        XCTAssertNil(model.plates.first { $0.contains(node: try! node("s")) })
+        let text = try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate().text
+        XCTAssertTrue(text.contains("across_species_variance := data_1.var("), text)
+        XCTAssertTrue(text.contains("s := s_first * a"), text)
+    }
+
     // MARK: - What a tool says when the pointer is over it
 
     // MARK: - The tree of an earlier analysis
@@ -750,10 +785,14 @@ class ReadTreeTests: XCTestCase {
         XCTAssertEqual(restored.alternative?.condition, alternative.condition)
         XCTAssertEqual(restored.alternative?.countsDown, true)
 
-        // a condition of another shape is still said to be one the graph cannot show
+        // a condition on the index of a short loop is decided for each pass: the passes it holds for define their element
         let other = Model(frameOnCanvas: frame, analysis: analysis)
         let third = other.readRev("for (i in 1:3) {\n    if (i > 1) {\n        x[i] ~ dnExponential(1.0)\n    }\n}\n")
-        XCTAssertTrue(third.problems.contains { $0.reason.contains("Conditions (if)") }, third.notesText)
+        XCTAssertTrue(third.notes.isEmpty, third.notesText)
+        XCTAssertEqual(Set(other.nodes.compactMap { $0.parameterName }.filter { $0.hasPrefix("x[") && $0.hasSuffix("]") }), ["x[2]", "x[3]"])
+        // a condition on a variable of the model is still said to be one the graph cannot show
+        let fourth = Model(frameOnCanvas: frame, analysis: analysis).readRev("rate ~ dnExponential(1.0)\nif (rate > 1) {\n    y ~ dnExponential(1.0)\n}\n")
+        XCTAssertTrue(fourth.problems.contains { $0.reason.contains("Conditions (if)") }, fourth.notesText)
     }
 
     // MARK: - The number of states, and histories of a character
@@ -2097,7 +2136,9 @@ class ReadTreeTests: XCTestCase {
                     if let matrices = try? ReadData(frameOnCanvas: frame, analysis: analysis).readMatrixDataTask(dataFile), !matrices.isEmpty {
                         // (a folder of alignments gives them all)
                         let isFolder = (try? dataFile.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
-                        all.append(contentsOf: isFolder ? matrices : [matrices[0]])
+                        // (and a file of several matrices gives them all, where the script picks one by its number)
+                        let picksOne = text.range(of: "\\)\\s*\\[\\s*[A-Za-z_0-9]+\\s*\\]", options: .regularExpression) != nil && matrices.count > 1
+                        all.append(contentsOf: isFolder || picksOne ? matrices : [matrices[0]])
                         connected.append("data \(dataFile.lastPathComponent) (\(matrices[0].dataType)\(isFolder ? ", \(matrices.count) alignments" : ""))")
                     } else {
                         connected.append("data \(dataFile.lastPathComponent) NOT READ BY READ DATA")

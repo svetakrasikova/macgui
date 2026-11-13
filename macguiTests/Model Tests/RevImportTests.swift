@@ -223,14 +223,16 @@ class RevImportTests: XCTestCase {
         """)
         print(imported.notesText)
         XCTAssertEqual(Set(model.nodes.compactMap { $0.parameterName }).intersection(["rate", "scale", "other"]), ["rate", "scale", "other"])
-        XCTAssertEqual(imported.notes.map { $0.line }, [2, 6])
+        XCTAssertEqual(imported.notes.map { $0.line }, [6])
         XCTAssertEqual(try node("rates[1]").nodeType, .randomVariable, "one element of a vector is a variable of its own")
-        XCTAssertTrue(imported.notes[0].reason.contains("method"), "said because the model uses it; left out quietly if it were only watched")
-        XCTAssertTrue(imported.notes[1].reason.contains("dnNoSuchDistribution"))
+        // something read off a variable by a method is written where the model uses it, as the script wrote it
+        XCTAssertEqual((try node("other").distributionParameters.first as? RevLiteral)?.text, "rate.someMethod()")
+        XCTAssertTrue(model.edges.contains { $0.to === (try? node("other")) && ($0.from as? ModelNode)?.parameterName == "rate" })
+        XCTAssertTrue(imported.notes[0].reason.contains("dnNoSuchDistribution"))
         // the value a variable starts from is kept with the variable
         XCTAssertEqual(try node("scale").startingValue?.valueString, "1.0")
         XCTAssertTrue(try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate().text.contains("scale.setValue(1.0)"))
-        XCTAssertEqual(imported.notes[0].text, "speed := rate.someMethod()")
+        XCTAssertEqual(imported.notes[0].text, "thing ~ dnNoSuchDistribution(1)")
         XCTAssertEqual(try parents("scale").count, 2, "numbers written in place become constants")
     }
 
@@ -917,20 +919,214 @@ class RevImportTests: XCTestCase {
         let waiting = bare.readRev(script)
         XCTAssertTrue(waiting.problems.isEmpty, waiting.notesText)
         XCTAssertTrue(waiting.notes.contains { $0.needsData }, waiting.notesText)
+    }
 
-        // alignments of different taxa, each given the taxa of the others, are not passed over in silence
-        let other = Model(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)
-        other.alignedDataMatrices = [matrix, second]
-        let told = other.readRev("""
-        tmp = readDiscreteCharacterData("data/")
-        all_taxa <- concatenate(tmp, merge="union").taxa()
-        for (i in 1:tmp.size()) {
-            data[i] = tmp[i]
+    func testAlignmentsOfDifferentTaxaAreOneModelOfAllTheTaxa() throws {
+        // two loci: the second lacks the first taxon of the first, and has one the first lacks
+        func locus(_ name: String, _ taxa: [String]) throws -> DataMatrix {
+            let file = directory.appendingPathComponent(name)
+            let rows = taxa.enumerated().map { "\($1)  \(["ACGTACGTAC", "ACGTACGTAA", "ACGAACGTAC", "CCGTACGTAC", "ACGTACTTAC"][$0 % 5])" }.joined(separator: "\n")
+            try "#NEXUS\nbegin data;\ndimensions ntax=\(taxa.count) nchar=10;\nformat datatype=DNA missing=? gap=-;\nmatrix\n\(rows)\n;\nend;\n".write(to: file, atomically: true, encoding: .utf8)
+            return try XCTUnwrap(try ReadData(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis).readMatrixDataTask(file).first)
+        }
+        let first = try locus("one.nex", ["A", "B", "C", "D"])
+        let second = try locus("two.nex", ["B", "C", "D", "E"])
+        model.alignedDataMatrices = [first, second]
+        let imported = model.readRev("""
+        tmp_data = readDiscreteCharacterData("data/")
+        supermatrix = concatenate( tmp_data, merge="union" )
+        n_data_subsets = tmp_data.size()
+        all_taxa <- supermatrix.taxa()
+        for ( i in 1:n_data_subsets ) {
+            data[i] = tmp_data[i]
             data[i].addMissingTaxa( all_taxa )
         }
-        rate ~ dnExponential(1.0)
+        taxa = data[1].taxa()
+        num_taxa = taxa.size()
+        num_branches = 2 * num_taxa - 3
+        topology ~ dnUniformTopology(taxa)
+        for (i in 1:num_branches) {
+            bl[i] ~ dnExponential(10.0)
+        }
+        psi := treeAssembly(topology, bl)
+        Q <- fnJC(4)
+        for ( i in 1:n_data_subsets ) {
+            seq[i] ~ dnPhyloCTMC(tree=psi, Q=Q, type="DNA")
+            seq[i].clamp( data[i] )
+        }
         """)
-        XCTAssertTrue(told.problems.contains { $0.reason.contains("addMissingTaxa") }, told.notesText)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        XCTAssertTrue(model.unitesTaxa)
+        // a branch for each of the five taxa there are in all, not the four of one alignment
+        XCTAssertEqual(model.plates.first { $0.contains(node: try! node("bl")) }?.upperRange, 7)
+
+        let script = try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate()
+        let lines = script.text.components(separatedBy: "\n")
+        let united = try XCTUnwrap(lines.firstIndex { $0 == "taxa_all <- concatenate(data_1, data_2, merge=\"union\").taxa()" }, script.text)
+        XCTAssertEqual(Array(lines[(united + 1)...(united + 4)]), ["data_1.addMissingTaxa(taxa_all)", "data_2.addMissingTaxa(taxa_all)", "taxa_1 <- data_1.taxa()", "taxa_2 <- data_2.taxa()"], script.text)
+        for (matrix, url) in script.dataFiles { try matrix.writeDataFile(dataFileURL: url) }
+        let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
+        let file = directory.appendingPathComponent("united.Rev")
+        try ("clear()\n" + script.text + "\nmymodel = model(\(script.anyVariable))\n").write(to: file, atomically: true, encoding: .utf8)
+        _ = bridge.takeOutput()
+        XCTAssertEqual(bridge.sourceFile(file.path), 0, (bridge.takeOutput() ?? "") + script.text)
+
+        // saved with the document
+        let copy = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: NSKeyedArchiver.archivedData(withRootObject: model)) as? Model)
+        XCTAssertTrue(copy.unitesTaxa)
+    }
+
+    func testTheSizeOfAVectorAFunctionMakes() throws {
+        let imported = model.readRev("""
+        num_cats = 5
+        beta_scale ~ dnLognormal( 0.0, sd=2*0.587405 )
+        cats := fnDiscretizeBeta(beta_scale, beta_scale, num_cats)
+        for (i in 1:cats.size()) {
+            Q[i] := fnF81(simplex(abs(1-cats[i]), cats[i]))
+        }
+        """)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        XCTAssertEqual(model.plates.first { $0.contains(node: try! node("Q")) }?.upperRange, 5)
+        let script = try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate()
+        let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
+        let file = directory.appendingPathComponent("cats.Rev")
+        try ("clear()\n" + script.text + "\nmymodel = model(beta_scale)\nif (Q.size() != 5) { stop_here_wrong_size() }\n").write(to: file, atomically: true, encoding: .utf8)
+        _ = bridge.takeOutput()
+        XCTAssertEqual(bridge.sourceFile(file.path), 0, (bridge.takeOutput() ?? "") + script.text)
+    }
+
+    func testDataIsCutByNumberOfStatesInALoopThatCounts() throws {
+        // five characters: three of two states, two of three
+        let file = directory.appendingPathComponent("morph.nex")
+        try "#NEXUS\nbegin data;\ndimensions ntax=4 nchar=5;\nformat datatype=Standard symbols=\"012\" missing=? gap=-;\nmatrix\nA 00102\nB 01110\nC 10021\nD 11002\n;\nend;\n"
+            .write(to: file, atomically: true, encoding: .utf8)
+        let morpho = try XCTUnwrap(try ReadData(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis).readMatrixDataTask(file).first)
+        model.alignedDataMatrices = [morpho]
+        let script = """
+        morpho <- readDiscreteCharacterData("data/morph.nex")
+        taxa <- morpho.names()
+        phylogeny ~ dnUniformTopologyBranchLength(taxa, branchLengthDistribution=dnExponential(10.0))
+        n_max_states <- 4
+        idx = 1
+        morpho_bystate[1] <- morpho
+        for (i in 2:n_max_states) {
+            morpho_bystate[i] <- morpho
+            morpho_bystate[i].setNumStatesPartition(i)
+            nc = morpho_bystate[i].nchar()
+            if (nc > 0) {
+                q[idx] <- fnJC(i)
+                m_morph[idx] ~ dnPhyloCTMC(tree=phylogeny, Q=q[idx], nSites=nc, type="Standard")
+                m_morph[idx].clamp(morpho_bystate[i])
+                idx = idx + 1
+            }
+        }
+        """
+        let imported = model.readRev(script)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        // a variable for the characters of two states and one for those of three; none of four
+        XCTAssertNotNil(model.nodes.first { $0.parameterName == "m_morph[1]" })
+        XCTAssertNotNil(model.nodes.first { $0.parameterName == "m_morph[2]" })
+        XCTAssertNil(model.nodes.first { $0.parameterName == "m_morph[3]" })
+        XCTAssertEqual(try node("m_morph[2]").observedDataExpression?.partModifiers, [[".setNumStatesPartition(3)"]])
+        // (a variable may be called as a command is: q)
+        XCTAssertNotNil(model.nodes.first { $0.parameterName == "q[1]" })
+
+        let written = try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate()
+        XCTAssertTrue(written.text.contains(".setNumStatesPartition(2)"), written.text)
+        XCTAssertTrue(written.text.contains(".setNumStatesPartition(3)"), written.text)
+        XCTAssertTrue(written.text.contains("nSites=m_morph_1__nSites") || written.text.contains("nSites="), written.text)
+        for (matrix, url) in written.dataFiles { try matrix.writeDataFile(dataFileURL: url) }
+        let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
+        let run = directory.appendingPathComponent("bystate.Rev")
+        try ("clear()\n" + written.text + "\nmymodel = model(phylogeny)\n").write(to: run, atomically: true, encoding: .utf8)
+        _ = bridge.takeOutput()
+        XCTAssertEqual(bridge.sourceFile(run.path), 0, (bridge.takeOutput() ?? "") + written.text)
+
+        // without the data, the conditions wait for it
+        let bare = Model(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)
+        let waiting = bare.readRev(script)
+        XCTAssertTrue(waiting.problems.isEmpty, waiting.notesText)
+        XCTAssertTrue(waiting.notes.contains { $0.needsData }, waiting.notesText)
+    }
+
+    func testADistributionMovedByAVariable() throws {
+        // the age a fossil is observed to have: younger than the node it calibrates, by an exponential amount
+        let imported = model.readRev("""
+        age ~ dnUniform(5, 10)
+        obs_age ~ age - dnExponential(1.0)
+        obs_age.clamp(1.84)
+        """)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        let observed = try node("obs_age")
+        XCTAssertEqual(observed.distributionTransform?.text, "age - @dist@")
+        XCTAssertEqual(observed.distribution?.revName, "dnExponential")
+        XCTAssertEqual(observed.node.type, "Real", "moved about, it can be any number")
+        XCTAssertTrue(model.edges.contains { $0.to === observed && ($0.from as? ModelNode)?.parameterName == "age" })
+        let script = try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate()
+        XCTAssertTrue(script.text.contains("obs_age ~ age - dnExponential(lambda=obs_age_lambda)"), script.text)
+        let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
+        let file = directory.appendingPathComponent("moved.Rev")
+        try ("clear()\n" + script.text + "\nmymodel = model(age)\n").write(to: file, atomically: true, encoding: .utf8)
+        _ = bridge.takeOutput()
+        XCTAssertEqual(bridge.sourceFile(file.path), 0, (bridge.takeOutput() ?? "") + script.text)
+        let copy = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: NSKeyedArchiver.archivedData(withRootObject: observed)) as? ModelNode)
+        XCTAssertEqual(copy.distributionTransform?.text, "age - @dist@")
+    }
+
+    func testCountsAndConditionsTheScriptWorksOutAreWorkedOut() throws {
+        let imported = model.readRev("""
+        n_areas = 3
+        max_areas = 2
+        n_states = 0
+        for (k in 0:max_areas) n_states += choose(n_areas, k)
+        count = 0
+        count++
+        ++count
+        rate ~ dnExponential(1.0)
+        for (i in 1:n_areas) {
+            for (j in 1:n_areas) {
+                er[i][j] <- 0.0
+            }
+            er[i][i] := rate
+        }
+        for (i in 1:n_states) {
+            x[i] ~ dnExponential(1.0)
+        }
+        for (i in 1:count) {
+            y[i] ~ dnExponential(1.0)
+        }
+        for (i in 1:4) {
+            if (i == 3) {
+                special ~ dnExponential(1.0)
+                q[i] := special * 2
+            } else {
+                q[i] := rate * 2
+            }
+        }
+        obs = [5, 3, 2]
+        p ~ dnDirichlet(v(1,1,1))
+        counts ~ dnMultinomial(p=p, size=10)
+        counts.clamp(obs)
+        """)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        // 1 + 3 + 3 ways to be in at most two of three areas; a counter counted up twice
+        XCTAssertEqual(model.plates.first { $0.contains(node: try! node("x")) }?.upperRange, 7)
+        XCTAssertEqual(model.plates.first { $0.contains(node: try! node("y")) }?.upperRange, 2)
+        // the diagonal, an element for each pass
+        XCTAssertEqual(Set(model.nodes.compactMap { $0.parameterName }.filter { $0.hasPrefix("er[") }), ["er[1][1]", "er[2][2]", "er[3][3]"])
+        // what one pass alone defines
+        XCTAssertNotNil(model.nodes.first { $0.parameterName == "special" })
+        XCTAssertNotNil(model.nodes.first { $0.parameterName == "q[3]" })
+        // counts the script wrote out are what the variable is observed to be
+        XCTAssertEqual((try node("counts").observedValue as? TypeBundle)?.valueString, "[5, 3, 2]")
+
+        let script = try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate()
+        XCTAssertTrue(script.text.contains("counts.clamp([5, 3, 2])"), script.text)
+        let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
+        let file = directory.appendingPathComponent("counts.Rev")
+        try ("clear()\n" + script.text + "\nmymodel = model(\(script.anyVariable))\n").write(to: file, atomically: true, encoding: .utf8)
+        _ = bridge.takeOutput()
+        XCTAssertEqual(bridge.sourceFile(file.path), 0, (bridge.takeOutput() ?? "") + script.text)
     }
 
     func testVectorsAndNestedPlates() throws {

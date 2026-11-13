@@ -275,12 +275,39 @@ struct RevParser {
                 return RevStatement(kind: .other(reason: "Functions written in the script cannot be shown in a model graph."), line: line, text: text)
             }
 
+            // x++ on its own is x = x + 1 (and so for --)
+            if case .name(let counted)? = current, position + 1 < tokens.count,
+               tokens[position + 1].token == .symbol("++") || tokens[position + 1].token == .symbol("--"),
+               position + 2 >= tokens.count || tokens[position + 2].token == .newline || tokens[position + 2].token == .symbol(";") || tokens[position + 2].token == .symbol("}") {
+                let op = tokens[position + 1].token == .symbol("++") ? "+" : "-"
+                position += 2
+                try endOfStatement()
+                return RevStatement(kind: .assignment(target: .name(counted), op: "=", value: .binary(op, .name(counted), .number(1, isInteger: true))), line: line, text: text)
+            }
             let left = try expression()
             for op in ["<-&", "<-", ":=", "~", "="] where isSymbol(op) {
                 position += 1
                 let value = try expression()
                 try endOfStatement()
                 return RevStatement(kind: .assignment(target: left, op: op == "<-&" ? "<-" : op, value: value), line: line, text: text)
+            }
+            // ++x and x++ on their own are x = x + 1 (and so for --)
+            if case .unary(let op, .name(let counted)) = left, op == "++" || op == "--", current == nil || current == .newline || isSymbol(";") || isSymbol("}") {
+                try endOfStatement()
+                return RevStatement(kind: .assignment(target: .name(counted), op: "=", value: .binary(String(op.prefix(1)), .name(counted), .number(1, isInteger: true))), line: line, text: text)
+            }
+            if case .name(let counted) = left, isSymbol("++") || isSymbol("--") {
+                let op = isSymbol("++") ? "+" : "-"
+                position += 1
+                try endOfStatement()
+                return RevStatement(kind: .assignment(target: .name(counted), op: "=", value: .binary(op, .name(counted), .number(1, isInteger: true))), line: line, text: text)
+            }
+            // x += e is x = x + e (and so for -=, *=, /=)
+            for op in ["+=", "-=", "*=", "/="] where isSymbol(op) {
+                position += 1
+                let value = try expression()
+                try endOfStatement()
+                return RevStatement(kind: .assignment(target: left, op: "=", value: .binary(String(op.prefix(1)), left, value)), line: line, text: text)
             }
             try endOfStatement()
             return RevStatement(kind: .expression(left), line: line, text: text)
@@ -331,6 +358,9 @@ struct RevParser {
     }
 
     private mutating func unary() throws -> RevExpr {
+        // ++x and --x: the variable, counted up or down by one
+        if accept("++") { return .unary("++", try expression(minimum: 7)) }
+        if accept("--") { return .unary("--", try expression(minimum: 7)) }
         if accept("-") { return .unary("-", try expression(minimum: 7)) }
         if accept("+") { return try expression(minimum: 7) }
         if accept("!") { return .unary("!", try expression(minimum: 7)) }

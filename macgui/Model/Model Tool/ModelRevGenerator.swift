@@ -176,6 +176,17 @@ class ModelRevGenerator {
             }
         }
 
+        // Alignments of different taxa: each is given the taxa of the others, as unknown, before
+        // the taxa of any is asked for, so that the model is of all the taxa together.
+        if model.unitesTaxa, dataNames.count > 1 {
+            let read = dataNames.values.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            let taxaLines = dataLines.filter { $0.hasPrefix("taxa_") && $0.hasSuffix(".taxa()") }
+            dataLines.removeAll { taxaLines.contains($0) }
+            dataLines.append("taxa_all <- concatenate(\(read.joined(separator: ", ")), merge=\"union\").taxa()")
+            dataLines.append(contentsOf: read.map { "\($0).addMissingTaxa(taxa_all)" })
+            dataLines.append(contentsOf: taxaLines)
+        }
+
         // the trees that are given to the model, likewise
         let inputTrees = model.inputTrees
         for node in ordered {
@@ -238,7 +249,13 @@ class ModelRevGenerator {
         }
         script.lines.append(contentsOf: body)
         // any variable identifies the model; a random variable reads best
-        let representative = ordered.first { $0.nodeType == .randomVariable } ?? ordered[0]
+        // (not one element of a vector or matrix that is only partly filled in: RevBayes cannot take hold of the model by that)
+        func isElement(_ node: ModelNode) -> Bool {
+            return (node.parameterName ?? "").range(of: "(\\[[0-9]+\\])+$", options: .regularExpression) != nil
+        }
+        let representative = ordered.first { $0.nodeType == .randomVariable && !isElement($0) }
+            ?? ordered.first { $0.nodeType != .constant && !isElement($0) }
+            ?? ordered.first { $0.nodeType == .randomVariable } ?? ordered[0]
         script.anyVariable = names[ObjectIdentifier(representative)] ?? ""
         // A model in several pieces that nothing connects (priors side by side) is all of them:
         // a variable of each piece that has something to sample names the model.
@@ -257,7 +274,7 @@ class ModelRevGenerator {
         }
         var named = Set<Int>()
         var representatives: [String] = []
-        for node in [representative] + ordered where node.nodeType == .randomVariable || node === representative {
+        for node in [representative] + ordered.filter({ !isElement($0) }) + ordered where node.nodeType == .randomVariable || node === representative {
             guard named.insert(pieceOf(node)).inserted, let name = names[ObjectIdentifier(node)] else { continue }
             representatives.append(name)
         }
@@ -328,6 +345,8 @@ class ModelRevGenerator {
             if let parent = value as? ModelNode { return [parent] }
             return (value as? RevLiteral)?.nodes ?? []
         }
+        // (and a distribution that is moved by other variables depends on them)
+        for other in node.distributionTransform?.nodes ?? [] where other !== node && !list.contains(other) { list.append(other) }
         // (and so does what the variable is when its condition does not hold)
         for other in node.alternative?.nodes ?? [] where other !== node && !list.contains(other) { list.append(other) }
         // One element given a value of its own (x[4][3]) comes after the
@@ -564,6 +583,12 @@ class ModelRevGenerator {
         return Array(model.dataMatrices.prefix(expression.matrixCount))
     }
 
+    /// The matrices connected to the model that a text names, as "@data:name@".
+    private func namedMatrices(in text: String) -> [DataMatrix] {
+        guard text.contains("@data:") else { return [] }
+        return model.dataMatrices.filter { text.contains("@data:\($0.matrixName)@") }
+    }
+
     private func matrices(usedBy node: ModelNode) -> [DataMatrix] {
         var list: [DataMatrix] = []
         if let matrix = (node.observedValue as? TypeBundle)?.value as? DataMatrix { list.append(current(matrix)) }
@@ -577,6 +602,10 @@ class ModelRevGenerator {
             } else {
                 problems.append("\(node.descriptiveName): the alignment \(pair.matrixName) is no longer connected to the model.")
             }
+        }
+        // something worked out from one of several matrices, which the text names
+        for case let literal as RevLiteral in node.distributionParameters {
+            for matrix in namedMatrices(in: literal.text) where !list.contains(where: { $0 === matrix }) { list.append(matrix) }
         }
         // something worked out from the data, kept as Rev text
         if node.distributionParameters.contains(where: { ($0 as? RevLiteral)?.usesData == true }), let matrix = onlyMatrix,
@@ -659,7 +688,14 @@ class ModelRevGenerator {
                 }
             } else {
             let written = arguments.map { $0.hasPrefix("=") ? String($0.dropFirst()) : $0 }
-            statements.append("\(target) \(isRandom ? "~" : ":=") \(distribution.revName)(\(written.joined(separator: ", ")))")
+            var drawn = "\(distribution.revName)(\(written.joined(separator: ", ")))"
+            if isRandom, let transform = node.distributionTransform {
+                // the distribution, moved or scaled by other variables: age - dnExponential(1.0)
+                drawn = transform.text.replacingOccurrences(of: "@dist@", with: drawn)
+                for (level, plate) in plates.enumerated() { drawn = drawn.replacingOccurrences(of: "@index\(level + 1)@", with: plate.index) }
+                drawn = drawn.replacingOccurrences(of: RevLiteral.platePlaceholder, with: plates.last?.index ?? "1")
+            }
+            statements.append("\(target) \(isRandom ? "~" : ":=") \(drawn)")
             }
 
             // a function that holds under a condition, with what the variable is otherwise
@@ -688,7 +724,12 @@ class ModelRevGenerator {
             }
             if isRandom, !ignoreObservations || node.observedValue == nil {
                 if let observed = node.observedValue as? TypeBundle {
-                    if let expression = node.observedDataExpression, expression.isEachPart, observed.value is DataMatrix {
+                    if let expression = node.observedDataExpression, expression.isEachPart, observed.value is DataMatrix, plates.isEmpty,
+                       expression.partModifiers.count == 1, let part = observedMatrices(of: node).first {
+                        // one variable, observed to be a matrix that is cut down in place before it is used
+                        let vector = partsVector(for: [part], modifiers: expression.partModifiers)
+                        statements.append("\(target).clamp(\(vector)[1])")
+                    } else if let expression = node.observedDataExpression, expression.isEachPart, observed.value is DataMatrix {
                         // each element of the variable is observed to be the matrix of its part
                         let parts = observedMatrices(of: node)
                         if let plate = plates.last, parts.count == size(of: plate), !parts.isEmpty {
@@ -894,6 +935,16 @@ class ModelRevGenerator {
                 // the element that goes with each pass of a plate further out: by the index of that plate
                 for (level, plate) in plates.enumerated() {
                     text = text?.replacingOccurrences(of: "@index\(level + 1)@", with: plate.index)
+                }
+                // one of several matrices, which the text names: by the name it is read under
+                for matrix in namedMatrices(in: literal.text) {
+                    if let dataName = dataNames[ObjectIdentifier(matrix)] {
+                        text = text?.replacingOccurrences(of: "@data:\(matrix.matrixName)@", with: dataName)
+                    }
+                }
+                if text?.contains("@data:") == true {
+                    text = nil
+                    problems.append("\(node.descriptiveName): \(parameter.name) is worked out from data that is no longer connected to the Model Tool.")
                 }
                 if literal.usesData {
                     // the data connected to the Model Tool, by the name it is read under

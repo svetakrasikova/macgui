@@ -47,6 +47,12 @@ class Model: DataTool {
         didSet { if seed != oldValue { NotificationCenter.default.post(name: .didUpdateDocument, object: self) } }
     }
 
+    /// Whether the alignments of the model are of different taxa, each to be given the taxa of the
+    /// others as unknown, so that the model is of all the taxa together.
+    var unitesTaxa = false {
+        didSet { if unitesTaxa != oldValue { NotificationCenter.default.post(name: .didUpdateDocument, object: self) } }
+    }
+
     dynamic var plates: [Plate] = [] {
         didSet {
             NotificationCenter.default.post(name: .didUpdateDocument, object: self)
@@ -111,6 +117,7 @@ class Model: DataTool {
         edges = aDecoder.decodeObject(forKey: Key.edges.rawValue) as? [Connection] ?? []
         plates = aDecoder.decodeObject(forKey: Key.plates.rawValue) as? [Plate] ?? []
         seed = (aDecoder.decodeObject(forKey: "seed") as? NSNumber)?.intValue
+        unitesTaxa = aDecoder.decodeBool(forKey: "unitesTaxa")
         errors = aDecoder.decodeObject(forKey: Key.errors.rawValue) as? [Error] ?? []
         // models saved before trees could be given to a model have no inlet for them
         if !inlets.contains(where: { $0.type == .treedata }) {
@@ -129,6 +136,7 @@ class Model: DataTool {
         coder.encode(edges, forKey: Key.edges.rawValue)
         coder.encode(plates, forKey: Key.plates.rawValue)
         coder.encode(seed.map { NSNumber(value: $0) }, forKey: "seed")
+        coder.encode(unitesTaxa, forKey: "unitesTaxa")
         coder.encode(errors, forKey: Key.errors.rawValue)
     }
     
