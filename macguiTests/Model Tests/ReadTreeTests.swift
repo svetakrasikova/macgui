@@ -2184,6 +2184,66 @@ class ReadTreeTests: XCTestCase {
         return found.sorted { $0.0 < $1.0 }.map { $0.1 }
     }
 
+    func testAToolKeepsItsSizeWhenTheWindowIsResized() throws {
+        let document = Document()
+        addTeardownBlock {
+            document.updateChangeCount(.changeCleared)
+            document.close()
+        }
+        let analysis = document.analysis
+        let first = ReadData(frameOnCanvas: NSRect(x: 80, y: 80, width: 64, height: 64), analysis: analysis)
+        let second = TreeSet(frameOnCanvas: NSRect(x: 280, y: 135, width: 50, height: 50), analysis: analysis)
+        analysis.tools = [first, second]
+        document.makeWindowControllers()
+        let windowController = try XCTUnwrap(document.windowControllers.first as? MainWindowController)
+        windowController.showWindow(nil)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        let content = try XCTUnwrap(windowController.contentViewController as? MainSplitViewController)
+        for size in [NSSize(width: 1000, height: 700), NSSize(width: 1433, height: 977), NSSize(width: 911, height: 613), NSSize(width: 1777, height: 1201)] {
+            windowController.window?.setContentSize(size)
+            content.view.layoutSubtreeIfNeeded()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        let canvas = try XCTUnwrap(content.detailViewController.canvasViewController)
+        let views = canvas.children.compactMap { $0 as? CanvasToolViewController }
+        // a view that has come to be a fraction of a point off, as on a magnified canvas, does not change its tool
+        if let moved = views.first(where: { $0.tool === second }) {
+            moved.view.frame = NSRect(x: 300.3, y: 140.6, width: 49.5895, height: 49.92684)
+            moved.updateFrame()
+            XCTAssertEqual(second.frameOnCanvas, NSRect(x: 300.3, y: 140.6, width: 50, height: 50))
+            moved.view.frame = NSRect(x: 280, y: 135, width: 50, height: 50)
+            moved.updateFrame()
+        }
+        print("TOOL VIEWS AFTER RESIZING: \(views.map { $0.view.frame }) TOOLS: \(first.frameOnCanvas) \(second.frameOnCanvas)")
+        XCTAssertEqual(views.count, 2)
+        XCTAssertEqual(Set(views.map { $0.view.frame.size.width }), [64, 50])
+        XCTAssertEqual(Set(views.map { $0.view.frame.size.height }), [64, 50])
+        XCTAssertEqual(first.frameOnCanvas.size, NSSize(width: 64, height: 64))
+        XCTAssertEqual(second.frameOnCanvas, NSRect(x: 280, y: 135, width: 50, height: 50))
+    }
+
+    /// The documents of the tutorials, if a copy of them has been put where the tests can read it
+    /// (in a folder called "tutorial-documents-check"): each opens, and its tools are the size the
+    /// workspace gives a tool that is dropped on it.
+    func testTheTutorialDocumentsOpenWithToolsOfTheUsualSize() throws {
+        let place = FileManager.default.temporaryDirectory.appendingPathComponent("tutorial-documents-check")
+        let files = (FileManager.default.enumerator(at: place, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? []).filter { $0.pathExtension == "revgui" }
+        try XCTSkipIf(files.isEmpty, "The documents of the tutorials are not at hand.")
+        let usual = (NSApp.delegate as? AppDelegate)?.preferencesManager.canvasObjectDimension ?? 50
+        var wrong: [String] = []
+        for file in files {
+            guard let source = NSKeyedUnarchiver.unarchiveObject(with: try Data(contentsOf: file)) as? DataSource, let analysis = source.analyses.first, !analysis.tools.isEmpty else {
+                wrong.append("\(file.lastPathComponent): does not open")
+                continue
+            }
+            for tool in analysis.tools where tool.frameOnCanvas.size != NSSize(width: usual, height: usual) {
+                wrong.append("\(file.lastPathComponent): \(tool.name) is \(tool.frameOnCanvas.size)")
+            }
+        }
+        XCTAssertTrue(wrong.isEmpty, wrong.prefix(10).joined(separator: "\n"))
+        print("TUTORIAL DOCUMENTS CHECKED: \(files.count)")
+    }
+
     func testEveryTutorialScriptWithItsOwnData() throws {
         let tutorials = FileManager.default.temporaryDirectory.appendingPathComponent("tutorials")
         let folders = ((try? FileManager.default.contentsOfDirectory(at: tutorials, includingPropertiesForKeys: nil)) ?? []).sorted { $0.lastPathComponent < $1.lastPathComponent }
@@ -2361,11 +2421,11 @@ class ReadTreeTests: XCTestCase {
                     var summaryTools: [ToolObject] = []
                     // laid out from left to right: what is read, the model, the analysis
                     for (row, reader) in readers.enumerated() {
-                        reader.frameOnCanvas = NSRect(x: 80, y: 80 + CGFloat(row) * 110, width: 64, height: 64)
+                        reader.frameOnCanvas = NSRect(x: 80, y: 80 + CGFloat(row) * 110, width: 50, height: 50)
                     }
                     let middle = 80 + CGFloat(max(readers.count - 1, 0)) * 55
-                    model.frameOnCanvas = NSRect(x: 280, y: middle, width: 64, height: 64)
-                    sampler.frameOnCanvas = NSRect(x: 480, y: middle, width: 64, height: 64)
+                    model.frameOnCanvas = NSRect(x: 280, y: middle, width: 50, height: 50)
+                    sampler.frameOnCanvas = NSRect(x: 480, y: middle, width: 50, height: 50)
                     // the trees the script makes of its samples after the chain: a Tree Set and its summaries
                     if let settings = model.scriptAnalysis { summaryTools = sampler.addTreeSummaryTools(for: settings) }
                     let source = DataSource()

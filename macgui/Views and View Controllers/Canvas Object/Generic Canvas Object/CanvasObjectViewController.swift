@@ -178,8 +178,14 @@ extension CanvasObjectViewController: CanvasObjectViewDelegate {
     }
     
     func updateFrame(){
-        let size = view.frame.size
+        var size = view.frame.size
         let origin = view.frame.origin
+        // Only a loop or a plate is resized by the user. A tool keeps the size
+        // it has: its view, moved about on a magnified canvas, comes to have a
+        // size a fraction of a point off, which would be saved with the tool.
+        if !(self is ResizableCanvasObjectViewController), let kept = tool?.frameOnCanvas.size, kept.width > 0, kept.height > 0 {
+            size = kept
+        }
         tool?.frameOnCanvas = NSRect(origin: origin, size: size)
     }
        
