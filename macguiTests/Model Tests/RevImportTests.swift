@@ -1210,6 +1210,50 @@ class RevImportTests: XCTestCase {
         XCTAssertNil(model.scriptAnalysis)
     }
 
+    func testVariablesRecordedToFilesOfTheirOwnAreKeptAsMonitors() throws {
+        let script = """
+        THINNING = 5
+        moves = VectorMoves()
+        monitors = VectorMonitors()
+        rate ~ dnExponential(10)
+        moves.append( mvScale(rate, weight=1.0) )
+        for (i in 1:3) {
+            size[i] ~ dnExponential(rate)
+            moves.append( mvScale(size[i], weight=1.0) )
+        }
+        mymodel = model(rate)
+        monitors.append( mnModel(filename="output/run.log", printgen=THINNING) )
+        monitors.append( mnFile(filename="output/sizes.log", size, printgen=THINNING) )
+        monitors.append( mnFile(rate, filename="output/rate.log", printgen=10, separator = TAB) )
+        doubled := abs(rate * 2)
+        monitors.append( mnFile(filename="output/doubled.log", doubled, printgen=10) )
+        mymcmc = mcmc(mymodel, monitors, moves)
+        mymcmc.run(generations=50)
+        """
+        let imported = model.readRev(script)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        let settings = try XCTUnwrap(model.scriptAnalysis)
+        XCTAssertEqual(settings.customMonitors.map { $0.revName }, ["mnFile", "mnFile", "mnFile"])
+        XCTAssertEqual(settings.customMonitors.map { $0.every }, [5, 10, 10])
+        XCTAssertEqual(MCMC.partsAtTopLevel(of: "a, b := f(x, y), c[1]"), ["a", "b := f(x, y)", "c[1]"])
+        XCTAssertNil(settings.treesEvery, "no tree is recorded")
+        let sampler = MCMC(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)
+        analysis.tools.append(sampler)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: sampler, from: model, type: .purple)))
+        let written = try sampler.script(outputDirectory: directory).text
+        XCTAssertTrue(written.contains("monitors.append( mnFile(size, filename="), written)
+        XCTAssertTrue(written.contains("samples_mnFile_1.txt\", printgen=5) )"), written)
+        XCTAssertTrue(written.contains("monitors.append( mnFile(rate, filename="), written)
+        // and RevBayes takes it
+        let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
+        let file = directory.appendingPathComponent("files.Rev")
+        try written.write(to: file, atomically: true, encoding: .utf8)
+        _ = bridge.takeOutput()
+        XCTAssertEqual(bridge.sourceFile(file.path), 0, (bridge.takeOutput() ?? "") + written)
+        let recorded = try String(contentsOf: directory.appendingPathComponent("samples_mnFile_1.txt"), encoding: .utf8)
+        XCTAssertTrue(recorded.hasPrefix("Iteration") && recorded.contains("size[1]\tsize[2]\tsize[3]"), String(recorded.prefix(200)))
+    }
+
     func testAPowerPosteriorAnalysisOfAScriptIsKeptForTheMCMCTool() throws {
         let script = """
         moves = VectorMoves()

@@ -565,6 +565,25 @@ class MCMC: DataTool {
         var hasTree: Bool
     }
 
+    /// The parts of a list written with commas, not counting the commas inside brackets.
+    class func partsAtTopLevel(of list: String) -> [String] {
+        var parts: [String] = []
+        var current = ""
+        var depth = 0
+        for character in list {
+            if "([{".contains(character) { depth += 1 }
+            if ")]}".contains(character) { depth -= 1 }
+            if character == ",", depth == 0 {
+                parts.append(current.trimmingCharacters(in: .whitespaces))
+                current = ""
+            } else {
+                current.append(character)
+            }
+        }
+        parts.append(current.trimmingCharacters(in: .whitespaces))
+        return parts.filter { !$0.isEmpty }
+    }
+
     static let outputPrefix = "samples"
     /// The files of the power posterior analysis: the likelihoods of its stones, and the two estimates.
     static let powerPosteriorFileName = "power_posterior.out"
@@ -675,8 +694,24 @@ class MCMC: DataTool {
             var arguments: [String] = []
             for parameter in custom.editableParameters {
                 guard let value = custom.arguments[parameter.name], !value.isEmpty else { continue }
-                // (further variables to record, which RevBayes takes without a name)
-                arguments.append(parameter.isEllipsis ? value : "\(parameter.name)=\(parameter.type == "String" ? ModelRevGenerator.quoted(value) : value)")
+                // (further variables to record, which RevBayes takes without a name; one that is
+                // worked out from the model, "name := expression", is made a variable first)
+                if parameter.isEllipsis {
+                    var names: [String] = []
+                    for part in MCMC.partsAtTopLevel(of: value) {
+                        if let made = part.range(of: " := ") {
+                            // (it has to be there when the model is taken up, to be part of it)
+                            let at = lines.firstIndex { $0.hasPrefix("mymodel = model(") } ?? lines.count
+                            if !lines.contains(part) { lines.insert(part, at: at) }
+                            names.append(String(part[..<made.lowerBound]))
+                        } else {
+                            names.append(part)
+                        }
+                    }
+                    arguments.append(names.joined(separator: ", "))
+                } else {
+                    arguments.append("\(parameter.name)=\(parameter.type == "String" ? ModelRevGenerator.quoted(value) : value)")
+                }
             }
             let name = "\(MCMC.outputPrefix)_\(custom.revName)_\(index + 1).txt"   // not .log: those are read as parameter samples
             arguments.append("filename=\(ModelRevGenerator.quoted(outputDirectory.appendingPathComponent(name).path))")

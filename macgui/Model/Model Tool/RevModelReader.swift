@@ -1981,12 +1981,17 @@ class RevModelReader {
         case "mnScreen":
             result.analysis.screenEvery = max(every, 1)
         case "mnFile":
-            // the tree, recorded to a file (other things recorded to files of their own are not kept yet)
+            // the tree, recorded to a file: that is the tree monitor of the MCMC Tool
             let recordsTree = arguments.contains { argument in
                 guard case .name(let name) = argument.value, let node = nodes[name] else { return false }
                 return ModelRevGenerator.treeTypes.contains(node.node.type)
             }
-            if recordsTree { result.analysis.treesEvery = max(every, 1) }
+            if recordsTree {
+                result.analysis.treesEvery = max(every, 1)
+                return
+            }
+            // other variables recorded to a file of their own: a further monitor, as below
+            fallthrough
         default:
             guard let definition = catalog.monitors.first(where: { $0.revName == monitor }) else { return }
             let all = definition.parameters
@@ -2022,10 +2027,18 @@ class RevModelReader {
                     if let value = text(argument) { written[all[place].name] = value } else if !all[place].isOptional { return }
                     place += 1
                 } else if ellipsis != nil, let value = text(argument) {
-                    further.append(value)
+                    // Something worked out from the model that the script gave a name and the graph does not
+                    // hold (times := psi.getIntervalAges()) is recorded under that name: a monitor takes only variables.
+                    if case .name(let name) = argument.value, nodes[name] == nil, value != name, value.range(of: #"^[A-Za-z_][A-Za-z0-9_.\[\]]*$"#, options: .regularExpression) == nil {
+                        further.append("\(ModelRevGenerator.identifier(from: name)) := \(value)")
+                    } else if value.range(of: #"^[A-Za-z_][A-Za-z0-9_.\[\]]*$"#, options: .regularExpression) != nil {
+                        further.append(value)
+                    }
                 }
             }
             if let at = ellipsis, !further.isEmpty { written[all[at].name] = further.joined(separator: ", ") }
+            // (a file with nothing recorded in it is no use)
+            if monitor == "mnFile" && further.isEmpty { return }
             let setting = CustomMonitorSetting(revName: definition.revName, every: max(every, 1), arguments: written)
             if setting.missingArguments.isEmpty { result.analysis.customMonitors.append(setting) }
         }
