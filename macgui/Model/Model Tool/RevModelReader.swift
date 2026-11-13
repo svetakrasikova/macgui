@@ -258,6 +258,8 @@ class RevModelReader {
     private static let treeReaders: Set<String> = ["readTrees", "readBranchLengthTrees"]
     /// Functions that sum up the trees an analysis sampled as one tree.
     private static let treeSummaries: Set<String> = ["mapTree", "mccTree", "consensusTree"]
+    /// Functions that sum up the states an analysis sampled for the nodes of a tree, as a tree.
+    private static let stateSummaries: Set<String> = ["ancestralStateTree", "characterMapTree"]
 
     /// Methods of data that give data made from it, and functions that put data together.
     private static let dataTransforms: Set<String> = ["expandCharacters", "translateCharacters"]
@@ -1331,7 +1333,7 @@ class RevModelReader {
                                                      "setOption", "write", "readTreeTrace", "readTrace", "mapTree", "mccTree", "consensusTree",
                                                      "powerPosterior", "steppingStoneSampler", "pathSampler", "getwd", "setwd", "printSeed",
                                                      "readStochasticVariableTrace", "posteriorPredictiveSimulation", "readAncestralStateTrace",
-                                                     "ancestralStateTree", "system", "ls", "str", "type", "structure", "license", "help", "exists"]
+                                                     "ancestralStateTree", "characterMapTree", "summarizeCharacterMaps", "readAncestralStateTreeTrace", "system", "ls", "str", "type", "structure", "license", "help", "exists"]
 
     /// Whether an expression is about running the analysis rather than about the model.
     /// Whether what a statement assigns to is a thing of the analysis: the list of moves, the model, the chain.
@@ -1475,6 +1477,13 @@ class RevModelReader {
         if op == "<-" || op == "=", case .name(let name) = expression, case .call(.name(let function), _) = value, nodes[name] == nil {
             if function == "readTreeTrace" {
                 values[name] = .trees
+                if case .call(_, let given) = value { noteTreeTrace(name, given) }
+            } else if chainHasRun, case .call(_, let given) = value,
+                      RevModelReader.treeSummaries.contains(function) || RevModelReader.stateSummaries.contains(function) {
+                // the trees this analysis sampled, summed up: for the Tree Set Summary tool
+                noteTreeSummary(function, given)
+                result.analysisStatements += 1
+                return
             } else if RevModelReader.treeSummaries.contains(function) {
                 values[name] = .tree(1)
                 pending[name] = Pending(value: .tree(1), frames: [], line: currentLine)
@@ -1888,8 +1897,48 @@ class RevModelReader {
 
     /// Whether what is run is a chain of the analysis (not something else that has a method called run).
     private func generations(of base: RevExpr) -> Bool {
-        if case .name(let name) = base { return nodes[name] == nil }
+        if case .name(let name) = base, nodes[name] != nil { return false }
+        chainHasRun = true
         return true
+    }
+
+    /// Whether the chain of the script has been run: what is read and summed up after that is of its own samples.
+    private var chainHasRun = false
+    /// The burn-in each trace of trees was read with, by the name the trace was given.
+    private var treeTraceBurnin: [String: String] = [:]
+
+    /// A trace of trees that is read: readTreeTrace("output/x.trees", treetype="clock", burnin=0.25).
+    private func noteTreeTrace(_ name: String, _ arguments: [RevArgument]) {
+        guard let given = arguments.first(where: { $0.label == "burnin" })?.value,
+              case .number(let number, _)? = evaluate(given), number >= 0 else { return }
+        treeTraceBurnin[name] = number == number.rounded() && number >= 1 ? String(Int(number)) : String(number)
+    }
+
+    /// A tree that sums up the sampled trees: mapTree(trace, file="output/x.tree", conditionalAges=TRUE).
+    private func noteTreeSummary(_ function: String, _ arguments: [RevArgument]) {
+        var summary = ["kind": function]
+        let unnamed = arguments.filter { $0.label == nil }
+        let trace = arguments.first(where: { $0.label == "trace" })?.value ?? unnamed.first?.value
+        if case .name(let name)? = trace, let burnin = treeTraceBurnin[name] { summary["burnin"] = burnin }
+        var options: [String] = []
+        // (what is summed up, and the files it is written to, are the tool's own business)
+        let passedOver: Set<String> = ["trace", "file", "tree", "ancestral_state_trace_vector", "tree_trace", "character_file", "posterior_file", "shift_prob_file", "verbose"]
+        for argument in arguments {
+            guard let label = argument.label, !passedOver.contains(label) else { continue }
+            var written: String?
+            switch evaluate(argument.value) {
+            case .bool(let flag)?: written = flag ? "TRUE" : "FALSE"
+            case .number(let number, _)?: written = number == number.rounded() && abs(number) < 1e12 ? String(Int(number)) : String(number)
+            case .string(let text)? where RevModelReader.stateSummaries.contains(function): written = ModelRevGenerator.quoted(text)
+            default: break
+            }
+            guard let value = written else { continue }
+            // (the states are summed up without the burn-in the function itself is given)
+            if label == "burnin" && RevModelReader.stateSummaries.contains(function) { summary["burnin"] = value; continue }
+            options.append("\(label)=\(value)")
+        }
+        if !options.isEmpty { summary["options"] = options.joined(separator: ", ") }
+        if !result.analysis.treeSummaries.contains(summary) { result.analysis.treeSummaries.append(summary) }
     }
 
     /// A monitor of the script: how often the parameters, the tree and the progress line are
@@ -1925,7 +1974,14 @@ class RevModelReader {
                 guard let label = argument.label,
                       let known = all.first(where: { $0.name == label && !$0.isEllipsis }) ?? all.first(where: { $0.name.hasPrefix(label) && !$0.isEllipsis }),
                       !CustomMonitorSetting.managedArguments.contains(known.name) else { continue }
-                if let value = text(argument) { written[known.name] = value } else if !known.isOptional { return }
+                if let value = text(argument) {
+                    written[known.name] = value
+                } else if known.name == "tree", let process = arguments.first(where: { $0.label == "cdbdp" || $0.label == "glhbdsp" }), let value = text(process) {
+                    // the tree that was read is the observed value of the process: in the model, the tree is that variable
+                    written[known.name] = value
+                } else if !known.isOptional {
+                    return
+                }
             }
             // those given by place: the parameters before "..." that have no value yet, and then, without a name, the further variables to record
             var further: [String] = []
@@ -2096,6 +2152,13 @@ class RevModelReader {
         if case .call(.name("seed"), let arguments) = expression, arguments.count == 1,
            case .number(let number, _)? = evaluate(arguments[0].value), number == number.rounded(), number >= 0, number < 1e15 {
             result.seed = Int(number)
+        }
+        // the trees the chain sampled, summed up without the tree being given a name: mapTree(trace, file="...")
+        if chainHasRun, case .call(.name(let function), let given) = expression,
+           RevModelReader.treeSummaries.contains(function) || RevModelReader.stateSummaries.contains(function) {
+            noteTreeSummary(function, given)
+            result.analysisStatements += 1
+            return
         }
         // of the analysis: the chain and its burn-in, what is recorded, a variable given to a joint move
         if noteAnalysis(target: nil, value: expression) {

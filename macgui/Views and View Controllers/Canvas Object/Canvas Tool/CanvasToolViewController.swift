@@ -146,26 +146,35 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
     /// The window that shows the consensus tree of a Tree Set Summary tool.
     private(set) var consensusWindowController: TreeCloseUpWindowController?
     
-    /// Work out the majority-rule consensus of the trees and show it.
+    /// Work out the tree that sums up the trees (the consensus, or the MAP or MCC tree) and show it.
     func showConsensusTree() {
         guard let summary = self.tool as? TreeSetSummary else { return }
-        guard let consensus = summary.consensus() else {
+        func say(_ message: String, _ detail: String = "") {
             let alert = NSAlert()
-            alert.messageText = summary.source == nil ? "Connect a Tree Set tool to this tool." : "The Tree Set tool has no trees yet."
+            alert.messageText = message
+            alert.informativeText = detail
             alert.runModal()
-            return
         }
-        consensusWindowController?.close()
-        let title = summary.threshold <= 0.5 ? "Majority-rule consensus of \(consensus.treeCount) trees"
-            : String(format: "Consensus of %d trees: groups in more than %.0f%% of them", consensus.treeCount, summary.threshold * 100)
-        let options = TreeViewOptions(drawsBranchLengths: summary.drawsBranchLengths) { [weak summary] options in
-            summary?.drawsBranchLengths = options.drawsBranchLengths
+        if summary.source == nil { return say("Connect a Tree Set tool to this tool.") }
+        if !summary.kind.isOfStates && summary.trees.isEmpty { return say("The Tree Set tool has no trees yet.") }
+        // RevBayes makes the MAP and MCC trees, and does one thing at a time
+        if summary.kind != .consensus, summary.analysis.tools.contains(where: { ($0 as? MCMC)?.isRunning ?? false }) {
+            return say("RevBayes is running an analysis.", "The \(summary.kind.title) can be made when the analysis is done.")
         }
-        let controller = TreeCloseUpWindowController(tree: consensus.tree, title: title, options: options)
-        controller.window?.title = summary.threshold <= 0.5 ? "Majority-Rule Consensus of \(consensus.treeCount) Trees" : title
-        consensusWindowController = controller
-        controller.showWindow(self)
-        controller.fillWindow()
+        do {
+            let made = try summary.summaryTree()
+            consensusWindowController?.close()
+            let options = TreeViewOptions(drawsBranchLengths: summary.drawsBranchLengths) { [weak summary] options in
+                summary?.drawsBranchLengths = options.drawsBranchLengths
+            }
+            let controller = TreeCloseUpWindowController(tree: made.tree, title: made.title, options: options)
+            if summary.kind == .consensus && summary.threshold <= 0.5 { controller.window?.title = "Majority-Rule Consensus of \(made.treeCount) Trees" }
+            consensusWindowController = controller
+            controller.showWindow(self)
+            controller.fillWindow()
+        } catch {
+            say("The tree could not be made.", error.localizedDescription)
+        }
     }
     
     // MARK: - Tree Inspector Window
@@ -274,7 +283,7 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
         case let summary as NumberSetSummary:
             return !summary.traces.isEmpty
         case let summary as TreeSetSummary:
-            return !summary.trees.isEmpty
+            return !summary.trees.isEmpty || summary.kind.isOfStates
         case let taxa as ReadTaxa:
             return !taxa.taxa.isEmpty
         case let tool as DataTool:

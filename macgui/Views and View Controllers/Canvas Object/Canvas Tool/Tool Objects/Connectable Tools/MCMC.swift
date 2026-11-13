@@ -352,6 +352,9 @@ class MCMC: DataTool {
     }
 
     static let outputPrefix = "samples"
+    /// The monitors that record states for the nodes of a tree, and the file the tree is written to for summing them up.
+    static let stateMonitors: Set<String> = ["mnJointConditionalAncestralState", "mnStochasticCharacterMap"]
+    static let stateTreeFileName = "samples_state_tree.txt"
 
     /// The complete Rev script of the analysis: data, model, moves, monitors and the run.
     func script(outputDirectory: URL) throws -> Script {
@@ -409,6 +412,17 @@ class MCMC: DataTool {
             lines.append("")
         }
         lines.append("mymodel = model(\(modelScript.anyVariable))")
+        // The states recorded for the nodes of a tree are summed up on that
+        // tree afterwards (in a Tree Set Summary tool): a tree that is not
+        // sampled is written beside them, with the numbers of its nodes.
+        let stateMonitors = customMonitors.filter { $0.isEnabled && $0.missingArguments.isEmpty && MCMC.stateMonitors.contains($0.revName) }
+        if !stateMonitors.isEmpty {
+            let named = stateMonitors.compactMap { monitor in ["tree", "cdbdp", "glhbdsp"].compactMap { monitor.arguments[$0] }.first { !$0.isEmpty } }.first
+            let tree = named ?? modelScript.variables.first { $0.type.hasSuffix("Tree") }?.name
+            if let tree = tree, tree != modelScript.treeVariable {
+                lines.append("write(\(tree), filename=\(ModelRevGenerator.quoted(outputDirectory.appendingPathComponent(MCMC.stateTreeFileName).path)))")
+            }
+        }
         lines.append("")
         lines.append("# What is recorded")
         lines.append("monitors = VectorMonitors()")
@@ -763,6 +777,55 @@ class MCMC: DataTool {
         sendParametersToConnectedTools()
     }
 
+    /// Add the tools that sum up the sampled trees as a script does after its
+    /// chain: a Tree Set tool that collects the trees, with the burn-in the
+    /// script reads them with, and a Tree Set Summary tool for each tree the
+    /// script makes of them (mapTree, mccTree, consensusTree). The tools are
+    /// put to the right of this one. Returns them, the Tree Set first; none if
+    /// the script makes no such tree.
+    @discardableResult
+    func addTreeSummaryTools(for settings: RevAnalysisSettings) -> [ToolObject] {
+        guard !settings.treeSummaries.isEmpty else { return [] }
+        let frame = frameOnCanvas
+        // (a tool for each kind of tree; a script may make the same kind for several characters)
+        let treeSet = TreeSet(frameOnCanvas: frame.offsetBy(dx: 200, dy: 0), analysis: analysis)
+        guard let arrow = Connection(to: treeSet, from: self, type: .treedata) else { return [] }
+        analysis.arrows.append(arrow)
+        // RevBayes' readTreeTrace leaves out the first quarter of the trees unless told otherwise
+        var fraction = 0.25
+        if let written = settings.treeSummaries.compactMap({ $0["burnin"] }).first, let number = Double(written) {
+            if number < 1 {
+                fraction = number
+            } else {
+                // a number of trees: as a share of those the chain is to give
+                let sampled = Double(generations) / Double(max(monitor(.trees).every, 1))
+                fraction = sampled > 0 ? min(number / sampled, 0.99) : fraction
+            }
+        }
+        treeSet.burninFraction = fraction
+        var tools: [ToolObject] = [treeSet]
+        for (row, written) in settings.treeSummaries.enumerated() {
+            guard let kind = TreeSetSummary.Kind(revName: written["kind"] ?? "") else { continue }
+            let summary = TreeSetSummary(frameOnCanvas: frame.offsetBy(dx: 400, dy: CGFloat(row) * 110), analysis: analysis)
+            summary.kind = kind
+            var options: [String] = []
+            for option in (written["options"] ?? "").components(separatedBy: ", ") where !option.isEmpty {
+                if kind == .consensus {
+                    // the consensus is worked out here: only how many of the trees a group has to be in is taken
+                    if option.hasPrefix("cutoff="), let cutoff = Double(option.dropFirst(7)) { summary.threshold = TreeSetSummary.acceptable(cutoff) }
+                } else {
+                    options.append(option)
+                }
+            }
+            summary.options = options.joined(separator: ", ")
+            guard let arrow = Connection(to: summary, from: treeSet, type: .treeSummary) else { continue }
+            analysis.arrows.append(arrow)
+            tools.append(summary)
+        }
+        analysis.tools.append(contentsOf: tools)
+        return tools
+    }
+
     /// What has to be put right before the tool can run. Empty if it is ready.
     func settingsProblems() -> [String] {
         guard let model = self.model else { return ["No Model Tool is connected to its inlet."] }
@@ -808,8 +871,8 @@ class MCMC: DataTool {
     // MARK: - Results
 
     /// The files of the last run with the given extension, one per chain.
-    func outputFiles(withExtension ext: String) -> [URL] {
-        guard let directory = outputDirectory,
+    func outputFiles(withExtension ext: String, in folder: URL? = nil) -> [URL] {
+        guard let directory = folder ?? outputDirectory,
               let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return [] }
         return files.filter { $0.pathExtension == ext && $0.lastPathComponent.hasPrefix(MCMC.outputPrefix) }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
@@ -821,15 +884,43 @@ class MCMC: DataTool {
     }
 
     /// The trees sampled by the last run, run by run (RevBayes writes a file for each).
-    func readSampledTreesByRun() -> [[Tree]] {
+    /// If the tree of the model is not sampled but a monitor writes it with
+    /// values on its branches (mnExtNewick, with the rates of a relaxed model,
+    /// say), the trees are those: each keeps what RevBayes wrote on it.
+    /// - Parameter folder: the folder of the run, if it is not that of the tool's last run.
+    func readSampledTreesByRun(in folder: URL? = nil) -> [[Tree]] {
+        var files = outputFiles(withExtension: "trees", in: folder)
+        if files.isEmpty {
+            let prefix = "\(MCMC.outputPrefix)_mnExtNewick_"
+            let written = outputFiles(withExtension: "txt", in: folder).filter { $0.lastPathComponent.hasPrefix(prefix) }
+            // (of the first such monitor, if there are several)
+            if let first = written.first?.lastPathComponent.dropFirst(prefix.count).prefix(while: { $0.isNumber }) {
+                files = written.filter { $0.lastPathComponent.dropFirst(prefix.count).prefix(while: { $0.isNumber }) == first }
+            }
+        }
         var runs: [[Tree]] = []
-        for file in outputFiles(withExtension: "trees") {
+        for file in files {
             guard let contents = try? String(contentsOf: file, encoding: .utf8) else { continue }
-            // (read as any file of trees is: a rooted tree is written with a
-            // length on its root, which the plain reader of trees does not take)
-            runs.append(TreeFileReader.trees(in: contents))
+            runs.append(MCMC.trees(inTrace: contents))
         }
         return runs
+    }
+
+    /// The trees of a table of sampled trees, as RevBayes writes it. They are
+    /// read as any file of trees is (a rooted tree is written with a length
+    /// on its root, which the plain reader of trees does not take); a tree
+    /// with values on its nodes besides their numbers keeps the text it was read from.
+    class func trees(inTrace contents: String) -> [Tree] {
+        guard contents.range(of: #"\[&(?!index=\d+\])"#, options: .regularExpression) != nil else {
+            return TreeFileReader.trees(in: contents)
+        }
+        var trees: [Tree] = []
+        for line in contents.split(whereSeparator: { $0 == "\n" || $0 == "\r" }) where !line.hasPrefix("#") {
+            guard let last = line.split(separator: "\t").last, last.hasPrefix("("), let tree = TreeFileReader.trees(in: String(last)).first else { continue }
+            tree.annotatedNewick = String(last).trimmingCharacters(in: .whitespaces)
+            trees.append(tree)
+        }
+        return trees
     }
 
     /// The parameters sampled by the last run.

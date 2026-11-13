@@ -1210,6 +1210,77 @@ class RevImportTests: XCTestCase {
         XCTAssertNil(model.scriptAnalysis)
     }
 
+    func testTheTreesAScriptMakesOfItsSamplesBecomeSummaryTools() throws {
+        let script = """
+        moves = VectorMoves()
+        monitors = VectorMonitors()
+        rate ~ dnExponential(10)
+        moves.append( mvScale(rate, weight=1.0) )
+        mymodel = model(rate)
+        monitors.append( mnModel(filename="output/run.log", printgen=10) )
+        mymcmc = mcmc(mymodel, monitors, moves)
+        mymcmc.run(generations=1000)
+        trace = readTreeTrace("output/run.trees", treetype="clock", burnin=0.2)
+        map_tree = mapTree(trace, file="output/map.tree", conditionalAges=TRUE, mean=FALSE)
+        mccTree(trace, file="output/mcc.tree")
+        consensusTree(trace, file="output/con.tree", cutoff=0.75)
+        """
+        let imported = model.readRev(script)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        let settings = try XCTUnwrap(model.scriptAnalysis)
+        XCTAssertEqual(settings.treeSummaries.map { $0["kind"] }, ["mapTree", "mccTree", "consensusTree"])
+        XCTAssertEqual(settings.treeSummaries.map { $0["burnin"] }, ["0.2", "0.2", "0.2"])
+        XCTAssertEqual(settings.treeSummaries[0]["options"], "conditionalAges=TRUE, mean=FALSE")
+
+        // the tools: a Tree Set after the MCMC Tool, and a Tree Set Summary for each tree
+        let sampler = MCMC(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)
+        analysis.tools.append(sampler)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: sampler, from: model, type: .purple)))
+        let tools = sampler.addTreeSummaryTools(for: settings)
+        let treeSet = try XCTUnwrap(tools.first as? TreeSet)
+        XCTAssertEqual(treeSet.burninFraction, 0.2, accuracy: 1e-9)
+        let summaries = tools.compactMap { $0 as? TreeSetSummary }
+        XCTAssertEqual(summaries.map { $0.kind }, [.map, .mcc, .consensus])
+        XCTAssertEqual(summaries[0].options, "conditionalAges=TRUE, mean=FALSE")
+        XCTAssertEqual(summaries[2].threshold, 0.75, accuracy: 1e-9)
+        XCTAssertTrue(summaries.allSatisfy { $0.source === treeSet })
+        XCTAssertTrue(analysis.tools.contains { $0 === summaries[1] })
+        let copy = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: NSKeyedArchiver.archivedData(withRootObject: summaries[0])) as? TreeSetSummary)
+        XCTAssertEqual(copy.kind, .map)
+        XCTAssertEqual(copy.options, "conditionalAges=TRUE, mean=FALSE")
+
+        // the states sampled for the nodes of a tree, summed up after the chain
+        model.readRev(script.replacingOccurrences(of: "trace = readTreeTrace", with: """
+        anc_states = readAncestralStateTrace("output/states.txt")
+        anc_tree = ancestralStateTree(tree=phylogeny, ancestral_state_trace_vector=anc_states, include_start_states=false, file="output/ase.tree", burnin=0.1, summary_statistic="MAP", site=1, nStates=2*2)
+        maps = readAncestralStateTrace("output/maps.log")
+        char_map_tree = characterMapTree(tree=phylogeny,
+                         ancestral_state_trace_vector=maps,
+                         character_file="output/character.tree",
+                         posterior_file="output/posterior.tree",
+                         burnin=0.1,
+                         num_time_slices=500)
+        trace = readTreeTrace
+        """))
+        let states = try XCTUnwrap(model.scriptAnalysis?.treeSummaries.prefix(2))
+        XCTAssertEqual(states.map { $0["kind"] }, ["ancestralStateTree", "characterMapTree"])
+        XCTAssertEqual(states.first?["options"], "include_start_states=FALSE, summary_statistic=\"MAP\", site=1, nStates=4")
+        XCTAssertEqual(states.first?["burnin"], "0.1")
+        XCTAssertEqual(states.last?["options"], "num_time_slices=500")
+        XCTAssertEqual(TreeSetSummary.Kind(revName: "characterMapTree"), .characterMap)
+        XCTAssertEqual(TreeSetSummary.values(of: "anc_state_1", inAnnotatedNewick: "tree TREE1 = [&R]((A[&index=1,anc_state_1=0]:1,B[&index=2,anc_state_1=1]:1)[&index=4,posterior=1.0,anc_state_1=1,anc_state_1_pp=0.75]:1,C[&index=3]:2)[&index=5,anc_state_1=0];"),
+                       ["1", "0"])
+
+        // a trace of trees read before the model is of an earlier analysis: its tree is one that is read
+        let earlier = model.readRev("""
+        trees = readTreeTrace("output/earlier.trees", treetype="clock")
+        maptree = mapTree(trace=trees)
+        rate ~ dnExponential(10)
+        """)
+        _ = earlier
+        XCTAssertTrue(model.scriptAnalysis?.treeSummaries.isEmpty ?? true)
+    }
+
     func testVectorsAndNestedPlates() throws {
         let imported = model.readRev("""
         alpha <- v(1, 1, 1, 1)

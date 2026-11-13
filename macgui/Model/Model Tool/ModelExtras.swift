@@ -254,10 +254,13 @@ class RevAnalysisSettings: NSObject, NSCoding {
     var customMonitors: [CustomMonitorSetting] = []
     /// Moves on several variables together.
     var jointMoves: [JointMoveSetting] = []
+    /// The trees that sum up the sampled trees after the chain, each with its "kind" (mapTree, mccTree
+    /// or consensusTree), the "burnin" its trace was read with, and its further "options" as written in Rev.
+    var treeSummaries: [[String: String]] = []
 
     var isEmpty: Bool {
         return generations == nil && burnin == nil && runs == nil && parametersEvery == nil && treesEvery == nil
-            && screenEvery == nil && customMonitors.isEmpty && jointMoves.isEmpty
+            && screenEvery == nil && customMonitors.isEmpty && jointMoves.isEmpty && treeSummaries.isEmpty
     }
 
     override init() {
@@ -275,6 +278,7 @@ class RevAnalysisSettings: NSObject, NSCoding {
         }
         coder.encode(customMonitors, forKey: "customMonitors")
         coder.encode(jointMoves, forKey: "jointMoves")
+        coder.encode(treeSummaries, forKey: "treeSummaries")
     }
 
     required init?(coder: NSCoder) {
@@ -287,5 +291,6 @@ class RevAnalysisSettings: NSObject, NSCoding {
         screenEvery = RevAnalysisSettings.number(coder, "screenEvery")
         customMonitors = coder.decodeObject(forKey: "customMonitors") as? [CustomMonitorSetting] ?? []
         jointMoves = coder.decodeObject(forKey: "jointMoves") as? [JointMoveSetting] ?? []
+        treeSummaries = coder.decodeObject(forKey: "treeSummaries") as? [[String: String]] ?? []
     }
 }

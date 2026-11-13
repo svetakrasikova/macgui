@@ -22,18 +22,26 @@ class Tree: NSObject, NSCoding {
     
     
     enum Key: String {
-        case root, nodeCoordinates
+        case root, nodeCoordinates, annotatedNewick
     }
+
+    /// The tree as RevBayes wrote it, if it wrote values on the nodes besides
+    /// their numbers (the rates of the branches, say, as mnExtNewick does):
+    /// in Newick format with those values as comments. The tree itself holds
+    /// only names and lengths; this is what RevBayes is given to sum up.
+    var annotatedNewick: String?
     
     
     func encode(with coder: NSCoder) {
         coder.encode(root, forKey: Key.root.rawValue)
         coder.encode(nodeCoordinates, forKey: Key.nodeCoordinates.rawValue)
+        coder.encode(annotatedNewick, forKey: Key.annotatedNewick.rawValue)
     }
     
     required init?(coder: NSCoder) {
         root = coder.decodeObject(forKey: Key.root.rawValue) as! Node
         nodeCoordinates = coder.decodeObject(forKey: Key.nodeCoordinates.rawValue) as? [NSPoint] ?? []
+        annotatedNewick = coder.decodeObject(forKey: Key.annotatedNewick.rawValue) as? String
     }
     
     init(root: Node) {

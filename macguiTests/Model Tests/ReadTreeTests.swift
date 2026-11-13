@@ -1080,6 +1080,100 @@ class ReadTreeTests: XCTestCase {
         XCTAssertEqual(TreeViewOptions.scaleLength(forHeight: 0), 0)
     }
 
+    func testRevBayesMakesTheMAPAndMCCTreesOfATreeSet() throws {
+        // four trees without a root: three have (A, B), all have (D, E)
+        let unrooted = TreeFileReader.trees(in: """
+        ((A:0.1,B:0.2):0.05,C:0.3,(D:0.1,E:0.1):0.2);
+        ((A:0.12,B:0.2):0.06,C:0.3,(D:0.1,E:0.1):0.2);
+        ((A:0.1,C:0.2):0.05,B:0.3,(D:0.1,E:0.1):0.2);
+        ((A:0.1,B:0.2):0.05,C:0.3,(D:0.1,E:0.1):0.2);
+        """)
+        XCTAssertEqual(unrooted[0].newick, "((A:0.1,B:0.2):0.05,C:0.3,(D:0.1,E:0.1):0.2);")
+        XCTAssertEqual(TreeSetSummary.posteriors(inAnnotatedNewick: "((A[&index=5]:0.1,B[&index=4]:0.2)[&index=6]:0.05[&posterior=0.750000,brlen_95%_HPD={0.05,0.05}],C[&index=3]:0.2)[&index=8]:0.0[&posterior=1.000000];"),
+                       [0.75, 1.0])
+        func taxa(_ node: Node) -> Set<String> { Set(node.passDown().filter { $0.isLeaf }.map { $0.name }) }
+
+        let analysis = Analysis()
+        let treeSet = TreeSet(frameOnCanvas: frame, analysis: analysis)
+        let summary = TreeSetSummary(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools += [treeSet, summary]
+        analysis.arrows.append(try XCTUnwrap(Connection(to: summary, from: treeSet, type: .treeSummary)))
+        treeSet.burninFraction = 0
+        treeSet.importTreesFrom(URL(fileURLWithPath: "/tmp/unrooted.trees"), trees: unrooted, overwrite: true)
+        treeSet.outgroupOverride = ["D", "E"]
+        summary.kind = .map
+        let map = try summary.summaryTree()
+        XCTAssertEqual(map.title, "MAP tree of 4 trees")
+        XCTAssertEqual(Set(map.tree.taxonNames), ["A", "B", "C", "D", "E"])
+        let pair = try XCTUnwrap(map.tree.tSequence.first { taxa($0) == ["A", "B"] }, map.tree.newick)
+        XCTAssertEqual(pair.name, "75", "the share of the trees that have the group")
+        summary.kind = .mcc
+        XCTAssertEqual(try summary.summaryTree().title, "MCC tree of 4 trees")
+        summary.kind = .consensus
+        XCTAssertEqual(try summary.summaryTree().title, "Majority-rule consensus of 4 trees")
+
+        // trees with a root, and an option of RevBayes
+        let rooted = TreeFileReader.trees(in: """
+        (((A:1,B:1):1,C:2):1,(D:1.5,E:1.5):1.5);
+        (((A:1.2,B:1.2):1,C:2.2):1,(D:1.5,E:1.5):1.7);
+        (((A:1,C:1):1,B:2):1,(D:1.5,E:1.5):1.5);
+        """)
+        treeSet.importTreesFrom(URL(fileURLWithPath: "/tmp/rooted.trees"), trees: rooted, overwrite: true)
+        summary.kind = .map
+        summary.options = "conditionalAges=TRUE"
+        let clock = try summary.summaryTree()
+        XCTAssertEqual(clock.treeCount, 3)
+        XCTAssertTrue(clock.tree.isRooted)
+        XCTAssertEqual(try XCTUnwrap(clock.tree.tSequence.first { taxa($0) == ["A", "B"] }).name, "67")
+        // what RevBayes does not take is said
+        summary.options = "noSuchOption=TRUE"
+        XCTAssertThrowsError(try summary.summaryTree())
+    }
+
+    func testTreesWrittenWithValuesOnTheirBranchesAreSummedUpWithThem() throws {
+        // a trace as mnExtNewick writes it: the tree does not change, the rates of its branches do
+        func row(_ n: Int, _ rates: [Double]) -> String {
+            return "\(n)\t-1.0\t-1.0\t0.0\t((A[&index=1,branch_rates=\(rates[0])]:1.0,B[&index=2,branch_rates=\(rates[1])]:1.0)[&index=4,branch_rates=\(rates[2])]:1.0,C[&index=3,branch_rates=\(rates[3])]:2.0)[&index=5,branch_rates=\(rates[3])]:0.0;"
+        }
+        let trace = "Iteration\tPosterior\tLikelihood\tPrior\tTree\n" + [row(0, [0.1, 0.2, 0.3, 0.4]), row(10, [0.3, 0.2, 0.5, 0.4]), row(20, [0.2, 0.2, 0.4, 0.4])].joined(separator: "\n") + "\n"
+        let trees = MCMC.trees(inTrace: trace)
+        XCTAssertEqual(trees.count, 3)
+        XCTAssertEqual(trees[0].taxonNames.sorted(), ["A", "B", "C"])
+        XCTAssertEqual(trees[1].annotatedNewick?.hasPrefix("((A[&index=1,branch_rates=0.3]:1.0"), true)
+        // a trace with nothing but the numbers of the nodes is read as before
+        let plain = MCMC.trees(inTrace: "Iteration\ttree\n0\t((A[&index=1]:1.0,B[&index=2]:1.0)[&index=4]:1.0,C[&index=3]:2.0)[&index=5]:0.0;\n")
+        XCTAssertEqual(plain.count, 1)
+        XCTAssertNil(plain[0].annotatedNewick)
+        // kept with the document
+        let copy = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: NSKeyedArchiver.archivedData(withRootObject: trees[2])) as? Tree)
+        XCTAssertEqual(copy.annotatedNewick, trees[2].annotatedNewick)
+
+        // the files of a run: with no tree sampled, the trees are those of the mnExtNewick monitor
+        let folder = directory.appendingPathComponent("ext-run")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try trace.write(to: folder.appendingPathComponent("samples_mnExtNewick_1.txt"), atomically: true, encoding: .utf8)
+        try "other".write(to: folder.appendingPathComponent("samples_mnStochasticVariable_2.txt"), atomically: true, encoding: .utf8)
+        let analysis = Analysis()
+        let mcmc = MCMC(frameOnCanvas: frame, analysis: analysis)
+        XCTAssertEqual(mcmc.readSampledTreesByRun(in: folder).map { $0.count }, [3])
+
+        // RevBayes sums up the rates on the MAP tree
+        let treeSet = TreeSet(frameOnCanvas: frame, analysis: analysis)
+        let summary = TreeSetSummary(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools += [mcmc, treeSet, summary]
+        analysis.arrows.append(try XCTUnwrap(Connection(to: summary, from: treeSet, type: .treeSummary)))
+        treeSet.burninFraction = 0
+        treeSet.importTreesFrom(URL(fileURLWithPath: "/tmp/rates.trees"), trees: trees, overwrite: true)
+        summary.kind = .map
+        let map = try summary.summaryTree()
+        XCTAssertEqual(map.treeCount, 3)
+        let written = try XCTUnwrap(map.tree.annotatedNewick)
+        XCTAssertTrue(written.contains("branch_rates_range={0.1,0.3}"), written)
+        XCTAssertTrue(written.contains("branch_rates=0.2"), written)
+        let file = try summary.treeFileText()
+        XCTAssertTrue(file.hasPrefix("#NEXUS") && file.contains("tree summary = [&R](") && file.contains("branch_rates_range="), file)
+    }
+
     func testTheConsensusHasTheMeanLengthsOfItsBranches() throws {
         // three rooted trees; two have (Human, Chimp), all have (Orangutan, Gibbon)
         let trees = TreeFileReader.trees(in: """
@@ -2264,6 +2358,7 @@ class ReadTreeTests: XCTestCase {
                     let sampler = MCMC(frameOnCanvas: frame, analysis: analysis)
                     if let arrow = Connection(to: sampler, from: model, type: .purple) { analysis.arrows.append(arrow) }
                     analysis.tools = readers + [model, sampler]
+                    var summaryTools: [ToolObject] = []
                     // laid out from left to right: what is read, the model, the analysis
                     for (row, reader) in readers.enumerated() {
                         reader.frameOnCanvas = NSRect(x: 80, y: 80 + CGFloat(row) * 110, width: 64, height: 64)
@@ -2271,6 +2366,8 @@ class ReadTreeTests: XCTestCase {
                     let middle = 80 + CGFloat(max(readers.count - 1, 0)) * 55
                     model.frameOnCanvas = NSRect(x: 280, y: middle, width: 64, height: 64)
                     sampler.frameOnCanvas = NSRect(x: 480, y: middle, width: 64, height: 64)
+                    // the trees the script makes of its samples after the chain: a Tree Set and its summaries
+                    if let settings = model.scriptAnalysis { summaryTools = sampler.addTreeSummaryTools(for: settings) }
                     let source = DataSource()
                     source.analyses = [analysis]
                     let data = NSKeyedArchiver.archivedData(withRootObject: source)
@@ -2303,6 +2400,45 @@ class ReadTreeTests: XCTestCase {
                             let outcome = bridge.sourceFile(scriptFile.path)
                             let printed = bridge.takeOutput() ?? ""
                             documentOutcome = outcome == 0 ? "document runs" : "DOCUMENT FAILS: " + String(MCMC.errorReport(in: printed).suffix(240)).replacingOccurrences(of: "\n", with: " | ")
+                            // the trees it sampled, summed up as its Tree Set Summary tools would
+                            let allSummaries = reopened.tools.compactMap { $0 as? TreeSetSummary }
+                            let summaries = allSummaries.filter { $0.kind != .consensus && !$0.kind.isOfStates }
+                            // the states it recorded, summed up on its tree
+                            if outcome == 0 {
+                                for summary in allSummaries where summary.kind.isOfStates {
+                                    do {
+                                        let made = try summary.stateTree(in: out)
+                                        documentOutcome += "; \(summary.kind.revName) made of \(made.treeCount) samples"
+                                    } catch {
+                                        documentOutcome += "; SUMMARY FAILS (\(summary.kind.revName)): " + String("\(error.localizedDescription)".suffix(220)).replacingOccurrences(of: "\n", with: " | ")
+                                    }
+                                }
+                            }
+                            let sampled = again.readSampledTreesByRun(in: out).flatMap { $0 }
+                            if outcome == 0, !summaries.isEmpty, let treeSet = reopened.tools.compactMap({ $0 as? TreeSet }).first {
+                                if sampled.isEmpty {
+                                    documentOutcome += "; no trees sampled in 10 generations to sum up"
+                                } else {
+                                    treeSet.burninFraction = 0
+                                    treeSet.replaceTrees(from: again, with: sampled)
+                                    for summary in summaries {
+                                        do {
+                                            let made = try summary.summaryTree()
+                                            // (values the sampled trees carry on their branches, summed up on the tree)
+                                            var carried = Set<String>()
+                                            if sampled.first?.annotatedNewick != nil, let text = made.tree.annotatedNewick,
+                                               let pattern = try? NSRegularExpression(pattern: "[\\[,]&?([A-Za-z_][A-Za-z0-9_.]*)_range=") {
+                                                for match in pattern.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+                                                    if let range = Range(match.range(at: 1), in: text) { carried.insert(String(text[range])) }
+                                                }
+                                            }
+                                            documentOutcome += "; \(summary.kind.revName) made" + (carried.isEmpty ? "" : " with " + carried.sorted().joined(separator: ", "))
+                                        } catch {
+                                            documentOutcome += "; SUMMARY FAILS (\(summary.kind.revName)): " + String("\(error.localizedDescription)".suffix(200)).replacingOccurrences(of: "\n", with: " | ")
+                                        }
+                                    }
+                                }
+                            }
                             if outcome != 0 {
                                 try? script.text.write(to: candidates.appendingPathComponent(id + ".document.Rev"), atomically: true, encoding: .utf8)
                                 try? printed.write(to: candidates.appendingPathComponent(id + ".document-output.txt"), atomically: true, encoding: .utf8)
@@ -2321,6 +2457,9 @@ class ReadTreeTests: XCTestCase {
                         if let value = settings.runs, value > 1 { taken.append("\(value) runs") }
                         if !settings.customMonitors.isEmpty { taken.append(settings.customMonitors.map { $0.revName }.joined(separator: " + ")) }
                         if !settings.jointMoves.isEmpty { taken.append(settings.jointMoves.map { $0.revName }.joined(separator: " + ")) }
+                    }
+                    if !summaryTools.isEmpty {
+                        taken.append("summary tools " + summaryTools.compactMap { ($0 as? TreeSetSummary)?.kind.revName }.joined(separator: " + "))
                     }
                     if !taken.isEmpty { documentOutcome += (documentOutcome.isEmpty ? "" : "; ") + "from the script: " + taken.joined(separator: ", ") }
                                         index += "| \(id) | \(kind) | \(connected.joined(separator: ", ")) | \(documentOutcome.isEmpty ? String(detail.prefix(160)).replacingOccurrences(of: "|", with: "/") : documentOutcome.replacingOccurrences(of: "|", with: "/")) |\n"
