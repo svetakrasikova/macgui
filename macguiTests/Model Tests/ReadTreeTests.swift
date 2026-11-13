@@ -2105,6 +2105,15 @@ class ReadTreeTests: XCTestCase {
         try FileManager.default.createDirectory(at: candidates, withIntermediateDirectories: true)
         var report = ""
         var tally: [String: Int] = [:]
+        // Documents of the tutorials are made too, if a file called "make-tutorial-documents" is beside the tutorials.
+        var documents: URL?
+        if FileManager.default.fileExists(atPath: FileManager.default.temporaryDirectory.appendingPathComponent("make-tutorial-documents").path) {
+            let place = FileManager.default.temporaryDirectory.appendingPathComponent("tutorial-documents")
+            try? FileManager.default.removeItem(at: place)
+            try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+            documents = place
+        }
+        var index = "| Tutorial script | State | Files connected | Outcome |\n|---|---|---|---|\n"
         for folder in folders {
             let scripts = ((try? FileManager.default.contentsOfDirectory(at: folder.appendingPathComponent("scripts"), includingPropertiesForKeys: nil)) ?? [])
                 .filter { $0.pathExtension == "Rev" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
@@ -2132,6 +2141,8 @@ class ReadTreeTests: XCTestCase {
                 var connected: [String] = []
                 // every matrix the script reads, in the order it reads them
                 var all: [DataMatrix] = []
+                // (and which file each came from: a Read Data tool for each, when documents are made)
+                var matricesOfFiles: [(file: URL, matrices: [DataMatrix])] = []
                 for dataFile in filesRead(by: ["readDiscreteCharacterData", "readContinuousCharacterData", "readCharacterDataDelimited", "readCharacterData"], in: text, root: folder) {
                     if let matrices = try? ReadData(frameOnCanvas: frame, analysis: analysis).readMatrixDataTask(dataFile), !matrices.isEmpty {
                         // (a folder of alignments gives them all)
@@ -2139,6 +2150,7 @@ class ReadTreeTests: XCTestCase {
                         // (and a file of several matrices gives them all, where the script picks one by its number)
                         let picksOne = text.range(of: "\\)\\s*\\[\\s*[A-Za-z_0-9]+\\s*\\]", options: .regularExpression) != nil && matrices.count > 1
                         all.append(contentsOf: isFolder || picksOne ? matrices : [matrices[0]])
+                        matricesOfFiles.append((dataFile, isFolder || picksOne ? matrices : [matrices[0]]))
                         connected.append("data \(dataFile.lastPathComponent) (\(matrices[0].dataType)\(isFolder ? ", \(matrices.count) alignments" : ""))")
                     } else {
                         connected.append("data \(dataFile.lastPathComponent) NOT READ BY READ DATA")
@@ -2154,6 +2166,7 @@ class ReadTreeTests: XCTestCase {
                            !connected.contains(where: { $0.contains(file.lastPathComponent) }),
                            let matrices = try? ReadData(frameOnCanvas: frame, analysis: analysis).readMatrixDataTask(file), !matrices.isEmpty {
                             all.append(matrices[0])
+                            matricesOfFiles.append((file, [matrices[0]]))
                             connected.append("data \(file.lastPathComponent) (\(matrices[0].dataType))")
                         }
                         searched = end..<text.endIndex
@@ -2235,16 +2248,98 @@ class ReadTreeTests: XCTestCase {
                         detail = "\(error)"
                     }
                 }
+                // A document of the analysis, for the user to open: the tools that read its files, the Model
+                // Tool and an MCMC Tool, connected; then opened again and run briefly, as the user would run it.
+                var documentOutcome = ""
+                if let documents = documents, !second.nodes.isEmpty {
+                    var readers: [ToolObject] = analysis.tools.filter { $0 !== model }
+                    for (file, matrices) in matricesOfFiles {
+                        let reader = ReadData(frameOnCanvas: frame, analysis: analysis)
+                        reader.alignedDataMatrices = matrices.filter { $0.homologyEstablished }
+                        reader.unalignedDataMatrices = matrices.filter { !$0.homologyEstablished }
+                        _ = file
+                        if let arrow = Connection(to: model, from: reader, type: .alignedData) { analysis.arrows.append(arrow) }
+                        readers.insert(reader, at: readers.count)
+                    }
+                    let sampler = MCMC(frameOnCanvas: frame, analysis: analysis)
+                    if let arrow = Connection(to: sampler, from: model, type: .purple) { analysis.arrows.append(arrow) }
+                    analysis.tools = readers + [model, sampler]
+                    // laid out from left to right: what is read, the model, the analysis
+                    for (row, reader) in readers.enumerated() {
+                        reader.frameOnCanvas = NSRect(x: 80, y: 80 + CGFloat(row) * 110, width: 64, height: 64)
+                    }
+                    let middle = 80 + CGFloat(max(readers.count - 1, 0)) * 55
+                    model.frameOnCanvas = NSRect(x: 280, y: middle, width: 64, height: 64)
+                    sampler.frameOnCanvas = NSRect(x: 480, y: middle, width: 64, height: 64)
+                    let source = DataSource()
+                    source.analyses = [analysis]
+                    let data = NSKeyedArchiver.archivedData(withRootObject: source)
+                    let kind = ["RUNS": "runs", "BUILDS": "runs", "WAITING": "waiting for data", "REVBAYES": "fails in RevBayes",
+                                "UNRESOLVED": "not ready to run", "PROBLEMS": "partly read"][status] ?? "other"
+                    let place = documents.appendingPathComponent(kind)
+                    try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+                    try data.write(to: place.appendingPathComponent(id + ".revgui"))
+                    try? text.write(to: place.appendingPathComponent(id + ".Rev"), atomically: true, encoding: .utf8)
+                    // opened again, as from the file, and run through its MCMC Tool for a few generations
+                    if text.contains("fnCodon") {
+                        // (a codon model on a whole gene takes hours for a few generations)
+                        documentOutcome = "document not run here: a codon model is too slow to try"
+                    } else if status == "RUNS" || status == "BUILDS",
+                       let opened = NSKeyedUnarchiver.unarchiveObject(with: data) as? DataSource, let reopened = opened.analyses.first,
+                       let again = reopened.tools.compactMap({ $0 as? MCMC }).first {
+                        keptAnalyses.append(reopened)
+                        let out = directory.appendingPathComponent(id + "-document")
+                        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+                        do {
+                            again.generations = 10
+                            again.burnin = 0
+                            let script = try again.script(outputDirectory: out)
+                            for (matrix, url) in script.dataFiles { try matrix.writeDataFile(dataFileURL: url) }
+                            let scriptFile = out.appendingPathComponent("analysis.Rev")
+                            try (script.text.hasPrefix("# Written") && reopened.tools.compactMap({ ($0 as? Model)?.seed }).first == nil
+                                 ? script.text.replacingOccurrences(of: "clear()\n", with: "clear()\nseed(4)\n") : script.text)
+                                .write(to: scriptFile, atomically: true, encoding: .utf8)
+                            _ = bridge.takeOutput()
+                            let outcome = bridge.sourceFile(scriptFile.path)
+                            let printed = bridge.takeOutput() ?? ""
+                            documentOutcome = outcome == 0 ? "document runs" : "DOCUMENT FAILS: " + String(MCMC.errorReport(in: printed).suffix(240)).replacingOccurrences(of: "\n", with: " | ")
+                            if outcome != 0 {
+                                try? script.text.write(to: candidates.appendingPathComponent(id + ".document.Rev"), atomically: true, encoding: .utf8)
+                                try? printed.write(to: candidates.appendingPathComponent(id + ".document-output.txt"), atomically: true, encoding: .utf8)
+                            }
+                        } catch ModelRevError.problems(let problems) {
+                            documentOutcome = "DOCUMENT NOT READY: " + (problems.first ?? "")
+                        } catch {
+                            documentOutcome = "DOCUMENT NOT READY: \(error)"
+                        }
+                    }
+// (what the document's MCMC Tool took up from the script)
+                    var taken: [String] = []
+                    if let settings = model.scriptAnalysis {
+                        if let value = settings.generations { taken.append("\(value) generations") }
+                        if let value = settings.burnin { taken.append("burn-in \(value)") }
+                        if let value = settings.runs, value > 1 { taken.append("\(value) runs") }
+                        if !settings.customMonitors.isEmpty { taken.append(settings.customMonitors.map { $0.revName }.joined(separator: " + ")) }
+                        if !settings.jointMoves.isEmpty { taken.append(settings.jointMoves.map { $0.revName }.joined(separator: " + ")) }
+                    }
+                    if !taken.isEmpty { documentOutcome += (documentOutcome.isEmpty ? "" : "; ") + "from the script: " + taken.joined(separator: ", ") }
+                                        index += "| \(id) | \(kind) | \(connected.joined(separator: ", ")) | \(documentOutcome.isEmpty ? String(detail.prefix(160)).replacingOccurrences(of: "|", with: "/") : documentOutcome.replacingOccurrences(of: "|", with: "/")) |\n"
+                    // (written as it grows: a run that RevBayes does not come back from loses nothing)
+                    try? index.write(to: documents.appendingPathComponent("index.md"), atomically: true, encoding: .utf8)
+                }
                 // everything that was said of the script, with nothing connected and with its data
                 let said = ["NOTHING CONNECTED"] + first.notes.map { "\($0.line)\t[\($0.text)]\t\($0.reason)" }
                     + ["WITH ITS DATA"] + second.notes.map { "\($0.line)\t[\($0.text)]\t\($0.reason)" }
                 try? said.joined(separator: "\n").write(to: candidates.appendingPathComponent(id + ".notes.txt"), atomically: true, encoding: .utf8)
                 tally[status, default: 0] += 1
-                report += "\(status)\t\(id)\t\(second.nodes.count) nodes\t\(connected.joined(separator: ", "))\(continuous ? " [continuous data]" : "")\t\(detail)\n"
+                report += "\(status)\t\(id)\t\(second.nodes.count) nodes\t\(connected.joined(separator: ", "))\(continuous ? " [continuous data]" : "")\t\(detail)\(documentOutcome.isEmpty ? "" : "\t" + documentOutcome)\n"
             }
         }
         report += "\n" + tally.sorted { $0.key < $1.key }.map { "\($0.value)\t\($0.key)" }.joined(separator: "\n") + "\n"
         try report.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("tutorials-report.txt"), atomically: true, encoding: .utf8)
+        if let documents = documents {
+            try index.write(to: documents.appendingPathComponent("index.md"), atomically: true, encoding: .utf8)
+        }
     }
 
     func testWhichTutorialDataFilesReadDataCanRead() throws {

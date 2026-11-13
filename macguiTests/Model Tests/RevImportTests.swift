@@ -845,9 +845,24 @@ class RevImportTests: XCTestCase {
         a.setValue(1.0)
         b ~ dnExponential(1.0)
         moves.append( mvScale(b, weight=1.0) )
-        joint = mvUpDownScale(weight=1.0)
+        moves.append( mvScale(weight=1.0) )
         """)
         XCTAssertNil(other.nodes.first { $0.parameterName == "a" }?.preferredMoves)
+        // nor is a variable held that a joint move acts on
+        let third = Model(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)
+        third.readRev("""
+        moves = VectorMoves()
+        a ~ dnExponential(1.0)
+        a.setValue(1.0)
+        b ~ dnExponential(1.0)
+        moves.append( mvScale(b, weight=1.0) )
+        joint = mvUpDownScale(weight=2.0)
+        joint.addVariable(a, up=TRUE)
+        joint.addVariable(b, up=FALSE)
+        moves.append( joint )
+        """)
+        XCTAssertNil(third.nodes.first { $0.parameterName == "a" }?.preferredMoves)
+        XCTAssertEqual(third.scriptAnalysis?.jointMoves.first?.summary, "a \u{2191}, b \u{2193}")
     }
 
     func testTheSeedOfAScriptIsKeptWithTheModel() throws {
@@ -1127,6 +1142,72 @@ class RevImportTests: XCTestCase {
         try ("clear()\n" + script.text + "\nmymodel = model(\(script.anyVariable))\n").write(to: file, atomically: true, encoding: .utf8)
         _ = bridge.takeOutput()
         XCTAssertEqual(bridge.sourceFile(file.path), 0, (bridge.takeOutput() ?? "") + script.text)
+    }
+
+    func testWhatAScriptSaysOfTheAnalysisIsKeptForTheMCMCTool() throws {
+        let script = """
+        moves = VectorMoves()
+        monitors = VectorMonitors()
+        rate ~ dnExponential(10)
+        moves.append( mvScale(rate, weight=1.0) )
+        avmvn = mvAVMVN(weight=20)
+        for (i in 1:3) {
+            x[i] ~ dnExponential(rate)
+            moves.append( mvScale(x[i], weight=1.0) )
+            avmvn.addVariable(x[i])
+        }
+        avmvn.addVariable(rate)
+        moves.append( avmvn )
+        mymodel = model(rate)
+        monitors.append( mnModel(filename="output/run.log", printgen=25) )
+        monitors.append( mnScreen(printgen=500, rate) )
+        mymcmc = mcmc(mymodel, monitors, moves, nruns=2, combine="mixed")
+        mymcmc.burnin(generations=2000, tuningInterval=100)
+        mymcmc.run(generations=50000)
+        """
+        let imported = model.readRev(script)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        let settings = try XCTUnwrap(model.scriptAnalysis)
+        XCTAssertEqual(settings.generations, 50000)
+        XCTAssertEqual(settings.burnin, 2000)
+        XCTAssertEqual(settings.tuningInterval, 100)
+        XCTAssertEqual(settings.runs, 2)
+        XCTAssertEqual(settings.parametersEvery, 25)
+        XCTAssertEqual(settings.screenEvery, 500)
+        XCTAssertEqual(settings.jointMoves.map { $0.revName }, ["mvAVMVN"])
+        XCTAssertEqual(settings.jointMoves.first?.variables, ["x", "rate"], "every element of x is all of x")
+        XCTAssertEqual(settings.jointMoves.first?.weight, 20)
+
+        // an MCMC Tool that is as it was made takes them up when it is connected to the model
+        let sampler = MCMC(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)
+        analysis.tools.append(sampler)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: sampler, from: model, type: .purple)))
+        XCTAssertEqual(sampler.generations, 50000)
+        XCTAssertEqual(sampler.burnin, 2000)
+        XCTAssertEqual(sampler.runs, 2)
+        XCTAssertEqual(sampler.monitor(.parameters).every, 25)
+        XCTAssertEqual(sampler.jointMoves.count, 1)
+        let written = try sampler.script(outputDirectory: directory).text
+        XCTAssertTrue(written.contains("joint_move_1 = mvAVMVN(weight=20.0)"), written)
+        XCTAssertTrue(written.contains("for (i in 1:3) {\n    joint_move_1.addVariable(x[i])\n}"), written)
+        XCTAssertTrue(written.contains("joint_move_1.addVariable(rate)"), written)
+        XCTAssertTrue(written.contains("nruns=2"), written)
+        XCTAssertTrue(written.contains("mymcmc.burnin(generations=2000, tuningInterval=100)"), written)
+        XCTAssertTrue(written.contains("mymcmc.run(generations=50000)"), written)
+
+        // one the user has changed is left as it is
+        let changed = MCMC(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)
+        changed.generations = 123
+        analysis.tools.append(changed)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: changed, from: model, type: .purple)))
+        XCTAssertEqual(changed.generations, 123)
+
+        // kept with the document; a script that says nothing of the analysis leaves nothing
+        let copy = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: NSKeyedArchiver.archivedData(withRootObject: settings)) as? RevAnalysisSettings)
+        XCTAssertEqual(copy.generations, 50000)
+        XCTAssertEqual(copy.jointMoves.first?.variables, ["x", "rate"])
+        model.readRev("rate ~ dnExponential(10)")
+        XCTAssertNil(model.scriptAnalysis)
     }
 
     func testVectorsAndNestedPlates() throws {

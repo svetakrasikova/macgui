@@ -46,7 +46,12 @@ class Connection: NSObject, NSCoding {
             to.connectTreeData(from: from)
         case .parameterSamples:
             break   // the Number Set is filled when the chain is run
-        case .purple, .numberSummary, .treeSummary, .taxa:
+        case .purple:
+            // An MCMC Tool that is as it was made takes up what the script of the model says of the analysis.
+            if let sampler = to as? MCMC, let model = from as? Model, let settings = model.scriptAnalysis, sampler.hasDefaultSettings {
+                sampler.adopt(settings)
+            }
+        case .numberSummary, .treeSummary, .taxa:
             break   // the tool at the end reads from the tool at the start when it needs to
         case .modelParameter:
             break   // an arrow of a model's graph: the variable holds its parameter itself

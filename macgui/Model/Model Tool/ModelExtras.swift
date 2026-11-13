@@ -234,3 +234,58 @@ extension Distribution {
         return revName.hasPrefix(".") ? String(revName.dropFirst()) : nil
     }
 }
+
+
+/// What a Rev script says of the analysis, besides its model: how long the chain is, how many
+/// chains, what is recorded and how often, and the moves that act on several variables together.
+/// Read with the model and kept with the Model Tool; an MCMC Tool connected to it takes them up.
+@objc(RevAnalysisSettings)
+class RevAnalysisSettings: NSObject, NSCoding {
+
+    var generations: Int?
+    var burnin: Int?
+    var tuningInterval: Int?
+    var runs: Int?
+    /// How often the parameters (mnModel), the tree (mnFile) and the progress line (mnScreen) are recorded.
+    var parametersEvery: Int?
+    var treesEvery: Int?
+    var screenEvery: Int?
+    /// Other monitors of RevBayes' list, with their arguments.
+    var customMonitors: [CustomMonitorSetting] = []
+    /// Moves on several variables together.
+    var jointMoves: [JointMoveSetting] = []
+
+    var isEmpty: Bool {
+        return generations == nil && burnin == nil && runs == nil && parametersEvery == nil && treesEvery == nil
+            && screenEvery == nil && customMonitors.isEmpty && jointMoves.isEmpty
+    }
+
+    override init() {
+        super.init()
+    }
+
+    private static func number(_ coder: NSCoder, _ key: String) -> Int? {
+        return (coder.decodeObject(forKey: key) as? NSNumber)?.intValue
+    }
+
+    func encode(with coder: NSCoder) {
+        for (key, value) in [("generations", generations), ("burnin", burnin), ("tuningInterval", tuningInterval), ("runs", runs),
+                             ("parametersEvery", parametersEvery), ("treesEvery", treesEvery), ("screenEvery", screenEvery)] {
+            coder.encode(value.map { NSNumber(value: $0) }, forKey: key)
+        }
+        coder.encode(customMonitors, forKey: "customMonitors")
+        coder.encode(jointMoves, forKey: "jointMoves")
+    }
+
+    required init?(coder: NSCoder) {
+        generations = RevAnalysisSettings.number(coder, "generations")
+        burnin = RevAnalysisSettings.number(coder, "burnin")
+        tuningInterval = RevAnalysisSettings.number(coder, "tuningInterval")
+        runs = RevAnalysisSettings.number(coder, "runs")
+        parametersEvery = RevAnalysisSettings.number(coder, "parametersEvery")
+        treesEvery = RevAnalysisSettings.number(coder, "treesEvery")
+        screenEvery = RevAnalysisSettings.number(coder, "screenEvery")
+        customMonitors = coder.decodeObject(forKey: "customMonitors") as? [CustomMonitorSetting] ?? []
+        jointMoves = coder.decodeObject(forKey: "jointMoves") as? [JointMoveSetting] ?? []
+    }
+}

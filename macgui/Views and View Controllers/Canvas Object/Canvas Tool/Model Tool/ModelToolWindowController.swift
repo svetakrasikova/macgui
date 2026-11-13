@@ -142,6 +142,12 @@ class ModelToolWindowController: InspectorWindowController {
         if !imported.nodes.isEmpty {
             canvas?.resetCanvasView()
         }
+        // what the script says of the analysis goes to the MCMC Tools the model is connected to
+        if !imported.nodes.isEmpty, let settings = model.scriptAnalysis {
+            for arrow in model.analysis.arrows where arrow.from === model {
+                (arrow.to as? MCMC)?.adopt(settings)
+            }
+        }
         
         // A model of the library is known to be drawn whole. All there can be
         // to say is that it is waiting for its data.

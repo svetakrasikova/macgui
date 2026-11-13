@@ -103,7 +103,8 @@ class ArrowViewController: CanvasObjectViewController, ArrowViewDelegate {
     func willDeleteView(){
         
         if let targetTool = targetTool as? DataTool, let sourceTool = sourceTool as? DataTool {
-            targetTool.propagateAlignedData()
+            // (a Model Tool keeps the data of the Read Data tools that are still connected to it)
+            targetTool.propagateAlignedData(data: targetTool is Model ? targetTool.alignedDataComingIn(without: sourceTool) : [])
             targetTool.propagateUnalignedData()
             targetTool.propagateNumberData()
             targetTool.propagateTreeData(source: sourceTool, removeSource: true)

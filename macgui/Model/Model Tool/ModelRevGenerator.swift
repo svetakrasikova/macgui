@@ -32,6 +32,9 @@ struct ModelRevScript {
     /// The Rev name of a variable of the model, to hand to `model()`.
     var anyVariable: String = ""
 
+    /// For a variable on one plate, by its Rev name: the first and last pass of the plate, and its index.
+    var elementRanges: [String: (first: Int, last: Int, index: String)] = [:]
+
     /// The seed of the random number generator the model asks for, if any. It is not among the
     /// lines: an analysis sets it before them, unless it has a seed of its own.
     var seed: Int?
@@ -282,6 +285,12 @@ class ModelRevGenerator {
         script.treeVariable = treeToSample(ordered)
         script.nodeNames = names
         script.variables = ordered.map { (names[ObjectIdentifier($0)] ?? "", $0.node.type) }
+        // (the passes of the plate of each variable that is on one plate: its elements are named one by one)
+        for node in ordered {
+            let own = plates(of: node)
+            guard own.count == 1, node.elementIndex == nil, let name = names[ObjectIdentifier(node)] else { continue }
+            script.elementRanges[name] = (max(own[0].lowerRange, 1), size(of: own[0]), own[0].index)
+        }
         return script
     }
 
@@ -1074,12 +1083,13 @@ class ModelRevGenerator {
             let dimension = (node.node as? PaletteVariable)?.dimension ?? 0
             return ModelRevGenerator.treeTypes.contains(node.node.type) && dimension == 0 && plates(of: node).isEmpty
         }
+        // (a tree that is fixed, or observed, is not sampled: there is nothing of it to record)
         for node in ordered where node.observedValue != nil {
-            if let tree = parents(of: node).first(where: isTree) {
+            if let tree = parents(of: node).first(where: { isTree($0) && $0.nodeType != .constant && $0.observedValue == nil }) {
                 return names[ObjectIdentifier(tree)]
             }
         }
-        if let tree = ordered.last(where: { isTree($0) && $0.nodeType != .constant }) {
+        if let tree = ordered.last(where: { isTree($0) && $0.nodeType != .constant && $0.observedValue == nil }) {
             return names[ObjectIdentifier(tree)]
         }
         return nil

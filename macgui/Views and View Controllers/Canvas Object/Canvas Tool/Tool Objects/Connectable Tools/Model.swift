@@ -53,6 +53,12 @@ class Model: DataTool {
         didSet { if unitesTaxa != oldValue { NotificationCenter.default.post(name: .didUpdateDocument, object: self) } }
     }
 
+    /// What the script the model was read from says of the analysis (the length of the chain, what is
+    /// recorded, joint moves), for an MCMC Tool connected to the Model Tool to take up. Nil if it says nothing.
+    var scriptAnalysis: RevAnalysisSettings? {
+        didSet { NotificationCenter.default.post(name: .didUpdateDocument, object: self) }
+    }
+
     dynamic var plates: [Plate] = [] {
         didSet {
             NotificationCenter.default.post(name: .didUpdateDocument, object: self)
@@ -118,6 +124,7 @@ class Model: DataTool {
         plates = aDecoder.decodeObject(forKey: Key.plates.rawValue) as? [Plate] ?? []
         seed = (aDecoder.decodeObject(forKey: "seed") as? NSNumber)?.intValue
         unitesTaxa = aDecoder.decodeBool(forKey: "unitesTaxa")
+        scriptAnalysis = aDecoder.decodeObject(forKey: "scriptAnalysis") as? RevAnalysisSettings
         errors = aDecoder.decodeObject(forKey: Key.errors.rawValue) as? [Error] ?? []
         // models saved before trees could be given to a model have no inlet for them
         if !inlets.contains(where: { $0.type == .treedata }) {
@@ -137,6 +144,7 @@ class Model: DataTool {
         coder.encode(plates, forKey: Key.plates.rawValue)
         coder.encode(seed.map { NSNumber(value: $0) }, forKey: "seed")
         coder.encode(unitesTaxa, forKey: "unitesTaxa")
+        coder.encode(scriptAnalysis, forKey: "scriptAnalysis")
         coder.encode(errors, forKey: Key.errors.rawValue)
     }
     

@@ -165,6 +165,31 @@ class MCMC: DataTool {
         didSet { settingsDidChange() }
     }
 
+    /// Whether the settings are still those a new MCMC Tool has: nothing the user chose would be lost by replacing them.
+    var hasDefaultSettings: Bool {
+        return generations == 10000 && burnin == 1000 && runs == 1 && tuningInterval == 0 && jointMoves.isEmpty && customMonitors.isEmpty
+    }
+
+    /// Take up what a script says of the analysis: the length of the chain and its burn-in, the
+    /// number of chains, how often things are recorded, the further monitors and the joint moves.
+    /// What the script does not say is left as it is.
+    func adopt(_ settings: RevAnalysisSettings) {
+        if let value = settings.generations, value > 0 { generations = value }
+        if let value = settings.burnin, value >= 0 { burnin = value }
+        if let value = settings.tuningInterval, value > 0 { tuningInterval = value }
+        if let value = settings.runs, value >= 1 { runs = value }
+        if let value = settings.parametersEvery, value >= 1 { monitor(.parameters).every = value }
+        if let value = settings.treesEvery, value >= 1 { monitor(.trees).every = value }
+        if let value = settings.screenEvery, value >= 1 { monitor(.screen).every = value }
+        if !settings.customMonitors.isEmpty {
+            customMonitors = settings.customMonitors.map { CustomMonitorSetting(revName: $0.revName, every: $0.every, arguments: $0.arguments, isEnabled: $0.isEnabled) }
+        }
+        if !settings.jointMoves.isEmpty {
+            jointMoves = settings.jointMoves.map { JointMoveSetting(revName: $0.revName, weight: $0.weight, variables: $0.variables, directions: $0.directions, isEnabled: $0.isEnabled) }
+        }
+        settingsDidChange()
+    }
+
     /// The Rev name and type of every variable of the connected model.
     func modelVariables() -> [(name: String, type: String)] {
         guard let model = self.model else { return [] }
@@ -366,7 +391,15 @@ class MCMC: DataTool {
             let name = "joint_move_\(index + 1)"
             jointLines.append("\(name) = \(move.revName)(weight=\(ModelRevGenerator.number(move.weight)))")
             for (variable, up) in members {
-                jointLines.append(move.hasDirection ? "\(name).addVariable(\(variable), up=\(up ? "TRUE" : "FALSE"))" : "\(name).addVariable(\(variable))")
+                let direction = move.hasDirection ? ", up=\(up ? "TRUE" : "FALSE")" : ""
+                if let range = modelScript.elementRanges[variable] {
+                    // a variable on a plate is given element by element: together its elements are not one variable of RevBayes
+                    jointLines.append("for (\(range.index) in \(range.first):\(range.last)) {")
+                    jointLines.append("    \(name).addVariable(\(variable)[\(range.index)]\(direction))")
+                    jointLines.append("}")
+                } else {
+                    jointLines.append("\(name).addVariable(\(variable)\(direction))")
+                }
             }
             jointLines.append("moves.append( \(name) )")
         }
@@ -393,7 +426,8 @@ class MCMC: DataTool {
             var arguments: [String] = []
             for parameter in custom.editableParameters {
                 guard let value = custom.arguments[parameter.name], !value.isEmpty else { continue }
-                arguments.append("\(parameter.name)=\(parameter.type == "String" ? ModelRevGenerator.quoted(value) : value)")
+                // (further variables to record, which RevBayes takes without a name)
+                arguments.append(parameter.isEllipsis ? value : "\(parameter.name)=\(parameter.type == "String" ? ModelRevGenerator.quoted(value) : value)")
             }
             let name = "\(MCMC.outputPrefix)_\(custom.revName)_\(index + 1).txt"   // not .log: those are read as parameter samples
             arguments.append("filename=\(ModelRevGenerator.quoted(outputDirectory.appendingPathComponent(name).path))")

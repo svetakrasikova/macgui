@@ -168,9 +168,26 @@ class DataTool: Connectable {
         return self is Simulate || self is Align || self is Bootstrap
     }
     
+    /// The aligned matrices that come in to this tool from every tool connected to it, in the order
+    /// the tools were connected. A Model Tool takes the data of all of them (the genes of a
+    /// partitioned analysis, each read by a Read Data tool of its own).
+    func alignedDataComingIn(adding added: DataTool? = nil, without removed: DataTool? = nil) -> [DataMatrix] {
+        var sources = analysis.arrows.filter { $0.type == .alignedData && $0.to === self }.compactMap { $0.from as? DataTool }
+        sources.removeAll { $0 === removed }
+        if let added = added, !sources.contains(where: { $0 === added }) { sources.append(added) }
+        var all: [DataMatrix] = []
+        for source in sources {
+            for matrix in source.dataMatrices where matrix.homologyEstablished && !all.contains(where: { $0 === matrix }) { all.append(matrix) }
+        }
+        return all
+    }
+
     func connectAlignedData(from: DataTool) throws {
         let alignedMatrices =  from.dataMatrices.filter{$0.homologyEstablished == true}
-        if !alignedMatrices.isEmpty {
+        if !alignedMatrices.isEmpty, self is Model {
+            // (with what the tools connected before it give)
+            propagateAlignedData(data: alignedDataComingIn(adding: from))
+        } else if !alignedMatrices.isEmpty {
             propagateAlignedData(data: alignedMatrices)
         } else if !from.producesDataWhenRun {
             throw Connection.ConnectionError.NoAlignedData
@@ -200,7 +217,8 @@ class DataTool: Connectable {
         let alignedData = self.alignedDataMatrices + unalignedDataMatrices.filter{$0.homologyEstablished == true}
         for connection in self.analysis.arrows {
             if connection.type == .alignedData, connection.from === self, let neighbor = connection.to as? DataTool {
-                neighbor.propagateAlignedData(data: alignedData)
+                // (a Model Tool keeps what its other Read Data tools give it)
+                neighbor.propagateAlignedData(data: neighbor is Model ? neighbor.alignedDataComingIn() : alignedData)
                 neighbor.propagateTreeData(source: self, removeSource: false)
             } else if connection.type == .unalignedData, connection.from === self, let neighbor = connection.to as? DataTool {
                 neighbor.propagateUnalignedData(data: unalignedData)

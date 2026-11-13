@@ -53,6 +53,9 @@ struct RevModelImport {
     /// Whether the script gives each alignment the taxa of the others (alignments of different taxa, in one model).
     var unitesTaxa = false
 
+    /// What the script says of the analysis, besides the model.
+    var analysis = RevAnalysisSettings()
+
     /// The number of statements about the analysis (moves, monitors, MCMC) that were passed over.
     var analysisStatements = 0
 
@@ -1478,6 +1481,11 @@ class RevModelReader {
             }
         }
         if (op == "<-" || op == "=") && (RevModelReader.isAnalysis(value) || RevModelReader.isAnalysisTarget(expression)) {
+            // the chain, or a move on several variables that is given a name
+            if noteAnalysis(target: expression, value: value) {
+                result.analysisStatements += 1
+                return
+            }
             // a move put into a list of moves: moves[i++] = mvScale(x, weight=1)
             noteMove(call: value)
             result.analysisStatements += 1
@@ -1799,6 +1807,144 @@ class RevModelReader {
         }
     }
 
+    // MARK: - The analysis
+
+    /// Joint moves the script has made and given a name to, by that name, until they are put among the moves.
+    private var jointMovesMade: [String: JointMoveSetting] = [:]
+
+    /// A whole number an argument gives, by its name or its place.
+    private func count(_ arguments: [RevArgument], named names: [String], place: Int? = nil) -> Int? {
+        var found = arguments.first { argument in argument.label.map { names.contains($0) } ?? false }?.value
+        if found == nil, let place = place {
+            let unnamed = arguments.filter { $0.label == nil }
+            if place < unnamed.count { found = unnamed[place].value }
+        }
+        guard let value = found, case .number(let number, _)? = evaluate(value), number == number.rounded(), number >= 0, number < 1e12 else { return nil }
+        return Int(number)
+    }
+
+    /// The Rev name of a variable of the model a statement of the analysis names: a variable, or
+    /// the element of one for each pass of the loop it is on (which is the whole of it).
+    private func sampledName(_ expression: RevExpr) -> String? {
+        var base = expression
+        if case .index(let inner, .name(let index)) = expression, frames.contains(where: { $0.index == index }) { base = inner }
+        if let key = elementKey(base), nodes[key] != nil { return ModelRevGenerator.identifier(from: key) }
+        guard case .name(let name) = base, let node = nodes[name], node.nodeType == .randomVariable else { return nil }
+        return ModelRevGenerator.identifier(from: name)
+    }
+
+    /// Take note of a statement about the analysis: the chain, a monitor, a joint move. True if it was one of these.
+    private func noteAnalysis(target: RevExpr?, value: RevExpr) -> Bool {
+        // a joint move, made and named: avmvn = mvAVMVN(weight=100)
+        if case .name(let name)? = target, case .call(.name(let made), let arguments) = value,
+           JointMoveSetting.kinds.contains(where: { $0.revName == made }), frames.isEmpty {
+            var weight = 1.0
+            if let given = arguments.first(where: { $0.label == "weight" })?.value, case .number(let number, _)? = evaluate(given), number > 0 { weight = number }
+            jointMovesMade[name] = JointMoveSetting(revName: made, weight: weight, variables: [], directions: [])
+            return true
+        }
+        // the chain: mymcmc = mcmc(mymodel, monitors, moves, nruns=2)
+        if target != nil, case .call(.name(let made), let arguments) = value, made == "mcmc" || made == "mcmcmc" {
+            if let runs = count(arguments, named: ["nruns"]) , runs >= 1 { result.analysis.runs = runs }
+            return true
+        }
+        guard target == nil, case .call(.member(let base, let method), let arguments) = value else { return false }
+        switch method {
+        case "addVariable":
+            // a variable given to a joint move: avmvn.addVariable(theta[k]); up_down.addVariable(rate, up=TRUE)
+            guard case .name(let name) = base, let move = jointMovesMade[name], let first = arguments.first else { return false }
+            if let variable = sampledName(first.value), !move.variables.contains(variable) {
+                var up = true
+                if let given = arguments.first(where: { $0.label == "up" })?.value, case .bool(let flag)? = evaluate(given) { up = flag }
+                move.variables.append(variable)
+                move.directions.append(up)
+            }
+            return true
+        case "append":
+            guard arguments.count == 1 else { return false }
+            // a joint move put among the moves
+            if case .name("moves") = base, case .name(let name) = arguments[0].value, let move = jointMovesMade[name] {
+                if !result.analysis.jointMoves.contains(where: { $0 === move }) { result.analysis.jointMoves.append(move) }
+                movesKept += 1
+                return true
+            }
+            // something to record: monitors.append( mnModel(filename="...", printgen=10) )
+            if case .name("monitors") = base, case .call(.name(let monitor), let given) = arguments[0].value, monitor.hasPrefix("mn") {
+                noteMonitor(monitor, given)
+                return true
+            }
+            return false
+        case "burnin":
+            if let generations = count(arguments, named: ["generations"], place: 0) { result.analysis.burnin = generations }
+            if let interval = count(arguments, named: ["tuningInterval"], place: 1), interval > 0 { result.analysis.tuningInterval = interval }
+            return true
+        case "run":
+            if let generations = count(arguments, named: ["generations"], place: 0), generations > 0 { result.analysis.generations = generations }
+            return generations(of: base)
+        default:
+            return false
+        }
+    }
+
+    /// Whether what is run is a chain of the analysis (not something else that has a method called run).
+    private func generations(of base: RevExpr) -> Bool {
+        if case .name(let name) = base { return nodes[name] == nil }
+        return true
+    }
+
+    /// A monitor of the script: how often the parameters, the tree and the progress line are
+    /// recorded, or a further monitor of RevBayes' list with its arguments.
+    private func noteMonitor(_ monitor: String, _ arguments: [RevArgument]) {
+        let every = count(arguments, named: ["printgen"]) ?? 1
+        switch monitor {
+        case "mnModel":
+            result.analysis.parametersEvery = max(every, 1)
+        case "mnScreen":
+            result.analysis.screenEvery = max(every, 1)
+        case "mnFile":
+            // the tree, recorded to a file (other things recorded to files of their own are not kept yet)
+            let recordsTree = arguments.contains { argument in
+                guard case .name(let name) = argument.value, let node = nodes[name] else { return false }
+                return ModelRevGenerator.treeTypes.contains(node.node.type)
+            }
+            if recordsTree { result.analysis.treesEvery = max(every, 1) }
+        default:
+            guard let definition = catalog.monitors.first(where: { $0.revName == monitor }) else { return }
+            let all = definition.parameters
+            let ellipsis = all.firstIndex { $0.isEllipsis }
+            var written: [String: String] = [:]
+            func text(_ argument: RevArgument) -> String? {
+                if case .string(let text)? = evaluate(argument.value) { return text }
+                if let text = literalText(argument.value) { return text }
+                if case .name(let name) = argument.value, nodes[name] != nil { return ModelRevGenerator.identifier(from: name) }
+                if let text = modelText(argument.value), !text.contains("@") { return text }
+                return nil
+            }
+            // those given by name
+            for argument in arguments {
+                guard let label = argument.label,
+                      let known = all.first(where: { $0.name == label && !$0.isEllipsis }) ?? all.first(where: { $0.name.hasPrefix(label) && !$0.isEllipsis }),
+                      !CustomMonitorSetting.managedArguments.contains(known.name) else { continue }
+                if let value = text(argument) { written[known.name] = value } else if !known.isOptional { return }
+            }
+            // those given by place: the parameters before "..." that have no value yet, and then, without a name, the further variables to record
+            var further: [String] = []
+            var place = 0
+            for argument in arguments where argument.label == nil {
+                while place < (ellipsis ?? all.count), written[all[place].name] != nil || CustomMonitorSetting.managedArguments.contains(all[place].name) { place += 1 }
+                if place < (ellipsis ?? all.count) {
+                    if let value = text(argument) { written[all[place].name] = value } else if !all[place].isOptional { return }
+                    place += 1
+                } else if ellipsis != nil, let value = text(argument) {
+                    further.append(value)
+                }
+            }
+            if let at = ellipsis, !further.isEmpty { written[all[at].name] = further.joined(separator: ", ") }
+            let setting = CustomMonitorSetting(revName: definition.revName, every: max(every, 1), arguments: written)
+            if setting.missingArguments.isEmpty { result.analysis.customMonitors.append(setting) }
+        }
+    }
+
     /// How many moves of the script were kept with their variables, and whether there was one that was not.
     private var movesKept = 0
     private var movesNotKept = false
@@ -1808,8 +1954,10 @@ class RevModelReader {
     /// provided every move of the script was understood: otherwise it may have one that was not.
     private func holdVariablesWithoutMoves() {
         guard movesKept > 0, !movesNotKept else { return }
-        for node in nodes.values where node.nodeType == .randomVariable && node.preferredMoves == nil
-            && node.observedValue == nil && node.startingValue != nil {
+        // (a variable that a joint move acts on has a move)
+        let jointly = Set(jointMovesMade.values.flatMap { $0.variables })
+        for (name, node) in nodes where node.nodeType == .randomVariable && node.preferredMoves == nil
+            && node.observedValue == nil && node.startingValue != nil && !jointly.contains(ModelRevGenerator.identifier(from: name)) {
             node.preferredMoves = []
         }
     }
@@ -1948,6 +2096,11 @@ class RevModelReader {
         if case .call(.name("seed"), let arguments) = expression, arguments.count == 1,
            case .number(let number, _)? = evaluate(arguments[0].value), number == number.rounded(), number >= 0, number < 1e15 {
             result.seed = Int(number)
+        }
+        // of the analysis: the chain and its burn-in, what is recorded, a variable given to a joint move
+        if noteAnalysis(target: nil, value: expression) {
+            result.analysisStatements += 1
+            return
         }
         if RevModelReader.isAnalysis(expression) {
             noteMove(expression)
@@ -3047,6 +3200,7 @@ extension Model {
         guard !imported.nodes.isEmpty else { return imported }
         seed = imported.seed
         unitesTaxa = imported.unitesTaxa
+        scriptAnalysis = imported.analysis.isEmpty ? nil : imported.analysis
         edges = []
         plates = imported.plates
         nodes = imported.nodes

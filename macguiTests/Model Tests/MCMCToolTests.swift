@@ -1142,7 +1142,7 @@ class MCMCToolTests: XCTestCase {
         let text = try mcmc.script(outputDirectory: directory).text
         for expected in ["joint_move_1 = mvUpDownScale(weight=3.0)",
                          "joint_move_1.addVariable(alpha, up=TRUE)",
-                         "joint_move_1.addVariable(bl, up=FALSE)",
+                         "    joint_move_1.addVariable(bl[k], up=FALSE)",
                          "moves.append( joint_move_1 )",
                          "samples_mnStochasticVariable_1.txt\", printgen=10) )"] {
             XCTAssertTrue(text.contains(expected), "missing: \(expected)\n\(text)")
@@ -1530,6 +1530,22 @@ class MCMCToolTests: XCTestCase {
     }
 
     /// When RevBayes cannot build the model, the run says what RevBayes reported and where.
+    func testAModelTakesTheDataOfEveryReadDataToolConnectedToIt() throws {
+        // a second gene, read by a Read Data tool of its own
+        let secondFile = directory.appendingPathComponent("second.nex")
+        try MCMCToolTests.alignment.write(to: secondFile, atomically: true, encoding: .utf8)
+        let other = ReadData(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)
+        other.alignedDataMatrices = try other.readMatrixDataTask(secondFile)
+        analysis.tools.append(other)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: other, type: .alignedData)))
+        XCTAssertEqual(model.dataMatrices.map { $0.matrixName }, ["primates", "second"], "the data of both, in the order they were connected")
+        // reading a file again in one of them leaves the other's data with the model
+        readData.propagateData()
+        XCTAssertEqual(model.dataMatrices.count, 2)
+        // taking one away leaves the other's
+        XCTAssertEqual(model.alignedDataComingIn(without: other).map { $0.matrixName }, ["primates"])
+    }
+
     func testAStartingTreeThatCouldNotBeDrawnIsExplained() {
         let output = """
            Successfully read file
