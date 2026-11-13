@@ -105,6 +105,60 @@ class JointMoveSetting: NSObject, NSCoding {
     }
 }
 
+/// How the marginal likelihood of the model is estimated: by a power posterior
+/// analysis (a series of chains, "stones", from the posterior to the prior),
+/// summed up by stepping-stone and path sampling.
+@objcMembers
+class MarginalLikelihoodSetting: NSObject, NSCoding {
+
+    var isEnabled = false
+    /// The marginal likelihood is estimated without the chain being sampled first.
+    var insteadOfChain = false
+    /// The number of stones (RevBayes' cats), and the shape of the powers they are run at.
+    var stones = 50
+    var alpha = 0.2
+    /// How often the likelihood is recorded on each stone.
+    var sampleEvery = 10
+    /// Generations before the first stone, and generations on each stone.
+    var burnin = 1000
+    var generations = 1000
+
+    override init() {
+        super.init()
+    }
+
+    /// As a script says it: powerPosterior(..., cats=, alpha=, sampleFreq=), its burn-in and its run.
+    convenience init(_ written: [String: String]) {
+        self.init()
+        isEnabled = true
+        if let value = written["cats"].flatMap({ Int($0) }), value >= 1 { stones = value }
+        if let value = written["alpha"].flatMap({ Double($0) }), value > 0 { alpha = value }
+        if let value = written["sampleFreq"].flatMap({ Int($0) }), value >= 1 { sampleEvery = value }
+        if let value = written["burnin"].flatMap({ Int($0) }), value >= 0 { burnin = value } else { burnin = 0 }
+        if let value = written["generations"].flatMap({ Int($0) }), value >= 1 { generations = value }
+    }
+
+    func encode(with coder: NSCoder) {
+        coder.encode(isEnabled, forKey: "isEnabled")
+        coder.encode(insteadOfChain, forKey: "insteadOfChain")
+        coder.encode(stones, forKey: "stones")
+        coder.encode(alpha, forKey: "alpha")
+        coder.encode(sampleEvery, forKey: "sampleEvery")
+        coder.encode(burnin, forKey: "burnin")
+        coder.encode(generations, forKey: "generations")
+    }
+
+    required init?(coder: NSCoder) {
+        isEnabled = coder.decodeBool(forKey: "isEnabled")
+        insteadOfChain = coder.decodeBool(forKey: "insteadOfChain")
+        stones = max(coder.decodeInteger(forKey: "stones"), 1)
+        alpha = coder.decodeDouble(forKey: "alpha") > 0 ? coder.decodeDouble(forKey: "alpha") : 0.2
+        sampleEvery = max(coder.decodeInteger(forKey: "sampleEvery"), 1)
+        burnin = max(coder.decodeInteger(forKey: "burnin"), 0)
+        generations = max(coder.decodeInteger(forKey: "generations"), 1)
+    }
+}
+
 /// A monitor from RevBayes' own list, besides the three the GUI always offers.
 @objcMembers
 class CustomMonitorSetting: NSObject, NSCoding {

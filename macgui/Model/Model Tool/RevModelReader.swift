@@ -1852,12 +1852,38 @@ class RevModelReader {
             jointMovesMade[name] = JointMoveSetting(revName: made, weight: weight, variables: [], directions: [])
             return true
         }
+        // data simulated from the posterior: pps = posteriorPredictiveSimulation(mymodel, directory="output/sims", trace)
+        if case .name(let name)? = target, case .call(.name("posteriorPredictiveSimulation"), _) = value {
+            predictiveSimulations.insert(name)
+            if result.analysis.predictiveThinning == nil { result.analysis.predictiveThinning = 1 }
+            return true
+        }
+        // the marginal likelihood: pow_p = powerPosterior(mymodel, moves, monitors, "output/pow.out", cats=50, sampleFreq=10)
+        if case .name(let name)? = target, case .call(.name("powerPosterior"), let arguments) = value {
+            powerPosteriors.insert(name)
+            result.analysis.marginal["cats"] = String(count(arguments, named: ["cats"]) ?? 100)       // (RevBayes' own number of stones)
+            if let given = arguments.first(where: { $0.label == "alpha" })?.value, case .number(let number, _)? = evaluate(given), number > 0 {
+                result.analysis.marginal["alpha"] = String(number)
+            }
+            if let every = count(arguments, named: ["sampleFreq"]), every >= 1 { result.analysis.marginal["sampleFreq"] = String(every) }
+            return true
+        }
         // the chain: mymcmc = mcmc(mymodel, monitors, moves, nruns=2)
         if target != nil, case .call(.name(let made), let arguments) = value, made == "mcmc" || made == "mcmcmc" {
             if let runs = count(arguments, named: ["nruns"]) , runs >= 1 { result.analysis.runs = runs }
             return true
         }
         guard target == nil, case .call(.member(let base, let method), let arguments) = value else { return false }
+        // the run of a simulation from the posterior: pps.run(thinning=2)
+        if case .name(let name) = base, predictiveSimulations.contains(name), method == "run" {
+            if let thinning = count(arguments, named: ["thinning"], place: 0), thinning >= 1 { result.analysis.predictiveThinning = thinning }
+            return true
+        }
+        // the burn-in and the run of a power posterior analysis are not those of the chain
+        if case .name(let name) = base, powerPosteriors.contains(name), method == "burnin" || method == "run" {
+            if let generations = count(arguments, named: ["generations"], place: 0) { result.analysis.marginal[method == "run" ? "generations" : "burnin"] = String(generations) }
+            return true
+        }
         switch method {
         case "addVariable":
             // a variable given to a joint move: avmvn.addVariable(theta[k]); up_down.addVariable(rate, up=TRUE)
@@ -1904,6 +1930,10 @@ class RevModelReader {
 
     /// Whether the chain of the script has been run: what is read and summed up after that is of its own samples.
     private var chainHasRun = false
+    /// The names the script gives its power posterior analyses.
+    private var powerPosteriors: Set<String> = []
+    /// The names the script gives its simulations from the posterior.
+    private var predictiveSimulations: Set<String> = []
     /// The burn-in each trace of trees was read with, by the name the trace was given.
     private var treeTraceBurnin: [String: String] = [:]
 

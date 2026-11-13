@@ -257,10 +257,15 @@ class RevAnalysisSettings: NSObject, NSCoding {
     /// The trees that sum up the sampled trees after the chain, each with its "kind" (mapTree, mccTree
     /// or consensusTree), the "burnin" its trace was read with, and its further "options" as written in Rev.
     var treeSummaries: [[String: String]] = []
+    /// The power posterior analysis that estimates the marginal likelihood, if the script has one: its
+    /// "cats", "alpha" and "sampleFreq", and the "burnin" and "generations" it is run with. Empty if none.
+    var marginal: [String: String] = [:]
+    /// Every how many samples data are simulated from the posterior after the chain, if the script does that.
+    var predictiveThinning: Int?
 
     var isEmpty: Bool {
         return generations == nil && burnin == nil && runs == nil && parametersEvery == nil && treesEvery == nil
-            && screenEvery == nil && customMonitors.isEmpty && jointMoves.isEmpty && treeSummaries.isEmpty
+            && screenEvery == nil && customMonitors.isEmpty && jointMoves.isEmpty && treeSummaries.isEmpty && marginal.isEmpty && predictiveThinning == nil
     }
 
     override init() {
@@ -273,12 +278,13 @@ class RevAnalysisSettings: NSObject, NSCoding {
 
     func encode(with coder: NSCoder) {
         for (key, value) in [("generations", generations), ("burnin", burnin), ("tuningInterval", tuningInterval), ("runs", runs),
-                             ("parametersEvery", parametersEvery), ("treesEvery", treesEvery), ("screenEvery", screenEvery)] {
+                             ("parametersEvery", parametersEvery), ("treesEvery", treesEvery), ("screenEvery", screenEvery), ("predictiveThinning", predictiveThinning)] {
             coder.encode(value.map { NSNumber(value: $0) }, forKey: key)
         }
         coder.encode(customMonitors, forKey: "customMonitors")
         coder.encode(jointMoves, forKey: "jointMoves")
         coder.encode(treeSummaries, forKey: "treeSummaries")
+        coder.encode(marginal, forKey: "marginal")
     }
 
     required init?(coder: NSCoder) {
@@ -289,8 +295,10 @@ class RevAnalysisSettings: NSObject, NSCoding {
         parametersEvery = RevAnalysisSettings.number(coder, "parametersEvery")
         treesEvery = RevAnalysisSettings.number(coder, "treesEvery")
         screenEvery = RevAnalysisSettings.number(coder, "screenEvery")
+        predictiveThinning = RevAnalysisSettings.number(coder, "predictiveThinning")
         customMonitors = coder.decodeObject(forKey: "customMonitors") as? [CustomMonitorSetting] ?? []
         jointMoves = coder.decodeObject(forKey: "jointMoves") as? [JointMoveSetting] ?? []
         treeSummaries = coder.decodeObject(forKey: "treeSummaries") as? [[String: String]] ?? []
+        marginal = coder.decodeObject(forKey: "marginal") as? [String: String] ?? [:]
     }
 }

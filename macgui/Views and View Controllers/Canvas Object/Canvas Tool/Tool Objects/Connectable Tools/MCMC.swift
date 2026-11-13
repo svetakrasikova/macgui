@@ -165,9 +165,182 @@ class MCMC: DataTool {
         didSet { settingsDidChange() }
     }
 
+    /// Whether data are simulated from the posterior once the chain has been
+    /// sampled (posterior predictive simulation): for each sample that is
+    /// used, the observed variables of the model are drawn anew with the
+    /// sampled values of the others, and written as a data set.
+    dynamic var simulatesFromPosterior = false {
+        didSet { settingsDidChange() }
+    }
+
+    /// Every how many samples of the chain a data set is simulated.
+    dynamic var simulationThinning = 10 {
+        didSet { settingsDidChange() }
+    }
+
+    /// How many data sets the last run simulated from the posterior.
+    private(set) var simulatedDataSetCount = 0
+
+    /// The folder of a run that holds the simulated data sets, one folder each.
+    static let simulationFolderName = "posterior_predictive"
+    static let stochasticVariablesFileName = "posterior_variables.var"
+
+    // MARK: - Statistics of the data simulated from the posterior
+
+    static let simulatedStatisticsFileName = "posterior_predictive_simulated.csv"
+    static let observedStatisticsFileName = "posterior_predictive_observed.csv"
+    static let predictiveTestFileName = "posterior_predictive_pvalues.csv"
+
+    /// The statistics of an alignment of nucleotides that the simulated data
+    /// are compared with the observed data by, with the expression of
+    /// RevBayes for each (# stands for the alignment). They are those of the
+    /// RevBayes tutorial on posterior predictive simulation.
+    static let alignmentStatistics: [(title: String, expression: String)] = {
+        var list: [(String, String)] = []
+        func both(_ title: String, _ method: String, _ first: String = "") {
+            list.append((title, "#.\(method)(\(first)excludeAmbiguous=FALSE)"))
+            list.append((title + " Excluding Ambiguous", "#.\(method)(\(first)excludeAmbiguous=TRUE)"))
+        }
+        both("Number Invariant Sites", "getNumInvariantSites")
+        both("Max GC", "maxGcContent")
+        both("Max Invariant Block Length", "maxInvariableBlockLength")
+        both("Max Pairwise Difference", "maxPairwiseDifference")
+        both("Max Variable Block Length", "maxVariableBlockLength")
+        both("Min GC", "minGcContent")
+        both("Min Pairwise Difference", "minPairwiseDifference")
+        both("Number Invariable Block", "numInvariableBlocks")
+        both("Mean GC", "meanGcContent")
+        for position in 1...3 { both("Mean GC \(position)", "meanGcContentByCodonPosition", "\(position), ") }
+        both("Var GC", "varGcContent")
+        for position in 1...3 { both("Var GC \(position)", "varGcContentByCodonPosition", "\(position), ") }
+        list.append(("Theta", "fnWattersonsTheta(#)"))
+        list.append(("Segregating-Sites", "fnSegregatingSites(#)"))
+        list.append(("Tajima-D", "fnTajimasD(#)"))
+        list.append(("Tajima-Pi", "fnTajimasPi(#)"))
+        return list
+    }()
+
+    /// The Rev lines that write the statistics of every simulated data set to
+    /// one table and those of the observed data to another.
+    /// - Parameters: the variable that is observed (its simulated values are in files of its name), the
+    ///   name the observed data have in the script, the folder of the simulations and that of the run.
+    class func statisticsScript(variable: String, observed: String, simulations: String, folder: String) -> [String] {
+        let titles = alignmentStatistics.map { ModelRevGenerator.quoted($0.title) }.joined(separator: ", ")
+        func values(of data: String) -> String { return alignmentStatistics.map { $0.expression.replacingOccurrences(of: "#", with: data) }.joined(separator: ", ") }
+        let simulated = ModelRevGenerator.quoted(folder + "/" + simulatedStatisticsFileName), real = ModelRevGenerator.quoted(folder + "/" + observedStatisticsFileName)
+        return [
+            "pps_count = listFiles(path=\(ModelRevGenerator.quoted(simulations))).size()",
+            "write(file=\(simulated), sep=\",\", append=FALSE, \(titles))",
+            "write(file=\(simulated), \"\\n\", append=TRUE)",
+            "for (pps_i in 1:pps_count) {",
+            "    pps_data <- readDiscreteCharacterData(\(ModelRevGenerator.quoted(simulations + "/posterior_predictive_sim_")) + pps_i + \"/\(variable).nex\")",
+            "    write(file=\(simulated), sep=\",\", append=TRUE, \(values(of: "pps_data")))",
+            "    write(file=\(simulated), \"\\n\", append=TRUE)",
+            "}",
+            "write(file=\(real), sep=\",\", append=FALSE, \(titles))",
+            "write(file=\(real), \"\\n\", append=TRUE)",
+            "write(file=\(real), sep=\",\", append=TRUE, \(values(of: observed)))",
+            "write(file=\(real), \"\\n\", append=TRUE)",
+        ]
+    }
+
+    /// How the observed data compare with the simulated data in one statistic.
+    struct PredictiveTest: Equatable {
+        var statistic: String
+        var observed: Double
+        /// The middle of the simulated values.
+        var simulatedMedian: Double
+        /// The share of the simulated values at or below the observed one, and at or above it.
+        var lower: Double
+        var upper: Double
+        var twoTailed: Double
+        var midpoint: Double
+        /// How far the observed value is from the middle of the simulated ones, in their standard deviations.
+        var effectSize: Double
+    }
+
+    /// The tests the last run made of the model: one for each statistic of the data.
+    private(set) var predictiveTests: [PredictiveTest] = []
+
+    /// The numbers of a table of statistics as RevBayes writes it: a line of titles, and a line of numbers for each data set.
+    class func statisticsTable(_ text: String) -> (titles: [String], rows: [[Double]]) {
+        let lines = text.split(whereSeparator: { $0 == "\n" || $0 == "\r" }).map { String($0) }.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        guard let first = lines.first else { return ([], []) }
+        let titles = first.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        let rows = lines.dropFirst().map { $0.components(separatedBy: ",").map { Double($0.trimmingCharacters(in: .whitespaces)) ?? .nan } }
+        return (titles, rows.filter { $0.count == titles.count })
+    }
+
+    /// Compare the observed data with the simulated data, statistic by statistic, as the tutorial of RevBayes does:
+    /// the shares of the simulated values below, at and above the observed one, and the effect size.
+    class func predictiveTests(simulated: String, observed: String) -> [PredictiveTest] {
+        let sims = statisticsTable(simulated), real = statisticsTable(observed)
+        guard let values = real.rows.first, real.titles == sims.titles, !sims.rows.isEmpty else { return [] }
+        var tests: [PredictiveTest] = []
+        for (column, title) in sims.titles.enumerated() {
+            let numbers = sims.rows.map { $0[column] }.filter { !$0.isNaN }
+            let value = values[column]
+            guard !numbers.isEmpty, !value.isNaN else { continue }
+            let n = Double(numbers.count)
+            let below = Double(numbers.filter { $0 < value }.count) / n, equal = Double(numbers.filter { $0 == value }.count) / n
+            let above = 1.0 - below - equal
+            let sorted = numbers.sorted()
+            let median = sorted.count % 2 == 1 ? sorted[sorted.count / 2] : (sorted[sorted.count / 2 - 1] + sorted[sorted.count / 2]) / 2
+            let mean = numbers.reduce(0, +) / n
+            let deviation = numbers.count > 1 ? (numbers.map { ($0 - mean) * ($0 - mean) }.reduce(0, +) / (n - 1)).squareRoot() : 0
+            tests.append(PredictiveTest(statistic: title, observed: value, simulatedMedian: median, lower: below + equal, upper: above + equal,
+                                        twoTailed: min(2 * min(below + equal, above + equal), 1), midpoint: below + 0.5 * equal,
+                                        effectSize: deviation > 0 ? abs((median - value) / deviation) : (median == value ? 0 : .infinity)))
+        }
+        return tests
+    }
+
+    /// The tests as a table, as the tutorial writes it.
+    class func table(of tests: [PredictiveTest]) -> String {
+        var text = "Statistic,Observed,Simulated Median,Lower 1-tailed,Upper 1-tailed,Two-tailed,Midpoint,Effect Size\n"
+        for test in tests {
+            text += ([test.statistic] + [test.observed, test.simulatedMedian, test.lower, test.upper, test.twoTailed, test.midpoint, test.effectSize].map { String($0) }).joined(separator: ",") + "\n"
+        }
+        return text
+    }
+
+    /// Read the statistics a run wrote, and compare the observed data with the simulated; the table of the tests is written beside them.
+    @discardableResult
+    func readPredictiveTests(in folder: URL? = nil) -> [PredictiveTest] {
+        guard let directory = folder ?? outputDirectory,
+              let simulated = try? String(contentsOf: directory.appendingPathComponent(MCMC.simulatedStatisticsFileName), encoding: .utf8),
+              let observed = try? String(contentsOf: directory.appendingPathComponent(MCMC.observedStatisticsFileName), encoding: .utf8) else { return [] }
+        let tests = MCMC.predictiveTests(simulated: simulated, observed: observed)
+        try? MCMC.table(of: tests).write(to: directory.appendingPathComponent(MCMC.predictiveTestFileName), atomically: true, encoding: .utf8)
+        return tests
+    }
+
+    /// The folders of the data sets a run simulated from the posterior.
+    func simulatedDataSets(in folder: URL? = nil) -> [URL] {
+        guard let directory = folder ?? outputDirectory else { return [] }
+        let place = directory.appendingPathComponent(MCMC.simulationFolderName)
+        return ((try? FileManager.default.contentsOfDirectory(at: place, includingPropertiesForKeys: nil)) ?? [])
+            .filter { !$0.lastPathComponent.hasPrefix(".") }.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+    }
+
+    /// Whether, and how, the marginal likelihood of the model is estimated after the chain (or in place of it).
+    dynamic var marginal = MarginalLikelihoodSetting() {
+        didSet { settingsDidChange() }
+    }
+
+    /// The marginal likelihood (its logarithm) the last run estimated, by
+    /// stepping-stone sampling and by path sampling.
+    private(set) var marginalLikelihood: (steppingStone: Double, pathSampling: Double)?
+
+    /// For a label: "stepping-stone −1234.56, path sampling −1234.60".
+    var marginalLikelihoodText: String? {
+        guard let estimate = marginalLikelihood else { return nil }
+        return String(format: "stepping-stone %.4f, path sampling %.4f", estimate.steppingStone, estimate.pathSampling)
+    }
+
     /// Whether the settings are still those a new MCMC Tool has: nothing the user chose would be lost by replacing them.
     var hasDefaultSettings: Bool {
-        return generations == 10000 && burnin == 1000 && runs == 1 && tuningInterval == 0 && jointMoves.isEmpty && customMonitors.isEmpty
+        return generations == 10000 && burnin == 1000 && runs == 1 && tuningInterval == 0 && jointMoves.isEmpty && customMonitors.isEmpty && !marginal.isEnabled && !simulatesFromPosterior
     }
 
     /// Take up what a script says of the analysis: the length of the chain and its burn-in, the
@@ -186,6 +359,16 @@ class MCMC: DataTool {
         }
         if !settings.jointMoves.isEmpty {
             jointMoves = settings.jointMoves.map { JointMoveSetting(revName: $0.revName, weight: $0.weight, variables: $0.variables, directions: $0.directions, isEnabled: $0.isEnabled) }
+        }
+        if let thinning = settings.predictiveThinning {
+            simulatesFromPosterior = true
+            simulationThinning = max(thinning, 1)
+        }
+        if !settings.marginal.isEmpty {
+            let setting = MarginalLikelihoodSetting(settings.marginal)
+            // a script that only estimates the marginal likelihood never runs a chain of its own
+            setting.insteadOfChain = settings.generations == nil
+            marginal = setting
         }
         settingsDidChange()
     }
@@ -257,6 +440,22 @@ class MCMC: DataTool {
             outputFolderBookmark = aDecoder.decodeObject(forKey: Key.outputFolderBookmark.rawValue) as? Data
             jointMoves = aDecoder.decodeObject(forKey: Key.jointMoves.rawValue) as? [JointMoveSetting] ?? []
             customMonitors = aDecoder.decodeObject(forKey: Key.customMonitors.rawValue) as? [CustomMonitorSetting] ?? []
+            marginal = aDecoder.decodeObject(forKey: "marginal") as? MarginalLikelihoodSetting ?? MarginalLikelihoodSetting()
+            simulatesFromPosterior = aDecoder.decodeBool(forKey: "simulatesFromPosterior")
+            simulationThinning = max(aDecoder.decodeInteger(forKey: "simulationThinning"), 1)
+            simulatedDataSetCount = aDecoder.decodeInteger(forKey: "simulatedDataSetCount")
+            if let text = aDecoder.decodeObject(forKey: "predictiveTests") as? String {
+                predictiveTests = text.split(separator: "\n").dropFirst().compactMap { line in
+                    let parts = line.components(separatedBy: ",")
+                    let numbers = parts.dropFirst().compactMap { Double($0) }
+                    guard parts.count == 8, numbers.count == 7 else { return nil }
+                    return PredictiveTest(statistic: parts[0], observed: numbers[0], simulatedMedian: numbers[1], lower: numbers[2], upper: numbers[3],
+                                          twoTailed: numbers[4], midpoint: numbers[5], effectSize: numbers[6])
+                }
+            }
+            if aDecoder.containsValue(forKey: "marginalSteppingStone") {
+                marginalLikelihood = (aDecoder.decodeDouble(forKey: "marginalSteppingStone"), aDecoder.decodeDouble(forKey: "marginalPathSampling"))
+            }
         }
         // a tool saved before parameters were sent on has only the tree outlet
         if !outlets.contains(where: { $0.type == .parameterSamples }) {
@@ -277,6 +476,15 @@ class MCMC: DataTool {
         coder.encode(outputFolderBookmark, forKey: Key.outputFolderBookmark.rawValue)
         coder.encode(jointMoves, forKey: Key.jointMoves.rawValue)
         coder.encode(customMonitors, forKey: Key.customMonitors.rawValue)
+        coder.encode(marginal, forKey: "marginal")
+        coder.encode(simulatesFromPosterior, forKey: "simulatesFromPosterior")
+        coder.encode(simulationThinning, forKey: "simulationThinning")
+        coder.encode(simulatedDataSetCount, forKey: "simulatedDataSetCount")
+        coder.encode(predictiveTests.isEmpty ? nil : MCMC.table(of: predictiveTests), forKey: "predictiveTests")
+        if let estimate = marginalLikelihood {
+            coder.encode(estimate.steppingStone, forKey: "marginalSteppingStone")
+            coder.encode(estimate.pathSampling, forKey: "marginalPathSampling")
+        }
     }
 
     // MARK: - Moves
@@ -346,12 +554,32 @@ class MCMC: DataTool {
         var setupText: String
         /// The interval at which moves are tuned during burn-in.
         var tuningInterval: Int
+        /// The commands that estimate the marginal likelihood, if it is asked for.
+        var marginalCommands: [String] = []
+        /// The commands that simulate data from the posterior, if that is asked for.
+        var simulationCommands: [String] = []
+        /// The script that works out the statistics of the simulated and the observed data; empty if there is none.
+        var statisticsText = ""
         var dataFiles: [(matrix: DataMatrix, url: URL)]
         var variablesWithoutMoves: [String]
         var hasTree: Bool
     }
 
     static let outputPrefix = "samples"
+    /// The files of the power posterior analysis: the likelihoods of its stones, and the two estimates.
+    static let powerPosteriorFileName = "power_posterior.out"
+    static let steppingStoneFileName = "marginal_stepping_stone.out"
+    static let pathSamplingFileName = "marginal_path_sampling.out"
+
+    /// The marginal likelihood a run wrote into its folder, if it estimated it.
+    func readMarginalLikelihood(in folder: URL? = nil) -> (steppingStone: Double, pathSampling: Double)? {
+        guard let directory = folder ?? outputDirectory else { return nil }
+        func number(_ name: String) -> Double? {
+            return (try? String(contentsOf: directory.appendingPathComponent(name), encoding: .utf8)).flatMap { Double($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        }
+        guard let first = number(MCMC.steppingStoneFileName), let second = number(MCMC.pathSamplingFileName) else { return nil }
+        return (first, second)
+    }
     /// The monitors that record states for the nodes of a tree, and the file the tree is written to for summing them up.
     static let stateMonitors: Set<String> = ["mnJointConditionalAncestralState", "mnStochasticCharacterMap"]
     static let stateTreeFileName = "samples_state_tree.txt"
@@ -436,6 +664,13 @@ class MCMC: DataTool {
         if screen.isEnabled {
             lines.append("monitors.append( mnScreen(printgen=\(max(screen.every, 1))) )")
         }
+        // every random variable of each sample, for simulating data from the posterior afterwards
+        let simulates = simulatesFromPosterior && !(marginal.isEnabled && marginal.insteadOfChain)
+        let variablesFile = outputDirectory.appendingPathComponent(MCMC.stochasticVariablesFileName)
+        if simulates {
+            let every = customMonitors.first { $0.isEnabled && $0.revName == "mnStochasticVariable" }?.every ?? parameters.every
+            lines.append("monitors.append( mnStochasticVariable(filename=\(ModelRevGenerator.quoted(variablesFile.path)), printgen=\(max(every, 1))) )")
+        }
         for (index, custom) in customMonitors.enumerated() where custom.isEnabled && custom.missingArguments.isEmpty {
             var arguments: [String] = []
             for parameter in custom.editableParameters {
@@ -455,10 +690,61 @@ class MCMC: DataTool {
         // monitor would print its heading again for every segment
         let setupText = lines.filter { !$0.contains("mnScreen(") }.joined(separator: "\n") + "\n"
         let tuningInterval = effectiveTuningInterval
-        if burnin > 0 {
-            lines.append("mymcmc.burnin(generations=\(burnin), tuningInterval=\(tuningInterval))")
+        let samplesChain = !(marginal.isEnabled && marginal.insteadOfChain)
+        if samplesChain {
+            if burnin > 0 {
+                lines.append("mymcmc.burnin(generations=\(burnin), tuningInterval=\(tuningInterval))")
+            }
+            lines.append("mymcmc.run(generations=\(length))")
         }
-        lines.append("mymcmc.run(generations=\(length))")
+        // Data simulated from the posterior: the samples of every random
+        // variable are read back, and the observed ones drawn anew for each.
+        var simulationCommands: [String] = []
+        var statisticsLines: [String] = []
+        if simulates {
+            // (RevBayes writes a file for each run; the first is used)
+            let read = max(runs, 1) > 1 ? variablesFile.deletingPathExtension().path + "_run_1.var" : variablesFile.path
+            let place = outputDirectory.appendingPathComponent(MCMC.simulationFolderName).path
+            simulationCommands.append("pps_trace = readStochasticVariableTrace(\(ModelRevGenerator.quoted(read)))")
+            simulationCommands.append("pps = posteriorPredictiveSimulation(mymodel, directory=\(ModelRevGenerator.quoted(place)), pps_trace)")
+            simulationCommands.append("pps.run(thinning=\(max(simulationThinning, 1)))")
+            lines.append("")
+            lines.append("# Data simulated from the posterior")
+            lines.append(contentsOf: simulationCommands)
+            // Statistics of the simulated data sets and of the observed data,
+            // for an alignment of nucleotides: the first that is observed.
+            for line in modelScript.lines {
+                guard let match = line.range(of: #"^[A-Za-z_][A-Za-z0-9_.]*\.clamp\([A-Za-z_][A-Za-z0-9_.]*\)$"#, options: .regularExpression) else { continue }
+                let parts = line[match].dropLast().components(separatedBy: ".clamp(")
+                guard parts.count == 2, let file = modelScript.dataFiles.first(where: { $0.url.deletingPathExtension().lastPathComponent == parts[1] }),
+                      file.matrix.dataType == .DNA || file.matrix.dataType == .RNA else { continue }
+                statisticsLines = MCMC.statisticsScript(variable: parts[0], observed: parts[1], simulations: place, folder: outputDirectory.path)
+                lines.append("")
+                lines.append("# Statistics of the simulated and the observed data")
+                lines.append(contentsOf: statisticsLines)
+                break
+            }
+        }
+        // The marginal likelihood: a power posterior analysis, and what
+        // stepping-stone and path sampling make of it. (It records only the
+        // likelihoods of its stones: the monitors are those of the chain.)
+        var marginalCommands: [String] = []
+        if marginal.isEnabled {
+            let powers = ModelRevGenerator.quoted(outputDirectory.appendingPathComponent(MCMC.powerPosteriorFileName).path)
+            func result(_ name: String) -> String { return ModelRevGenerator.quoted(outputDirectory.appendingPathComponent(name).path) }
+            marginalCommands.append("pow_p = powerPosterior(mymodel, moves, VectorMonitors(), \(powers), cats=\(max(marginal.stones, 1)), alpha=\(marginal.alpha), sampleFreq=\(max(marginal.sampleEvery, 1)))")
+            if marginal.burnin > 0 {
+                marginalCommands.append("pow_p.burnin(generations=\(marginal.burnin), tuningInterval=\(max(marginal.burnin / 10, 1)))")
+            }
+            marginalCommands.append("pow_p.run(generations=\(max(marginal.generations, 1)))")
+            marginalCommands.append("ss = steppingStoneSampler(file=\(powers), powerColumnName=\"power\", likelihoodColumnName=\"likelihood\")")
+            marginalCommands.append("ps = pathSampler(file=\(powers), powerColumnName=\"power\", likelihoodColumnName=\"likelihood\")")
+            marginalCommands.append("write(ss.marginal(), filename=\(result(MCMC.steppingStoneFileName)))")
+            marginalCommands.append("write(ps.marginal(), filename=\(result(MCMC.pathSamplingFileName)))")
+            lines.append("")
+            lines.append("# The marginal likelihood")
+            lines.append(contentsOf: marginalCommands)
+        }
 
         // the trees the model reads are written where the script looks for them
         try modelScript.writeTreeFiles()
@@ -466,6 +752,9 @@ class MCMC: DataTool {
         return Script(text: lines.joined(separator: "\n") + "\n",
                       setupText: setupText,
                       tuningInterval: tuningInterval,
+                      marginalCommands: marginalCommands,
+                      simulationCommands: simulationCommands,
+                      statisticsText: statisticsLines.isEmpty ? "" : statisticsLines.joined(separator: "\n") + "\n",
                       dataFiles: modelScript.dataFiles,
                       variablesWithoutMoves: modelScript.variablesWithoutMoves,
                       hasTree: modelScript.treeVariable != nil)
@@ -684,7 +973,8 @@ class MCMC: DataTool {
                 }
             }
 
-            if outcome == .finished, burnin > 0 {
+            let samplesChain = script.marginalCommands.isEmpty || !self.marginal.insteadOfChain
+            if samplesChain, outcome == .finished, burnin > 0 {
                 // Whole tuning intervals, and one generation more. RevBayes
                 // does not tune the moves at the last generation of a burn-in,
                 // and counts what the moves did from the start of each one: a
@@ -695,8 +985,51 @@ class MCMC: DataTool {
                     "mymcmc.burnin(generations=\($0), tuningInterval=\(script.tuningInterval), verbose=\($1))"
                 }
             }
-            if outcome == .finished {
+            if samplesChain, outcome == .finished {
                 runSegments(of: generations, done: burnin, multipleOf: 1, phase: "Sampling") { "mymcmc.run(generations=\($0), verbose=\($1))" }
+            }
+            // Data simulated from the posterior, from the samples of the chain.
+            var simulated: Int?
+            var tests: [PredictiveTest] = []
+            if outcome == .finished, !script.simulationCommands.isEmpty {
+                DispatchQueue.main.async { self.log += "\nSimulating data from the posterior, from every \(self.simulationThinning). sample of the chain.\n" }
+                for command in script.simulationCommands where outcome == .finished {
+                    if !self.send(command) {
+                        let output = self.revbayesBridge.takeOutput() ?? ""
+                        setupOutput += output
+                        outcome = .failed("RevBayes reported an error while data were simulated from the posterior.\n\n" + MCMC.errorReport(in: output))
+                    }
+                }
+                simulated = self.simulatedDataSets().count
+                // the statistics of the simulated and the observed data, and the tests made of them
+                if outcome == .finished, !script.statisticsText.isEmpty, let directory = self.outputDirectory {
+                    let file = directory.appendingPathComponent("statistics.Rev")
+                    try? script.statisticsText.write(to: file, atomically: true, encoding: .utf8)
+                    if self.revbayesBridge.sourceFile(file.path) != 0 {
+                        let output = self.revbayesBridge.takeOutput() ?? ""
+                        setupOutput += output
+                        outcome = .failed("RevBayes reported an error while the statistics of the simulated data were worked out.\n\n" + MCMC.errorReport(in: output))
+                    } else {
+                        tests = self.readPredictiveTests()
+                    }
+                }
+            }
+            // The marginal likelihood. RevBayes runs all the stones in one
+            // command, which cannot be stopped part of the way; what it
+            // prints of its progress goes into the log.
+            var estimate: (steppingStone: Double, pathSampling: Double)?
+            if outcome == .finished, !script.marginalCommands.isEmpty {
+                DispatchQueue.main.async {
+                    self.log += "\nEstimating the marginal likelihood: \(self.marginal.stones) stones of \(self.marginal.generations) generations. This part cannot be stopped.\n"
+                }
+                for command in script.marginalCommands where outcome == .finished {
+                    if !self.send(command) {
+                        let output = self.revbayesBridge.takeOutput() ?? ""
+                        setupOutput += output
+                        outcome = .failed("RevBayes reported an error while the marginal likelihood was estimated.\n\n" + MCMC.errorReport(in: output))
+                    }
+                }
+                estimate = self.readMarginalLikelihood()
             }
 
             let output = setupOutput + (self.revbayesBridge.takeOutput() ?? "")
@@ -711,6 +1044,22 @@ class MCMC: DataTool {
                 case .finished:
                     self.progress = 1.0
                     self.log += "\nThe analysis is complete: \(trees.count) trees and \(traces.count) parameters were sampled.\n"
+                    if let simulated = simulated {
+                        self.simulatedDataSetCount = simulated
+                        self.predictiveTests = tests
+                        if !tests.isEmpty {
+                            let unusual = tests.filter { $0.twoTailed < 0.05 }
+                            self.log += "The observed data were compared with the simulated data in \(tests.count) statistics (the table is in the Model Testing tab, and in \(MCMC.predictiveTestFileName) with the files of the run). "
+                                + (unusual.isEmpty ? "In none is the observed value unusual (two-tailed p below 0.05).\n"
+                                   : "The observed value is unusual (two-tailed p below 0.05) in \(unusual.count): \(unusual.map { $0.statistic }.joined(separator: ", ")).\n")
+                        }
+                        self.log += "\(simulated) data sets were simulated from the posterior, in the folder \(MCMC.simulationFolderName) of the files of the run.\n"
+                    }
+                    if !script.marginalCommands.isEmpty {
+                        self.marginalLikelihood = estimate
+                        self.log += estimate == nil ? "The marginal likelihood could not be read from what RevBayes wrote.\n"
+                            : "The marginal likelihood (log): \(self.marginalLikelihoodText ?? "").\n"
+                    }
                 case .stopped:
                     self.log += "\nThe analysis was stopped. The \(trees.count) trees sampled so far are kept.\n"
                 case .failed:

@@ -423,6 +423,117 @@ class MCMCToolTests: XCTestCase {
 
     // MARK: - Parameters and the Numbers tool
 
+    func testTheMarginalLikelihoodIsEstimatedAfterTheChain() throws {
+        try buildGTRGamma()
+        mcmc.generations = 40
+        mcmc.burnin = 0
+        mcmc.sampleEvery = 10
+        XCTAssertFalse(try mcmc.script(outputDirectory: directory).text.contains("powerPosterior"), "not unless it is asked for")
+        XCTAssertTrue(mcmc.hasDefaultSettings == false)
+
+        let setting = MarginalLikelihoodSetting()
+        setting.isEnabled = true
+        setting.stones = 4
+        setting.generations = 30
+        setting.burnin = 20
+        setting.sampleEvery = 5
+        mcmc.marginal = setting
+        let written = try mcmc.script(outputDirectory: directory).text
+        XCTAssertTrue(written.contains("mymcmc.run(generations=40)"), written)
+        XCTAssertTrue(written.contains("cats=4, alpha=0.2, sampleFreq=5)"), written)
+        XCTAssertTrue(written.contains("pow_p.burnin(generations=20, tuningInterval=2)\npow_p.run(generations=30)\nss = steppingStoneSampler("), written)
+
+        let finished = expectation(description: "the analysis finishes")
+        var result: MCMC.RunOutcome?
+        mcmc.run { outcome in
+            result = outcome
+            finished.fulfill()
+        }
+        wait(for: [finished], timeout: 180)
+        XCTAssertEqual(result, .finished, mcmc.log)
+        let estimate = try XCTUnwrap(mcmc.marginalLikelihood, mcmc.log)
+        XCTAssertLessThan(estimate.steppingStone, 0)
+        XCTAssertLessThan(estimate.pathSampling, 0)
+        XCTAssertEqual(estimate.steppingStone, estimate.pathSampling, accuracy: 50, "two estimates of one thing")
+        XCTAssertTrue(mcmc.log.contains("The marginal likelihood (log): stepping-stone"), mcmc.log)
+        XCTAssertGreaterThan(mcmc.sampledParameterCount, 0, "the chain was sampled too, and its samples are not those of the stones")
+        XCTAssertEqual(mcmc.readSampledParameters().first?.runs.first?.count, 5, "the log of the chain has only the chain")
+
+        // kept with the document, with its settings
+        let copy = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: NSKeyedArchiver.archivedData(withRootObject: mcmc!)) as? MCMC)
+        XCTAssertEqual(copy.marginal.stones, 4)
+        XCTAssertEqual(copy.marginal.isEnabled, true)
+        XCTAssertEqual(copy.marginalLikelihood?.steppingStone, estimate.steppingStone)
+
+        // in place of the chain
+        setting.insteadOfChain = true
+        mcmc.marginal = setting
+        let only = try mcmc.script(outputDirectory: directory).text
+        XCTAssertFalse(only.contains("mymcmc.run("), only)
+        XCTAssertTrue(only.contains("pow_p.run(generations=30)"), only)
+    }
+
+    func testDataAreSimulatedFromThePosterior() throws {
+        try buildGTRGamma()
+        mcmc.generations = 60
+        mcmc.burnin = 0
+        mcmc.sampleEvery = 10
+        XCTAssertFalse(try mcmc.script(outputDirectory: directory).text.contains("posteriorPredictiveSimulation"), "not unless it is asked for")
+        mcmc.simulatesFromPosterior = true
+        mcmc.simulationThinning = 2
+        let written = try mcmc.script(outputDirectory: directory).text
+        XCTAssertTrue(written.contains("monitors.append( mnStochasticVariable(filename="), written)
+        XCTAssertTrue(written.contains("pps.run(thinning=2)"), written)
+
+        let finished = expectation(description: "the analysis finishes")
+        var result: MCMC.RunOutcome?
+        mcmc.run { outcome in
+            result = outcome
+            finished.fulfill()
+        }
+        wait(for: [finished], timeout: 180)
+        XCTAssertEqual(result, .finished, mcmc.log)
+        let sets = mcmc.simulatedDataSets()
+        XCTAssertGreaterThanOrEqual(sets.count, 2, mcmc.log)
+        XCTAssertEqual(mcmc.simulatedDataSetCount, sets.count)
+        // each is a folder with the data that were drawn, which can be read as data are
+        let files = try FileManager.default.contentsOfDirectory(at: try XCTUnwrap(sets.first), includingPropertiesForKeys: nil)
+        let drawn = try readData.readMatrixDataTask(try XCTUnwrap(files.first, "\(sets)"))
+        XCTAssertEqual(drawn.first?.numTaxa, 5)
+        XCTAssertTrue(mcmc.log.contains("data sets were simulated from the posterior"), mcmc.log)
+        XCTAssertEqual(mcmc.readSampledParameters().first?.runs.first?.count, 7, "the log of the chain is as it is without the simulation")
+
+        // the observed data are compared with the simulated data, statistic by statistic
+        XCTAssertTrue(written.contains("pps_data <- readDiscreteCharacterData("), written)
+        XCTAssertTrue(written.contains("fnTajimasD(pps_data)"), written)
+        let tests = mcmc.predictiveTests
+        XCTAssertEqual(tests.count, MCMC.alignmentStatistics.count, mcmc.log)
+        let invariant = try XCTUnwrap(tests.first { $0.statistic == "Number Invariant Sites" })
+        XCTAssertEqual(invariant.observed, invariant.observed.rounded())
+        XCTAssertGreaterThanOrEqual(invariant.lower + invariant.upper, 1.0 - 1e-9)
+        XCTAssertTrue((0...1).contains(invariant.twoTailed))
+        let folder = try XCTUnwrap(mcmc.outputDirectory)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent(MCMC.predictiveTestFileName).path))
+        XCTAssertTrue(MCMCWindowController.text(of: tests).contains("Number Invariant Sites"))
+
+        // the arithmetic of a test: three of four simulated values are below the observed one, one is equal
+        let made = MCMC.predictiveTests(simulated: "A,B\n1,5\n2,5\n3,5\n4,5\n", observed: "A,B\n4,7\n")
+        XCTAssertEqual(made.map { $0.statistic }, ["A", "B"])
+        XCTAssertEqual(made[0].lower, 1.0, accuracy: 1e-9)
+        XCTAssertEqual(made[0].upper, 0.25, accuracy: 1e-9)
+        XCTAssertEqual(made[0].twoTailed, 0.5, accuracy: 1e-9)
+        XCTAssertEqual(made[0].midpoint, 0.875, accuracy: 1e-9)
+        XCTAssertEqual(made[0].effectSize, 1.5 / 1.2909944487, accuracy: 1e-6)
+        XCTAssertEqual(made[1].upper, 0.0, accuracy: 1e-9)
+        XCTAssertTrue(made[1].effectSize.isInfinite, "no simulated value differs from another, and the observed one from all")
+
+        let copy = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: NSKeyedArchiver.archivedData(withRootObject: mcmc!)) as? MCMC)
+        XCTAssertEqual(copy.predictiveTests.count, tests.count)
+        XCTAssertEqual(copy.predictiveTests.first?.statistic, tests.first?.statistic)
+        XCTAssertTrue(copy.simulatesFromPosterior)
+        XCTAssertEqual(copy.simulationThinning, 2)
+    }
+
     func testParametersGoToTheNumbersTool() throws {
         try buildGTRGamma()
         let numbers = NumberSet(frameOnCanvas: frame, analysis: analysis)

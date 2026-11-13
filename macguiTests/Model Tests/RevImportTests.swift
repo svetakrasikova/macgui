@@ -1210,6 +1210,62 @@ class RevImportTests: XCTestCase {
         XCTAssertNil(model.scriptAnalysis)
     }
 
+    func testAPowerPosteriorAnalysisOfAScriptIsKeptForTheMCMCTool() throws {
+        let script = """
+        moves = VectorMoves()
+        monitors = VectorMonitors()
+        rate ~ dnExponential(10)
+        moves.append( mvScale(rate, weight=1.0) )
+        mymodel = model(rate)
+        monitors.append( mnScreen(printgen=100) )
+        pow_p = powerPosterior(mymodel, moves, monitors, "output/model1.out", cats=127, sampleFreq=10)
+        pow_p.burnin(generations=5000,tuningInterval=200)
+        pow_p.run(generations=2000)
+        ss = steppingStoneSampler(file="output/model1.out", powerColumnName="power", likelihoodColumnName="likelihood")
+        ss.marginal()
+        ps = pathSampler(file="output/model1.out", powerColumnName="power", likelihoodColumnName="likelihood")
+        ps.marginal()
+        """
+        let imported = model.readRev(script)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        let settings = try XCTUnwrap(model.scriptAnalysis)
+        XCTAssertEqual(settings.marginal, ["cats": "127", "sampleFreq": "10", "burnin": "5000", "generations": "2000"])
+        XCTAssertNil(settings.generations, "the run of the power posterior analysis is not that of a chain")
+        XCTAssertNil(settings.burnin)
+        let sampler = MCMC(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)
+        analysis.tools.append(sampler)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: sampler, from: model, type: .purple)))
+        XCTAssertTrue(sampler.marginal.isEnabled)
+        XCTAssertTrue(sampler.marginal.insteadOfChain, "the script samples no chain")
+        XCTAssertEqual(sampler.marginal.stones, 127)
+        XCTAssertEqual(sampler.marginal.generations, 2000)
+        XCTAssertEqual(sampler.marginal.burnin, 5000)
+        XCTAssertEqual(sampler.generations, 10000, "the chain keeps its own settings")
+
+        // data simulated from the posterior after the chain
+        model.readRev(script.replacingOccurrences(of: "pow_p = powerPosterior", with: """
+        monitors.append( mnStochasticVariable(filename="output/posterior.var", printgen=10) )
+        mymcmc = mcmc(mymodel, monitors, moves)
+        mymcmc.run(generations=300)
+        trace = readStochasticVariableTrace("output/posterior.var", delimiter=TAB)
+        pps = posteriorPredictiveSimulation(mymodel, directory="output/post_sims", trace)
+        pps.run(thinning=4)
+        pow_p = powerPosterior
+        """))
+        XCTAssertEqual(model.scriptAnalysis?.predictiveThinning, 4)
+        XCTAssertEqual(model.scriptAnalysis?.generations, 300, "the run of the simulation is not that of the chain")
+        let simulating = MCMC(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)
+        analysis.tools.append(simulating)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: simulating, from: model, type: .purple)))
+        XCTAssertTrue(simulating.simulatesFromPosterior)
+        XCTAssertEqual(simulating.simulationThinning, 4)
+
+        // with a chain as well, both are run
+        model.readRev(script.replacingOccurrences(of: "pow_p = powerPosterior", with: "mymcmc = mcmc(mymodel, monitors, moves)\nmymcmc.run(generations=300)\npow_p = powerPosterior"))
+        XCTAssertEqual(model.scriptAnalysis?.generations, 300)
+        XCTAssertEqual(model.scriptAnalysis?.marginal["generations"], "2000")
+    }
+
     func testTheTreesAScriptMakesOfItsSamplesBecomeSummaryTools() throws {
         let script = """
         moves = VectorMoves()

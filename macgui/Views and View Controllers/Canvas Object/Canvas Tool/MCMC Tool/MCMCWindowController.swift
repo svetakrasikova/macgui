@@ -16,6 +16,20 @@ class MCMCWindowController: NSWindowController {
     private let burninField = NSTextField()
     private let runsField = NSTextField()
     private let tuningField = NSTextField()
+    // the marginal likelihood
+    private let marginalCheckbox = NSButton(checkboxWithTitle: "Estimate the marginal likelihood", target: nil, action: nil)
+    private let marginalOnlyCheckbox = NSButton(checkboxWithTitle: "Do this in place of sampling the chain", target: nil, action: nil)
+    private let stonesField = NSTextField()
+    private let stoneGenerationsField = NSTextField()
+    private let stoneBurninField = NSTextField()
+    private let stoneSampleField = NSTextField()
+    private let marginalResultLabel = NSTextField(labelWithString: "")
+    // data simulated from the posterior
+    private let simulateCheckbox = NSButton(checkboxWithTitle: "Simulate data from the posterior", target: nil, action: nil)
+    private let thinningField = NSTextField()
+    private let simulatedLabel = NSTextField(labelWithString: "")
+    private let testsView = NSTextView()
+    private let testsScrollView = NSScrollView()
     private let movesTable = NSTableView()
     private let observedLabel = NSTextField(wrappingLabelWithString: "")
     private let monitorsTable = NSTableView()
@@ -155,13 +169,166 @@ class MCMCWindowController: NSWindowController {
 
         let tabView = NSTabView()
         tabView.delegate = self
-        for (title, view) in [("Settings", content), ("Moves", buildMovesTab()), ("Monitors", buildMonitorsTab())] {
+        for (title, view) in [("Settings", content), ("Moves", buildMovesTab()), ("Monitors", buildMonitorsTab()), ("Model Testing", buildMarginalTab())] {
             let item = NSTabViewItem(identifier: title)
             item.label = title
             item.view = view
             tabView.addTabViewItem(item)
         }
         window?.contentView = tabView
+    }
+
+    // MARK: - Marginal likelihood tab
+
+    private func buildMarginalTab() -> NSView {
+        func label(_ text: String) -> NSTextField {
+            let label = NSTextField(labelWithString: text)
+            label.alignment = .right
+            return label
+        }
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .none
+        formatter.minimum = 0
+        formatter.allowsFloats = false
+        for field in [stonesField, stoneGenerationsField, stoneBurninField, stoneSampleField] {
+            field.formatter = formatter
+            field.alignment = .right
+            field.target = self
+            field.action = #selector(marginalEdited(_:))
+            field.widthAnchor.constraint(equalToConstant: 110).isActive = true
+        }
+        for box in [marginalCheckbox, marginalOnlyCheckbox] {
+            box.target = self
+            box.action = #selector(marginalEdited(_:))
+        }
+        stonesField.toolTip = "The number of chains between the posterior and the prior (RevBayes' cats)."
+        stoneGenerationsField.toolTip = "The length of the chain on each stone."
+        stoneBurninField.toolTip = "Generations run before the first stone, during which the moves are tuned."
+        stoneSampleField.toolTip = "How often the likelihood is recorded on each stone, in generations."
+        let about = NSTextField(wrappingLabelWithString: "The marginal likelihood of the model, for comparing models by their Bayes factors, is estimated by a power posterior analysis: a series of chains (stones) from the posterior to the prior. It is run after the chain has been sampled, with the moves of the Moves tab, and is summed up by stepping-stone sampling and by path sampling. It takes as long as the number of stones times their length, and cannot be stopped part of the way.")
+        about.textColor = .secondaryLabelColor
+        let grid = NSGridView(views: [
+            [label("Stones:"), stonesField],
+            [label("Generations on each stone:"), stoneGenerationsField],
+            [label("Burn-in generations:"), stoneBurninField],
+            [label("Record the likelihood every:"), stoneSampleField],
+        ])
+        grid.rowSpacing = 8
+        grid.columnSpacing = 8
+        grid.column(at: 0).xPlacement = .trailing
+        marginalResultLabel.isSelectable = true
+        // data simulated from the posterior
+        let aboutSimulation = NSTextField(wrappingLabelWithString: "Posterior predictive simulation, for judging how well the model fits: once the chain has been sampled, the observed variables of the model are drawn anew for samples of the chain, and each draw is written as a data set into the folder \(MCMC.simulationFolderName) of the files of the run. Choose a folder for the files of a run in the Settings tab to keep them.")
+        aboutSimulation.textColor = .secondaryLabelColor
+        simulateCheckbox.target = self
+        simulateCheckbox.action = #selector(marginalEdited(_:))
+        thinningField.formatter = formatter
+        thinningField.alignment = .right
+        thinningField.target = self
+        thinningField.action = #selector(marginalEdited(_:))
+        thinningField.widthAnchor.constraint(equalToConstant: 110).isActive = true
+        thinningField.toolTip = "A data set is simulated from every sample of the chain with this number between them (RevBayes' thinning)."
+        let simulationGrid = NSGridView(views: [[label("Use one sample of the chain in every:"), thinningField]])
+        simulationGrid.columnSpacing = 8
+        let line = NSBox()
+        line.boxType = .separator
+        // how the observed data compare with the simulated data
+        testsView.isEditable = false
+        testsView.isRichText = false
+        testsView.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
+        testsView.textContainerInset = NSSize(width: 6, height: 6)
+        testsView.autoresizingMask = [.width]
+        testsView.isVerticallyResizable = true
+        testsView.textContainer?.widthTracksTextView = true
+        testsScrollView.documentView = testsView
+        testsScrollView.hasVerticalScroller = true
+        testsScrollView.borderType = .bezelBorder
+        testsScrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: 120).isActive = true
+        testsScrollView.setContentHuggingPriority(.defaultLow, for: .vertical)
+        let stack = NSStackView(views: [about, marginalCheckbox, marginalOnlyCheckbox, grid, marginalResultLabel, line, aboutSimulation, simulateCheckbox, simulationGrid, simulatedLabel, testsScrollView])
+        for view in [line, aboutSimulation, testsScrollView] as [NSView] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            view.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32).isActive = true
+        }
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 12
+        stack.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        about.translatesAutoresizingMaskIntoConstraints = false
+        about.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32).isActive = true
+        let content = NSView()
+        content.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: content.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+        ])
+        return content
+    }
+
+    /// The tests of the model as a table to read: for each statistic, the observed value, the
+    /// middle of the simulated values, the two one-tailed p-values, the two-tailed one and the effect size.
+    static func text(of tests: [MCMC.PredictiveTest]) -> String {
+        guard !tests.isEmpty else { return "" }
+        func number(_ value: Double) -> String {
+            if value.isInfinite { return "inf" }
+            return abs(value) >= 1000 || value == value.rounded() ? String(format: "%.0f", value) : String(format: "%.4f", value)
+        }
+        let width = (tests.map { $0.statistic.count }.max() ?? 10) + 2
+        func row(_ cells: [String]) -> String {
+            return cells[0].padding(toLength: width, withPad: " ", startingAt: 0) + cells.dropFirst().map { String(repeating: " ", count: max(12 - $0.count, 1)) + $0 }.joined()
+        }
+        var lines = [row(["Statistic", "Observed", "Sim. median", "Lower p", "Upper p", "Two-tailed", "Effect size"])]
+        for test in tests {
+            lines.append(row([test.statistic, number(test.observed), number(test.simulatedMedian), number(test.lower), number(test.upper), number(test.twoTailed), number(test.effectSize)])
+                         + (test.twoTailed < 0.05 ? "  *" : ""))
+        }
+        return lines.joined(separator: "\n") + "\n\n* the observed value is unusual among the simulated ones (two-tailed p below 0.05)\n"
+    }
+
+    private func showMarginal() {
+        let setting = tool.marginal
+        marginalCheckbox.state = setting.isEnabled ? .on : .off
+        marginalOnlyCheckbox.state = setting.insteadOfChain ? .on : .off
+        stonesField.integerValue = setting.stones
+        stoneGenerationsField.integerValue = setting.generations
+        stoneBurninField.integerValue = setting.burnin
+        stoneSampleField.integerValue = setting.sampleEvery
+        for control in [marginalOnlyCheckbox, stonesField, stoneGenerationsField, stoneBurninField, stoneSampleField] as [NSControl] {
+            control.isEnabled = setting.isEnabled && !tool.isRunning
+        }
+        marginalCheckbox.isEnabled = !tool.isRunning
+        simulateCheckbox.state = tool.simulatesFromPosterior ? .on : .off
+        simulateCheckbox.isEnabled = !tool.isRunning
+        thinningField.integerValue = tool.simulationThinning
+        thinningField.isEnabled = tool.simulatesFromPosterior && !tool.isRunning
+        simulatedLabel.stringValue = tool.simulatedDataSetCount > 0 ? "The last run simulated \(tool.simulatedDataSetCount) data sets." : ""
+        testsView.string = MCMCWindowController.text(of: tool.predictiveTests)
+        testsScrollView.isHidden = tool.predictiveTests.isEmpty
+        marginalResultLabel.stringValue = tool.marginalLikelihoodText.map { "Last estimate of the marginal likelihood (log): \($0)" } ?? "No estimate yet."
+    }
+
+    /// Take the settings of the marginal likelihood from the tab; out-of-range values are corrected.
+    func commitMarginal() {
+        let setting = MarginalLikelihoodSetting()
+        setting.isEnabled = marginalCheckbox.state == .on
+        setting.insteadOfChain = marginalOnlyCheckbox.state == .on
+        setting.stones = min(max(stonesField.integerValue, 2), 1000)
+        setting.generations = max(stoneGenerationsField.integerValue, 1)
+        setting.burnin = max(stoneBurninField.integerValue, 0)
+        setting.sampleEvery = max(stoneSampleField.integerValue, 1)
+        setting.alpha = tool.marginal.alpha
+        tool.marginal = setting
+        let simulates = simulateCheckbox.state == .on, thinning = max(thinningField.integerValue, 1)
+        if tool.simulatesFromPosterior != simulates { tool.simulatesFromPosterior = simulates }
+        if tool.simulationThinning != thinning { tool.simulationThinning = thinning }
+        showMarginal()
+    }
+
+    @objc private func marginalEdited(_ sender: Any?) {
+        commitMarginal()
     }
 
     // MARK: - Moves tab
@@ -542,6 +709,7 @@ class MCMCWindowController: NSWindowController {
         // empty means the tool chooses; what it chooses is shown in grey
         tuningField.stringValue = tool.tuningInterval > 0 ? String(tool.effectiveTuningInterval) : ""
         tuningField.placeholderString = tool.burnin > 0 ? "\(tool.effectiveTuningInterval) (automatic)" : "no burn-in"
+        showMarginal()
     }
 
     /// Take the values in the fields; out-of-range values are corrected.
@@ -602,6 +770,7 @@ class MCMCWindowController: NSWindowController {
                 for field in [self.generationsField, self.burninField, self.runsField, self.tuningField] {
                     field.isEnabled = !tool.isRunning
                 }
+                self.showMarginal()
             },
         ]
     }

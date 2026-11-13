@@ -2106,21 +2106,54 @@ class ReadTreeTests: XCTestCase {
 
     // MARK: - Every script of every tutorial, with its own data (writes a report; asserts nothing)
 
-    /// The text of a script with the scripts it sources written into it.
+    /// The text a simple expression of a script stands for: words in quotes and names of
+    /// words given before, joined by +. Nil if it is anything else.
+    func joinedWords(_ expression: String, known: [String: String]) -> String? {
+        var result = ""
+        for piece in expression.components(separatedBy: "+") {
+            let part = piece.trimmingCharacters(in: .whitespaces)
+            if part.hasPrefix("\""), part.hasSuffix("\""), part.count >= 2, !part.dropFirst().dropLast().contains("\"") {
+                result += part.dropFirst().dropLast()
+            } else if let word = known[part] {
+                result += word
+            } else {
+                return nil
+            }
+        }
+        return result
+    }
+
+    /// The text of a script with the scripts it sources written into it. The name of a
+    /// sourced file may be put together from words the script gave names to before
+    /// (source("scripts/" + model_name + ".Rev"), or source(model_file_name)).
     func inlined(_ url: URL, root: URL, depth: Int = 0) -> String {
+        var known: [String: String] = [:]
+        return inlined(url, root: root, depth: depth, known: &known)
+    }
+
+    func inlined(_ url: URL, root: URL, depth: Int, known: inout [String: String]) -> String {
         guard let text = try? String(contentsOf: url, encoding: .utf8) else { return "" }
         guard depth < 4 else { return text }
         var lines: [String] = []
         for line in text.components(separatedBy: "\n") {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("source("), let open = trimmed.firstIndex(of: "\""), let close = trimmed[trimmed.index(after: open)...].firstIndex(of: "\"") {
-                let path = String(trimmed[trimmed.index(after: open)..<close])
+            var trimmed = line.trimmingCharacters(in: .whitespaces)
+            if let comment = trimmed.range(of: "#") { trimmed = trimmed[..<comment.lowerBound].trimmingCharacters(in: .whitespaces) }
+            if trimmed.hasPrefix("source("), let close = trimmed.lastIndex(of: ")"),
+               let path = joinedWords(String(trimmed[trimmed.index(trimmed.startIndex, offsetBy: 7)..<close]), known: known) {
                 let file = root.appendingPathComponent(path)
                 if FileManager.default.fileExists(atPath: file.path) {
                     lines.append("# (from \(path))")
-                    lines.append(inlined(file, root: root, depth: depth + 1))
+                    lines.append(inlined(file, root: root, depth: depth + 1, known: &known))
                     continue
                 }
+            }
+            // a word that is given a name: NAME = "word" + OTHER
+            for op in ["<-", "="] {
+                guard let found = trimmed.range(of: op) else { continue }
+                let name = trimmed[..<found.lowerBound].trimmingCharacters(in: .whitespaces)
+                guard !name.isEmpty, name.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "." }) else { continue }
+                if let word = joinedWords(String(trimmed[found.upperBound...]), known: known) { known[name] = word }
+                break
             }
             lines.append(line)
         }
@@ -2450,6 +2483,19 @@ class ReadTreeTests: XCTestCase {
                         do {
                             again.generations = 10
                             again.burnin = 0
+                            if again.simulatesFromPosterior { again.simulationThinning = 1 }
+                            // (the marginal likelihood, if the script estimates it: three short stones)
+                            let estimates = again.marginal.isEnabled
+                            if estimates {
+                                let brief = MarginalLikelihoodSetting()
+                                brief.isEnabled = true
+                                brief.insteadOfChain = again.marginal.insteadOfChain
+                                brief.stones = 3
+                                brief.generations = 10
+                                brief.burnin = 10
+                                brief.sampleEvery = 2
+                                again.marginal = brief
+                            }
                             let script = try again.script(outputDirectory: out)
                             for (matrix, url) in script.dataFiles { try matrix.writeDataFile(dataFileURL: url) }
                             let scriptFile = out.appendingPathComponent("analysis.Rev")
@@ -2460,6 +2506,17 @@ class ReadTreeTests: XCTestCase {
                             let outcome = bridge.sourceFile(scriptFile.path)
                             let printed = bridge.takeOutput() ?? ""
                             documentOutcome = outcome == 0 ? "document runs" : "DOCUMENT FAILS: " + String(MCMC.errorReport(in: printed).suffix(240)).replacingOccurrences(of: "\n", with: " | ")
+                            if outcome == 0, again.simulatesFromPosterior {
+                                let sets = again.simulatedDataSets(in: out).count
+                                documentOutcome += sets > 0 ? "; \(sets) data sets simulated from the posterior" : "; NO DATA SIMULATED FROM THE POSTERIOR"
+                                if script.text.contains("# Statistics of the simulated and the observed data") {
+                                    let tests = again.readPredictiveTests(in: out)
+                                    documentOutcome += tests.isEmpty ? "; NO TESTS OF THE MODEL" : "; observed and simulated data compared in \(tests.count) statistics"
+                                }
+                            }
+                            if outcome == 0, estimates {
+                                documentOutcome += again.readMarginalLikelihood(in: out).map { String(format: "; marginal likelihood estimated (%.1f on three short stones)", $0.steppingStone) } ?? "; MARGINAL LIKELIHOOD NOT WRITTEN"
+                            }
                             // the trees it sampled, summed up as its Tree Set Summary tools would
                             let allSummaries = reopened.tools.compactMap { $0 as? TreeSetSummary }
                             let summaries = allSummaries.filter { $0.kind != .consensus && !$0.kind.isOfStates }
@@ -2517,6 +2574,10 @@ class ReadTreeTests: XCTestCase {
                         if let value = settings.runs, value > 1 { taken.append("\(value) runs") }
                         if !settings.customMonitors.isEmpty { taken.append(settings.customMonitors.map { $0.revName }.joined(separator: " + ")) }
                         if !settings.jointMoves.isEmpty { taken.append(settings.jointMoves.map { $0.revName }.joined(separator: " + ")) }
+                    }
+                    if let thinning = model.scriptAnalysis?.predictiveThinning { taken.append("simulation from the posterior (thinning \(thinning))") }
+                    if let marginal = model.scriptAnalysis?.marginal, !marginal.isEmpty {
+                        taken.append("marginal likelihood (\(marginal["cats"] ?? "?") stones of \(marginal["generations"] ?? "?") generations\(model.scriptAnalysis?.generations == nil ? ", in place of the chain" : ""))")
                     }
                     if !summaryTools.isEmpty {
                         taken.append("summary tools " + summaryTools.compactMap { ($0 as? TreeSetSummary)?.kind.revName }.joined(separator: " + "))
