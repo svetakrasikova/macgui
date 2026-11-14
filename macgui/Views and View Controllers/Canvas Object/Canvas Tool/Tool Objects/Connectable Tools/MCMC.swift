@@ -680,6 +680,15 @@ class MCMC: DataTool {
         if trees.isEnabled, let tree = modelScript.treeVariable {
             lines.append("monitors.append( mnFile(filename=\(file("trees")), printgen=\(max(trees.every, 1)), \(tree)) )")
         }
+        // the trees on a plate (a tree for each gene), each element in a file of its own
+        if trees.isEnabled {
+            for vector in modelScript.treeVectors {
+                let stem = ModelRevGenerator.quoted(outputDirectory.appendingPathComponent("\(MCMC.outputPrefix)_\(vector.name)_").path)
+                lines.append("for (tree_index in \(vector.first):\(vector.last)) {")
+                lines.append("    monitors.append( mnFile(filename=\(stem) + tree_index + \".\(MCMC.elementTreesExtension)\", printgen=\(max(trees.every, 1)), \(vector.name)[tree_index]) )")
+                lines.append("}")
+            }
+        }
         if screen.isEnabled {
             lines.append("monitors.append( mnScreen(printgen=\(max(screen.every, 1))) )")
         }
@@ -857,6 +866,9 @@ class MCMC: DataTool {
     private var deliveredTraces: [ParameterTrace] = []
     private var earlierRunLengths: [Int] = []
     private var deliveredRunLengths: [Int] = []
+    /// The trees of the elements of the trees on a plate, as the last run left them (they are
+    /// not gathered over the passes of a loop).
+    private var deliveredTreeTraces: [TreeTrace] = []
 
     /// Keep the samples taken so far, so that the next run adds to them: for
     /// the second and later passes of a loop.
@@ -875,6 +887,7 @@ class MCMC: DataTool {
         deliveredTraces = []
         earlierRunLengths = []
         deliveredRunLengths = []
+        deliveredTreeTraces = []
     }
 
     /// Forget the samples of an earlier run, on the tools that collect them.
@@ -886,6 +899,7 @@ class MCMC: DataTool {
         for connection in analysis.arrows where connection.from === self {
             if let treeSet = connection.to as? TreeSet {
                 treeSet.removeTreeSource(hash: self.description.hashValue)
+                treeSet.traces = []
             } else if let numbers = connection.to as? NumberSet {
                 numbers.traces = []
             }
@@ -1144,7 +1158,18 @@ class MCMC: DataTool {
     }
 
     /// Take the samples read from the files of the run and pass them on.
-    private func deliver(treeRuns: [[Tree]], traces: [ParameterTrace]) {
+    private func deliver(treeRuns given: [[Tree]], traces: [ParameterTrace]) {
+        // a model whose only trees are on a plate: the set shows those of the first of them
+        deliveredTreeTraces = readSampledTreeTraces()
+        var treeRuns = given
+        if treeRuns.allSatisfy({ $0.isEmpty }), let first = deliveredTreeTraces.first {
+            treeRuns = []
+            var start = 0
+            for length in first.runLengths {
+                treeRuns.append(Array(first.trees[start..<(start + length)]))
+                start += length
+            }
+        }
         deliveredTrees = earlierTrees + treeRuns.flatMap { $0 }
         deliveredRunLengths = earlierRunLengths + treeRuns.map { $0.count }
         // each pass of a loop adds its runs to those of the passes before
@@ -1263,6 +1288,7 @@ class MCMC: DataTool {
         for connection in analysis.arrows where connection.type == .treedata && connection.from === self {
             guard let treeSet = connection.to as? TreeSet else { continue }
             treeSet.replaceTrees(from: self, with: deliveredTrees, runLengths: deliveredRunLengths)
+            treeSet.traces = deliveredTreeTraces
         }
     }
 
@@ -1309,6 +1335,36 @@ class MCMC: DataTool {
             runs.append(MCMC.trees(inTrace: contents))
         }
         return runs
+    }
+
+    /// The extension of the files the trees of the elements of a variable on a plate are written to.
+    static let elementTreesExtension = "vtrees"
+
+    /// The trees the last run sampled for each element of the trees on a plate, of each run in
+    /// turn: in the order of the variables' names and of their elements.
+    func readSampledTreeTraces(in folder: URL? = nil) -> [TreeTrace] {
+        var found: [(name: String, element: Int, file: URL)] = []
+        for file in outputFiles(withExtension: MCMC.elementTreesExtension, in: folder) {
+            var stem = String(file.deletingPathExtension().lastPathComponent.dropFirst(MCMC.outputPrefix.count + 1))
+            if let run = stem.range(of: #"_run_\d+$"#, options: .regularExpression) { stem.removeSubrange(run) }
+            guard let cut = stem.lastIndex(of: "_"), let element = Int(stem[stem.index(after: cut)...]) else { continue }
+            found.append((String(stem[..<cut]), element, file))
+        }
+        var traces: [TreeTrace] = []
+        let keys = found.map { ($0.name, $0.element) }.reduce(into: [(String, Int)]()) { list, key in
+            if !list.contains(where: { $0 == key }) { list.append(key) }
+        }.sorted { $0.0 != $1.0 ? $0.0 < $1.0 : $0.1 < $1.1 }
+        for key in keys {
+            var all: [Tree] = [], lengths: [Int] = []
+            for item in found where item.name == key.0 && item.element == key.1 {
+                guard let contents = try? String(contentsOf: item.file, encoding: .utf8) else { continue }
+                let run = MCMC.trees(inTrace: contents)
+                all.append(contentsOf: run)
+                lengths.append(run.count)
+            }
+            traces.append(TreeTrace(name: "\(key.0)[\(key.1)]", trees: all, runLengths: lengths))
+        }
+        return traces
     }
 
     /// The trees of a table of sampled trees, as RevBayes writes it. They are

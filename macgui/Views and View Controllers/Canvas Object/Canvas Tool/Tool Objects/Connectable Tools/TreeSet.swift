@@ -122,6 +122,29 @@ class TreeSet: DataTool {
         return zip(trees, flags).filter { !$0.1 }.map { $0.0 }
     }
     
+    // MARK: - The trees of several variables
+
+    /// The trees an analysis sampled for each of several variables (a tree for each gene, say),
+    /// each by the name of its variable. They are held beside the trees of the set, for a model
+    /// that takes them; the set itself shows the trees of the first.
+    var traces: [TreeTrace] = [] {
+        didSet { NotificationCenter.default.post(name: .didUpdateDocument, object: self) }
+    }
+
+    /// The trees of a trace without the burn-in of each run.
+    func summarizedTrees(of trace: TreeTrace) -> [Tree] {
+        let fraction = min(max(burninFraction, 0.0), 1.0)
+        let lengths = trace.runLengths.reduce(0, +) == trace.trees.count && !trace.runLengths.isEmpty ? trace.runLengths : [trace.trees.count]
+        var kept: [Tree] = []
+        var start = 0
+        for length in lengths {
+            let discarded = Int((Double(length) * fraction).rounded(.down))
+            kept.append(contentsOf: trace.trees[(start + discarded)..<(start + length)])
+            start += length
+        }
+        return kept
+    }
+
     func emptyTreeSet () {
         sources.removeAll()
         treeSourcesMap.removeAll()
@@ -195,6 +218,7 @@ class TreeSet: DataTool {
         sources = aDecoder.decodeObject(forKey: Key.sources.rawValue) as? [TreeSource] ?? [TreeSource()]
         outgroupOverride = aDecoder.decodeObject(forKey: "outgroupOverride") as? [String] ?? []
         ignoresRootOfTrees = aDecoder.decodeBool(forKey: "ignoresRootOfTrees")
+        traces = aDecoder.decodeObject(forKey: "traces") as? [TreeTrace] ?? []
         if aDecoder.containsValue(forKey: "burninFraction") {
             burninFraction = aDecoder.decodeDouble(forKey: "burninFraction")
         }
@@ -252,6 +276,7 @@ class TreeSet: DataTool {
         aCoder.encode(treeSourcesMap, forKey: Key.treeSourceMap.rawValue)
         aCoder.encode(sources, forKey: Key.sources.rawValue)
         aCoder.encode(burninFraction, forKey: "burninFraction")
+        if !traces.isEmpty { aCoder.encode(traces, forKey: "traces") }
         aCoder.encode(outgroupOverride, forKey: "outgroupOverride")
         aCoder.encode(ignoresRootOfTrees, forKey: "ignoresRootOfTrees")
     }
@@ -364,3 +389,31 @@ class TreeSet: DataTool {
     
 }
 
+
+/// The trees an analysis sampled for one variable, of each of its runs in turn.
+class TreeTrace: NSObject, NSCoding {
+
+    /// The name of the variable, with its index if it is an element: gene_tree[3].
+    let name: String
+    let trees: [Tree]
+    /// How many of the trees each run gave, in order.
+    let runLengths: [Int]
+
+    init(name: String, trees: [Tree], runLengths: [Int]) {
+        self.name = name
+        self.trees = trees
+        self.runLengths = runLengths
+    }
+
+    func encode(with coder: NSCoder) {
+        coder.encode(name, forKey: "name")
+        coder.encode(trees, forKey: "trees")
+        coder.encode(runLengths, forKey: "runLengths")
+    }
+
+    required init?(coder: NSCoder) {
+        name = coder.decodeObject(forKey: "name") as? String ?? ""
+        trees = coder.decodeObject(forKey: "trees") as? [Tree] ?? []
+        runLengths = coder.decodeObject(forKey: "runLengths") as? [Int] ?? []
+    }
+}

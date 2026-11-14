@@ -336,6 +336,57 @@ class ReadTreeTests: XCTestCase {
         XCTAssertFalse(text.contains("addMissingTaxa"), text)
     }
 
+    /// A table of which species each individual is of: the species tree is of the species the script picks out of it.
+    func testATableSaysWhichSpeciesEachIndividualIsOf() throws {
+        let table = "Taxon\tSpecies\nPandaA\tGiant_Panda\nPandaB\tGiant_Panda\nBrownA\tBrown_Bear\nPolarA\tPolar_Bear\nBrownB\tBrown_Bear\n"
+        let taxa = try TaxonAge.table(in: table)
+        XCTAssertEqual(taxa.map { $0.name }, ["PandaA", "PandaB", "BrownA", "PolarA", "BrownB"])
+        XCTAssertEqual(taxa.map { $0.species }, ["Giant_Panda", "Giant_Panda", "Brown_Bear", "Polar_Bear", "Brown_Bear"])
+        XCTAssertEqual(taxa.map { $0.maxAge }, [0, 0, 0, 0, 0])
+        // (written for RevBayes with the ages it asks for, and read back the same)
+        let written = TaxonAge.tableText(of: taxa)
+        XCTAssertTrue(written.hasPrefix("taxon\tspecies\tmin_age\tmax_age\nPandaA\tGiant_Panda\t0.0\t0.0\n"), written)
+        XCTAssertEqual(try TaxonAge.table(in: written).map { $0.species }, taxa.map { $0.species })
+
+        let script = """
+        taxon_map = readTaxonData("data/species_map.txt")
+        species_index = 2
+        species_names[1] = taxon_map[1].getSpeciesName()
+        taxa[1] = taxon( species_names[1] )
+        for (i in 2:taxon_map.size()) {
+            t = taxon_map[i]
+            if ( species_names.contains( t.getSpeciesName() ) == FALSE ) {
+                species_names[species_index] = t.getSpeciesName()
+                taxa[species_index] = taxon( species_names[species_index] )
+                species_index += 1
+            }
+        }
+        speciation ~ dnUniform(0, 1000)
+        speciation.setValue(0.1)
+        moves.append( mvScale(speciation, weight=2) )
+        species_tree ~ dnBirthDeath(rootAge=1.0, lambda=speciation, mu=0.01, rho=1.0, taxa=taxa)
+        moves.append( mvNarrow(species_tree, weight=2.0) )
+        moves.append( mvNodeTimeSlideUniform(species_tree, weight=3.0) )
+        """
+        let analysis = Analysis(name: "species")
+        keptAnalyses.append(analysis)
+        let tool = ReadTaxa(frameOnCanvas: frame, analysis: analysis)
+        let model = Model(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [tool, model]
+        try tool.read(try file("species_map.txt", table))
+        XCTAssertTrue(tool.summary.contains("5 taxa") && tool.summary.contains("of 3 species"), tool.summary)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: tool, type: .taxa)))
+        let imported = model.readRev(script)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        // RevBayes makes the tree of the three species
+        let text = try build(model, named: "species")
+        XCTAssertTrue(text.contains("taxa=v(taxon(\"Giant_Panda\"), taxon(\"Brown_Bear\"), taxon(\"Polar_Bear\"))"), text)
+
+        // saved and opened again, the tool still knows the species
+        let reopened = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: NSKeyedArchiver.archivedData(withRootObject: tool)) as? ReadTaxa)
+        XCTAssertEqual(reopened.taxa.map { $0.species }, taxa.map { $0.species })
+    }
+
     func testTheAgesOfTheFossilsAreUncertainWithinTheirRanges() throws {
         let script = ReadTreeTests.fossilScript + """
 
@@ -883,6 +934,115 @@ class ReadTreeTests: XCTestCase {
         mymcmc.initializeFromCheckpoint("output/relaxed.state")
     }
     """
+
+    /// An analysis samples a tree for each of several genes; the next takes the trees of each gene.
+    func testAnAnalysisTakesTheTreesSampledForEachOfSeveralVariables() throws {
+        let firstScript = """
+        data <- readDiscreteCharacterData("data/primates.nex")
+        taxa <- data.taxa()
+        Q <- fnJC(4)
+        for (i in 1:3) {
+            gene_tree[i] ~ dnUniformTimeTree(rootAge=1.0, taxa=taxa)
+            moves.append( mvNarrow(gene_tree[i], weight=5.0) )
+            moves.append( mvNodeTimeSlideUniform(gene_tree[i], weight=5.0) )
+            seq[i] ~ dnPhyloCTMC(tree=gene_tree[i], Q=Q, branchRates=0.1, type="DNA")
+            seq[i].clamp(data)
+        }
+        """
+        let secondScript = """
+        data <- readDiscreteCharacterData("data/primates.nex")
+        taxa <- data.taxa()
+        pop_size ~ dnUniform(0, 1000)
+        pop_size.setValue(1)
+        moves.append( mvScale(pop_size, weight=2.0) )
+        for (i in 1:3) {
+            tree_prior[i] = dnCoalescent(theta=pop_size, taxa=taxa)
+            psi[i] ~ dnEmpiricalSample(tree_prior[i])
+            trace = readTreeTrace("output/genes_" + i + ".trees", treetype="clock", burnin=0.25)
+            psi[i].clamp(trace.getTrees())
+        }
+        """
+        let analysis = Analysis(name: "the trees of several variables")
+        keptAnalyses.append(analysis)
+        let readData = ReadData(frameOnCanvas: frame, analysis: analysis)
+        readData.alignedDataMatrices = try readData.readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
+        let first = Model(frameOnCanvas: frame, analysis: analysis)
+        let firstChain = MCMC(frameOnCanvas: frame, analysis: analysis)
+        let treeSet = TreeSet(frameOnCanvas: frame, analysis: analysis)
+        let second = Model(frameOnCanvas: frame, analysis: analysis)
+        let secondChain = MCMC(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [readData, first, firstChain, treeSet, second, secondChain]
+        analysis.arrows = [
+            try XCTUnwrap(Connection(to: first, from: readData, type: .alignedData)),
+            try XCTUnwrap(Connection(to: firstChain, from: first, type: .purple)),
+            try XCTUnwrap(Connection(to: treeSet, from: firstChain, type: .treedata)),
+            try XCTUnwrap(Connection(to: second, from: readData, type: .alignedData)),
+            try XCTUnwrap(Connection(to: second, from: treeSet, type: .treedata)),
+            try XCTUnwrap(Connection(to: secondChain, from: second, type: .purple)),
+        ]
+        let readFirst = first.readRev(firstScript)
+        XCTAssertTrue(readFirst.notes.isEmpty, readFirst.notesText)
+        for chain in [firstChain, secondChain] {
+            chain.generations = 40
+            chain.burnin = 0
+            chain.sampleEvery = 10
+            chain.runs = 2
+        }
+        treeSet.burninFraction = 0.25
+
+        // Before the first analysis has run the second model waits for its trees; the document runs whole all the same.
+        let waiting = second.readRev(secondScript)
+        XCTAssertTrue(waiting.notes.contains { $0.needsData }, waiting.notesText)
+        XCTAssertTrue(second.awaitsTreesOfARun)
+        func run(_ what: String) {
+            let check = AnalysisCheck(analysis: analysis)
+            XCTAssertTrue(check.canRun, check.report)
+            let finished = expectation(description: what)
+            let runner = AnalysisRunner(analysis: analysis)
+            runner.start { outcome in
+                XCTAssertEqual(outcome, .finished, firstChain.log + secondChain.log)
+                finished.fulfill()
+            }
+            wait(for: [finished], timeout: 300)
+            _ = runner
+        }
+        run("the document runs")
+
+        // The trees of each gene are held by the Tree Set, by the name of their variable, of both runs.
+        XCTAssertEqual(treeSet.traces.map { $0.name }, ["gene_tree[1]", "gene_tree[2]", "gene_tree[3]"])
+        let each = try XCTUnwrap(treeSet.traces.first).trees.count
+        XCTAssertGreaterThanOrEqual(each, 8)
+        XCTAssertEqual(treeSet.traces.map { $0.trees.count }, [each, each, each])
+        XCTAssertEqual(treeSet.traces.map { $0.runLengths.count }, [2, 2, 2])
+        XCTAssertNotEqual(treeSet.traces[0].trees.last?.newick, treeSet.traces[1].trees.last?.newick)
+        // (the set itself shows those of the first)
+        XCTAssertEqual(treeSet.trees.count, each)
+
+        // The second model was read again with them: each element is observed to be the trees of its gene, without the burn-in.
+        let kept = treeSet.summarizedTrees(of: treeSet.traces[0]).count
+        XCTAssertLessThan(kept, each)
+        XCTAssertEqual(second.inputTrees.count, 3 * kept)
+        let psi = try XCTUnwrap(second.nodes.first { $0.parameterName == "psi" })
+        let sets = try XCTUnwrap((psi.observedValue as? TypeBundle)?.inputTreeNumbersByElement)
+        XCTAssertEqual(sets, [Array(1...kept), Array((kept + 1)...(2 * kept)), Array((2 * kept + 1)...(3 * kept))])
+        let script = try ModelRevGenerator(model: second, dataDirectory: URL(fileURLWithPath: "/tmp/model")).generate()
+        XCTAssertEqual(script.treeFiles.count, 3)
+        XCTAssertEqual(script.treeFiles[1].0.components(separatedBy: "\n").last, treeSet.traces[1].trees.last?.newick)
+        XCTAssertTrue(script.text.contains("trees_1 = readTrees(\"/tmp/model/trees_1_\" + i + \".trees\")"), script.text)
+        XCTAssertTrue(script.text.contains("psi[i].clamp(trees_1)"), script.text)
+        XCTAssertTrue(secondChain.log.contains("The analysis is complete"), secondChain.log)
+
+        // Saved and opened again, the trees of each gene are still there, and the document runs again.
+        let source = DataSource()
+        source.analyses = [analysis]
+        let reopened = try XCTUnwrap((NSKeyedUnarchiver.unarchiveObject(with: NSKeyedArchiver.archivedData(withRootObject: source)) as? DataSource)?.analyses.first)
+        keptAnalyses.append(reopened)
+        let reopenedSet = try XCTUnwrap(reopened.tools.compactMap { $0 as? TreeSet }.first)
+        XCTAssertEqual(reopenedSet.traces.map { $0.trees.count }, [each, each, each])
+        let reopenedModel = try XCTUnwrap(reopened.tools.compactMap { $0 as? Model }.last)
+        XCTAssertEqual(reopenedModel.inputTrees.count, 3 * kept)
+        XCTAssertNoThrow(try ModelRevGenerator(model: reopenedModel, dataDirectory: URL(fileURLWithPath: "/tmp/model")).generate())
+    }
 
     func testTheRateOfABranchIsWorkedOutFromTheBranchBelowIt() throws {
         let analysis = Analysis(name: "relaxed")
@@ -2993,6 +3153,8 @@ class ReadTreeTests: XCTestCase {
         if ProcessInfo.processInfo.environment["TUTORIAL_ONLY"]?.contains("sequential") == true {
             pairs.append(("sequential_bayes", "mcmc_unrooted_gene_tree", "mcmc_ultrametric"))
         }
+        // (the species tree of the bears is found from the trees sampled for each of fourteen genes)
+        pairs.append(("species_tree", "mcmc_bears_gene_trees", "mcmc_bears_multispecies_coalescent_2"))
         let only = ProcessInfo.processInfo.environment["TUTORIAL_ONLY"]
         var report = ""
         func run(_ analysis: Analysis, _ what: String) -> String {
@@ -3024,9 +3186,12 @@ class ReadTreeTests: XCTestCase {
                 var tools: [ToolObject] = []
                 for dataFile in filesRead(by: ["readDiscreteCharacterData", "readContinuousCharacterData", "readCharacterDataDelimited", "readCharacterData"], in: text, root: folder) {
                     let reader = ReadData(frameOnCanvas: frame, analysis: analysis)
-                    guard let matrices = try? reader.readMatrixDataTask(dataFile), let matrix = matrices.first else { continue }
-                    reader.alignedDataMatrices = [matrix].filter { $0.homologyEstablished }
-                    reader.unalignedDataMatrices = [matrix].filter { !$0.homologyEstablished }
+                    guard let read = try? reader.readMatrixDataTask(dataFile), let matrix = read.first else { continue }
+                    // (a folder of alignments gives them all)
+                    let isFolder = (try? dataFile.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
+                    let matrices = isFolder ? read : [matrix]
+                    reader.alignedDataMatrices = matrices.filter { $0.homologyEstablished }
+                    reader.unalignedDataMatrices = matrices.filter { !$0.homologyEstablished }
                     analysis.tools.append(reader)
                     if let arrow = Connection(to: model, from: reader, type: .alignedData) { analysis.arrows.append(arrow) }
                     tools.append(reader)
@@ -3124,6 +3289,9 @@ class ReadTreeTests: XCTestCase {
                 }
                 let sets = reopened.tools.compactMap { $0 as? TreeSet }
                 outcome += "; trees held: " + sets.map { String($0.trees.count) }.joined(separator: " + ")
+                if sets.contains(where: { !$0.traces.isEmpty }) {
+                    outcome += "; trees of variables: " + sets.map { set in set.traces.map { "\($0.name) \($0.trees.count)" }.joined(separator: ", ") }.joined(separator: " + ")
+                }
             }
             report += "\(id)\tfrom \(pair.source)\t" + (takesTrees ? "sampled trees" : "") + (takesTrees && takesSummary ? " + " : "") + (takesSummary ? "MAP tree" : "")
                 + "\tearlier model \(readFirst.nodes.count) nodes, \(readFirst.notes.count) notes; earlier analysis \(firstOutcome), \(treeSet.trees.count) trees"

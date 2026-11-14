@@ -123,6 +123,10 @@ class RevModelReader {
         case table([[Double]])
         /// The taxa of a table that is read, with their ages.
         case taxonTable
+        /// One of the taxa of a table that is read, by its number (from 1): taxon_map[i].
+        case taxon(Int)
+        /// Taxa the script makes by name (the species of a table of individuals): taxa[k] = taxon(name).
+        case taxonList([String])
         /// The trees of a file that is read.
         case trees
         /// The trees of a file that is not the first Read Tree tool's: they come after this many trees of the tools before it.
@@ -266,6 +270,9 @@ class RevModelReader {
 
     /// The files of trees the script has read so far, in order.
     private var treeFilesRead: [String] = []
+
+    /// The traces of trees the script has taken the trees of so far, by their files, in order.
+    private var traceFilesRead: [String] = []
 
     /// How many of the trees given to the model come before those of the file a script reads: the
     /// trees of the Read Tree tool that holds that file (by its name), or else of the tool in the
@@ -411,6 +418,7 @@ class RevModelReader {
             case .name(let name):
                 if let named = namedExpressions[name] ?? namedDistributions[name] { walk(named) } else if let node = nodes[name], pending[name] == nil { add(node) }
             case .index(let base, let index):
+                if let named = distributionOfThePass(expression) { walk(named); return }
                 if let key = elementKey(expression), let node = nodes[key] { add(node); return }
                 // (an element reckoned from the index of a loop: the first elements, which are variables of their own)
                 if case .name(let name) = base, nodes[name] == nil {
@@ -432,9 +440,22 @@ class RevModelReader {
     /// Every loop that was read, so that a later loop over the same things is put on the same plate.
     private var loopFrames: [LoopFrame] = []
 
+    /// Taxa made by name, as Rev text.
+    private static func taxaText(_ names: [String]) -> String {
+        return "v(" + names.map { "taxon(\(ModelRevGenerator.quoted($0)))" }.joined(separator: ", ") + ")"
+    }
+
+    /// A distribution made anew in each pass of a loop and named by the index of the loop
+    /// (prior[i] = dnCoalescent(...); tree[i] ~ dnEmpiricalSample(prior[i])): the one of this pass.
+    private func distributionOfThePass(_ expression: RevExpr) -> RevExpr? {
+        guard case .index(.name(let name), .name(let index)) = expression, frames.last?.index == index else { return nil }
+        return namedDistributions[name + "[]"]
+    }
+
     /// The distribution an expression stands for, if it is one written out or one that was given a name.
     private func distributionCall(_ expression: RevExpr) -> RevExpr? {
         if case .name(let name) = expression { return namedDistributions[name] }
+        if let named = distributionOfThePass(expression) { return named }
         if case .call(.name(let name), _) = expression, !candidates(named: name, in: catalog.distributions).isEmpty { return expression }
         return nil
     }
@@ -1333,6 +1354,8 @@ class RevModelReader {
             if let key = elementKey(expression), let value = values[key] { return value }
             // a row of a table that is read, or a number of a row
             if case .number(let position, _)? = evaluate(index), position == position.rounded(), position >= 1 {
+                // one of the taxa of a table that is read
+                if case .taxonTable? = evaluate(base), Int(position) <= taxaTable.count { return .taxon(Int(position)) }
                 // the name of one of the taxa of the data, in the order of the data: taxa[i]
                 if case .taxa(let matrix?)? = evaluate(base), Int(position) <= matrix.taxonNames.count {
                     return .string(matrix.taxonNames[Int(position) - 1])
@@ -1457,6 +1480,11 @@ class RevModelReader {
             // whether a word is among several words: outgroup.contains(taxa[i].getSpeciesName())
             if method == "contains", arguments.count == 1, case .strings(let words)? = evaluate(base), case .string(let word)? = evaluate(arguments[0].value) {
                 return .bool(words.contains(word))
+            }
+            // the name of a taxon of a table that is read, and of the species it is of (its own name, if the table names none)
+            if ["getSpeciesName", "getName"].contains(method), arguments.isEmpty, case .taxon(let number)? = evaluate(base), number <= taxaTable.count {
+                let taxon = taxaTable[number - 1]
+                return .string(method == "getSpeciesName" ? taxon.species ?? taxon.name : taxon.name)
             }
             // the name of a taxon is the taxon, for telling taxa apart
             if ["getSpeciesName", "getName"].contains(method), arguments.isEmpty, case .string(let word)? = evaluate(base) { return .string(word) }
@@ -1741,6 +1769,22 @@ class RevModelReader {
         // The script's own reckoning, outside the model: a flag that is set (found = true), and a word
         // put into a list of words (ingroup[i] = taxa[j].getSpeciesName(); ingroup[k++] = taxa[i]).
         if op == "=" || op == "<-", frames.isEmpty {
+            // one of the taxa of a table that is read, to ask its name: t = taxon_map[i]
+            if case .name(let name) = expression, nodes[name] == nil, case .taxon(let number)? = evaluate(value) {
+                values[name] = .taxon(number)
+                return
+            }
+            // a taxon made by name and put into a list of taxa: taxa[k] = taxon(species_names[k])
+            if case .index(.name(let name), let position) = expression, nodes[name] == nil, case .call(.name("taxon"), let given) = value, given.count == 1,
+               case .string(let word)? = evaluate(given[0].value), case .number(let at, _)? = evaluate(position), at == at.rounded(), at >= 1 {
+                var words: [String] = []
+                if case .taxonList(let before)? = values[name] { words = before }
+                if Int(at) <= words.count + 1 {
+                    if Int(at) == words.count + 1 { words.append(word) } else { words[Int(at) - 1] = word }
+                    values[name] = .taxonList(words)
+                    return
+                }
+            }
             // (only while a loop is followed pass by pass: a flag given once, outside, may be a constant of the model)
             if passDepth > 0, case .name(let name) = expression, nodes[name] == nil, pending[name] == nil, case .bool(let flag)? = evaluate(value) {
                 values[name] = .bool(flag)
@@ -1832,6 +1876,12 @@ class RevModelReader {
         // a distribution that is given a name, to draw variables from further on
         if op == "<-" || op == "=", case .name(let name) = expression, case .call = value, let distribution = distributionCall(value) {
             namedDistributions[name] = distribution
+            return
+        }
+        // (one made anew in each pass of a loop, named by the index of the loop)
+        if op == "<-" || op == "=", case .index(.name(let name), .name(let index)) = expression, frames.last?.index == index, nodes[name] == nil,
+           case .call = value, let distribution = distributionCall(value) {
+            namedDistributions[name + "[]"] = distribution
             return
         }
         guard let (name, targetFrames) = target(expression) else {
@@ -2313,6 +2363,30 @@ class RevModelReader {
             before += source.count
         }
         if found == nil, treeFiles.count <= 1, !trees.isEmpty, wanted == nil || treeFiles.first?.name == nil { found = (1, trees.count) }
+        // (the sampled trees of several variables of an earlier analysis of the document, a tree for
+        // each gene, say: the file "genes_3.trees" is that of the variable gene_tree[3]; failing
+        // that, the files are taken in the order the script reads them)
+        if found == nil, treesWithoutBurnin.count > 1, let wanted = wanted {
+            func lastNumber(_ text: String) -> Int? {
+                let stem = text.hasSuffix("]") ? String(text.dropLast()) : URL(fileURLWithPath: text).deletingPathExtension().lastPathComponent
+                let digits = String(stem.reversed().prefix { $0.isNumber }.reversed())
+                return Int(digits)
+            }
+            let held = treesWithoutBurnin.sorted().filter { $0 < treeFiles.count }
+            var index: Int?
+            if let number = lastNumber(wanted) {
+                let same = held.filter { treeFiles[$0].name.flatMap(lastNumber) == number }
+                if same.count == 1 { index = same[0] }
+            }
+            if index == nil {
+                if !traceFilesRead.contains(wanted) { traceFilesRead.append(wanted) }
+                if let place = traceFilesRead.firstIndex(of: wanted), place < held.count { index = held[place] }
+            }
+            if let index = index {
+                found = (treeFiles[..<index].reduce(0) { $0 + $1.count } + 1, treeFiles[index].count)
+                holder = index
+            }
+        }
         // (among several tools, the one that holds the sampled trees of an earlier analysis of the document)
         if found == nil, treesWithoutBurnin.count == 1, let index = treesWithoutBurnin.first, index < treeFiles.count {
             found = (treeFiles[..<index].reduce(0) { $0 + $1.count } + 1, treeFiles[index].count)
@@ -2703,6 +2777,27 @@ class RevModelReader {
             else { node.startingValue = TypeBundle(inputTree: number, fileName: nil) }
             return
         }
+        // each element of a variable on a plate is observed to be the trees of a trace read in its
+        // pass: trace = readTreeTrace("output/gene_" + i + ".trees"); trees[i].clamp(trace.getTrees())
+        if method == "clamp", arguments.count == 1, case .call(.member(.name(let trace), "getTrees"), _) = arguments[0].value,
+           let frame = frames.last, frame.branchesOf == nil, frame.upper - frame.lower < 10000, case .index(_, .name(let loopIndex)) = base, loopIndex == frame.index,
+           let file = treeTraces[trace]?.file, RevModelReader.names(in: file).contains(loopIndex) {
+            var sets: [(first: Int, count: Int, step: Int)] = []
+            for pass in frame.lower...frame.upper {
+                indexValues[loopIndex] = Double(pass)
+                let found = treesOfTrace(trace)
+                indexValues[loopIndex] = nil
+                guard case .treeSet(let set?)? = found else { sets = []; break }
+                sets.append(set)
+            }
+            if !sets.isEmpty {
+                node.observedValue = TypeBundle(inputTreesByElement: sets)
+            } else {
+                result.unclampedVariables.append(name)
+                note("Each element of the variable is observed to be the trees of a file that an earlier analysis wrote. Connect the Tree Set tool that holds the trees of that analysis to the Model Tool, then read the script again.", needsData: true)
+            }
+            return
+        }
         // each element of a variable on a plate is observed to be the number of its pass, from a
         // vector of numbers (a row of a table that is read, say): y[i].clamp(y_obs[i])
         if method == "clamp", arguments.count == 1, case .index(let whole, .name(let loopIndex)) = arguments[0].value,
@@ -2896,6 +2991,7 @@ class RevModelReader {
     /// work out once the model is built.
     private func modelText(_ expression: RevExpr) -> String? {
         if let text = literalText(expression) { return text }
+        if let named = distributionOfThePass(expression) { return modelText(named) }
         switch expression {
         case .name(let name):
             // the taxa of the table of a Read Taxa tool, by the name the model reads them under
@@ -2906,6 +3002,7 @@ class RevModelReader {
             if case .treeTaxa(let number)? = values[name], number >= 1, number <= trees.count { return "\(ModelRevGenerator.treeTaxaPrefix)\(number)@" }
             if case .clade(let names)? = values[name] { return ModelRevGenerator.clade(names) }
             if case .clades(let groups)? = values[name] { return "v(" + groups.map { ModelRevGenerator.clade($0) }.joined(separator: ", ") + ")" }
+            if case .taxonList(let words)? = values[name] { return RevModelReader.taxaText(words) }
             // the index of the loop the statement is in: that of the plate, when the model is written
             if frames.last?.index == name { return RevLiteral.platePlaceholder }
             // something the script gave a name to, written out where it is used
@@ -3638,6 +3735,9 @@ class RevModelReader {
         case .clades(let groups):
             // the groups of taxa a tree is held to: kept as they are written
             return RevLiteral(text: "v(" + groups.map { ModelRevGenerator.clade($0) }.joined(separator: ", ") + ")")
+        case .taxonList(let words):
+            // taxa made by name (the species of a table of individuals): kept as they are written
+            return RevLiteral(text: RevModelReader.taxaText(words))
         case .strings(let words) where parameter.type == "String" && parameter.dimension >= 1 || parameter.acceptedTypes.contains("String[]"):
             // several names (the taxa to leave out of a tree): kept as they are written
             return RevLiteral(text: "v(" + words.map { ModelRevGenerator.quoted($0) }.joined(separator: ", ") + ")")

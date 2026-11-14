@@ -16,23 +16,28 @@ class TaxonAge: NSObject, NSCoding {
     let name: String
     let minAge: Double
     let maxAge: Double
+    /// The species the taxon (an individual that was sampled) is of, if the table says.
+    let species: String?
 
-    init(name: String, minAge: Double, maxAge: Double) {
+    init(name: String, minAge: Double, maxAge: Double, species: String? = nil) {
         self.name = name
         self.minAge = minAge
         self.maxAge = maxAge
+        self.species = species
     }
 
     func encode(with coder: NSCoder) {
         coder.encode(name, forKey: "name")
         coder.encode(minAge, forKey: "minAge")
         coder.encode(maxAge, forKey: "maxAge")
+        if let species = species { coder.encode(species, forKey: "species") }
     }
 
     required init?(coder: NSCoder) {
         name = coder.decodeObject(forKey: "name") as? String ?? ""
         minAge = coder.decodeDouble(forKey: "minAge")
         maxAge = coder.decodeDouble(forKey: "maxAge")
+        species = coder.decodeObject(forKey: "species") as? String
     }
 
     enum ReadError: LocalizedError {
@@ -44,7 +49,7 @@ class TaxonAge: NSObject, NSCoding {
         var errorDescription: String? {
             switch self {
             case .unreadable(let file): return "The file \"\(file)\" could not be read as text."
-            case .noHeading(let file): return "The file \"\(file)\" does not start with the headings of a table of taxa: \"taxon\" and \"age\", or \"taxon\", \"min_age\" and \"max_age\"."
+            case .noHeading(let file): return "The file \"\(file)\" does not start with the headings of a table of taxa: \"taxon\" and \"age\", or \"taxon\", \"min_age\" and \"max_age\", or \"taxon\" and \"species\"."
             case .badLine(let file, let line): return "Line \(line) of \"\(file)\" does not give a taxon and its age."
             case .noTaxa(let file): return "No taxa were found in the file \"\(file)\"."
             }
@@ -58,7 +63,7 @@ class TaxonAge: NSObject, NSCoding {
         let lines = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
             .components(separatedBy: "\n")
         var taxa: [TaxonAge] = []
-        var columns: (name: Int, min: Int?, max: Int?, age: Int?)?
+        var columns: (name: Int, min: Int?, max: Int?, age: Int?, species: Int?)?
         for (number, line) in lines.enumerated() {
             let fields = line.split(whereSeparator: { $0 == "\t" || $0 == " " || $0 == "," }).map(String.init)
             guard !fields.isEmpty, !line.trimmingCharacters(in: .whitespaces).hasPrefix("#") else { continue }
@@ -68,8 +73,10 @@ class TaxonAge: NSObject, NSCoding {
                 let age = headings.firstIndex(of: "age")
                 let min = headings.firstIndex(where: { $0 == "min_age" || $0 == "min" })
                 let max = headings.firstIndex(where: { $0 == "max_age" || $0 == "max" })
-                guard age != nil || (min != nil && max != nil) else { throw ReadError.noHeading(fileName) }
-                columns = (name, min, max, age)
+                // (a table of which species each individual is of may give no ages: they are all of the present)
+                let species = headings.firstIndex(of: "species")
+                guard age != nil || (min != nil && max != nil) || species != nil else { throw ReadError.noHeading(fileName) }
+                columns = (name, min, max, age, species)
                 continue
             }
             func value(_ index: Int?) -> Double? {
@@ -77,10 +84,13 @@ class TaxonAge: NSObject, NSCoding {
                 return Double(fields[index])
             }
             guard found.name < fields.count else { throw ReadError.badLine(fileName, number + 1) }
+            let species = found.species.flatMap { $0 < fields.count ? fields[$0] : nil }
             if let age = value(found.age) {
-                taxa.append(TaxonAge(name: fields[found.name], minAge: age, maxAge: age))
+                taxa.append(TaxonAge(name: fields[found.name], minAge: age, maxAge: age, species: species))
             } else if let low = value(found.min), let high = value(found.max) {
-                taxa.append(TaxonAge(name: fields[found.name], minAge: Swift.min(low, high), maxAge: Swift.max(low, high)))
+                taxa.append(TaxonAge(name: fields[found.name], minAge: Swift.min(low, high), maxAge: Swift.max(low, high), species: species))
+            } else if found.age == nil, found.min == nil, found.max == nil, let species = species {
+                taxa.append(TaxonAge(name: fields[found.name], minAge: 0, maxAge: 0, species: species))
             } else {
                 throw ReadError.badLine(fileName, number + 1)
             }
@@ -91,9 +101,11 @@ class TaxonAge: NSObject, NSCoding {
 
     /// The taxa as a table for RevBayes to read.
     static func tableText(of taxa: [TaxonAge]) -> String {
-        var lines = ["taxon\tmin_age\tmax_age"]
+        // (the species of each, if the table names them; the ages are always written: RevBayes asks for them)
+        let hasSpecies = taxa.contains { $0.species != nil }
+        var lines = ["taxon" + (hasSpecies ? "\tspecies" : "") + "\tmin_age\tmax_age"]
         for taxon in taxa {
-            lines.append("\(taxon.name)\t\(taxon.minAge)\t\(taxon.maxAge)")
+            lines.append(taxon.name + (hasSpecies ? "\t\(taxon.species ?? taxon.name)" : "") + "\t\(taxon.minAge)\t\(taxon.maxAge)")
         }
         return lines.joined(separator: "\n") + "\n"
     }
@@ -138,6 +150,9 @@ class ReadTaxa: Connectable {
     var summary: String {
         guard !taxa.isEmpty else { return "No taxa have been read in." }
         let file = fileName.map { " from \"\($0)\"" } ?? ""
+        // (a table of which species each individual is of)
+        let species = Set(taxa.compactMap { $0.species })
+        if !species.isEmpty, pastCount == 0 { return "\(taxa.count) taxa\(file), of \(species.count) species" }
         let oldest = taxa.map { $0.maxAge }.max() ?? 0
         return "\(taxa.count) taxa\(file), \(pastCount) of them sampled in the past (the oldest at \(String(format: "%g", oldest)))"
     }
@@ -177,10 +192,11 @@ class ReadTaxa: Connectable {
         text.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
         text.textContainerInset = NSSize(width: 8, height: 8)
         let width = (taxa.map { $0.name.count }.max() ?? 5) + 2
-        var lines = ["taxon".padding(toLength: width, withPad: " ", startingAt: 0) + "youngest    oldest", ""]
+        let hasSpecies = taxa.contains { $0.species != nil }
+        var lines = ["taxon".padding(toLength: width, withPad: " ", startingAt: 0) + "youngest    oldest" + (hasSpecies ? "  species" : ""), ""]
         for taxon in taxa {
             lines.append(taxon.name.padding(toLength: width, withPad: " ", startingAt: 0)
-                         + String(format: "%8g  %8g", taxon.minAge, taxon.maxAge))
+                         + String(format: "%8g  %8g", taxon.minAge, taxon.maxAge) + (hasSpecies ? "  \(taxon.species ?? "")" : ""))
         }
         text.string = lines.joined(separator: "\n")
         text.autoresizingMask = [.width]

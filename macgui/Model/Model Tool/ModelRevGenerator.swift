@@ -42,6 +42,10 @@ struct ModelRevScript {
     /// The Rev name of the tree to sample, if the model has a tree.
     var treeVariable: String?
 
+    /// The trees on a plate that are sampled (a tree for each gene, say), by their Rev names, with
+    /// the first and last pass of the plate: the trees of each element are recorded on their own.
+    var treeVectors: [(name: String, first: Int, last: Int)] = []
+
     /// Random variables for which no move is known, so they will not be sampled.
     var variablesWithoutMoves: [String] = []
 
@@ -233,6 +237,23 @@ class ModelRevGenerator {
                     dataLines.append("\(name) <- \(reader)(\(ModelRevGenerator.quoted(url.path)))")
                     continue
                 }
+                // trees for each element of a variable on a plate: a file for each, read in its pass
+                if let sets = (bundle as? TypeBundle)?.inputTreeNumbersByElement {
+                    guard treeSetNames[ObjectIdentifier(node)] == nil else { continue }
+                    guard !sets.isEmpty, !sets.contains(where: { $0.isEmpty }), let last = sets.compactMap({ $0.last }).max(), last <= inputTrees.count else {
+                        problems.append("\(node.descriptiveName): its value is the trees an earlier analysis sampled for each of its elements, which are not there. Connect the Tree Set tool holding them to the Model Tool.")
+                        continue
+                    }
+                    let name = "trees_\(treeSetNames.count + 1)"
+                    treeSetNames[ObjectIdentifier(node)] = name
+                    for (element, numbers) in sets.enumerated() {
+                        let url = dataDirectory.appendingPathComponent("\(name)_\(element + 1).trees")
+                        script.treeFiles.append((numbers.map { inputTrees[$0 - 1].newick }.joined(separator: "\n"), url))
+                    }
+                    let reader = inputTrees[sets[0][0] - 1].isRooted ? "readTrees" : "readBranchLengthTrees"
+                    treeSetReaders[ObjectIdentifier(node)] = "\(reader)(\(ModelRevGenerator.quoted(dataDirectory.appendingPathComponent("\(name)_").path)) + @index@ + \".trees\")"
+                    continue
+                }
                 guard let number = (bundle as? TypeBundle)?.inputTreeNumber else { continue }
                 wanted.append(number)
             }
@@ -340,6 +361,10 @@ class ModelRevGenerator {
             let own = plates(of: node)
             guard own.count == 1, node.elementIndex == nil, let name = names[ObjectIdentifier(node)] else { continue }
             script.elementRanges[name] = (max(own[0].lowerRange, 1), size(of: own[0]), own[0].index)
+            let dimension = (node.node as? PaletteVariable)?.dimension ?? 0
+            if ModelRevGenerator.treeTypes.contains(node.node.type), dimension == 0, node.nodeType == .randomVariable, node.observedValue == nil {
+                script.treeVectors.append((name, max(own[0].lowerRange, 1), size(of: own[0])))
+            }
         }
         return script
     }
@@ -698,6 +723,8 @@ class ModelRevGenerator {
     /// The Rev name of the tree a value stands for, as it is read for a variable.
     /// The name the script reads the trees a variable is observed to be under, by the variable.
     private var treeSetNames: [ObjectIdentifier: String] = [:]
+    /// For a variable whose elements each have trees of their own: how the trees of an element are read, in its pass (with @index@ for the index of the plate).
+    private var treeSetReaders: [ObjectIdentifier: String] = [:]
 
     private func treeName(_ bundle: TypeBundle?, for node: ModelNode) -> String? {
         guard let number = bundle?.inputTreeNumber else { return nil }
@@ -815,6 +842,14 @@ class ModelRevGenerator {
                         }
                     } else if let matrix = observed.value as? DataMatrix, let dataName = dataNames[ObjectIdentifier(current(matrix))] {
                         statements.append("\(target).clamp(\(dataName))")
+                    } else if observed.inputTreeNumbersByElement != nil {
+                        // (trees that are not there have been reported already; the first pass of the plate reads the first file)
+                        if let name = treeSetNames[ObjectIdentifier(node)], let reader = treeSetReaders[ObjectIdentifier(node)], let plate = plates.last {
+                            let lower = max(plate.lowerRange, 1)
+                            let index = lower == 1 ? plate.index : "(\(plate.index) - \(lower - 1))"
+                            statements.append("\(name) = \(reader.replacingOccurrences(of: "@index@", with: index))")
+                            statements.append("\(target).clamp(\(name))")
+                        }
                     } else if observed.inputTreeNumbers != nil {
                         // (trees that are not there have been reported already)
                         if let name = treeSetNames[ObjectIdentifier(node)] { statements.append("\(target).clamp(\(name))") }

@@ -64,6 +64,31 @@ extension TypeBundle {
         return Array(stride(from: first, to: first + count, by: step))
     }
 
+    /// The type of a value that stands for trees for each element of a variable on a plate.
+    static let inputTreesByElementType = "InputTreesByElement"
+
+    /// A value that stands for trees for each element of a variable on a plate (the trees an
+    /// earlier analysis sampled for each gene, say): for each element the number of the first of
+    /// its trees, how many they are taken from, and that every step-th is taken.
+    convenience init(inputTreesByElement sets: [(first: Int, count: Int, step: Int)]) {
+        let value = sets.map { [NSNumber(value: $0.first), NSNumber(value: $0.count), NSNumber(value: max($0.step, 1))] as NSArray } as NSArray
+        self.init(value: value, type: TypeBundle.inputTreesByElementType, dimension: 2,
+                  valueString: "The sampled trees of \(sets.count) variables, one for each element")
+    }
+
+    /// The triples (first, count, step) of a value that stands for trees for each element.
+    var inputTreeSetsByElement: [(first: Int, count: Int, step: Int)]? {
+        guard type == TypeBundle.inputTreesByElementType, let sets = value as? [[NSNumber]] else { return nil }
+        return sets.compactMap { $0.count == 3 ? ($0[0].intValue, $0[1].intValue, max($0[2].intValue, 1)) : nil }
+    }
+
+    /// The numbers (from 1) of the trees of each element, if the value stands for trees for each element.
+    var inputTreeNumbersByElement: [[Int]]? {
+        return inputTreeSetsByElement?.map { set in
+            set.first >= 1 && set.count >= 1 ? Array(stride(from: set.first, to: set.first + set.count, by: set.step)) : []
+        }
+    }
+
     /// The number (from 1) of the tree the value stands for, if it stands for one.
     var inputTreeNumber: Int? {
         return type == TypeBundle.inputTreeType ? (value as? NSNumber)?.intValue : nil
@@ -106,6 +131,11 @@ extension Model {
             switch arrow.from {
             case let reader as ReadTree:
                 sources.append(ModelTreeSource(tool: reader, trees: reader.trees, fileName: reader.fileName, isResult: false, isMadeByARun: false))
+            case let set as TreeSet where !set.traces.isEmpty:
+                // (the trees of each of several variables an analysis sampled: each is a source of its own)
+                for trace in set.traces {
+                    sources.append(ModelTreeSource(tool: set, trees: set.summarizedTrees(of: trace), fileName: trace.name, isResult: true, isMadeByARun: isFed(set)))
+                }
             case let set as TreeSet:
                 sources.append(ModelTreeSource(tool: set, trees: set.summarizedTrees, fileName: nil, isResult: true, isMadeByARun: isFed(set)))
             case let summary as TreeSetSummary:
@@ -223,6 +253,17 @@ extension Model {
                 let throughLast = at.offset - 1 + count == old[at.source]
                 return TypeBundle(inputTreesFrom: start(at.source) + offset, count: max(throughLast ? left : min(count, left), 1), step: step,
                                   fileName: sources[at.source].fileName)
+            }
+            if let sets = bundle.inputTreeSetsByElement {
+                var renewedSets: [(first: Int, count: Int, step: Int)] = []
+                for set in sets {
+                    guard let at = place(set.first) else { return nil }
+                    let offset = min(at.offset, max(now[at.source], 1))
+                    let left = now[at.source] - offset + 1
+                    let throughLast = at.offset - 1 + set.count == old[at.source]
+                    renewedSets.append((start(at.source) + offset, max(throughLast ? left : min(set.count, left), 1), set.step))
+                }
+                return TypeBundle(inputTreesByElement: renewedSets)
             }
             return nil
         }
