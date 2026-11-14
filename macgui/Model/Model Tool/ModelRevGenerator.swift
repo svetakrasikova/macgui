@@ -194,6 +194,26 @@ class ModelRevGenerator {
 
         // the trees that are given to the model, likewise
         let inputTrees = model.inputTrees
+        // Alignments brought to the taxa of one of those trees: taxa the tree lacks are left out, and
+        // taxa an alignment lacks are added as unknown, before the taxa of any alignment is asked for.
+        if model.matchesTaxaToTree >= 1, model.matchesTaxaToTree <= inputTrees.count, !dataNames.isEmpty {
+            let tree = inputTrees[model.matchesTaxaToTree - 1]
+            let url = dataDirectory.appendingPathComponent("taxa_tree.tre")
+            script.treeFiles.append((tree.newick, url))
+            let read = dataNames.values.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            let taxaLines = dataLines.filter { $0.hasPrefix("taxa_") && $0.hasSuffix(".taxa()") }
+            dataLines.removeAll { taxaLines.contains($0) }
+            dataLines.append("taxa_tree <- \(tree.isRooted ? "readTrees" : "readBranchLengthTrees")(\(ModelRevGenerator.quoted(url.path)))[1]")
+            dataLines.append("for (i in 1:taxa_tree.taxa().size()) {\n    taxa_tree_names[i] = taxa_tree.taxa()[i].getName()\n}")
+            for name in read {
+                dataLines.append("\(name).excludeTaxa(\(name).taxa())")
+                dataLines.append("\(name).includeTaxa(taxa_tree_names)")
+                dataLines.append("\(name).addMissingTaxa(taxa_tree_names)")
+            }
+            dataLines.append(contentsOf: taxaLines)
+        } else if model.matchesTaxaToTree >= 1, !dataNames.isEmpty {
+            problems.append("The alignments are brought to the taxa of a tree that was read from a file. Connect a Read Tree tool holding the tree to the Model Tool.")
+        }
         for node in ordered {
             var wanted: [Int] = []
             for bundle in [node.constantValue, node.observedValue, node.startingValue as Any?] {

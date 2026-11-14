@@ -2195,18 +2195,48 @@ class ReadTreeTests: XCTestCase {
                 let argument = rest.prefix(200).prefix { $0 != ")" && $0 != "," }
                 var path = ""
                 var known = true
-                for part in argument.split(separator: "+") {
-                    var piece = part.trimmingCharacters(in: .whitespaces)
-                    if let equals = piece.firstIndex(of: "="), !piece.hasPrefix("\"") { piece = String(piece[piece.index(after: equals)...]).trimmingCharacters(in: .whitespaces) }
-                    if piece.hasPrefix("\""), piece.hasSuffix("\""), piece.count >= 2 {
-                        path += piece.dropFirst().dropLast()
-                    } else if let value = words(in: text)[piece] ?? RevSources.words(in: text)[piece] {
-                        path += value
-                    } else {
-                        known = false
+                var numbered = false
+                let named = RevSources.words(in: text)
+                // The text an expression stands for: words in quotes, names the script gave to words, a word of a list the
+                // script fills in a loop (mol_fn[i], where mol_fn[i] = folder + "gene_" + i + ".nex"), and the index of a
+                // loop, which stands for the number in the names of numbered files.
+                func spelled(_ expression: Substring, depth: Int = 0) -> String? {
+                    var result = ""
+                    for part in expression.split(separator: "+") {
+                        var piece = part.trimmingCharacters(in: .whitespaces)
+                        if let equals = piece.firstIndex(of: "="), !piece.hasPrefix("\"") { piece = String(piece[piece.index(after: equals)...]).trimmingCharacters(in: .whitespaces) }
+                        if piece.hasPrefix("\""), piece.hasSuffix("\""), piece.count >= 2 {
+                            result += piece.dropFirst().dropLast()
+                        } else if let value = words(in: text)[piece] ?? named[piece] {
+                            result += value
+                        } else if piece.hasSuffix("]"), piece.contains("["), depth < 3,
+                                  let line = text.components(separatedBy: "\n").map({ $0.trimmingCharacters(in: .whitespaces) }).first(where: { $0.hasPrefix(piece) && ($0.dropFirst(piece.count).trimmingCharacters(in: .whitespaces).hasPrefix("=") || $0.dropFirst(piece.count).trimmingCharacters(in: .whitespaces).hasPrefix("<-")) }),
+                                  let sign = line.range(of: "=") ?? line.range(of: "<-"),
+                                  let inner = spelled(Substring(line[sign.upperBound...].prefix { $0 != "#" }), depth: depth + 1) {
+                            result += inner
+                        } else if piece.allSatisfy({ $0.isLetter || $0 == "_" }), !piece.isEmpty, piece.count <= 3, !numbered {
+                            result += "\u{0}"
+                            numbered = true
+                        } else {
+                            return nil
+                        }
                     }
+                    return result
                 }
-                if known, !path.isEmpty {
+                if let whole = spelled(argument) { path = whole } else { known = false }
+                if known, numbered, let split = path.range(of: "\u{0}") {
+                    // every file of that name with a number in the place of the index, in the order of the numbers
+                    let before = root.appendingPathComponent(String(path[..<split.lowerBound]) + "x"), after = String(path[split.upperBound...])
+                    let prefix = String(before.lastPathComponent.dropLast())
+                    let all = (try? FileManager.default.contentsOfDirectory(at: before.deletingLastPathComponent(), includingPropertiesForKeys: nil)) ?? []
+                    let matching = all.compactMap { file -> (Int, URL)? in
+                        let name = file.lastPathComponent
+                        guard name.hasPrefix(prefix), name.hasSuffix(after), name.count > prefix.count + after.count,
+                              let number = Int(name.dropFirst(prefix.count).dropLast(after.count)) else { return nil }
+                        return (number, file)
+                    }.sorted { $0.0 < $1.0 }
+                    for (_, file) in matching where !found.contains(where: { $0.1 == file }) { found.append((foundAt.lowerBound, file)) }
+                } else if known, !path.isEmpty {
                     let file = root.appendingPathComponent(path)
                     if FileManager.default.fileExists(atPath: file.path), !found.contains(where: { $0.1 == file }) { found.append((foundAt.lowerBound, file)) }
                 }

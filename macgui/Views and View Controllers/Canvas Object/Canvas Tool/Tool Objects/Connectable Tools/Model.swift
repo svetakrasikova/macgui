@@ -49,6 +49,13 @@ class Model: DataTool {
 
     /// Whether the alignments of the model are of different taxa, each to be given the taxa of the
     /// others as unknown, so that the model is of all the taxa together.
+    /// The number (from 1) of the tree given to the model whose taxa every alignment is brought
+    /// to: taxa the tree does not have are left out of an alignment, and taxa the alignment lacks
+    /// are added as unknown. Zero if the alignments are used as they are.
+    var matchesTaxaToTree = 0 {
+        didSet { if matchesTaxaToTree != oldValue { NotificationCenter.default.post(name: .didUpdateDocument, object: self) } }
+    }
+
     var unitesTaxa = false {
         didSet { if unitesTaxa != oldValue { NotificationCenter.default.post(name: .didUpdateDocument, object: self) } }
     }
@@ -124,6 +131,7 @@ class Model: DataTool {
         plates = aDecoder.decodeObject(forKey: Key.plates.rawValue) as? [Plate] ?? []
         seed = (aDecoder.decodeObject(forKey: "seed") as? NSNumber)?.intValue
         unitesTaxa = aDecoder.decodeBool(forKey: "unitesTaxa")
+        matchesTaxaToTree = aDecoder.decodeInteger(forKey: "matchesTaxaToTree")
         scriptAnalysis = aDecoder.decodeObject(forKey: "scriptAnalysis") as? RevAnalysisSettings
         errors = aDecoder.decodeObject(forKey: Key.errors.rawValue) as? [Error] ?? []
         // models saved before trees could be given to a model have no inlet for them
@@ -144,6 +152,7 @@ class Model: DataTool {
         coder.encode(plates, forKey: Key.plates.rawValue)
         coder.encode(seed.map { NSNumber(value: $0) }, forKey: "seed")
         coder.encode(unitesTaxa, forKey: "unitesTaxa")
+        coder.encode(matchesTaxaToTree, forKey: "matchesTaxaToTree")
         coder.encode(scriptAnalysis, forKey: "scriptAnalysis")
         coder.encode(errors, forKey: Key.errors.rawValue)
     }

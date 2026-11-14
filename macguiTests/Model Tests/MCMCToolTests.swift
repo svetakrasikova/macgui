@@ -473,6 +473,46 @@ class MCMCToolTests: XCTestCase {
         XCTAssertTrue(only.contains("pow_p.run(generations=30)"), only)
     }
 
+    func testTheScriptsOwnSortingOfTaxaIntoCladesIsFollowed() throws {
+        let names = try XCTUnwrap(readData.alignedDataMatrices.first).taxonNames
+        let imported = model.readRev("""
+        data <- readDiscreteCharacterData("data/primates.nex")
+        taxa = data.names()
+        outgroup = ["\(names[0])", "\(names[1])"]
+        i = 1
+        for (j in 1:taxa.size()) {
+            found = false
+            for (k in 1:outgroup.size()) {
+                if (outgroup[k] == taxa[j].getSpeciesName()) {
+                    found = true
+                    break
+                }
+            }
+            if (found == false) {
+                ingroup[i] = taxa[j].getSpeciesName()
+                i += 1
+            }
+        }
+        for (j in 1:taxa.size()) {
+            if (outgroup.contains(taxa[j].getSpeciesName()) == false) {
+                others[m++] = taxa[j]
+            }
+        }
+        clade_ingroup = clade(ingroup)
+        clade_outgroup = clade(outgroup)
+        clade_others = clade(others)
+        clade_constraints = [clade_ingroup, clade_outgroup]
+        topology ~ dnUniformTopology(taxa=taxa, constraints=clade_constraints, rooted=TRUE)
+        age := tmrca(topology, clade_others)
+        """)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        let text = try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate().text
+        let ingroup = "clade(" + names.dropFirst(2).map { "\"\($0)\"" }.joined(separator: ", ") + ")"
+        let outgroup = "clade(\"\(names[0])\", \"\(names[1])\")"
+        XCTAssertTrue(text.contains("constraints=v(\(ingroup), \(outgroup))"), text)
+        XCTAssertTrue(text.contains(ingroup + ")") || text.contains("clade=" + ingroup), "the taxa that are not of the outgroup, found the other way: " + text)
+    }
+
     func testDataAreSimulatedFromThePosterior() throws {
         try buildGTRGamma()
         mcmc.generations = 60

@@ -52,6 +52,8 @@ struct RevModelImport {
 
     /// Whether the script gives each alignment the taxa of the others (alignments of different taxa, in one model).
     var unitesTaxa = false
+    /// The number of the tree whose taxa the script brings every alignment to; zero if it does not.
+    var matchesTaxaToTree = 0
 
     /// What the script says of the analysis, besides the model.
     var analysis = RevAnalysisSettings()
@@ -463,6 +465,12 @@ class RevModelReader {
         }
     }
 
+    /// How many loops that are being read pass by pass the statement at hand is inside.
+    private var passDepth = 0
+
+    /// A loop that is read pass by pass has been left with "break".
+    private var breakRequested = false
+
     private func process(_ statements: [RevStatement]) {
         for statement in statements {
             currentLine = statement.line
@@ -476,9 +484,13 @@ class RevModelReader {
                 conditional(condition: condition, then: then, otherwise: otherwise)
             case .assignment(let target, let op, let value):
                 assignment(target: target, op: op, value: value)
+            case .expression(.name("break")):
+                // out of the loop that is being read pass by pass
+                breakRequested = true
             case .expression(let expression):
                 self.expression(withoutCounters(expression))
             }
+            if breakRequested { return }
         }
     }
 
@@ -535,10 +547,30 @@ class RevModelReader {
            RevModelReader.countsAsItGoes(body) || (last - first < 16 && (hasConditionOnIndices(body, indices: [index])
                 || RevModelReader.readsTables(body) || RevModelReader.givesElementsTwoWays(body))) {
             let before = values[index]
+            passDepth += 1
             for pass in Int(first)...Int(last) {
                 values[index] = .number(Double(pass), isInteger: true)
                 process(body)
+                if breakRequested { breakRequested = false; break }
             }
+            passDepth -= 1
+            values[index] = before
+            return
+        }
+        // A loop that defines nothing of the model but sorts things out with conditions (which taxa are
+        // not of the outgroup: the ingroup) is the script's own reckoning: it is followed pass by pass.
+        if frames.isEmpty, branchesLater == nil, case .binary(":", let low, let high) = range,
+           case .number(let first, _)? = evaluate(low), case .number(let last, _)? = evaluate(high),
+           first == first.rounded(), last == last.rounded(), first >= 0, last >= first, last - first < 5000,
+           !RevModelReader.definesVariables(body), RevModelReader.hasCondition(body) || RevModelReader.listsNames(body) {
+            let before = values[index]
+            passDepth += 1
+            for pass in Int(first)...Int(last) {
+                values[index] = .number(Double(pass), isInteger: true)
+                process(body)
+                if breakRequested { breakRequested = false; break }
+            }
+            passDepth -= 1
             values[index] = before
             return
         }
@@ -616,6 +648,7 @@ class RevModelReader {
             return op == "&&" ? (a && b) : (a || b)
         case .binary(let op, let left, let right) where ["<", "<=", "==", "!=", ">=", ">"].contains(op):
             if case .bool(let a)? = evaluate(left), case .bool(let b)? = evaluate(right), op == "==" || op == "!=" { return (a == b) == (op == "==") }
+            if case .string(let a)? = evaluate(left), case .string(let b)? = evaluate(right), op == "==" || op == "!=" { return (a == b) == (op == "==") }
             guard case .number(let a, _)? = evaluate(left), case .number(let b, _)? = evaluate(right) else { return nil }
             switch op {
             case "<": return a < b
@@ -642,6 +675,25 @@ class RevModelReader {
                 if case .call(.member(_, let method), _) = expression { return ["clamp", "clampCharData", "setValue"].contains(method) }
                 return false
             case .other: return false
+            }
+        }
+    }
+
+    /// Whether statements put the names of taxa into a list, one for each pass: names[i] = taxa[i].getName()
+    private static func listsNames(_ body: [RevStatement]) -> Bool {
+        return body.contains { statement in
+            guard case .assignment(.index, let op, .call(.member(_, let method), let none)) = statement.kind else { return false }
+            return (op == "=" || op == "<-") && none.isEmpty && ["getName", "getSpeciesName"].contains(method)
+        }
+    }
+
+    /// Whether statements hold a condition, at any depth.
+    private static func hasCondition(_ body: [RevStatement]) -> Bool {
+        return body.contains { statement in
+            switch statement.kind {
+            case .conditional: return true
+            case .loop(_, _, let inner): return hasCondition(inner)
+            default: return false
             }
         }
     }
@@ -1101,6 +1153,8 @@ class RevModelReader {
                 if plain.count == 1, case .modelLiteral(let text, let variables)? = evaluate(plain[0]) {
                     return .modelLiteral("clade(\(text))", variables)
                 }
+                // of several words the script put together: clade(ingroup)
+                if plain.count == 1, case .strings(let words)? = evaluate(plain[0]), !words.isEmpty { return .clade(words) }
                 for argument in plain {
                     guard case .string(let name)? = evaluate(argument) else { return nil }
                     names.append(name)
@@ -1269,6 +1323,15 @@ class RevModelReader {
             if let key = elementKey(expression), let value = values[key] { return value }
             // a row of a table that is read, or a number of a row
             if case .number(let position, _)? = evaluate(index), position == position.rounded(), position >= 1 {
+                // the name of one of the taxa of the data, in the order of the data: taxa[i]
+                if case .taxa(let matrix?)? = evaluate(base), Int(position) <= matrix.taxonNames.count {
+                    return .string(matrix.taxonNames[Int(position) - 1])
+                }
+                // the name of one of the taxa of a tree that is read, in the order of the tree
+                if case .treeTaxa(let number)? = evaluate(base), number >= 1, number <= trees.count {
+                    let names = trees[number - 1].taxonNames
+                    if Int(position) <= names.count { return .string(names[Int(position) - 1]) }
+                }
                 // one of the trees of a trace that is read: trees[1]
                 if case .treeSet(let set)? = evaluate(base) {
                     guard let set = set else { return .tree(trees.count + 1) }      // (of a file that is not connected)
@@ -1381,6 +1444,12 @@ class RevModelReader {
             guard let states = matrix?.stateLabels.filter({ $0 != "?" && $0 != " " && $0 != "-" }).count, states > 0 else { return nil }
             return .number(Double(states), isInteger: true)
         case .call(.member(let base, let method), let arguments):
+            // whether a word is among several words: outgroup.contains(taxa[i].getSpeciesName())
+            if method == "contains", arguments.count == 1, case .strings(let words)? = evaluate(base), case .string(let word)? = evaluate(arguments[0].value) {
+                return .bool(words.contains(word))
+            }
+            // the name of a taxon is the taxon, for telling taxa apart
+            if ["getSpeciesName", "getName"].contains(method), arguments.isEmpty, case .string(let word)? = evaluate(base) { return .string(word) }
             guard let value = evaluate(base), arguments.isEmpty || RevModelReader.dataTransforms.contains(method) else { return nil }
             // data made from the data: translated, expanded with hidden states
             if RevModelReader.dataTransforms.contains(method), let (template, used) = dataTemplate(value) {
@@ -1658,6 +1727,33 @@ class RevModelReader {
         let value = withoutCounters(written)
         // (what each name is worked out from, to tell what waits for data that is not connected)
         if case .name(let made) = expression, op != "~" { madeFrom[made] = RevModelReader.names(in: value).filter { $0 != made } }
+
+        // The script's own reckoning, outside the model: a flag that is set (found = true), and a word
+        // put into a list of words (ingroup[i] = taxa[j].getSpeciesName(); ingroup[k++] = taxa[i]).
+        if op == "=" || op == "<-", frames.isEmpty {
+            // (only while a loop is followed pass by pass: a flag given once, outside, may be a constant of the model)
+            if passDepth > 0, case .name(let name) = expression, nodes[name] == nil, pending[name] == nil, case .bool(let flag)? = evaluate(value) {
+                values[name] = .bool(flag)
+                return
+            }
+            if case .index(.name(let name), let position) = expression, nodes[name] == nil, case .string(let word)? = evaluate(value) {
+                var words: [String] = []
+                if case .strings(let before)? = values[name] { words = before } else if values[name] != nil { words = [] }
+                if values[name] == nil || { if case .strings? = values[name] { return true } else { return false } }() {
+                    // (counted up as it is used, k++, the word comes after those there are)
+                    if currentText.contains("++]") {
+                        words.append(word)
+                        values[name] = .strings(words)
+                        return
+                    }
+                    if case .number(let at, _)? = evaluate(position), at == at.rounded(), at >= 1, Int(at) <= words.count + 1 {
+                        if Int(at) == words.count + 1 { words.append(word) } else { words[Int(at) - 1] = word }
+                        values[name] = .strings(words)
+                        return
+                    }
+                }
+            }
+        }
 
         // A table of numbers that is read into an element of its own, one for each pass of a loop
         // that is read pass by pass: connectivity[i] <- readDataDelimitedFile(file=epoch_fn)
@@ -2456,6 +2552,22 @@ class RevModelReader {
         if case .call(.member(.name(let dataName), "addMissingTaxa"), let arguments) = expression, arguments.count == 1,
            case .data? = values[dataName], case .taxonTable? = evaluate(arguments[0].value) {
             givenMissingTaxa.insert(dataName)
+        }
+        // Alignments brought to the taxa of a tree that is read: those the tree lacks left out, those an
+        // alignment lacks added as unknown (data[i].excludeTaxa(data[i].taxa()); data[i].includeTaxa(names);
+        // data[i].addMissingTaxa(names), with the names those of the taxa of the tree).
+        if case .call(.member(_, let method), let arguments) = expression, ["excludeTaxa", "includeTaxa", "addMissingTaxa"].contains(method), arguments.count == 1 {
+            if method == "excludeTaxa", case .taxa? = evaluate(arguments[0].value) { return }       // (all of them, before those of the tree are put back)
+            var names: [String]?
+            switch evaluate(arguments[0].value) {
+            case .strings(let words)?: names = words
+            case .treeTaxa(let number)? where number >= 1 && number <= trees.count: names = trees[number - 1].taxonNames
+            default: break
+            }
+            if let names = names, let which = trees.firstIndex(where: { Set($0.taxonNames) == Set(names) }) {
+                result.matchesTaxaToTree = which + 1
+                return
+            }
         }
         // Alignments of different taxa, each given the taxa of the others (data[i].addMissingTaxa(all_taxa)):
         // the model is of all the taxa, and each alignment is unknown for those it lacks.
@@ -3653,6 +3765,7 @@ extension Model {
         guard !imported.nodes.isEmpty else { return imported }
         seed = imported.seed
         unitesTaxa = imported.unitesTaxa
+        matchesTaxaToTree = imported.matchesTaxaToTree
         scriptAnalysis = imported.analysis.isEmpty ? nil : imported.analysis
         edges = []
         plates = imported.plates
