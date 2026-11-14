@@ -2390,7 +2390,22 @@ class ReadTreeTests: XCTestCase {
                 _ = dataFile
                 // every file of trees the script reads, each in a Read Tree tool of its own, in the order it reads them
                 _ = treeFile
-                for treeFile in filesRead(by: ["readTrees", "readBranchLengthTrees"], in: text, root: folder) {
+                // The trees an earlier analysis of the tutorial sampled, read before this one's chain (if that
+                // analysis has been run, and its files are there). A script that takes the tree that sums them up
+                // (mapTree) is given that tree, from a file made beside the trace (x.trees: x_MAP.tre); one that
+                // takes the trees themselves is given the trace.
+                var treeFilesToConnect: [URL] = []
+                let beforeChain = text.components(separatedBy: "mcmc(").first ?? text
+                for trace in filesRead(by: ["readTreeTrace"], in: beforeChain, root: folder) {
+                    let summed = trace.deletingLastPathComponent().appendingPathComponent(trace.deletingPathExtension().lastPathComponent + "_MAP.tre")
+                    var taken = false
+                    if beforeChain.contains("mapTree("), FileManager.default.fileExists(atPath: summed.path) {
+                        treeFilesToConnect.append(summed)
+                        taken = true
+                    }
+                    if beforeChain.contains(".getTrees()") || !taken { treeFilesToConnect.append(trace) }
+                }
+                for treeFile in treeFilesToConnect + filesRead(by: ["readTrees", "readBranchLengthTrees"], in: text, root: folder) {
                     let reader = ReadTree(frameOnCanvas: frame, analysis: analysis)
                     if (try? reader.read(treeFile)) != nil, let connection = Connection(to: model, from: reader, type: .treedata) {
                         analysis.tools.append(reader)

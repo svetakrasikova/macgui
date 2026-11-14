@@ -485,6 +485,22 @@ class RevModelReader {
     // MARK: - Loops
 
     private func loop(index: String, range: RevExpr, body: [RevStatement]) {
+        // Over the trees an earlier analysis sampled (for (T in trees): the age of the oldest of them):
+        // read once for each tree, which the index stands for.
+        if frames.isEmpty, case .treeSet(let found)? = evaluate(range) {
+            guard let set = found else {
+                for statement in body { RevModelReader.assigned(in: statement).forEach { waitingForData.insert($0) } }
+                note("The loop is over the trees of a file that an earlier analysis wrote. Connect a Read Tree tool holding that file to the Model Tool, then read the script again.", needsData: true)
+                return
+            }
+            let before = values[index]
+            for number in stride(from: set.first, to: set.first + set.count, by: set.step) where number <= trees.count {
+                values[index] = .tree(number)
+                process(body)
+            }
+            values[index] = before
+            return
+        }
         var upper: Int?
         var lower = 1
         var countsDown = false
@@ -1123,6 +1139,26 @@ class RevModelReader {
                       case .number(let step, let c)? = evaluate(plain[2]), step != 0, (last - first) / step >= 0, (last - first) / step <= 100000 else { return nil }
                 let count = Int(((last - first) / step + 1e-9).rounded(.down)) + 1
                 return .vector((0..<count).map { first + Double($0) * step }, isInteger: a && b && c, isSimplex: false)
+            case "max", "min":
+                // the greatest or the least of several numbers, or of the numbers of a vector
+                var numbers: [Double] = []
+                var whole = true
+                for argument in plain {
+                    switch evaluate(argument) {
+                    case .number(let value, let isInteger)?: numbers.append(value); whole = whole && isInteger
+                    case .vector(let values, let isInteger, _)?: numbers.append(contentsOf: values); whole = whole && isInteger
+                    default:
+                        // (numbers written in brackets, some of them worked out: [a, tree.rootAge()])
+                        guard case .vector(let elements) = argument else { return nil }
+                        for element in elements {
+                            guard case .number(let value, let isInteger)? = evaluate(element) else { return nil }
+                            numbers.append(value)
+                            whole = whole && isInteger
+                        }
+                    }
+                }
+                guard let result = function == "max" ? numbers.max() : numbers.min() else { return nil }
+                return .number(result, isInteger: whole)
             case "abs", "sqrt", "ln", "log", "exp", "floor", "ceil", "round":
                 // (of each of the numbers of a vector)
                 if function == "abs", plain.count == 1, case .vector(let numbers, let isInteger, _)? = evaluate(plain[0]) {
@@ -2254,6 +2290,9 @@ class RevModelReader {
                     // Something worked out from the model that the script gave a name and the graph does not
                     // hold (times := psi.getIntervalAges()) is recorded under that name: a monitor takes only variables.
                     if case .name(let name) = argument.value, nodes[name] == nil, value != name, value.range(of: #"^[A-Za-z_][A-Za-z0-9_.\[\]]*$"#, options: .regularExpression) == nil {
+                        // (numbers the script gave, which no variable of the model goes into, never change: there is
+                        // nothing to record, and RevBayes takes no monitor of what is not part of the model)
+                        if literalNodes(in: argument.value).isEmpty && modelNodes(in: argument.value).isEmpty { continue }
                         further.append("\(ModelRevGenerator.identifier(from: name)) := \(value)")
                     } else if value.range(of: #"^[A-Za-z_][A-Za-z0-9_.\[\]]*$"#, options: .regularExpression) != nil {
                         further.append(value)
@@ -2724,7 +2763,19 @@ class RevModelReader {
             if let named = namedExpressions[name] { return modelText(named) }
             // a distribution the script gave a name to, given to another distribution
             if let named = namedDistributions[name] { return modelText(named) }
-            if pending[name] != nil { return nil }      // a constant that is not in the graph (yet)
+            if let waiting = pending[name] {
+                // a constant that is not in the graph (yet): numbers the script gave are written out
+                guard waiting.frames.isEmpty else { return nil }
+                switch waiting.value {
+                case .number(let value, let isInteger):
+                    return isInteger && abs(value) < 1e15 ? String(Int(value)) : ModelRevGenerator.number(value)
+                case .vector(let numbers, let isInteger, let isSimplex):
+                    let written = numbers.map { isInteger && !isSimplex && abs($0) < 1e15 ? String(Int($0)) : ModelRevGenerator.number($0) }.joined(separator: ", ")
+                    return isSimplex ? "simplex(\(written))" : "[\(written)]"
+                default:
+                    return nil
+                }
+            }
             return nodes[name] != nil ? ModelRevGenerator.identifier(from: name) : nil
         case .index(let base, let index):
             // one element that is a variable of its own
