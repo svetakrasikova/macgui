@@ -2908,6 +2908,12 @@ class ReadTreeTests: XCTestCase {
         // without the folder, the sourced scripts are missing, and are named
         XCTAssertEqual(RevSources.inlined(script, roots: [folder.appendingPathComponent("scripts")]).missing, ["scripts/run.Rev", "scripts/absent.Rev"])
 
+        // a + inside quotes is part of the name of the model, not a join
+        try "shape ~ dnExponential(1)\n".write(to: folder.appendingPathComponent("scripts/MkVP+G_Model.Rev"), atomically: true, encoding: .utf8)
+        let plus = RevSources.inlined("model_name = \"MkVP+G\"\nmodel_file_name = \"scripts/\"+model_name+\"_Model.Rev\"\nsource( model_file_name )\n", roots: [folder])
+        XCTAssertTrue(plus.text.contains("# (from scripts/MkVP+G_Model.Rev)\nshape ~ dnExponential(1)"), plus.text)
+        XCTAssertEqual(plus.missing, [])
+
         let analysis = Analysis()
         let model = Model(frameOnCanvas: frame, analysis: analysis)
         let imported = model.readRev(read.text)

@@ -442,7 +442,14 @@ enum RevSources {
     /// words given before, joined by +. Nil if it is anything else.
     static func joinedWords(_ expression: String, known: [String: String]) -> String? {
         var result = ""
-        for piece in expression.components(separatedBy: "+") {
+        // (a + inside quotes is part of the word: model_name = "MkVP+G")
+        var pieces: [String] = [""]
+        var quoted = false
+        for character in expression {
+            if character == "\"" { quoted.toggle() }
+            if character == "+" && !quoted { pieces.append("") } else { pieces[pieces.count - 1].append(character) }
+        }
+        for piece in pieces {
             let part = piece.trimmingCharacters(in: .whitespaces)
             if part.hasPrefix("\""), part.hasSuffix("\""), part.count >= 2, !part.dropFirst().dropLast().contains("\"") {
                 result += part.dropFirst().dropLast()
