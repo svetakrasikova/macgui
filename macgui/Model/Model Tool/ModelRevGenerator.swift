@@ -192,7 +192,8 @@ class ModelRevGenerator {
             dataLines.append(contentsOf: taxaLines)
         }
 
-        // the trees that are given to the model, likewise
+        // the trees that are given to the model, likewise (known to its variables by their numbers, as the trees are now)
+        model.rebaseTreeReferences()
         let inputTrees = model.inputTrees
         // Alignments brought to the taxa of one of those trees: taxa the tree lacks are left out, and
         // taxa an alignment lacks are added as unknown, before the taxa of any alignment is asked for.

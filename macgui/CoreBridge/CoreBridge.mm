@@ -304,7 +304,6 @@ static NSRecursiveLock* coreLock(void) {
         return;
     isStarted = true;
 
-    NSLog(@"Initializing core...");
     // continue on error, do not echo commands, print the RevBayes header
     RevLanguageMain rl = RevLanguageMain(true, false, false);
     coreOutput = new CapturingOutputStream();

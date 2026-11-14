@@ -916,6 +916,8 @@ class MCMC: DataTool {
         let setupFile: URL
         let script: Script
         do {
+            // the trees of an earlier analysis that the model is given, as that analysis left them
+            model?.refreshSummaryTreesGiven()
             let prepared = try prepareRun()
             script = prepared.script
             setupFile = prepared.scriptFile.deletingLastPathComponent().appendingPathComponent("setup.Rev")
@@ -1242,6 +1244,8 @@ class MCMC: DataTool {
         // the moves can only be judged if the model is complete; if it is
         // not, the Model Tool reports that itself
         guard model.isResolved else { return problems }
+        // (a model that waits for the trees of an earlier analysis is read, and judged, when they are there)
+        guard !model.awaitsTreesOfARun else { return problems }
         let variables = updateMoves()
         if variables.isEmpty {
             problems.append("The model has no random variable to sample.")

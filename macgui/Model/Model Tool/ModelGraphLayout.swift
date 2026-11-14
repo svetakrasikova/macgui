@@ -89,7 +89,15 @@ struct ModelGraphLayout {
         var centers = assignCoordinates(rows: rows, parents: parents, children: children, plateOf: plateOf)
         var plateFrames = self.plateFrames(centers: centers)
         separateNonMembers(rows: rows, centers: &centers, plateFrames: &plateFrames)
+        // A graph too large for the canvas is drawn closer together, but only if that leaves every
+        // node clear of the plates it is not on: in the Model Tool a variable that is drawn inside
+        // a plate is on it. Otherwise the graph keeps its size, and the canvas grows to hold it.
+        let (spread, spreadFrames) = (centers, plateFrames)
         fit(centers: &centers, plateFrames: &plateFrames)
+        if hasNodeInsideAPlateItIsNotOn(centers: centers, plateFrames: plateFrames) {
+            (centers, plateFrames) = (spread, spreadFrames)
+            fit(centers: &centers, plateFrames: &plateFrames, scales: false)
+        }
 
         let frames = (0..<count).map { node in
             NSRect(x: centers[node].x - nodes[node].size.width / 2, y: centers[node].y - nodes[node].size.height / 2,
@@ -315,39 +323,75 @@ struct ModelGraphLayout {
         return frames
     }
 
-    /// A node that is not on a plate must not lie inside it. Where one does,
-    /// it and the nodes beyond it in its row move aside.
+    /// A node that is not on a plate must not lie inside it. Where one does, it is put beside the
+    /// plate, on whichever side is nearer, clear of everything that is on the plate; the nodes of
+    /// its row that are already on that side make room for it. (The members of the plate stay
+    /// where they are: if they moved with it, a node between two of them would never get out.)
     private func separateNonMembers(rows: [[Int]], centers: inout [NSPoint], plateFrames: inout [NSRect]) {
         guard !plates.isEmpty else { return }
-        for _ in 0..<(nodes.count + 4) {
+        func frame(_ node: Int) -> NSRect {
+            return NSRect(x: centers[node].x - nodes[node].size.width / 2, y: centers[node].y - nodes[node].size.height / 2,
+                          width: nodes[node].size.width, height: nodes[node].size.height)
+        }
+        let clearance: CGFloat = 8
+        for _ in 0..<(4 * plates.count + 20) {
             var moved = false
             for plate in 0..<plates.count where !plateFrames[plate].isEmpty {
                 let members = Set(allMembers(of: plate))
-                let frame = plateFrames[plate].insetBy(dx: -6, dy: -6)
+                let area = plateFrames[plate].insetBy(dx: -clearance, dy: -clearance)
                 for row in rows {
-                    for (index, node) in row.enumerated() where !members.contains(node) {
-                        let nodeFrame = NSRect(x: centers[node].x - nodes[node].size.width / 2, y: centers[node].y - nodes[node].size.height / 2,
-                                               width: nodes[node].size.width, height: nodes[node].size.height)
-                        guard nodeFrame.intersects(frame) else { continue }
-                        // to whichever side is nearer; the nodes beyond go with it
-                        if centers[node].x >= frame.midX {
-                            let shift = frame.maxX - nodeFrame.minX + 1
-                            for other in row[index...] { centers[other].x += shift }
-                        } else {
-                            let shift = nodeFrame.maxX - frame.minX + 1
-                            for other in row[...index] { centers[other].x -= shift }
+                    let inside = row.filter { !members.contains($0) && frame($0).intersects(area) }
+                    guard !inside.isEmpty else { continue }
+                    moved = true
+                    let goingRight = inside.filter { centers[$0].x >= area.midX }.sorted { centers[$0].x < centers[$1].x }
+                    let goingLeft = inside.filter { centers[$0].x < area.midX }.sorted { centers[$0].x > centers[$1].x }
+                    // to the right of the plate, one after another
+                    var edge = area.maxX + 1
+                    for node in goingRight {
+                        centers[node].x = edge + nodes[node].size.width / 2
+                        edge += nodes[node].size.width + horizontalGap
+                    }
+                    if !goingRight.isEmpty {
+                        let beyond = row.filter { !members.contains($0) && !inside.contains($0) && centers[$0].x >= area.midX }
+                        if let nearest = beyond.map({ frame($0).minX }).min(), nearest < edge {
+                            for node in beyond { centers[node].x += edge - nearest }
                         }
-                        moved = true
+                    }
+                    // and to the left
+                    edge = area.minX - 1
+                    for node in goingLeft {
+                        centers[node].x = edge - nodes[node].size.width / 2
+                        edge -= nodes[node].size.width + horizontalGap
+                    }
+                    if !goingLeft.isEmpty {
+                        let beyond = row.filter { !members.contains($0) && !inside.contains($0) && centers[$0].x < area.midX }
+                        if let nearest = beyond.map({ frame($0).maxX }).max(), nearest > edge {
+                            for node in beyond { centers[node].x -= nearest - edge }
+                        }
                     }
                 }
+                if moved { plateFrames = self.plateFrames(centers: centers) }
             }
             guard moved else { break }
-            plateFrames = self.plateFrames(centers: centers)
         }
     }
 
-    /// Centre the graph in the canvas; if it is too large for the canvas, draw its rows and columns closer together.
-    private func fit(centers: inout [NSPoint], plateFrames: inout [NSRect]) {
+    /// Whether a node lies on a plate's area without being on the plate.
+    private func hasNodeInsideAPlateItIsNotOn(centers: [NSPoint], plateFrames: [NSRect]) -> Bool {
+        for plate in 0..<plates.count where !plateFrames[plate].isEmpty {
+            let members = Set(allMembers(of: plate))
+            for node in 0..<nodes.count where !members.contains(node) {
+                let frame = NSRect(x: centers[node].x - nodes[node].size.width / 2, y: centers[node].y - nodes[node].size.height / 2,
+                                   width: nodes[node].size.width, height: nodes[node].size.height)
+                if frame.intersects(plateFrames[plate]) { return true }
+            }
+        }
+        return false
+    }
+
+    /// Centre the graph in the canvas; if it is too large for the canvas, draw its rows and columns closer together
+    /// (or, if it is not to be drawn closer, start it at the top left of the canvas, which grows to hold it).
+    private func fit(centers: inout [NSPoint], plateFrames: inout [NSRect], scales: Bool = true) {
         func bounds() -> NSRect {
             var box = NSRect.null
             for (index, center) in centers.enumerated() {
@@ -359,8 +403,8 @@ struct ModelGraphLayout {
         }
         var box = bounds()
         let available = NSSize(width: max(canvas.width - 2 * margin, 100), height: max(canvas.height - 2 * margin, 100))
-        let scaleX = box.width > available.width ? available.width / box.width : 1
-        let scaleY = box.height > available.height ? available.height / box.height : 1
+        let scaleX = scales && box.width > available.width ? available.width / box.width : 1
+        let scaleY = scales && box.height > available.height ? available.height / box.height : 1
         if scaleX < 1 || scaleY < 1 {
             for index in centers.indices {
                 centers[index].x *= scaleX
@@ -369,7 +413,9 @@ struct ModelGraphLayout {
             plateFrames = self.plateFrames(centers: centers)
             box = bounds()
         }
-        let dx = canvas.width / 2 - box.midX, dy = canvas.height / 2 - box.midY
+        var dx = canvas.width / 2 - box.midX, dy = canvas.height / 2 - box.midY
+        if box.width > available.width { dx = margin - box.minX }
+        if box.height > available.height { dy = margin - box.minY }
         for index in centers.indices {
             centers[index].x = (centers[index].x + dx).rounded()
             centers[index].y = (centers[index].y + dy).rounded()

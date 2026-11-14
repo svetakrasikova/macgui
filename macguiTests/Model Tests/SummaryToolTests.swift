@@ -538,7 +538,9 @@ class SummaryToolTests: XCTestCase {
         let summary = TreeSetSummary(frameOnCanvas: frame, analysis: analysis)
         analysis.tools = [treeSet, summary]
         XCTAssertEqual(summary.unresolvedReasons, ["No Tree Set tool is connected to its inlet."])
-        XCTAssertEqual(treeSet.outlets.map { $0.type }, [.treeSummary], "the Tree Set tool's outlet fits the summary tool's inlet")
+        XCTAssertEqual(treeSet.outlets.map { $0.type }, [.treeSummary, .treedata],
+                       "one outlet of the Tree Set tool fits the summary tool's inlet; the other gives its trees to a Model Tool")
+        XCTAssertEqual(summary.outlets.map { $0.type }, [.treedata], "the summary tool gives its tree to a Model Tool")
         try connect(treeSet, to: summary, .treeSummary)
         XCTAssertEqual(summary.unresolvedReasons, [])
         XCTAssertNil(summary.consensusTree(), "no trees yet")

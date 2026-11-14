@@ -186,7 +186,7 @@ class TreeSet: DataTool {
         super.init(name: ToolType.treeset.rawValue, frameOnCanvas: frameOnCanvas, analysis: analysis)
         
         self.inlets = [Connector(type: .treedata)]
-        self.outlets = [Connector(type: .orange)]
+        self.outlets = [Connector(type: .orange), Connector(type: .treedata)]
     }
     
     required init?(coder aDecoder: NSCoder) {
@@ -199,6 +199,8 @@ class TreeSet: DataTool {
             burninFraction = aDecoder.decodeDouble(forKey: "burninFraction")
         }
         renewSourceKeys()
+        // (a Tree Set saved before its trees could be given to a Model Tool has no outlet for them)
+        if !outlets.contains(where: { $0.type == .treedata }) { outlets.append(Connector(type: .treedata)) }
     }
     
     /// Which trees came from which tool is kept by a key made from the tool as

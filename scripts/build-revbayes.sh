@@ -43,6 +43,11 @@ if ! command -v cmake >/dev/null; then
     exit 1
 fi
 
+# RevBayes is always compiled for speed, at the compiler's highest level of
+# optimization (-O3) and without its debugging checks, whichever configuration
+# (Debug or Release) the app itself is built in. The flags are written out
+# here so that they do not depend on what CMake takes "Release" to mean.
+
 # Build for the machine's real architecture even if cmake itself runs
 # under Rosetta.
 if [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = "1" ]; then ARCH=arm64; else ARCH=x86_64; fi
@@ -51,6 +56,8 @@ cmake -S "$ROOT/RevBayesCore" -B "$BUILD_DIR" \
     -DREVBAYES_DIR="$REVBAYES_DIR" \
     -DBOOST_INCLUDEDIR="$BOOST_PREFIX/include" \
     -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_C_FLAGS_RELEASE="-O3 -DNDEBUG" \
+    -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG" \
     -DCMAKE_OSX_ARCHITECTURES=$ARCH \
     -DCMAKE_APPLE_SILICON_PROCESSOR=$ARCH \
     -DCMAKE_OSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-14.0}" \

@@ -52,6 +52,16 @@ class Model: DataTool {
     /// The number (from 1) of the tree given to the model whose taxa every alignment is brought
     /// to: taxa the tree does not have are left out of an alignment, and taxa the alignment lacks
     /// are added as unknown. Zero if the alignments are used as they are.
+    /// How many trees each tool that gives trees to the model held when its variables were last
+    /// given trees by their numbers (see `rebaseTreeReferences`).
+    var treeLayout: [Int] = []
+
+    /// The script the model was last read from, with what the model said then (nil if it could
+    /// not be written out, for want of trees) and the trees it was given then: see `readAgainIfTreesChanged`.
+    var sourceScript: String?
+    var signatureWhenRead: String?
+    var treesSignatureWhenRead: String?
+
     var matchesTaxaToTree = 0 {
         didSet { if matchesTaxaToTree != oldValue { NotificationCenter.default.post(name: .didUpdateDocument, object: self) } }
     }
@@ -132,6 +142,10 @@ class Model: DataTool {
         seed = (aDecoder.decodeObject(forKey: "seed") as? NSNumber)?.intValue
         unitesTaxa = aDecoder.decodeBool(forKey: "unitesTaxa")
         matchesTaxaToTree = aDecoder.decodeInteger(forKey: "matchesTaxaToTree")
+        treeLayout = (aDecoder.decodeObject(forKey: "treeLayout") as? [NSNumber] ?? []).map { $0.intValue }
+        sourceScript = aDecoder.decodeObject(forKey: "sourceScript") as? String
+        signatureWhenRead = aDecoder.decodeObject(forKey: "signatureWhenRead") as? String
+        treesSignatureWhenRead = aDecoder.decodeObject(forKey: "treesSignatureWhenRead") as? String
         scriptAnalysis = aDecoder.decodeObject(forKey: "scriptAnalysis") as? RevAnalysisSettings
         errors = aDecoder.decodeObject(forKey: Key.errors.rawValue) as? [Error] ?? []
         // models saved before trees could be given to a model have no inlet for them
@@ -153,6 +167,10 @@ class Model: DataTool {
         coder.encode(seed.map { NSNumber(value: $0) }, forKey: "seed")
         coder.encode(unitesTaxa, forKey: "unitesTaxa")
         coder.encode(matchesTaxaToTree, forKey: "matchesTaxaToTree")
+        coder.encode(treeLayout.map { NSNumber(value: $0) }, forKey: "treeLayout")
+        coder.encode(sourceScript, forKey: "sourceScript")
+        coder.encode(signatureWhenRead, forKey: "signatureWhenRead")
+        coder.encode(treesSignatureWhenRead, forKey: "treesSignatureWhenRead")
         coder.encode(scriptAnalysis, forKey: "scriptAnalysis")
         coder.encode(errors, forKey: Key.errors.rawValue)
     }

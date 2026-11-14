@@ -208,7 +208,7 @@ class RevModelReader {
     /// - Parameter matrices: the alignments connected to the Model Tool; the
     ///   data the script reads is taken to be these.
     init(analysis: Analysis, matrices: [DataMatrix], trees: [Tree] = [], treeFileName: String? = nil, taxa: [TaxonAge] = [],
-         treeFiles: [(name: String?, count: Int)] = [], tables: [NumberTable] = []) {
+         treeFiles: [(name: String?, count: Int)] = [], treesWithoutBurnin: Set<Int> = [], tables: [NumberTable] = []) {
         self.tables = tables
         self.taxaTable = taxa
         self.analysis = analysis
@@ -216,6 +216,7 @@ class RevModelReader {
         self.trees = trees
         self.treeSourceName = treeFileName
         self.treeFiles = treeFiles
+        self.treesWithoutBurnin = treesWithoutBurnin
     }
 
     /// The tables of numbers of the Read Numbers tools connected to the Model Tool, each by the name of its file.
@@ -259,6 +260,10 @@ class RevModelReader {
     /// The Read Tree tools connected to the Model Tool, in order: the file each read, and how many trees it holds.
     private let treeFiles: [(name: String?, count: Int)]
 
+    /// Which of those tools (by their places in order) hold the trees an earlier analysis of the
+    /// document sampled, already without their burn-in: none are left out again as the burn-in of a trace.
+    private let treesWithoutBurnin: Set<Int>
+
     /// The files of trees the script has read so far, in order.
     private var treeFilesRead: [String] = []
 
@@ -273,7 +278,12 @@ class RevModelReader {
         let which = treeFiles.firstIndex { source in
             guard let name = source.name?.lowercased() else { return false }
             return name == wanted || URL(fileURLWithPath: name).deletingPathExtension().lastPathComponent == stem
-        } ?? min(treeFilesRead.firstIndex(of: path) ?? 0, treeFiles.count - 1)
+        } ?? {
+            // (a file of trees is not the sampled trees of an earlier analysis, if other tools give trees too)
+            let others = treeFiles.indices.filter { !treesWithoutBurnin.contains($0) }
+            let among = others.isEmpty ? Array(treeFiles.indices) : others
+            return among[min(treeFilesRead.firstIndex(of: path) ?? 0, among.count - 1)]
+        }()
         return treeFiles[..<which].reduce(0) { $0 + $1.count }
     }
 
@@ -2297,14 +2307,22 @@ class RevModelReader {
         // the tool that holds the file, by its name; the only tool, if there is one and the file has no name to go by
         var before = 0
         var found: (first: Int, count: Int)?
-        for source in treeFiles {
-            if let name = source.name?.lowercased(), name == wanted { found = (before + 1, source.count) }
+        var holder = 0
+        for (index, source) in treeFiles.enumerated() {
+            if let name = source.name?.lowercased(), name == wanted { found = (before + 1, source.count); holder = index }
             before += source.count
         }
         if found == nil, treeFiles.count <= 1, !trees.isEmpty, wanted == nil || treeFiles.first?.name == nil { found = (1, trees.count) }
+        // (among several tools, the one that holds the sampled trees of an earlier analysis of the document)
+        if found == nil, treesWithoutBurnin.count == 1, let index = treesWithoutBurnin.first, index < treeFiles.count {
+            found = (treeFiles[..<index].reduce(0) { $0 + $1.count } + 1, treeFiles[index].count)
+            holder = index
+        }
         guard let all = found, all.count >= 1 else { return .treeSet(nil) }
         // RevBayes leaves out the first quarter of a trace unless told otherwise
-        let dropped = trace.burnin < 1 ? Int((Double(all.count) * trace.burnin).rounded(.down)) : min(Int(trace.burnin), all.count - 1)
+        var dropped = trace.burnin < 1 ? Int((Double(all.count) * trace.burnin).rounded(.down)) : min(Int(trace.burnin), all.count - 1)
+        // (the trees of an earlier analysis of the document come without their burn-in)
+        if treesWithoutBurnin.contains(holder) { dropped = 0 }
         return .treeSet((all.first + dropped, all.count - dropped, max(trace.thinning, 1)))
     }
 
@@ -3770,8 +3788,10 @@ extension Model {
     func readRev(_ text: String, canvas: NSSize = NSSize(width: 800, height: 800)) -> RevModelImport {
         let imported = RevModelReader(analysis: analysis, matrices: dataMatrices, trees: inputTrees,
                                       treeFileName: treeSources.count == 1 ? treeSources[0].fileName : nil, taxa: inputTaxa,
-                                      treeFiles: treeSources.map { ($0.fileName, $0.trees.count) }, tables: inputTables).read(text)
+                                      treeFiles: treeSources.map { ($0.fileName, $0.trees.count) },
+                                      treesWithoutBurnin: Set(treeSources.indices.filter { treeSources[$0].tool is TreeSet }), tables: inputTables).read(text)
         guard !imported.nodes.isEmpty else { return imported }
+        treeLayout = treeSources.map { $0.trees.count }
         seed = imported.seed
         unitesTaxa = imported.unitesTaxa
         matchesTaxaToTree = imported.matchesTaxaToTree
@@ -3784,6 +3804,11 @@ extension Model {
         // a script that says where its variables are drawn is drawn that way
         let layout = RevLayout(text: text)
         if !layout.isEmpty { layout.apply(to: self) }
+        // (kept only by a model that is given the trees of an earlier analysis: it is read again when they change)
+        let followsTrees = treeSources.contains { $0.isResult }
+        sourceScript = followsTrees ? text : nil
+        signatureWhenRead = followsTrees && !awaitsTreesOfARun ? contentSignature : nil
+        treesSignatureWhenRead = followsTrees ? treesSignature : nil
         return imported
     }
 

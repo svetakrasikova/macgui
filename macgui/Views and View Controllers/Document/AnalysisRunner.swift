@@ -28,7 +28,8 @@ extension ToolObject {
                 _ = try ModelRevGenerator(model: tool, dataDirectory: FileManager.default.temporaryDirectory, includeMoves: false).generate()
                 return []
             } catch ModelRevError.problems(let problems) {
-                return problems
+                // (trees an earlier analysis of the document has yet to make: the model is judged when they are there)
+                return tool.awaitsTreesOfARun ? [] : problems
             } catch {
                 return [error.localizedDescription]
             }

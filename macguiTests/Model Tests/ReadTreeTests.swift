@@ -706,6 +706,149 @@ class ReadTreeTests: XCTestCase {
         XCTAssertTrue(text.contains("tree_1 <- readTrees("), text)
     }
 
+    // MARK: - One analysis after another, in one document
+
+    /// The trees one analysis samples, and the tree that sums them up, are what the models of
+    /// further analyses in the same document are about; running the document runs them in turn.
+    func testAnAnalysisTakesTheTreesOfTheAnalysisBeforeIt() throws {
+        let firstScript = """
+        data <- readDiscreteCharacterData("data/primates.nex")
+        taxa <- data.taxa()
+        pop_size ~ dnUniform(0, 1000)
+        pop_size.setValue(100)
+        moves.append( mvScale(pop_size, weight=2.0) )
+        psi ~ dnCoalescent(theta=pop_size, taxa=taxa)
+        moves.append( mvNarrow(psi, weight=5.0) )
+        moves.append( mvNodeTimeSlideUniform(psi, weight=5.0) )
+        Q <- fnJC(4)
+        seq ~ dnPhyloCTMC(tree=psi, Q=Q, branchRates=0.001, type="DNA")
+        seq.clamp(data)
+        """
+        let sampledScript = """
+        treetrace = readTreeTrace("output/primates.trees", treetype = "clock", burnin = 0.25)
+        trees = treetrace.getTrees()
+        taxa <- trees[1].taxa()
+        pop_size ~ dnUniform(0, 1000)
+        moves.append( mvScale(pop_size, weight=2.0) )
+        tree_prior = dnCoalescent(theta=pop_size, taxa=taxa)
+        psi ~ dnEmpiricalSample(tree_prior)
+        psi.clamp(trees)
+        """
+        let analysis = Analysis(name: "one analysis after another")
+        keptAnalyses.append(analysis)
+        let readData = ReadData(frameOnCanvas: frame, analysis: analysis)
+        readData.alignedDataMatrices = try readData.readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
+        let first = Model(frameOnCanvas: frame, analysis: analysis)
+        let firstChain = MCMC(frameOnCanvas: frame, analysis: analysis)
+        let treeSet = TreeSet(frameOnCanvas: frame, analysis: analysis)
+        let summary = TreeSetSummary(frameOnCanvas: frame, analysis: analysis)
+        summary.kind = .map
+        let second = Model(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [readData, first, firstChain, treeSet, summary, second]
+        analysis.arrows = [
+            try XCTUnwrap(Connection(to: first, from: readData, type: .alignedData)),
+            try XCTUnwrap(Connection(to: firstChain, from: first, type: .purple)),
+            try XCTUnwrap(Connection(to: treeSet, from: firstChain, type: .treedata)),
+            try XCTUnwrap(Connection(to: summary, from: treeSet, type: .treeSummary)),
+            try XCTUnwrap(Connection(to: second, from: summary, type: .treedata)),
+        ]
+        XCTAssertTrue(first.readRev(firstScript).notes.isEmpty)
+        firstChain.generations = 40
+        firstChain.burnin = 0
+        firstChain.sampleEvery = 10
+        treeSet.burninFraction = 0.25
+
+        // Before the first analysis has run there is no tree: the second model waits for it, and
+        // that does not stand in the way of running the document.
+        let waiting = second.readRev(ReadTreeTests.summaryTreeScript)
+        XCTAssertTrue(waiting.notes.contains { $0.needsData }, waiting.notesText)
+        XCTAssertTrue(second.awaitsTreesOfARun)
+        XCTAssertTrue(second.unresolvedReasons.isEmpty, "\(second.unresolvedReasons)")
+        func run(_ what: String) {
+            let check = AnalysisCheck(analysis: analysis)
+            XCTAssertTrue(check.canRun, check.report)
+            let finished = expectation(description: what)
+            let runner = AnalysisRunner(analysis: analysis)
+            runner.start { outcome in
+                XCTAssertEqual(outcome, .finished, firstChain.log)
+                finished.fulfill()
+            }
+            wait(for: [finished], timeout: 300)
+            _ = runner
+        }
+        run("the first analysis runs")
+        let sampled = treeSet.summarizedTrees.count
+        XCTAssertGreaterThan(sampled, 1)
+
+        // Now the tree is there. The second model is of the MAP tree; a third is of the sampled trees.
+        second.refreshSummaryTreesGiven()
+        let given = try XCTUnwrap(summary.givenTree)
+        XCTAssertEqual(second.inputTrees.count, 1)
+        let read = second.readRev(ReadTreeTests.summaryTreeScript)
+        XCTAssertTrue(read.notes.isEmpty, read.notesText)
+        XCTAssertEqual((second.nodes.first { $0.parameterName == "psi" }?.observedValue as? TypeBundle)?.inputTreeNumber, 1)
+        let third = Model(frameOnCanvas: frame, analysis: analysis)
+        let secondChain = MCMC(frameOnCanvas: frame, analysis: analysis)
+        let thirdChain = MCMC(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools += [third, secondChain, thirdChain]
+        analysis.arrows += [
+            try XCTUnwrap(Connection(to: third, from: treeSet, type: .treedata)),
+            try XCTUnwrap(Connection(to: secondChain, from: second, type: .purple)),
+            try XCTUnwrap(Connection(to: thirdChain, from: third, type: .purple)),
+        ]
+        let readThird = third.readRev(sampledScript)
+        XCTAssertTrue(readThird.notes.isEmpty, readThird.notesText)
+        let observed = try XCTUnwrap(third.nodes.first { $0.parameterName == "psi" })
+        XCTAssertEqual((observed.observedValue as? TypeBundle)?.inputTreeNumbers, Array(1...sampled),
+                       "the Tree Set gives its trees without their burn-in: none are left out a second time")
+        for chain in [secondChain, thirdChain] {
+            chain.generations = 20
+            chain.burnin = 0
+            chain.sampleEvery = 10
+        }
+
+        // The document is run again, with a longer first chain: each analysis after the one it
+        // takes its trees from, and with the trees of this run.
+        firstChain.generations = 80
+        let order = AnalysisCheck(analysis: analysis).executionOrder
+        func place(_ tool: ToolObject) -> Int { return order.firstIndex { $0 === tool } ?? -1 }
+        XCTAssertLessThan(place(firstChain), place(treeSet))
+        XCTAssertLessThan(place(summary), place(secondChain))
+        XCTAssertLessThan(place(treeSet), place(thirdChain))
+        run("all three analyses run")
+        let longer = treeSet.summarizedTrees.count
+        XCTAssertGreaterThan(longer, sampled)
+        XCTAssertFalse(summary.givenTree === given, "the MAP tree is made anew of the trees of this run")
+        XCTAssertTrue(secondChain.log.contains("psi.clamp(tree_1)"), secondChain.log)
+        // (the models were read from their scripts again, with the trees of this run)
+        let observedNow = try XCTUnwrap(third.nodes.first { $0.parameterName == "psi" })
+        XCTAssertFalse(observedNow === observed)
+        XCTAssertEqual((observedNow.observedValue as? TypeBundle)?.inputTreeNumbers, Array(1...longer), "all the trees of this run are observed")
+        // A model that is no longer as a script made it is not read again: the numbers of its trees are brought up to date.
+        third.sourceScript = nil
+        treeSet.burninFraction = 0.5
+        let fewer = treeSet.summarizedTrees.count
+        XCTAssertLessThan(fewer, longer)
+        third.refreshSummaryTreesGiven()
+        XCTAssertTrue(third.nodes.first { $0.parameterName == "psi" } === observedNow)
+        XCTAssertEqual((observedNow.observedValue as? TypeBundle)?.inputTreeNumbers, Array(1...fewer))
+        treeSet.burninFraction = 0.25
+        third.refreshSummaryTreesGiven()
+        XCTAssertEqual((observedNow.observedValue as? TypeBundle)?.inputTreeNumbers, Array(1...longer))
+        XCTAssertTrue(thirdChain.log.contains("psi.clamp(trees_1)"), thirdChain.log)
+        let written = try String(contentsOf: try XCTUnwrap(thirdChain.outputDirectory).appendingPathComponent("trees_1.trees"), encoding: .utf8)
+        XCTAssertEqual(written.split(separator: "\n").count, longer)
+
+        // kept with the document: the tree that is given, and how the trees were counted
+        let source = DataSource()
+        source.analyses = [analysis]
+        let copy = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: NSKeyedArchiver.archivedData(withRootObject: source)) as? DataSource)
+        keptAnalyses.append(copy.analyses[0])
+        let models = copy.analyses[0].tools.compactMap { $0 as? Model }
+        XCTAssertEqual(models.map { $0.inputTrees.count }, [0, 1, longer])
+        XCTAssertEqual(models[2].treeLayout, [longer])
+    }
+
     // MARK: - A condition in a loop
 
     static let relaxedScript = """
@@ -2376,6 +2519,65 @@ class ReadTreeTests: XCTestCase {
         print("TUTORIAL DOCUMENTS CHECKED: \(files.count)")
     }
 
+    /// In the Model Tool a variable is on a plate if it is drawn inside it: so in a document no
+    /// variable may be drawn inside a plate it is not on, nor outside the plate it is on.
+    func testTheTutorialDocumentsDrawEachVariableOnItsOwnPlate() throws {
+        let place = FileManager.default.temporaryDirectory.appendingPathComponent("tutorial-documents-check")
+        let files = (FileManager.default.enumerator(at: place, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? []).filter { $0.pathExtension == "revgui" }
+        try XCTSkipIf(files.isEmpty, "The documents of the tutorials are not at hand.")
+        var wrong: [String] = []
+        for file in files.sorted(by: { $0.path < $1.path }) {
+            guard let source = NSKeyedUnarchiver.unarchiveObject(with: try Data(contentsOf: file)) as? DataSource, let analysis = source.analyses.first else { continue }
+            keptAnalyses.append(analysis)
+            for model in analysis.tools.compactMap({ $0 as? Model }) {
+                // (set RELAYOUT to check the arrangement the Model Tool makes now, not the one saved in the document)
+                if ProcessInfo.processInfo.environment["RELAYOUT"] != nil { model.applyTidyLayout(canvas: NSSize(width: 800, height: 800)) }
+                for node in model.nodes {
+                    for plate in model.plates {
+                        let inside = plate.frameOnCanvas.intersection(node.frameOnCanvas) == node.frameOnCanvas
+                        var member = plate.contains(node: node)
+                        // (a variable on a plate inside this one is on this one too)
+                        for inner in model.plates where !member {
+                            var outer = inner.outerLoop
+                            while let loop = outer, !member {
+                                if loop === plate && inner.contains(node: node) { member = true }
+                                outer = loop.outerLoop
+                            }
+                        }
+                        if inside != member {
+                            wrong.append("\(file.deletingLastPathComponent().lastPathComponent)/\(file.lastPathComponent): \(node.descriptiveName) is \(member ? "on" : "not on") the plate of \(plate.upperRange) but is drawn \(inside ? "inside" : "outside") it")
+                        }
+                    }
+                }
+            }
+        }
+        var perFile: [String: Int] = [:]
+        for line in wrong { perFile[String(line.prefix { $0 != ":" }), default: 0] += 1 }
+        print("PLATES CHECKED: \(files.count) documents, \(wrong.count) wrong\n" + perFile.sorted { $0.key < $1.key }.map { "PLATEFILE \($0.key)\t\($0.value)" }.joined(separator: "\n"))
+        XCTAssertTrue(wrong.isEmpty, "\(wrong.count) variables: " + wrong.prefix(10).joined(separator: "\n"))
+    }
+
+    /// Arrange the models of the documents of the tutorials anew, and save them where they are:
+    /// for documents made before an arrangement kept every variable clear of the plates it is
+    /// not on. Only when asked for, by a file called "relayout-tutorial-documents" beside them.
+    func testArrangeTheModelsOfTheTutorialDocumentsAnew() throws {
+        let temporary = FileManager.default.temporaryDirectory
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: temporary.appendingPathComponent("relayout-tutorial-documents").path), "Not asked for.")
+        let place = temporary.appendingPathComponent("tutorial-documents-check")
+        let files = (FileManager.default.enumerator(at: place, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? []).filter { $0.pathExtension == "revgui" }
+        var arranged = 0
+        for file in files {
+            guard let source = NSKeyedUnarchiver.unarchiveObject(with: try Data(contentsOf: file)) as? DataSource, let analysis = source.analyses.first else { continue }
+            keptAnalyses.append(analysis)
+            let models = analysis.tools.compactMap { $0 as? Model }.filter { !$0.plates.isEmpty }
+            guard !models.isEmpty else { continue }
+            for model in models { model.applyTidyLayout(canvas: NSSize(width: 800, height: 800)) }
+            try NSKeyedArchiver.archivedData(withRootObject: source).write(to: file)
+            arranged += 1
+        }
+        print("DOCUMENTS ARRANGED ANEW: \(arranged) of \(files.count)")
+    }
+
     func testAScriptIsReadWithTheScriptsItSources() throws {
         let folder = directory.appendingPathComponent("tutorial")
         try FileManager.default.createDirectory(at: folder.appendingPathComponent("scripts"), withIntermediateDirectories: true)
@@ -2763,6 +2965,172 @@ class ReadTreeTests: XCTestCase {
         try report.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("tutorials-report.txt"), atomically: true, encoding: .utf8)
         if let documents = documents {
             try index.write(to: documents.appendingPathComponent("index.md"), atomically: true, encoding: .utf8)
+        }
+    }
+
+    /// Documents of the tutorials whose analysis starts from the trees an earlier analysis of the
+    /// tutorial sampled: both analyses in one document, the second taking the trees of the first.
+    /// The first is run briefly, so that the second model can be read with its trees there; the
+    /// document is then opened again and run whole, as the user would run it. Only when asked for,
+    /// by a file called "make-chained-documents" beside the tutorials.
+    func testTheTutorialsThatTakeTheTreesOfAnEarlierAnalysis() throws {
+        let temporary = FileManager.default.temporaryDirectory
+        let tutorials = temporary.appendingPathComponent("tutorials")
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: temporary.appendingPathComponent("make-chained-documents").path),
+                          "The documents were not asked for.")
+        let place = temporary.appendingPathComponent("tutorial-documents-chained")
+        try? FileManager.default.removeItem(at: place)
+        try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+        var pairs: [(folder: String, source: String, script: String)] = []
+        for kind in ["heterochronous", "isochronous"] {
+            for name in ["GMRF_maptreebased", "GMRF_maptreebased_100", "GMRF_treebased", "HSMRF_maptreebased", "HSMRF_maptreebased_100",
+                         "SkyfishAC", "SkyfishAC_maptreebased", "Skyline_maptreebased"] {
+                pairs.append(("coalescent", "mcmc_\(kind)_Constant", "mcmc_\(kind)_\(name)"))
+            }
+        }
+        // (sequential_bayes mcmc_ultrametric takes the trees of mcmc_unrooted_gene_tree too, but its script reroots the
+        // tree and makes it ultrametric, which the Model Tool does not read; it is tried only when asked for by name)
+        if ProcessInfo.processInfo.environment["TUTORIAL_ONLY"]?.contains("sequential") == true {
+            pairs.append(("sequential_bayes", "mcmc_unrooted_gene_tree", "mcmc_ultrametric"))
+        }
+        let only = ProcessInfo.processInfo.environment["TUTORIAL_ONLY"]
+        var report = ""
+        func run(_ analysis: Analysis, _ what: String) -> String {
+            let check = AnalysisCheck(analysis: analysis)
+            guard check.canRun else { return "NOT READY: " + check.report.replacingOccurrences(of: "\n", with: " / ") }
+            var result = ""
+            let finished = expectation(description: what)
+            let runner = AnalysisRunner(analysis: analysis)
+            runner.start { outcome in
+                switch outcome {
+                case .finished: result = "runs"
+                case .failed(let message): result = "FAILS: " + String(message.suffix(300)).replacingOccurrences(of: "\n", with: " / ")
+                default: result = "\(outcome)"
+                }
+                finished.fulfill()
+            }
+            wait(for: [finished], timeout: 1500)
+            _ = runner
+            return result
+        }
+        for pair in pairs {
+            let id = pair.folder + "__" + pair.script
+            if let only = only, !only.components(separatedBy: ",").contains(where: { id.contains($0) }) { continue }
+            let folder = tutorials.appendingPathComponent(pair.folder)
+            let analysis = Analysis(name: id)
+            keptAnalyses.append(analysis)
+            // the tools that read the files a script reads, connected to its model
+            func readers(of text: String, for model: Model) -> [ToolObject] {
+                var tools: [ToolObject] = []
+                for dataFile in filesRead(by: ["readDiscreteCharacterData", "readContinuousCharacterData", "readCharacterDataDelimited", "readCharacterData"], in: text, root: folder) {
+                    let reader = ReadData(frameOnCanvas: frame, analysis: analysis)
+                    guard let matrices = try? reader.readMatrixDataTask(dataFile), let matrix = matrices.first else { continue }
+                    reader.alignedDataMatrices = [matrix].filter { $0.homologyEstablished }
+                    reader.unalignedDataMatrices = [matrix].filter { !$0.homologyEstablished }
+                    analysis.tools.append(reader)
+                    if let arrow = Connection(to: model, from: reader, type: .alignedData) { analysis.arrows.append(arrow) }
+                    tools.append(reader)
+                }
+                if let taxaFile = fileRead(by: ["readTaxonData"], in: text, root: folder) {
+                    let reader = ReadTaxa(frameOnCanvas: frame, analysis: analysis)
+                    if (try? reader.read(taxaFile)) != nil, let arrow = Connection(to: model, from: reader, type: .taxa) {
+                        analysis.tools.append(reader)
+                        analysis.arrows.append(arrow)
+                        tools.append(reader)
+                    }
+                }
+                return tools
+            }
+            // the earlier analysis: its files, its model, its chain, and the trees the chain samples
+            let sourceText = inlined(folder.appendingPathComponent("scripts/\(pair.source).Rev"), root: folder)
+            let first = Model(frameOnCanvas: frame, analysis: analysis)
+            analysis.tools.append(first)
+            let firstReaders = readers(of: sourceText, for: first)
+            let readFirst = first.readRev(sourceText)
+            let firstChain = MCMC(frameOnCanvas: frame, analysis: analysis)
+            let treeSet = TreeSet(frameOnCanvas: frame, analysis: analysis)
+            analysis.tools += [firstChain, treeSet]
+            if let arrow = Connection(to: firstChain, from: first, type: .purple) { analysis.arrows.append(arrow) }
+            if let arrow = Connection(to: treeSet, from: firstChain, type: .treedata) { analysis.arrows.append(arrow) }
+            // the analysis of the script: what it takes of the earlier one
+            let text = inlined(folder.appendingPathComponent("scripts/\(pair.script).Rev"), root: folder)
+            let beforeChain = text.components(separatedBy: "mcmc(").first ?? text
+            let takesSummary = beforeChain.contains("mapTree(") || beforeChain.contains("_MAP.tre")
+            let takesTrees = beforeChain.contains(".getTrees()") || !takesSummary
+            // (the burn-in the script reads the trees with is the burn-in of the Tree Set)
+            if let found = beforeChain.range(of: "burnin\\s*=\\s*[0-9.]+", options: .regularExpression),
+               let value = Double(beforeChain[found].drop { !$0.isNumber }), value < 1 {
+                treeSet.burninFraction = value
+            }
+            var summary: TreeSetSummary?
+            if takesSummary {
+                let tool = TreeSetSummary(frameOnCanvas: frame, analysis: analysis)
+                tool.kind = .map
+                // (made as the script makes it: with the ages of the groups taken from the trees that have them)
+                if beforeChain.range(of: "mapTree\\([^)]*conditionalAges\\s*=\\s*TRUE", options: .regularExpression) != nil { tool.options = "conditionalAges=TRUE" }
+                analysis.tools.append(tool)
+                if let arrow = Connection(to: tool, from: treeSet, type: .treeSummary) { analysis.arrows.append(arrow) }
+                summary = tool
+            }
+            // (briefly: with the horses sampled through time a generation takes a minute. Every generation is sampled.)
+            let (generations, burnin, every) = (firstChain.generations, firstChain.burnin, firstChain.sampleEvery)
+            firstChain.generations = 3
+            firstChain.burnin = 0
+            firstChain.sampleEvery = 1
+            let firstOutcome = run(analysis, "\(id): the earlier analysis")
+            firstChain.generations = generations
+            firstChain.burnin = burnin
+            firstChain.sampleEvery = every
+
+            let second = Model(frameOnCanvas: frame, analysis: analysis)
+            analysis.tools.append(second)
+            if takesTrees, let arrow = Connection(to: second, from: treeSet, type: .treedata) { analysis.arrows.append(arrow) }
+            if let summary = summary, let arrow = Connection(to: second, from: summary, type: .treedata) { analysis.arrows.append(arrow) }
+            let secondReaders = readers(of: text, for: second)
+            let read = second.readRev(text)
+            let secondChain = MCMC(frameOnCanvas: frame, analysis: analysis)
+            analysis.tools.append(secondChain)
+            if let arrow = Connection(to: secondChain, from: second, type: .purple) { analysis.arrows.append(arrow) }
+
+            // laid out in two rows: the earlier analysis above, the one that takes its trees below
+            func put(_ tool: ToolObject, _ x: CGFloat, _ y: CGFloat) { tool.frameOnCanvas = NSRect(x: x, y: y, width: 50, height: 50) }
+            for (row, reader) in firstReaders.enumerated() { put(reader, 60 + CGFloat(row) * 70, 60) }
+            put(first, 220, 60)
+            put(firstChain, 360, 60)
+            put(treeSet, 500, 60)
+            if let summary = summary { put(summary, 640, 60) }
+            for (row, reader) in secondReaders.enumerated() { put(reader, 220 + CGFloat(row) * 70, 300) }
+            put(second, 500, 200)
+            put(secondChain, 640, 200)
+            if let settings = second.scriptAnalysis { secondChain.addTreeSummaryTools(for: settings) }
+
+            let source = DataSource()
+            source.analyses = [analysis]
+            let data = NSKeyedArchiver.archivedData(withRootObject: source)
+            try data.write(to: place.appendingPathComponent(id + ".revgui"))
+            // opened again, as from the file, and run whole with short chains
+            var outcome = "NOT OPENED"
+            if let reopened = (NSKeyedUnarchiver.unarchiveObject(with: data) as? DataSource)?.analyses.first {
+                keptAnalyses.append(reopened)
+                for chain in reopened.tools.compactMap({ $0 as? MCMC }) {
+                    chain.generations = 4
+                    chain.burnin = 0
+                    chain.sampleEvery = 1
+                }
+                outcome = run(reopened, "\(id): the document")
+                let chains = reopened.tools.compactMap { $0 as? MCMC }
+                if outcome != "runs", let failed = chains.last {
+                    try? failed.log.write(to: place.appendingPathComponent(id + ".log.txt"), atomically: true, encoding: .utf8)
+                }
+                let sets = reopened.tools.compactMap { $0 as? TreeSet }
+                outcome += "; trees held: " + sets.map { String($0.trees.count) }.joined(separator: " + ")
+            }
+            report += "\(id)\tfrom \(pair.source)\t" + (takesTrees ? "sampled trees" : "") + (takesTrees && takesSummary ? " + " : "") + (takesSummary ? "MAP tree" : "")
+                + "\tearlier model \(readFirst.nodes.count) nodes, \(readFirst.notes.count) notes; earlier analysis \(firstOutcome), \(treeSet.trees.count) trees"
+                + "\tmodel \(read.nodes.count) nodes, \(read.notes.count) notes" + (read.notes.first.map { " [\($0.text.prefix(60))] \($0.reason.prefix(120))" } ?? "")
+                + "\t\(outcome)\n"
+            try? read.notes.map { "\($0.line)\t[\($0.text)]\t\($0.reason)" }.joined(separator: "\n").write(to: place.appendingPathComponent(id + ".notes.txt"), atomically: true, encoding: .utf8)
+            try? report.write(to: place.appendingPathComponent("report.txt"), atomically: true, encoding: .utf8)
         }
     }
 

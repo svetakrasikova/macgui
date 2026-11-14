@@ -3,7 +3,7 @@
 //  macgui
 //
 //  Trees as input to a model: the trees of the Read Tree tools connected to
-//  the Model Tool can be the value of a constant of the model (a tree that is
+//  the Model Tool (and the trees an earlier analysis of the document found) can be the value of a constant of the model (a tree that is
 //  taken as known), or the observed value of a random variable.
 //
 
@@ -78,14 +78,179 @@ extension ModelNode {
     }
 }
 
+/// A tool that gives trees to a Model Tool, with what it gives now.
+struct ModelTreeSource {
+    let tool: Connectable
+    var trees: [Tree]
+    /// The name of the file the trees were read from, if they were read from one.
+    var fileName: String?
+    /// Whether the trees are made by an analysis of the document (the trees a chain sampled, or a
+    /// tree that sums them up): there may be none before that analysis has run, and others after
+    /// it runs again.
+    var isResult: Bool
+    /// Whether an analysis of the document will make the trees when it is run.
+    var isMadeByARun: Bool
+}
+
 extension Model {
 
-    /// The Read Tree tools connected to the Model Tool, in the order they were connected.
-    var treeSources: [ReadTree] {
-        return analysis.arrows.filter { $0.to === self && $0.type == .treedata }.compactMap { $0.from as? ReadTree }
+    /// The tools that give trees to the Model Tool, in the order they were connected: Read Tree
+    /// tools, and the tools that hold what an earlier analysis of the document found. A Tree Set
+    /// gives its trees without their burn-in; a Tree Set Summary gives the one tree it makes of them.
+    var treeSources: [ModelTreeSource] {
+        func isFed(_ set: TreeSet) -> Bool {
+            return analysis.arrows.contains { $0.to === set && ($0.from is MCMC || $0.from is Parsimony) }
+        }
+        var sources: [ModelTreeSource] = []
+        for arrow in analysis.arrows where arrow.to === self && arrow.type == .treedata {
+            switch arrow.from {
+            case let reader as ReadTree:
+                sources.append(ModelTreeSource(tool: reader, trees: reader.trees, fileName: reader.fileName, isResult: false, isMadeByARun: false))
+            case let set as TreeSet:
+                sources.append(ModelTreeSource(tool: set, trees: set.summarizedTrees, fileName: nil, isResult: true, isMadeByARun: isFed(set)))
+            case let summary as TreeSetSummary:
+                sources.append(ModelTreeSource(tool: summary, trees: summary.givenTree.map { [$0] } ?? [], fileName: nil, isResult: true,
+                                               isMadeByARun: summary.source.map(isFed) ?? false))
+            case let parsimony as Parsimony:
+                sources.append(ModelTreeSource(tool: parsimony, trees: parsimony.trees, fileName: nil, isResult: true, isMadeByARun: true))
+            default:
+                break
+            }
+        }
+        return sources
     }
 
-    /// The trees given to the model by the Read Tree tools connected to it.
+    /// Whether the model takes trees an earlier analysis of the document has yet to make: it can
+    /// only be judged, and written out, once that analysis has run.
+    var awaitsTreesOfARun: Bool {
+        return treeSources.contains { $0.isMadeByARun && $0.trees.isEmpty }
+    }
+
+    /// Make anew the trees that sum up the trees of an earlier analysis, for the Tree Set Summary
+    /// tools connected to the model. RevBayes makes some of them: this must not be asked while it
+    /// is running a chain.
+    func refreshSummaryTreesGiven() {
+        for arrow in analysis.arrows where arrow.to === self && arrow.type == .treedata {
+            (arrow.from as? TreeSetSummary)?.makeGivenTree()
+        }
+        rebaseTreeReferences()
+        readAgainIfTreesChanged()
+    }
+
+    /// The trees given to the model, in a few characters: to tell whether they are still the
+    /// trees the model was read with.
+    var treesSignature: String {
+        var sum: UInt64 = 5381
+        var count = 0
+        for tree in inputTrees {
+            count += 1
+            for byte in tree.newick.utf8 { sum = (sum &* 33) &+ UInt64(byte) }
+        }
+        return "\(count):\(sum)"
+    }
+
+    /// What the model says, as it would be written out: to tell whether it is still as its script
+    /// made it. Nil if it cannot be written out now.
+    var contentSignature: String? {
+        return try? ModelRevGenerator(model: self, dataDirectory: URL(fileURLWithPath: "/__model_data__"), includeMoves: false).generate().text
+    }
+
+    /// A script works things out from the trees it reads: how old the root is, and so when the
+    /// rates may change. In the model those are numbers, right for the trees the script was read
+    /// with. When an earlier analysis of the document has made other trees since, a model that is
+    /// still as its script made it is read from the script again, with the trees as they are now.
+    /// (A model that has been changed by hand since is left as it is: only the numbers of its
+    /// trees are brought up to date.) The variables stay where they were drawn.
+    func readAgainIfTreesChanged() {
+        guard let script = sourceScript, treeSources.contains(where: { $0.isResult }), !awaitsTreesOfARun,
+              treesSignatureWhenRead != treesSignature else { return }
+        guard signatureWhenRead == nil || signatureWhenRead == contentSignature else { return }
+        let places = Dictionary(nodes.compactMap { node in node.parameterName.map { ($0, node.frameOnCanvas) } }, uniquingKeysWith: { first, _ in first })
+        let names = nodes.map { $0.parameterName ?? "" }
+        let plateFrames = plates.map { $0.frameOnCanvas }
+        let imported = readRev(script)
+        guard !imported.nodes.isEmpty, nodes.map({ $0.parameterName ?? "" }) == names else { return }
+        for node in nodes {
+            if let name = node.parameterName, let frame = places[name] { node.frameOnCanvas = frame }
+        }
+        if plates.count == plateFrames.count {
+            for (plate, frame) in zip(plates, plateFrames) { plate.frameOnCanvas = frame }
+        }
+    }
+
+    /// The trees given to the model are known to its variables by their numbers, counted through
+    /// the tools in order. When a tool holds another number of trees than it did (an analysis was
+    /// run again, with a longer chain), the numbers are brought up to date: a tree keeps its place
+    /// among the trees of its tool, and trees that were taken through to the last of a tool are
+    /// still taken through to its last. Nothing is done while a tool that held trees is empty
+    /// (its analysis is being run again).
+    func rebaseTreeReferences() {
+        let sources = treeSources
+        let now = sources.map { $0.trees.count }
+        guard !treeLayout.isEmpty, treeLayout.count == now.count else {
+            if treeLayout != now { treeLayout = now }
+            return
+        }
+        guard treeLayout != now else { return }
+        guard !zip(treeLayout, now).contains(where: { $0 > 0 && $1 == 0 }) else { return }
+        let old = treeLayout
+        // where a tree is: its tool, and its place among the trees of that tool
+        func place(_ number: Int) -> (source: Int, offset: Int)? {
+            var before = 0
+            for (index, count) in old.enumerated() {
+                if number > before && number <= before + count { return (index, number - before) }
+                before += count
+            }
+            return nil
+        }
+        func start(_ source: Int) -> Int { return now[..<source].reduce(0, +) }
+        func moved(_ number: Int) -> Int {
+            guard let at = place(number) else { return number }
+            return start(at.source) + min(at.offset, max(now[at.source], 1))
+        }
+        func renewed(_ bundle: TypeBundle?) -> TypeBundle? {
+            guard let bundle = bundle else { return nil }
+            if let number = bundle.inputTreeNumber {
+                let to = moved(number)
+                guard to != number, let at = place(number) else { return nil }
+                return TypeBundle(inputTree: to, fileName: sources[at.source].fileName)
+            }
+            if bundle.type == TypeBundle.inputTreesType, let parts = bundle.value as? [NSNumber], parts.count == 3 {
+                let first = parts[0].intValue, count = parts[1].intValue, step = parts[2].intValue
+                guard let at = place(first) else { return nil }
+                let offset = min(at.offset, max(now[at.source], 1))
+                let left = now[at.source] - offset + 1
+                let throughLast = at.offset - 1 + count == old[at.source]
+                return TypeBundle(inputTreesFrom: start(at.source) + offset, count: max(throughLast ? left : min(count, left), 1), step: step,
+                                  fileName: sources[at.source].fileName)
+            }
+            return nil
+        }
+        for node in nodes {
+            if let value = renewed(node.constantValue as? TypeBundle) { node.constantValue = value }
+            if let value = renewed(node.observedValue as? TypeBundle) { node.observedValue = value }
+            if let value = renewed(node.startingValue) { node.startingValue = value }
+            // (the taxa of a tree, where a distribution written out as text is given them)
+            node.distributionParameters = node.distributionParameters.map { parameter in
+                guard let literal = parameter as? RevLiteral, literal.text.contains(ModelRevGenerator.treeTaxaPrefix) else { return parameter }
+                var text = "", rest = Substring(literal.text)
+                while let found = rest.range(of: ModelRevGenerator.treeTaxaPrefix) {
+                    text += rest[..<found.upperBound]
+                    rest = rest[found.upperBound...]
+                    let digits = rest.prefix { $0.isNumber }
+                    if let number = Int(digits) {
+                        text += String(moved(number))
+                        rest = rest.dropFirst(digits.count)
+                    }
+                }
+                text += rest
+                return text == literal.text ? literal : RevLiteral(text: text, nodes: literal.nodes)
+            }
+        }
+        if matchesTaxaToTree >= 1 { matchesTaxaToTree = moved(matchesTaxaToTree) }
+        treeLayout = now
+    }
+
     /// The tables of numbers of the Read Numbers tools connected to the model, each by the name of its file.
     var inputTables: [NumberTable] {
         var found: [NumberTable] = []
@@ -96,6 +261,7 @@ extension Model {
         return found
     }
 
+    /// The trees given to the model by the tools connected to it.
     var inputTrees: [Tree] {
         return treeSources.flatMap { $0.trees }
     }
@@ -103,6 +269,7 @@ extension Model {
     /// A value for each tree given to the model, for a menu to choose from.
     /// A long list of trees is cut short.
     func inputTreeChoices(limit: Int = 200) -> [TypeBundle] {
+        rebaseTreeReferences()      // (the numbers the variables hold are those of the trees as they are now)
         var choices: [TypeBundle] = []
         for source in treeSources {
             for _ in source.trees where choices.count < limit {

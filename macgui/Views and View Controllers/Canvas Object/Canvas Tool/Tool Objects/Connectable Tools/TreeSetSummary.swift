@@ -18,7 +18,7 @@ class TreeSetSummary: Connectable {
     init(frameOnCanvas: NSRect, analysis: Analysis) {
         super.init(name: ToolType.treesetsummary.rawValue, frameOnCanvas: frameOnCanvas, analysis: analysis)
         self.inlets = [Connector(type: .treeSummary)]
-        self.outlets = []
+        self.outlets = [Connector(type: .treedata)]
     }
 
     required init?(coder aDecoder: NSCoder) {
@@ -29,6 +29,25 @@ class TreeSetSummary: Connectable {
         drawsBranchLengths = aDecoder.decodeBool(forKey: "drawsBranchLengths")
         kind = (aDecoder.decodeObject(forKey: "kind") as? String).flatMap { Kind(rawValue: $0) } ?? .consensus
         options = aDecoder.decodeObject(forKey: "options") as? String ?? ""
+        givenTree = aDecoder.decodeObject(forKey: "givenTree") as? Tree
+        // (a tool saved before its tree could be given to a Model Tool has no outlet for it)
+        if !outlets.contains(where: { $0.type == .treedata }) { outlets.append(Connector(type: .treedata)) }
+    }
+
+    /// The tree the tool gives to a Model Tool connected to its outlet: the summary tree as it was
+    /// last made for that. (RevBayes makes the MAP and MCC trees, and cannot be asked for one while
+    /// it runs a chain; so the tree is made when the model is about to be run, and kept.)
+    private(set) var givenTree: Tree?
+
+    /// Make the tree that is given to a Model Tool anew. The tree it gave before is kept if no tree
+    /// can be made now. Trees of the states of a character are not given: they are the tree of the
+    /// model they came from.
+    func makeGivenTree() {
+        guard !kind.isOfStates, let made = try? summaryTree() else { return }
+        if givenTree !== made.tree {
+            givenTree = made.tree
+            NotificationCenter.default.post(name: .didUpdateDocument, object: self)
+        }
     }
 
     /// Which tree sums up the trees.
@@ -104,6 +123,7 @@ class TreeSetSummary: Connectable {
         coder.encode(drawsBranchLengths, forKey: "drawsBranchLengths")
         coder.encode(kind.rawValue, forKey: "kind")
         coder.encode(options, forKey: "options")
+        coder.encode(givenTree, forKey: "givenTree")
     }
 
     /// A group is in the consensus if it is in more than this share of the

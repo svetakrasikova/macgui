@@ -42,6 +42,13 @@ class Connection: NSObject, NSCoding {
             guard let to = to as? DataTool, let from = from as? DataTool else { return }
             to.connectNumberData(from: from)
         case .treedata:
+            // The tree a Tree Set Summary makes is given to a Model Tool. (It is made now if RevBayes
+            // is free; and again whenever that model is about to be run.)
+            if let model = to as? Model {
+                if let summary = from as? TreeSetSummary, AnalysisRunner.runningAnalysis == nil { summary.makeGivenTree() }
+                _ = model
+                return
+            }
             guard let to = to as? TreeSet, let from = from as? DataTool else { return }
             to.connectTreeData(from: from)
         case .parameterSamples:
