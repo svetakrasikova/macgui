@@ -510,6 +510,139 @@ class RevModelReader {
         }
     }
 
+    // MARK: - A variable filled in loops, kept as it is written
+
+    /// Names the script gives to things worked out from variables of the model, outside the model
+    /// (s = Q_0[1].size()): the statement, as written.
+    private var helperTexts: [String: (text: String, value: RevExpr)] = [:]
+
+    /// The names an expression uses as variables (not the names of the functions it calls).
+    private static func variables(in expression: RevExpr) -> [String] {
+        switch expression {
+        case .name(let name): return [name]
+        case .index(let a, let b), .binary(_, let a, let b): return variables(in: a) + variables(in: b)
+        case .member(let a, _), .unary(_, let a): return variables(in: a)
+        case .call(.name, let arguments): return arguments.flatMap { variables(in: $0.value) }
+        case .call(let callee, let arguments): return variables(in: callee) + arguments.flatMap { variables(in: $0.value) }
+        case .vector(let elements): return elements.flatMap { variables(in: $0) }
+        default: return []
+        }
+    }
+
+    /// Keep the loop at hand (its first line is the statement being read) as lines of Rev that make
+    /// one variable, if that is all it does: every statement in it gives a value to an element of
+    /// that variable, or to a counter of its own, and everything else it names is a variable of
+    /// the model, a number, or something the script worked out from the model just before.
+    /// Returns whether it was kept.
+    private func keepAsWritten(_ body: [RevStatement]) -> Bool {
+        guard frames.isEmpty, passDepth == 0 else { return false }
+        let header = currentText.trimmingCharacters(in: .whitespaces)
+        guard header.hasSuffix("{"), case .loop(let index, let range, _)? = RevParser.parse(header + "\n}").first?.kind else { return false }
+        var lines = [header]
+        var targets = Set<String>(), locals: Set<String> = [index], used = RevModelReader.variables(in: range)
+        var isMatrix = 0
+        var signs: [RevExpr] = []
+        var fits = true
+        func walk(_ statements: [RevStatement], depth: Int) {
+            let indent = String(repeating: "    ", count: depth)
+            for statement in statements {
+                let text = statement.text.trimmingCharacters(in: .whitespaces)
+                switch statement.kind {
+                case .assignment(let target, let op, let value):
+                    used += RevModelReader.variables(in: value)
+                    if case .name(let counter) = target, op == "=" || op == "<-" {
+                        locals.insert(counter)
+                    } else if op == ":=" || op == "<-" || op == "=" {
+                        var base = target, depthOfIndex = 0
+                        while case .index(let inner, let position) = base { used += RevModelReader.variables(in: position); base = inner; depthOfIndex += 1 }
+                        guard case .name(let name) = base, depthOfIndex >= 1 else { fits = false; return }
+                        targets.insert(name)
+                        isMatrix = max(isMatrix, depthOfIndex)
+                        signs.append(value)
+                    } else {
+                        fits = false
+                    }
+                    lines.append(indent + text)
+                case .loop(let inner, let innerRange, let innerBody):
+                    guard text.hasSuffix("{") else { fits = false; return }
+                    locals.insert(inner)
+                    used += RevModelReader.variables(in: innerRange)
+                    lines.append(indent + text)
+                    walk(innerBody, depth: depth + 1)
+                    lines.append(indent + "}")
+                case .conditional(let condition, let then, let otherwise):
+                    guard text.hasSuffix("{") else { fits = false; return }
+                    used += RevModelReader.variables(in: condition)
+                    lines.append(indent + text)
+                    walk(then, depth: depth + 1)
+                    if !otherwise.isEmpty {
+                        lines.append(indent + "} else {")
+                        walk(otherwise, depth: depth + 1)
+                    }
+                    lines.append(indent + "}")
+                default:
+                    fits = false
+                }
+                if !fits { return }
+            }
+        }
+        walk(body, depth: 1)
+        lines.append("}")
+        guard fits, targets.count == 1, let made = targets.first else { return false }
+        let earlier = nodes[made]
+        guard earlier == nil || earlier?.revBlock != nil else { return false }
+        // what the lines name: variables of the model, numbers the script gave, or what it worked out just before
+        var parents: [ModelNode] = earlier?.revBlock?.nodes ?? []
+        var before: [String] = []
+        var seen = Set<String>()
+        func take(_ name: String) -> Bool {
+            guard name != made, !locals.contains(name), seen.insert(name).inserted else { return true }
+            if let node = nodes[name] ?? materialize(name, for: Parameter(name: "x", type: "Real", dimension: 0, description: "")) {
+                if !parents.contains(node) { parents.append(node) }
+                return true
+            }
+            guard let helper = helperTexts[name] else { return false }
+            for other in RevModelReader.variables(in: helper.value) where !take(other) { return false }
+            before.append(helper.text)
+            return true
+        }
+        let notesBefore = result.notes.count
+        for name in used where !take(name) {
+            result.notes.removeSubrange(notesBefore...)
+            return false
+        }
+        result.notes.removeSubrange(notesBefore...)
+        // (what is already among the lines of the variable is not said again)
+        let known = earlier?.revBlock?.lines ?? []
+        let block = RevBlock(lines: known + before.filter { !known.contains($0) } + lines, nodes: parents)
+        if let node = earlier {
+            node.revBlock = block
+            for parent in parents where !result.edges.contains(where: { $0.to === node && $0.from === parent }) {
+                if let edge = Connection(to: node, from: parent, type: .modelParameter) { result.edges.append(edge) }
+            }
+            return true
+        }
+        // numbers that cannot be less than nothing, if every value given is plainly one: a rate, the size of a rate
+        func isPositive(_ value: RevExpr) -> Bool {
+            switch value {
+            case .number(let number, _): return number >= 0
+            case .call(.name("abs"), _), .call(.name("exp"), _): return true
+            case .name(let name): return ["RealPos", "Probability", "Natural"].contains(nodes[name]?.node.type ?? "")
+            default: return false
+            }
+        }
+        let type = signs.allSatisfy(isPositive) ? "RealPos" : "Real"
+        guard let variable = self.variable(type: type, dimension: isMatrix) ?? self.variable(type: "Real", dimension: isMatrix) else { return false }
+        let node = ModelNode(name: variable.type, frameOnCanvas: NSRect(origin: .zero, size: RevModelReader.nodeSize), analysis: analysis, node: variable)
+        node.nodeType = .function
+        node.revBlock = block
+        register(node, name: made, frames: [], line: currentLine)
+        for parent in parents {
+            if let edge = Connection(to: node, from: parent, type: .modelParameter) { result.edges.append(edge) }
+        }
+        return true
+    }
+
     // MARK: - A tree that is made ready before the chain starts from it
 
     /// The trees that are read and given names, by name: the number of each.
@@ -721,6 +854,9 @@ class RevModelReader {
             values[index] = before
             return
         }
+        // A loop that fills a variable element by element, with conditions on the indices, from
+        // variables of the model (a matrix of rates put together from other matrices): kept as it is written.
+        if upper == nil, keepAsWritten(body) { return }
         guard let size = upper else {
             // what the loop would have defined is not there; say so once, here
             for statement in body {
@@ -1884,6 +2020,11 @@ class RevModelReader {
             return
         }
         let value = withoutCounters(written)
+        // (something worked out from variables of the model and given a name outside the model: s = Q_0[1].size())
+        if op == "=" || op == "<-", frames.isEmpty, case .name(let name) = expression,
+           RevModelReader.variables(in: value).contains(where: { nodes[$0] != nil }) {
+            helperTexts[name] = (currentText.trimmingCharacters(in: .whitespaces), value)
+        }
         // (a tree that is read and given a name, and what is worked out from it)
         if op == "=" || op == "<-", case .name(let name) = expression { _ = noteTreeStep(assigned: name, value: value) }
         // (what each name is worked out from, to tell what waits for data that is not connected)

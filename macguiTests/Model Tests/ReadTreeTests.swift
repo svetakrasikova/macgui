@@ -1190,6 +1190,91 @@ class ReadTreeTests: XCTestCase {
         XCTAssertTrue(changed.notes.contains { $0.reason.contains("The tree is changed after it is read") }, changed.notesText)
     }
 
+    /// A matrix of rates a script puts together element by element, in loops with conditions, from other matrices of the model.
+    func testAMatrixFilledInLoopsIsKeptAsItIsWritten() throws {
+        let script = """
+        gamma_0 ~ dnExponential(10.0)
+        gamma_1 ~ dnExponential(10.0)
+        moves.append( mvScale(gamma_0, lambda=1, weight=1) )
+        moves.append( mvScale(gamma_1, lambda=1, weight=1) )
+        Q_0 := fnChromosomes(3, gamma_0, gamma_0, gamma_0)
+        Q_1 := fnChromosomes(3, gamma_1, gamma_1, gamma_1)
+        q_01 ~ dnExponential(10.0)
+        q_10 ~ dnExponential(10.0)
+        moves.append( mvScale(q_01, lambda=1, weight=1) )
+        moves.append( mvScale(q_10, lambda=1, weight=1) )
+        s = Q_0[1].size()
+        for (i in 1:(2 * s)) {
+            for (j in 1:(2 * s)) {
+                Q[i][j] := 0.0
+            }
+        }
+        for (i in 1:(2 * s)) {
+            for (j in 1:(2 * s)) {
+                if (i <= s) {
+                    if (j <= s) {
+                        if (i != j) {
+                            Q[i][j] := abs(Q_0[i][j])
+                        }
+                    } else {
+                        if (i == (j - s)) {
+                            Q[i][j] := q_01
+                        }
+                    }
+                } else {
+                    if (j <= s) {
+                        if (i == (j + s)) {
+                            Q[i][j] := q_10
+                        }
+                    } else {
+                        if (i != j) {
+                            k = i - s
+                            l = j - s
+                            Q[i][j] := abs(Q_1[k][l])
+                        }
+                    }
+                }
+            }
+        }
+        Q_b := fnFreeK(Q, rescaled=false)
+        """
+        let analysis = Analysis(name: "a matrix put together")
+        keptAnalyses.append(analysis)
+        let model = Model(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [model]
+        let read = model.readRev(script)
+        XCTAssertTrue(read.notes.isEmpty, read.notesText)
+        // one variable for the matrix, made from the four it is put together from
+        let matrix = try XCTUnwrap(model.nodes.first { $0.parameterName == "Q" })
+        let block = try XCTUnwrap(matrix.revBlock)
+        // (the size the script works out from one of them is a variable of the model too)
+        XCTAssertEqual(Set(block.nodes.compactMap { $0.parameterName }), ["Q_0", "Q_1", "q_01", "q_10", "s"])
+        XCTAssertEqual(block.lines.first, "for (i in 1:(2 * s)) {")
+        XCTAssertEqual(block.lines.last, "}")
+        XCTAssertEqual(block.lines.filter { $0.hasPrefix("for (i in 1:(2 * s)) {") }.count, 2)
+        XCTAssertTrue(block.lines.contains("                    Q[i][j] := abs(Q_1[k][l])"), block.lines.joined(separator: "\n"))
+        XCTAssertNotNil(model.nodes.first { $0.parameterName == "Q_b" })
+        XCTAssertTrue(model.edges.contains { $0.to === matrix && ($0.from as? ModelNode)?.parameterName == "q_10" })
+        // RevBayes takes the script the model writes: the lines come after what they are made from, before what uses them
+        let text = try build(model, named: "matrix")
+        let lines = text.components(separatedBy: "\n")
+        let made = try XCTUnwrap(lines.firstIndex(of: "for (i in 1:(2 * s)) {"))
+        XCTAssertGreaterThan(made, try XCTUnwrap(lines.firstIndex { $0.hasPrefix("s :=") }))
+        XCTAssertGreaterThan(made, try XCTUnwrap(lines.firstIndex { $0.hasPrefix("Q_1 :=") }))
+        XCTAssertGreaterThan(made, try XCTUnwrap(lines.firstIndex { $0.hasPrefix("q_10 ~") }))
+        XCTAssertLessThan(made, try XCTUnwrap(lines.firstIndex { $0.hasPrefix("Q_b :=") }))
+        XCTAssertTrue(text.contains("Q_b := fnFreeK(transition_rates=Q, "), text)
+
+        // saved and opened again, the lines are still with the variable
+        let source = DataSource()
+        source.analyses = [analysis]
+        let reopened = try XCTUnwrap((NSKeyedUnarchiver.unarchiveObject(with: NSKeyedArchiver.archivedData(withRootObject: source)) as? DataSource)?.analyses.first)
+        keptAnalyses.append(reopened)
+        let again = try XCTUnwrap(reopened.tools.compactMap { $0 as? Model }.first)
+        XCTAssertEqual(again.nodes.first { $0.parameterName == "Q" }?.revBlock?.lines, block.lines)
+        XCTAssertNoThrow(try ModelRevGenerator(model: again, dataDirectory: URL(fileURLWithPath: "/tmp/model")).generate())
+    }
+
     func testTheRateOfABranchIsWorkedOutFromTheBranchBelowIt() throws {
         let analysis = Analysis(name: "relaxed")
         keptAnalyses.append(analysis)

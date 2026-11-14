@@ -117,6 +117,11 @@ class ModelNode: Connectable {
 
     /// For a function that holds only under a condition: the condition, and
     /// what the variable is otherwise.
+    /// For a variable a script fills element by element in loops: the lines of Rev that make it.
+    var revBlock: RevBlock? {
+        didSet { NotificationCenter.default.post(name: .didUpdateDocument, object: self) }
+    }
+
     var alternative: RevAlternative? {
         didSet { NotificationCenter.default.post(name: .didUpdateDocument, object: self) }
     }
@@ -159,6 +164,7 @@ class ModelNode: Connectable {
         self.preferredMoves = aDecoder.decodeObject(forKey: "preferredMoves") as? [MoveSetting]
         self.observedDataExpression = aDecoder.decodeObject(forKey: "observedDataExpression") as? DataExpression
         self.alternative = aDecoder.decodeObject(forKey: "alternative") as? RevAlternative
+        self.revBlock = aDecoder.decodeObject(forKey: "revBlock") as? RevBlock
         self.observedCharacters = aDecoder.decodeObject(forKey: "observedCharacters") as? DataExpression
         self.elementIndex = aDecoder.decodeObject(forKey: "elementIndex") as? String
         self.distributionTransform = aDecoder.decodeObject(forKey: "distributionTransform") as? RevLiteral
@@ -182,6 +188,7 @@ class ModelNode: Connectable {
         coder.encode(elementIndex, forKey: "elementIndex")
         coder.encode(distributionTransform, forKey: "distributionTransform")
         coder.encode(alternative, forKey: "alternative")
+        if let block = revBlock { coder.encode(block, forKey: "revBlock") }
         super.encode(with: coder)
     }
     

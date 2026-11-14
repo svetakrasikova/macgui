@@ -58,6 +58,34 @@ class RevAlternative: NSObject, NSCoding {
     }
 }
 
+/// A variable that a script fills element by element in loops with conditions (a matrix of rates
+/// put together from other matrices): the lines of Rev that make it, kept as they are written,
+/// with the variables of the model they mention.
+@objc(RevBlock)
+class RevBlock: NSObject, NSCoding {
+
+    /// The lines of Rev that make the variable, in order.
+    let lines: [String]
+
+    /// The variables of the model the lines mention.
+    let nodes: [ModelNode]
+
+    init(lines: [String], nodes: [ModelNode]) {
+        self.lines = lines
+        self.nodes = nodes
+    }
+
+    func encode(with coder: NSCoder) {
+        coder.encode(lines, forKey: "lines")
+        coder.encode(nodes, forKey: "nodes")
+    }
+
+    required init?(coder: NSCoder) {
+        lines = coder.decodeObject(forKey: "lines") as? [String] ?? []
+        nodes = coder.decodeObject(forKey: "nodes") as? [ModelNode] ?? []
+    }
+}
+
 /// A value of a parameter that is kept as the Rev text that makes it, such as
 /// `dnExponential(10.0)` for a parameter that takes a distribution.
 @objc(RevLiteral)

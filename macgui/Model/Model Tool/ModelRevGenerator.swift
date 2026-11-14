@@ -439,6 +439,8 @@ class ModelRevGenerator {
         for other in node.distributionTransform?.nodes ?? [] where other !== node && !list.contains(other) { list.append(other) }
         // (and so does what the variable is when its condition does not hold)
         for other in node.alternative?.nodes ?? [] where other !== node && !list.contains(other) { list.append(other) }
+        // (and what a variable made by lines of Rev is made from)
+        for other in node.revBlock?.nodes ?? [] where other !== node && !list.contains(other) { list.append(other) }
         // One element given a value of its own (x[4][3]) comes after the
         // variable that gives all the elements theirs (x, on a plate), so
         // that it is the element's own value that stands.
@@ -746,6 +748,8 @@ class ModelRevGenerator {
         var statements: [String] = []
         var characterClamp: String?
         var afterLoops: [String] = []
+        // a variable filled element by element in loops: the lines that make it, as they are written
+        if let block = node.revBlock { return block.lines }
 
         switch node.nodeType {
         case .constant?:
