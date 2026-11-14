@@ -64,6 +64,12 @@ class CanvasViewController: GenericCanvasViewController {
             let toConnector = userInfo["target"]?.concreteDelegate?.getConnector() as! Connector
             if let connection = Connection(to: targetTool, from: sourceTool, type: toConnector.type) {
                 addConnectionToAnalysis(connection: connection)
+                // An MCMC Tool connected to a model that was read from a script: the tools that sum up the
+                // sampled trees as the script does after its chain are added after it.
+                if let sampler = targetTool as? MCMC, let settings = (sourceTool as? Model)?.scriptAnalysis,
+                   !sampler.addTreeSummaryTools(for: settings).isEmpty {
+                    reset()
+                }
                 let userInfo  = ["sourceTool" : sourceTool, "targetTool" : targetTool]
                 NotificationCenter.default.post(name: .didAddNewArrow, object: self, userInfo: userInfo)
             }

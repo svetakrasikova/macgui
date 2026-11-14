@@ -2246,6 +2246,76 @@ class ReadTreeTests: XCTestCase {
         return found.sorted { $0.0 < $1.0 }.map { $0.1 }
     }
 
+    func testTheSummaryToolsOfAScriptAreDrawnInTheWorkspace() throws {
+        let document = Document()
+        addTeardownBlock {
+            document.updateChangeCount(.changeCleared)
+            document.close()
+        }
+        let analysis = document.analysis
+        let model = Model(frameOnCanvas: NSRect(x: 80, y: 120, width: 50, height: 50), analysis: analysis)
+        let sampler = MCMC(frameOnCanvas: NSRect(x: 280, y: 120, width: 50, height: 50), analysis: analysis)
+        // (something already where the new tools would go: they are put below it)
+        let inTheWay = NumberSet(frameOnCanvas: NSRect(x: 480, y: 120, width: 50, height: 50), analysis: analysis)
+        analysis.tools = [model, sampler, inTheWay]
+        analysis.arrows = [try XCTUnwrap(Connection(to: sampler, from: model, type: .purple))]
+        document.makeWindowControllers()
+        let windowController = try XCTUnwrap(document.windowControllers.first as? MainWindowController)
+        windowController.showWindow(nil)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        let content = try XCTUnwrap(windowController.contentViewController as? MainSplitViewController)
+        let canvas = try XCTUnwrap(content.detailViewController.canvasViewController)
+        XCTAssertEqual(canvas.children.compactMap { $0 as? CanvasToolViewController }.count, 3)
+
+        model.readRev("""
+        moves = VectorMoves()
+        monitors = VectorMonitors()
+        rate ~ dnExponential(10)
+        moves.append( mvScale(rate, weight=1.0) )
+        mymodel = model(rate)
+        mymcmc = mcmc(mymodel, monitors, moves)
+        mymcmc.run(generations=1000)
+        trace = readTreeTrace("output/run.trees", treetype="clock", burnin=0.2)
+        mapTree(trace, file="output/map.tree")
+        mccTree(trace, file="output/mcc.tree")
+        """)
+        let settings = try XCTUnwrap(model.scriptAnalysis)
+        let added = sampler.addTreeSummaryTools(for: settings)
+        XCTAssertEqual(added.count, 3)
+        NotificationCenter.default.post(name: .didUpdateAnalysis, object: analysis)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+
+        // drawn: the Tree Set and the two summaries, with their arrows
+        let drawn = canvas.children.compactMap { ($0 as? CanvasToolViewController)?.tool }
+        XCTAssertEqual(drawn.count, 6)
+        XCTAssertTrue(added.allSatisfy { tool in drawn.contains { $0 === tool } })
+        XCTAssertEqual(canvas.children.compactMap { $0 as? ArrowViewController }.count, 4)
+        // clear of what was there, and of each other
+        let frames = analysis.tools.map { $0.frameOnCanvas }
+        for (i, a) in frames.enumerated() {
+            for b in frames[(i + 1)...] { XCTAssertFalse(a.intersects(b), "\(a) and \(b) overlap") }
+        }
+        XCTAssertTrue(added.allSatisfy { $0.frameOnCanvas.size == NSSize(width: 50, height: 50) })
+        // not a second time
+        XCTAssertTrue(sampler.addTreeSummaryTools(for: settings).isEmpty)
+        XCTAssertEqual(analysis.tools.count, 6)
+
+        // each is in the canvas, where it is said to be, and showing
+        for controller in canvas.children.compactMap({ $0 as? CanvasToolViewController }) {
+            XCTAssertTrue(controller.view.superview === canvas.canvasView, "a tool that is not in the canvas")
+            XCTAssertEqual(controller.view.frame, controller.tool?.frameOnCanvas)
+            XCTAssertFalse(controller.view.isHidden)
+        }
+        print("CANVAS \(canvas.canvasView.frame) visible \(canvas.canvasView.visibleRect) tools \(analysis.tools.map { $0.frameOnCanvas.origin })")
+        // a picture of the workspace, to look at
+        windowController.window?.appearance = NSAppearance(named: .aqua)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        if let view = windowController.window?.contentView, let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            try? bitmap.representation(using: .png, properties: [:])?.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("summary-tools.png"))
+        }
+    }
+
     func testAToolKeepsItsSizeWhenTheWindowIsResized() throws {
         let document = Document()
         addTeardownBlock {

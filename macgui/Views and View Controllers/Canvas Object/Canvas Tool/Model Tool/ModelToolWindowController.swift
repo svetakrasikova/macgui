@@ -171,10 +171,15 @@ class ModelToolWindowController: InspectorWindowController {
             canvas?.resetCanvasView()
         }
         // what the script says of the analysis goes to the MCMC Tools the model is connected to
+        var summaryToolsAdded = 0
         if !imported.nodes.isEmpty, let settings = model.scriptAnalysis {
             for arrow in model.analysis.arrows where arrow.from === model {
-                (arrow.to as? MCMC)?.adopt(settings)
+                guard let sampler = arrow.to as? MCMC else { continue }
+                sampler.adopt(settings)
+                // the trees the script makes of its samples after the chain: a Tree Set and its summaries, in the workspace
+                summaryToolsAdded += sampler.addTreeSummaryTools(for: settings).count
             }
+            if summaryToolsAdded > 0 { NotificationCenter.default.post(name: .didUpdateAnalysis, object: model.analysis) }
         }
         
         // A model of the library is known to be drawn whole. All there can be
@@ -196,6 +201,9 @@ class ModelToolWindowController: InspectorWindowController {
         let alert = NSAlert()
         alert.messageText = imported.nodes.isEmpty ? "No model was found in \(name)." : "The model was read from \(name)."
         alert.informativeText = imported.nodes.isEmpty && imported.notes.isEmpty ? "The script defines no variables." : imported.summary
+        if summaryToolsAdded > 0 {
+            alert.informativeText += "\n\nThe script sums up the sampled trees after its chain. A Tree Set tool and \(summaryToolsAdded - 1 == 1 ? "a Tree Set Summary tool" : "\(summaryToolsAdded - 1) Tree Set Summary tools") for that were added to the workspace, after the MCMC Tool."
+        }
         if !imported.notes.isEmpty {
             let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 520, height: 220))
             scroll.hasVerticalScroller = true

@@ -1161,6 +1161,11 @@ class MCMC: DataTool {
         sendParametersToConnectedTools()
     }
 
+    /// Whether a Tree Set tool is connected to the outlet, and collects the sampled trees.
+    var collectsTrees: Bool {
+        return analysis.arrows.contains { $0.from === self && $0.to is TreeSet }
+    }
+
     /// Add the tools that sum up the sampled trees as a script does after its
     /// chain: a Tree Set tool that collects the trees, with the burn-in the
     /// script reads them with, and a Tree Set Summary tool for each tree the
@@ -1169,8 +1174,20 @@ class MCMC: DataTool {
     /// the script makes no such tree.
     @discardableResult
     func addTreeSummaryTools(for settings: RevAnalysisSettings) -> [ToolObject] {
-        guard !settings.treeSummaries.isEmpty else { return [] }
-        let frame = frameOnCanvas
+        guard !settings.treeSummaries.isEmpty, !collectsTrees else { return [] }
+        var frame = frameOnCanvas
+        // (where the three columns to the right are free: below the tools that are there already)
+        let others = analysis.tools.filter { $0 !== self }.map { $0.frameOnCanvas }
+        let rows = CGFloat(max(settings.treeSummaries.count, 1))
+        func isTaken(_ origin: NSRect) -> Bool {
+            let wanted = NSRect(x: origin.minX + 150, y: origin.minY - 10, width: 300 + origin.width, height: (rows - 1) * 110 + origin.height + 20)
+            return others.contains { $0.intersects(wanted) }
+        }
+        var tries = 0
+        while isTaken(frame), tries < 20 {
+            frame.origin.y += 110
+            tries += 1
+        }
         // (a tool for each kind of tree; a script may make the same kind for several characters)
         let treeSet = TreeSet(frameOnCanvas: frame.offsetBy(dx: 200, dy: 0), analysis: analysis)
         guard let arrow = Connection(to: treeSet, from: self, type: .treedata) else { return [] }
