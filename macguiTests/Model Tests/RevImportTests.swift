@@ -1210,6 +1210,38 @@ class RevImportTests: XCTestCase {
         XCTAssertNil(model.scriptAnalysis)
     }
 
+    func testANumberOfAVectorOfNumbersCanBeChangedBeforeItIsUsed() throws {
+        let imported = model.readRev("""
+        n <- 4
+        freqs_raw <- rep(0, n)
+        freqs_raw[2] <- 1
+        freqs_raw[n] <- 3
+        freqs <- simplex(freqs_raw)
+        x ~ dnDirichlet(freqs + 1)
+        """)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        let text = try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate().lines.joined(separator: "\n")
+        XCTAssertTrue(text.contains("[1.0, 1.25, 1.0, 1.75]"), text)
+    }
+
+    func testCountsMadeFromDataThatIsNotConnectedWaitForIt() throws {
+        let empty = Analysis()
+        let bare = Model(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: empty)
+        empty.tools = [bare]
+        let imported = bare.readRev("""
+        dat <- readDiscreteCharacterData("data/ranges.nex")
+        n_areas <- dat.nchar()
+        max_areas <- 2
+        n_states <- 0
+        for (k in 0:max_areas) n_states += choose(n_areas, k)
+        rf_tmp <- rep(1, n_states)
+        rf <- simplex(rf_tmp)
+        x ~ dnDirichlet(rf)
+        """)
+        XCTAssertTrue(imported.problems.isEmpty, imported.notesText)
+        XCTAssertFalse(imported.notes.isEmpty, "it waits for the data, and says so")
+    }
+
     func testATableOfNumbersIsReadByTheNameOfItsFile() throws {
         let script = """
         x_obs <- readDataDelimitedFile(file="data/x.csv", header=FALSE, delimiter=",")[1]

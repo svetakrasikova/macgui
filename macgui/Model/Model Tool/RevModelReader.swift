@@ -240,6 +240,17 @@ class RevModelReader {
 
     private var tablesMissing: [String] = []
 
+    /// The names each name the script gave a value was worked out from.
+    private var madeFrom: [String: [String]] = [:]
+
+    /// Whether a name stands for something that waits for data that is not connected: itself, or what it was worked out from.
+    private func comesFromData(_ name: String, seen: Set<String> = []) -> Bool {
+        if waitingForData.contains(name) || dataDependent.contains(name) { return true }
+        // (only a name that has no value: one that was worked out is not waiting)
+        guard values[name] == nil, constants[name] == nil, pending[name] == nil, !seen.contains(name) else { return false }
+        return (madeFrom[name] ?? []).contains { comesFromData($0, seen: seen.union([name])) }
+    }
+
     /// The Read Tree tools connected to the Model Tool, in order: the file each read, and how many trees it holds.
     private let treeFiles: [(name: String?, count: Int)]
 
@@ -502,7 +513,8 @@ class RevModelReader {
         if frames.isEmpty, branchesLater == nil, case .binary(":", let low, let high) = range,
            case .number(let first, _)? = evaluate(low), case .number(let last, _)? = evaluate(high),
            first == first.rounded(), last == last.rounded(), first >= 0, last >= first, last - first < 64,
-           RevModelReader.countsAsItGoes(body) || (last - first < 16 && hasConditionOnIndices(body, indices: [index])) {
+           RevModelReader.countsAsItGoes(body) || (last - first < 16 && (hasConditionOnIndices(body, indices: [index])
+                || RevModelReader.readsTables(body) || RevModelReader.givesElementsTwoWays(body))) {
             let before = values[index]
             for pass in Int(first)...Int(last) {
                 values[index] = .number(Double(pass), isInteger: true)
@@ -615,6 +627,56 @@ class RevModelReader {
         }
     }
 
+    /// Whether statements read tables of numbers from files (one for each pass, by a name made from the index).
+    private static func readsTables(_ body: [RevStatement]) -> Bool {
+        return body.contains { statement in
+            switch statement.kind {
+            case .assignment(_, _, let value):
+                var found = false
+                func look(_ expression: RevExpr) {
+                    switch expression {
+                    case .call(.name("readDataDelimitedFile"), _): found = true
+                    case .call(let callee, let arguments): look(callee); arguments.forEach { look($0.value) }
+                    case .index(let a, let b), .binary(_, let a, let b): look(a); look(b)
+                    case .member(let a, _), .unary(_, let a): look(a)
+                    default: break
+                    }
+                }
+                look(value)
+                return found
+            case .loop(_, _, let inner): return readsTables(inner)
+            case .conditional(_, let then, let otherwise): return readsTables(then + otherwise)
+            default: return false
+            }
+        }
+    }
+
+    /// Whether statements give the elements of one variable in two ways (all of them one value, x[i][j] <- 0,
+    /// and then some of them another, x[i][i] := rate): which element gets which depends on the pass.
+    private static func givesElementsTwoWays(_ body: [RevStatement]) -> Bool {
+        var ways: [String: Set<String>] = [:]
+        func look(_ statements: [RevStatement]) {
+            for statement in statements {
+                switch statement.kind {
+                case .assignment(let target, _, _):
+                    var base = target
+                    var indices: [String] = []
+                    while case .index(let inner, let index) = base {
+                        if case .name(let name) = index { indices.insert(name, at: 0) } else { indices.insert("?", at: 0) }
+                        base = inner
+                    }
+                    // (with two indices, the one statement that differs is read pass by pass where it stands; deeper than that, the whole loop is)
+                    if case .name(let name) = base, indices.count >= 3, !indices.contains("?") { ways[name, default: []].insert(indices.joined(separator: ",")) }
+                case .loop(_, _, let inner): look(inner)
+                case .conditional(_, let then, let otherwise): look(then + otherwise)
+                default: break
+                }
+            }
+        }
+        look(body)
+        return ways.values.contains { $0.count >= 2 }
+    }
+
     /// Whether statements hold a condition that is about the indices of their loops and numbers the
     /// script has given, and nothing else (if (i != j)): one that is decided for each pass.
     private func hasConditionOnIndices(_ body: [RevStatement], indices: [String]) -> Bool {
@@ -623,7 +685,17 @@ class RevModelReader {
             case .conditional(let condition, let then, let otherwise):
                 let named = RevModelReader.names(in: condition)
                 if named.contains(where: { indices.contains($0) }),
-                   named.allSatisfy({ name in indices.contains(name) || { if case .number? = self.evaluate(.name(name)) { return true } else { return false } }() }) {
+                   named.allSatisfy({ name in
+                       if indices.contains(name) { return true }
+                       // numbers the script has given, on their own or in a vector or a table that is read
+                       switch self.evaluate(.name(name)) {
+                       case .number?, .vector?, .table?: return true
+                       default: return self.values.keys.contains { key in
+                           if key.hasPrefix(name + "["), case .table? = self.values[key] { return true }
+                           return false
+                       }
+                       }
+                   }) {
                     return true
                 }
                 return hasConditionOnIndices(then + otherwise, indices: indices)
@@ -1120,6 +1192,21 @@ class RevModelReader {
                             options.append(text)
                             continue
                         }
+                        // (the same, by a name the script gave it: the number of states, n_states)
+                        if !parts.isEmpty, case .name = argument.value {
+                            switch evaluate(argument.value) {
+                            case .number(let number, let whole)?:
+                                options.append(whole && abs(number) < 1e15 ? String(Int(number)) : ModelRevGenerator.number(number))
+                                continue
+                            case .string(let word)?:
+                                options.append(ModelRevGenerator.quoted(word))
+                                continue
+                            case .bool(let flag)?:
+                                options.append(flag ? "TRUE" : "FALSE")
+                                continue
+                            default: break
+                            }
+                        }
                         guard let (template, used) = dataTemplate(evaluate(argument.value)) else { return nil }
                         parts.append(RevModelReader.renumbered(template, from: all.count))
                         all.append(contentsOf: used)
@@ -1513,6 +1600,35 @@ class RevModelReader {
             return
         }
         let value = withoutCounters(written)
+        // (what each name is worked out from, to tell what waits for data that is not connected)
+        if case .name(let made) = expression, op != "~" { madeFrom[made] = RevModelReader.names(in: value).filter { $0 != made } }
+
+        // A table of numbers that is read into an element of its own, one for each pass of a loop
+        // that is read pass by pass: connectivity[i] <- readDataDelimitedFile(file=epoch_fn)
+        if op == "<-" || op == "=", case .index = expression, let key = elementKey(expression), case .table(let rows)? = evaluate(value) {
+            values[key] = .table(rows)
+            return
+        }
+
+        // One number of a vector of numbers that is so far only a value is changed
+        // (freqs <- rep(0, n); freqs[2] <- 1): the vector is that vector with the number in its place.
+        if op == "<-" || op == "=", frames.isEmpty, case .index(.name(let name), let position) = expression, nodes[name] == nil,
+           case .number(let at, _)? = evaluate(position), at == at.rounded(), at >= 1,
+           case .number(let number, let whole)? = evaluate(value) {
+            func changed(_ old: Value?) -> Value? {
+                guard case .vector(var numbers, let isInteger, _)? = old, Int(at) <= numbers.count else { return nil }
+                numbers[Int(at) - 1] = number
+                return .vector(numbers, isInteger: isInteger && whole, isSimplex: false)
+            }
+            var done = false
+            if let waiting = pending[name], let new = changed(waiting.value) {
+                pending[name] = Pending(value: new, frames: waiting.frames, line: waiting.line)
+                done = true
+            }
+            if let new = changed(values[name]) { values[name] = new; done = true }
+            if let new = changed(constants[name]) { constants[name] = new; done = true }
+            if done { return }
+        }
 
         // A tree that is read and is asked its age (root_age := tree.rootAge()) is a tree with a root.
         if case .call(.member(.name(let asked), let method), _) = value, ["rootAge", "nodeAge", "isRoot"].contains(method) {
@@ -1569,6 +1685,14 @@ class RevModelReader {
                 }
                 values[frame.index] = before
                 frames = [frame]
+                return
+            }
+            // (an element whose place, or whose vector, comes from data that is not connected yet waits for the data)
+            var root = expression
+            while case .index(let inner, _) = root { root = inner }
+            if needsData(expression) || RevModelReader.names(in: expression).contains(where: { dataDependent.contains($0) || waitingForData.contains($0) }) {
+                if case .name(let whole) = root { dataDependent.insert(whole) }
+                note("The element comes from the data. Connect the alignments to the Model Tool, then read the script again.", needsData: true)
                 return
             }
             note("Only a whole variable, or the element of a variable in a loop over that element, can be shown in the graph.")
@@ -1734,8 +1858,14 @@ class RevModelReader {
                 return
             }
             // (worked out from data that is not connected yet: it waits for the data, and so does what is worked out from it)
-            let waits = needsData(value) || RevModelReader.names(in: value).contains(where: { waitingForData.contains($0) || dataDependent.contains($0) })
-            if waits { dataDependent.insert(name) }
+            let waits = needsData(value) || RevModelReader.names(in: value).contains(where: { comesFromData($0) })
+            if waits {
+                dataDependent.insert(name)
+                // (a value it had before, a count that was being added to, is no longer its value)
+                values[name] = nil
+                constants[name] = nil
+                pending[name] = nil
+            }
             deferred[name] = waits
                 ? RevModelImport.Note(line: currentLine, text: currentText,
                                       reason: "\(name) comes from the data. Connect the alignments to the Model Tool, then read the script again.", needsData: true)

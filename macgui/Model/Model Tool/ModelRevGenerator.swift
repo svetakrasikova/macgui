@@ -980,6 +980,11 @@ class ModelRevGenerator {
                         ?? (model.dataMatrices.isEmpty && treeNames.count == 1 ? treeNames.values.first : nil) {
                 // without an alignment, the taxa are those of the tree the variable is observed to be, or of the only tree that is read
                 text = "\(treeName).taxa()"
+            } else if value as? ModelNode == nil, value as? String == nil, ModelRevGenerator.isTaxa(parameter), !parameter.isOptional,
+                      let treeName = treeName(node.startingValue as? TypeBundle, for: node) ?? (treeNames.count == 1 ? treeNames.values.first : nil) {
+                // with several alignments and no one of them to take the taxa from: those of the tree the
+                // variable starts from, or of the only tree that is read
+                text = "\(treeName).taxa()"
             } else if value as? ModelNode == nil, value as? String == nil, ModelRevGenerator.isOutgroup(parameter),
                       !isRooted(node, distribution),
                       let outgroup = matrixOfTaxa(of: node)?.outgroup, !outgroup.isEmpty {
