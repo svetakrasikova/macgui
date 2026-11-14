@@ -1120,6 +1120,16 @@ class RevModelReader {
                 guard plain.count == 2, case .number(let value, let isInteger)? = evaluate(plain[0]),
                       case .number(let count, _)? = evaluate(plain[1]), count >= 1, count <= 100000, count == count.rounded() else { return nil }
                 return .vector(Array(repeating: value, count: Int(count)), isInteger: isInteger, isSimplex: false)
+            case "int":
+                // a whole number, of a number or of a number written as a word: int("4")
+                guard plain.count == 1 else { return nil }
+                switch evaluate(plain[0]) {
+                case .number(let value, _)?: return .number(value.rounded(.towardZero), isInteger: true)
+                case .string(let word)?:
+                    guard let value = Double(word.trimmingCharacters(in: .whitespaces)) else { return nil }
+                    return .number(value.rounded(.towardZero), isInteger: true)
+                default: return nil
+                }
             case "Probability", "RealPos", "Real", "Natural", "Integer":
                 // a number said to be of a kind is the same number
                 guard plain.count == 1, case .number(let value, let isInteger)? = evaluate(plain[0]) else { return nil }
@@ -3191,6 +3201,16 @@ class RevModelReader {
             return RevLiteral(text: RevLiteral.dataPlaceholder)
         }
 
+        // the taxa of the alignment of each part, on a plate over the parts: taxa=data[i].taxa()
+        if ModelRevGenerator.isTaxa(parameter), case .call(.member(let part, let method), let none) = argument, none.isEmpty, method == "taxa" || method == "names",
+           case .index(_, .name(let loopIndex)) = part, ownerFrames.last?.index == loopIndex,
+           case .dataElement(let parts, _)? = evaluate(part), let innermost = ownerFrames.last, parts.count == innermost.upper {
+            if parts.contains(where: { $0 == nil }) {
+                note("The taxa come from the data. They are taken from the alignments once all of them are connected to the Model Tool.", needsData: true)
+                return nil
+            }
+            return RevLiteral(text: "\(ModelRevGenerator.partPlaceholder).taxa()")
+        }
         // several distributions given to a distribution (one for each kind of value of an event, say): kept as they are written
         if parameter.type.hasPrefix("Distribution"), case .vector(let elements) = argument, !elements.isEmpty,
            elements.allSatisfy({ distributionCall($0) != nil }) {
@@ -3439,9 +3459,10 @@ class RevModelReader {
             let mentioned = modelNodes(in: argument)
             if !mentioned.isEmpty { return RevLiteral(text: text, nodes: mentioned) }
         }
-        note(needsData(argument)
+        let waits = needsData(argument) || RevModelReader.names(in: argument).contains(where: { comesFromData($0) })
+        note(waits
              ? "The value for \(parameter.name) comes from the data. Connect an alignment to the Model Tool, then read the script again."
-             : "The value given for \(parameter.name) is an expression the Model Tool cannot hold.")
+             : "The value given for \(parameter.name) is an expression the Model Tool cannot hold.", needsData: waits)
         return nil
     }
 
@@ -3498,6 +3519,10 @@ class RevModelReader {
             note("The taxa come from the data. They are taken from the alignment once one is connected to the Model Tool.", needsData: true)
             return nil
         case .data(nil):
+            note("The value for \(parameter.name) comes from the data. Connect an alignment to the Model Tool, then read the script again.", needsData: true)
+            return nil
+        case .taxaLinear:
+            // a number that depends on the number of taxa of an alignment that is not connected yet
             note("The value for \(parameter.name) comes from the data. Connect an alignment to the Model Tool, then read the script again.", needsData: true)
             return nil
         default:

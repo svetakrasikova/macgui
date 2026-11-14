@@ -903,7 +903,7 @@ class ModelRevGenerator {
     }
 
     /// Whether a parameter is for the taxa of the tree.
-    private static func isTaxa(_ parameter: Parameter) -> Bool {
+    static func isTaxa(_ parameter: Parameter) -> Bool {
         return parameter.type == "Taxon" && parameter.dimension == 1
     }
 
@@ -985,6 +985,16 @@ class ModelRevGenerator {
                 for matrix in namedMatrices(in: literal.text) {
                     if let dataName = dataNames[ObjectIdentifier(matrix)] {
                         text = text?.replacingOccurrences(of: "@data:\(matrix.matrixName)@", with: dataName)
+                    }
+                }
+                // worked out from the alignment of each part (its taxa): one alignment for each pass of the plate
+                if let current = text, current.contains(ModelRevGenerator.partPlaceholder) {
+                    let parts = model.dataMatrices
+                    if let plate = plates.last, parts.count == size(of: plate), !parts.isEmpty {
+                        text = current.replacingOccurrences(of: ModelRevGenerator.partPlaceholder, with: "\(partsVector(for: parts))[\(plate.index)]")
+                    } else {
+                        text = nil
+                        problems.append("\(node.descriptiveName): \(parameter.name) is worked out from the alignment of each part, but the alignments connected to the Model Tool are not one for each pass of its plate.")
                     }
                 }
                 // the taxa of one of the trees given to the model, by the name the tree is read under
