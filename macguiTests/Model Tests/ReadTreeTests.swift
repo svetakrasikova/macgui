@@ -224,6 +224,8 @@ class ReadTreeTests: XCTestCase {
     func testTheToolIsOnTheStripOfTools() {
         XCTAssertTrue(ToolType.allCases.contains(.readtree))
         XCTAssertEqual(ToolType(rawValue: "readtree"), .readtree)
+        // the four tools that read files are together, at the start of the strip
+        XCTAssertEqual(Array(ToolType.allCases.prefix(4)), [.readdata, .readtree, .readtaxa, .readnumbers])
     }
 
     // MARK: - Taxa with ages (Read Taxa)

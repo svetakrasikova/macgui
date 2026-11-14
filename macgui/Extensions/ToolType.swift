@@ -8,18 +8,20 @@
 
 import Cocoa
 
+/// The tools, in the order they are shown on the strip of tools. The four that read files come
+/// first, together. (A tool is saved by its name, not its place, so the order can change freely.)
 enum ToolType: String, CaseIterable {
-    case align
-    case bootstrap
-    case model
     case readdata
     case readtree
     case readtaxa
+    case readnumbers
+    case align
+    case bootstrap
+    case model
     case simulate
     case treeset
     case parsimony
     case loop
-    case readnumbers
     case mcmc
     case numberset
     case numbersetsummary
