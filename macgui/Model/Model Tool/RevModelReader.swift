@@ -1939,6 +1939,13 @@ class RevModelReader {
             return
         }
 
+        // A number worked out from data that is not connected, put into an element of a vector
+        // (num_sites[1] = data_a.nchar()): the vector waits for the data.
+        if op == "<-" || op == "=", frames.isEmpty, case .index(.name(let name), _) = expression, nodes[name] == nil,
+           evaluate(value) == nil, needsData(value) {
+            waitingForData.insert(name)
+        }
+
         // One number of a vector of numbers that is so far only a value is changed
         // (freqs <- rep(0, n); freqs[2] <- 1): the vector is that vector with the number in its place.
         if op == "<-" || op == "=", frames.isEmpty, case .index(.name(let name), let position) = expression, nodes[name] == nil,
