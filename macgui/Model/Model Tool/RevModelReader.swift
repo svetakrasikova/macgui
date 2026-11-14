@@ -1959,6 +1959,12 @@ class RevModelReader {
                 return      // reported where the value is needed
             }
             // something read off the data by a method (the variance of a character, cont.var(1)): a function of the data
+            // Once a chain has run, what a script works out with "=" is its look at the results (the statistics
+            // of the simulated data, say), not a variable of a model: a model is written with <-, := and ~.
+            if chainEverRan, op == "=", targetFrames.isEmpty, frames.isEmpty, evaluate(value) == nil {
+                result.otherStatements += 1
+                return
+            }
             if case .call(.member(.name(let dataName), _), let rest) = value, case .data(.some)? = values[dataName],
                rest.allSatisfy({ literalText($0.value) != nil }), let (function, arguments) = functionCall(value) {
                 if define(name: name, frames: targetFrames, kind: .function, callee: function, arguments: arguments) == nil {
@@ -2264,11 +2270,14 @@ class RevModelReader {
     private func generations(of base: RevExpr) -> Bool {
         if case .name(let name) = base, nodes[name] != nil { return false }
         chainHasRun = true
+        chainEverRan = true
         return true
     }
 
     /// Whether the chain of the script has been run: what is read and summed up after that is of its own samples.
     private var chainHasRun = false
+    /// Whether a chain has run at any point before the statement at hand.
+    private var chainEverRan = false
     /// The names the script gives its power posterior analyses.
     private var powerPosteriors: Set<String> = []
     /// The names the script gives its simulations from the posterior.
