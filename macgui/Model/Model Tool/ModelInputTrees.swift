@@ -41,6 +41,29 @@ extension TypeBundle {
         self.init(value: NSNumber(value: number), type: TypeBundle.inputTreeType, dimension: 0, valueString: label)
     }
 
+    /// The type of a value that stands for several of the trees given to the model.
+    static let inputTreesType = "InputTrees"
+
+    /// A value that stands for several of the trees given to the model: the
+    /// sampled trees of an earlier analysis, say, without its burn-in.
+    /// - Parameters: the number (from 1) of the first of them, how many trees
+    ///   they are taken from, and that every step-th of those is taken.
+    convenience init(inputTreesFrom first: Int, count: Int, step: Int = 1, fileName: String? = nil) {
+        let taken = step > 1 ? "every \(step). of trees" : "Trees"
+        var label = "\(taken) \(first) to \(first + max(count, 1) - 1)"
+        if let fileName = fileName { label += " of \"\(fileName)\"" }
+        self.init(value: [NSNumber(value: first), NSNumber(value: count), NSNumber(value: max(step, 1))] as NSArray,
+                  type: TypeBundle.inputTreesType, dimension: 1, valueString: label)
+    }
+
+    /// The numbers (from 1) of the trees the value stands for, if it stands for several.
+    var inputTreeNumbers: [Int]? {
+        guard type == TypeBundle.inputTreesType, let parts = value as? [NSNumber], parts.count == 3 else { return nil }
+        let first = parts[0].intValue, count = parts[1].intValue, step = max(parts[2].intValue, 1)
+        guard first >= 1, count >= 1 else { return [] }
+        return Array(stride(from: first, to: first + count, by: step))
+    }
+
     /// The number (from 1) of the tree the value stands for, if it stands for one.
     var inputTreeNumber: Int? {
         return type == TypeBundle.inputTreeType ? (value as? NSNumber)?.intValue : nil

@@ -1080,6 +1080,53 @@ class ReadTreeTests: XCTestCase {
         XCTAssertEqual(TreeViewOptions.scaleLength(forHeight: 0), 0)
     }
 
+    func testAVariableIsObservedToBeTheTreesAnEarlierAnalysisSampled() throws {
+        let script = """
+        treetrace = readTreeTrace("output/primates.trees", treetype = "clock", burnin = 0.25)
+        trees = treetrace.getTrees()
+        taxa <- trees[1].taxa()
+        pop_size ~ dnUniform(0, 100)
+        tree_prior = dnCoalescent(theta=pop_size, taxa=taxa)
+        psi ~ dnEmpiricalSample(tree_prior)
+        psi.clamp(trees)
+        """
+        // with no trees connected, the script waits for them
+        let analysis = Analysis(name: "trees as what is observed")
+        let model = Model(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [model]
+        keptAnalyses.append(analysis)
+        let waiting = model.readRev(script)
+        XCTAssertTrue(waiting.problems.isEmpty, waiting.notesText)
+        XCTAssertTrue(waiting.notesText.contains("Read Tree tool"), waiting.notesText)
+
+        // eight sampled trees; a quarter of them are burn-in
+        var sampled: [String] = []
+        for n in 0..<8 {
+            let a = 1.0 + Double(n) * 0.1
+            sampled.append("(((Human:\(a),Chimp:\(a)):1.0,Gorilla:\(a + 1)):1.0,(Orangutan:\(a + 0.5),Gibbon:\(a + 0.5)):1.5);")
+        }
+        let reader = ReadTree(frameOnCanvas: frame, analysis: analysis)
+        try reader.read(try file("primates.trees", sampled.joined(separator: "\n")))
+        analysis.tools.append(reader)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: reader, type: .treedata)))
+        XCTAssertEqual(model.inputTrees.count, 8)
+        let imported = model.readRev(script)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        let psi = try XCTUnwrap(model.nodes.first { $0.parameterName == "psi" })
+        XCTAssertEqual((psi.observedValue as? TypeBundle)?.inputTreeNumbers, [3, 4, 5, 6, 7, 8])
+        let written = try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate()
+        XCTAssertTrue(written.text.contains("trees_1 <- readTrees("), written.text)
+        XCTAssertTrue(written.text.contains("psi.clamp(trees_1)"), written.text)
+        try written.writeTreeFiles()
+        XCTAssertEqual(try String(contentsOf: directory.appendingPathComponent("trees_1.trees"), encoding: .utf8).split(separator: "\n").count, 6)
+        // and RevBayes takes the model
+        _ = try build(model, named: "trees-observed")
+        // kept with the document
+        let copy = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: NSKeyedArchiver.archivedData(withRootObject: psi)) as? ModelNode)
+        XCTAssertEqual((copy.observedValue as? TypeBundle)?.inputTreeNumbers?.count, 6)
+        XCTAssertEqual(TypeBundle(inputTreesFrom: 5, count: 10, step: 4).inputTreeNumbers, [5, 9, 13])
+    }
+
     func testRevBayesMakesTheMAPAndMCCTreesOfATreeSet() throws {
         // four trees without a root: three have (A, B), all have (D, E)
         let unrooted = TreeFileReader.trees(in: """

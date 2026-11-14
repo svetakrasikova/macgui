@@ -125,6 +125,9 @@ class RevModelReader {
         case trees
         /// The trees of a file that is not the first Read Tree tool's: they come after this many trees of the tools before it.
         case treesAfter(Int)
+        /// Several trees of a file that is read (the trees of a trace, without its burn-in): the number
+        /// of the first, how many they are taken from, and that every step-th is taken. Nil if the file is not connected.
+        case treeSet((first: Int, count: Int, step: Int)?)
         /// One of the trees of a file that is read, by its number (from 1).
         case tree(Int)
         /// The taxa of a tree that is read.
@@ -1220,6 +1223,11 @@ class RevModelReader {
             if let key = elementKey(expression), let value = values[key] { return value }
             // a row of a table that is read, or a number of a row
             if case .number(let position, _)? = evaluate(index), position == position.rounded(), position >= 1 {
+                // one of the trees of a trace that is read: trees[1]
+                if case .treeSet(let set)? = evaluate(base) {
+                    guard let set = set else { return .tree(trees.count + 1) }      // (of a file that is not connected)
+                    return .tree(set.first + (Int(position) - 1) * set.step)
+                }
                 if case .table(let rows)? = evaluate(base) {
                     guard Int(position) <= rows.count else { return nil }
                     let row = rows[Int(position) - 1]
@@ -1340,6 +1348,8 @@ class RevModelReader {
             if case .derivedData(_, let used) = value, method == "taxa" || method == "names", let first = used.first {
                 return .taxa(first)
             }
+            // the trees of a trace that is read
+            if method == "getTrees", case .name(let trace) = base, let set = treesOfTrace(trace) { return set }
             switch (value, method) {
             case (.fossils, "size") where !taxaTable.isEmpty:
                 // the taxa of the table that are not sampled at the present
@@ -2118,8 +2128,35 @@ class RevModelReader {
     /// The burn-in each trace of trees was read with, by the name the trace was given.
     private var treeTraceBurnin: [String: String] = [:]
 
+    /// The traces of trees the script reads, by the name it gives each: the file, the burn-in and the thinning.
+    private var treeTraces: [String: (file: RevExpr?, burnin: Double, thinning: Int)] = [:]
+
+    /// The trees of a trace that is read (trace.getTrees()): those of the Read Tree tool that holds its
+    /// file, without the burn-in the trace is read with. Nil inside if no such tool is connected.
+    private func treesOfTrace(_ name: String) -> Value? {
+        guard let trace = treeTraces[name] else { return nil }
+        var wanted: String?
+        if let file = trace.file, case .string(let path)? = evaluate(file) { wanted = URL(fileURLWithPath: path).lastPathComponent.lowercased() }
+        // the tool that holds the file, by its name; the only tool, if there is one and the file has no name to go by
+        var before = 0
+        var found: (first: Int, count: Int)?
+        for source in treeFiles {
+            if let name = source.name?.lowercased(), name == wanted { found = (before + 1, source.count) }
+            before += source.count
+        }
+        if found == nil, treeFiles.count <= 1, !trees.isEmpty, wanted == nil || treeFiles.first?.name == nil { found = (1, trees.count) }
+        guard let all = found, all.count >= 1 else { return .treeSet(nil) }
+        // RevBayes leaves out the first quarter of a trace unless told otherwise
+        let dropped = trace.burnin < 1 ? Int((Double(all.count) * trace.burnin).rounded(.down)) : min(Int(trace.burnin), all.count - 1)
+        return .treeSet((all.first + dropped, all.count - dropped, max(trace.thinning, 1)))
+    }
+
     /// A trace of trees that is read: readTreeTrace("output/x.trees", treetype="clock", burnin=0.25).
     private func noteTreeTrace(_ name: String, _ arguments: [RevArgument]) {
+        var burnin = 0.25
+        if let given = arguments.first(where: { $0.label == "burnin" })?.value, case .number(let number, _)? = evaluate(given), number >= 0 { burnin = number }
+        treeTraces[name] = (arguments.first(where: { $0.label == "file" })?.value ?? arguments.first(where: { $0.label == nil })?.value,
+                            burnin, count(arguments, named: ["thinning"]) ?? 1)
         guard let given = arguments.first(where: { $0.label == "burnin" })?.value,
               case .number(let number, _)? = evaluate(given), number >= 0 else { return }
         treeTraceBurnin[name] = number == number.rounded() && number >= 1 ? String(Int(number)) : String(number)
@@ -2526,6 +2563,12 @@ class RevModelReader {
                 note("The variable is observed, but no alignment is connected to the Model Tool. Connect one, then set the observed value of \(name).", needsData: true)
             case .tree(let number):
                 node.observedValue = treeBundle(number, name: "The observed value of \(name)")
+            case .treeSet(let set?):
+                // the trees an earlier analysis sampled
+                node.observedValue = TypeBundle(inputTreesFrom: set.first, count: set.count, step: set.step, fileName: treeFileName(of: set.first))
+            case .treeSet(nil):
+                result.unclampedVariables.append(name)
+                note("The variable is observed to be the trees of a file that an earlier analysis wrote. Connect a Read Tree tool holding that file to the Model Tool, then read the script again.", needsData: true)
             case .data(nil):
                 result.unclampedVariables.append(name)
                 note("The variable is observed, but no alignment is connected to the Model Tool. Connect one, then set the observed value of \(name).", needsData: true)
@@ -2665,6 +2708,8 @@ class RevModelReader {
             if case .taxonTable? = values[name] { return taxaTable.isEmpty ? nil : ModelRevGenerator.taxaTableName }
             // the taxa of the data, by the name the data is read under when the model is written
             if case .taxa? = values[name] { return RevLiteral.dataPlaceholder + ".taxa()" }
+            // the taxa of a tree that is read, by the name the tree is read under when the model is written
+            if case .treeTaxa(let number)? = values[name], number >= 1, number <= trees.count { return "\(ModelRevGenerator.treeTaxaPrefix)\(number)@" }
             if case .clade(let names)? = values[name] { return ModelRevGenerator.clade(names) }
             if case .clades(let groups)? = values[name] { return "v(" + groups.map { ModelRevGenerator.clade($0) }.joined(separator: ", ") + ")" }
             // the index of the loop the statement is in: that of the plate, when the model is written
@@ -3098,7 +3143,13 @@ class RevModelReader {
                     return RevLiteral(text: text, nodes: mentioned)
                 }
                 if needsData(distribution) {
-                    note("The distribution given for \(parameter.name) uses taxa that are read from a file. Connect a Read Taxa tool holding them to the Model Tool, then read the script again.", needsData: true)
+                    // (the taxa of a table of taxa, or of a tree that is read)
+                    let ofTree = RevModelReader.names(in: distribution).contains { name in
+                        if case .treeTaxa? = values[name] { return true }
+                        if case .tree? = values[name] { return true }
+                        return false
+                    }
+                    note("The distribution given for \(parameter.name) uses taxa that are read from a file. Connect a \(ofTree ? "Read Tree" : "Read Taxa") tool holding them to the Model Tool, then read the script again.", needsData: true)
                 } else {
                     note("The distribution given for \(parameter.name) has parameters the Model Tool cannot hold: they have to be numbers, or variables of the model.")
                 }

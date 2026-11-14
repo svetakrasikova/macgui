@@ -120,6 +120,8 @@ class ModelRevGenerator {
 
     /// Where the text of a starting value says this, the alignment of the pass of the plate is written.
     static let partPlaceholder = "@part@"
+    /// In the text of a value: the taxa of one of the trees given to the model, "@treetaxa:3@" for those of the third.
+    static let treeTaxaPrefix = "@treetaxa:"
 
     init(model: Model, dataDirectory: URL, includeMoves: Bool = true) {
         self.model = model
@@ -193,8 +195,35 @@ class ModelRevGenerator {
         // the trees that are given to the model, likewise
         let inputTrees = model.inputTrees
         for node in ordered {
+            var wanted: [Int] = []
             for bundle in [node.constantValue, node.observedValue, node.startingValue as Any?] {
+                // several trees (those an earlier analysis sampled), read as a vector of trees
+                if let numbers = (bundle as? TypeBundle)?.inputTreeNumbers {
+                    guard treeSetNames[ObjectIdentifier(node)] == nil else { continue }
+                    guard let last = numbers.last, last <= inputTrees.count else {
+                        problems.append("\(node.descriptiveName): its value is trees that were read from a file\(inputTrees.isEmpty ? "" : ", more than the \(inputTrees.count) that are connected"). Connect a Read Tree tool holding them to the Model Tool.")
+                        continue
+                    }
+                    let name = "trees_\(treeSetNames.count + 1)"
+                    treeSetNames[ObjectIdentifier(node)] = name
+                    let url = dataDirectory.appendingPathComponent("\(name).trees")
+                    script.treeFiles.append((numbers.map { inputTrees[$0 - 1].newick }.joined(separator: "\n"), url))
+                    let reader = inputTrees[numbers[0] - 1].isRooted ? "readTrees" : "readBranchLengthTrees"
+                    dataLines.append("\(name) <- \(reader)(\(ModelRevGenerator.quoted(url.path)))")
+                    continue
+                }
                 guard let number = (bundle as? TypeBundle)?.inputTreeNumber else { continue }
+                wanted.append(number)
+            }
+            // a tree whose taxa a distribution written out as text is given (the taxa of the first of the trees that are observed)
+            for case let literal as RevLiteral in node.distributionParameters {
+                var rest = Substring(literal.text)
+                while let found = rest.range(of: ModelRevGenerator.treeTaxaPrefix) {
+                    rest = rest[found.upperBound...]
+                    if let number = Int(rest.prefix { $0.isNumber }) { wanted.append(number) }
+                }
+            }
+            for number in wanted {
                 let key = treeKey(number, for: node)
                 guard treeNames[key] == nil else { continue }
                 guard number >= 1 && number <= inputTrees.count else {
@@ -646,6 +675,9 @@ class ModelRevGenerator {
     }
 
     /// The Rev name of the tree a value stands for, as it is read for a variable.
+    /// The name the script reads the trees a variable is observed to be under, by the variable.
+    private var treeSetNames: [ObjectIdentifier: String] = [:]
+
     private func treeName(_ bundle: TypeBundle?, for node: ModelNode) -> String? {
         guard let number = bundle?.inputTreeNumber else { return nil }
         return treeNames[treeKey(number, for: node)]
@@ -762,6 +794,9 @@ class ModelRevGenerator {
                         }
                     } else if let matrix = observed.value as? DataMatrix, let dataName = dataNames[ObjectIdentifier(current(matrix))] {
                         statements.append("\(target).clamp(\(dataName))")
+                    } else if observed.inputTreeNumbers != nil {
+                        // (trees that are not there have been reported already)
+                        if let name = treeSetNames[ObjectIdentifier(node)] { statements.append("\(target).clamp(\(name))") }
                     } else if observed.inputTreeNumber != nil {
                         // (a tree that is not there has been reported already)
                         if let treeName = treeName(observed, for: node) { statements.append("\(target).clamp(\(treeName))") }
@@ -950,6 +985,17 @@ class ModelRevGenerator {
                 for matrix in namedMatrices(in: literal.text) {
                     if let dataName = dataNames[ObjectIdentifier(matrix)] {
                         text = text?.replacingOccurrences(of: "@data:\(matrix.matrixName)@", with: dataName)
+                    }
+                }
+                // the taxa of one of the trees given to the model, by the name the tree is read under
+                while let current = text, let found = current.range(of: ModelRevGenerator.treeTaxaPrefix) {
+                    let digits = current[found.upperBound...].prefix { $0.isNumber }
+                    let whole = ModelRevGenerator.treeTaxaPrefix + digits + "@"
+                    if let number = Int(digits), let treeName = treeNames[treeKey(number, for: node)] {
+                        text = current.replacingOccurrences(of: whole, with: "\(treeName).taxa()")
+                    } else {
+                        text = nil
+                        problems.append("\(node.descriptiveName): \(parameter.name) uses the taxa of a tree that is no longer connected to the Model Tool.")
                     }
                 }
                 if text?.contains("@data:") == true {
