@@ -2673,6 +2673,8 @@ class ReadTreeTests: XCTestCase {
                     return result
                 }
                 if let whole = spelled(argument) { path = whole } else { known = false }
+                // (a script that is run from its own folder names its files from there: "../data/x" is "data/x" of the tutorial)
+                while path.hasPrefix("../") || path.hasPrefix("./") { path = String(path.dropFirst(path.hasPrefix("../") ? 3 : 2)) }
                 if known, numbered, let split = path.range(of: "\u{0}") {
                     // every file of that name with a number in the place of the index, in the order of the numbers
                     let before = root.appendingPathComponent(String(path[..<split.lowerBound]) + "x"), after = String(path[split.upperBound...])

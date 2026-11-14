@@ -440,6 +440,14 @@ class RevModelReader {
     /// Every loop that was read, so that a later loop over the same things is put on the same plate.
     private var loopFrames: [LoopFrame] = []
 
+    /// A number as a whole number; one that is too large to be one (or is no number) is brought within what a whole number can be.
+    fileprivate static func whole(_ value: Double) -> Int {
+        guard value.isFinite else { return value.isNaN ? 0 : (value > 0 ? Int.max : Int.min) }
+        if value >= 9.2e18 { return Int.max }
+        if value <= -9.2e18 { return Int.min }
+        return Int(value)
+    }
+
     /// Taxa made by name, as Rev text.
     private static func taxaText(_ names: [String]) -> String {
         return "v(" + names.map { "taxon(\(ModelRevGenerator.quoted($0)))" }.joined(separator: ", ") + ")"
@@ -1226,8 +1234,8 @@ class RevModelReader {
             // words joined into one: the name of a file put together from its parts
             if op == "+", case .string(let a)? = l, case .string(let b)? = r { return .string(a + b) }
             // (a word with a number put on its end: the text of a table that is written to a file)
-            if op == "+", case .string(let a)? = l, case .number(let b, let whole)? = r { return .string(a + (whole ? String(Int(b)) : String(b))) }
-            if op == "+", case .number(let a, let whole)? = l, case .string(let b)? = r { return .string((whole ? String(Int(a)) : String(a)) + b) }
+            if op == "+", case .string(let a)? = l, case .number(let b, let whole)? = r { return .string(a + (whole ? String(RevModelReader.whole(b)) : String(b))) }
+            if op == "+", case .number(let a, let whole)? = l, case .string(let b)? = r { return .string((whole ? String(RevModelReader.whole(a)) : String(a)) + b) }
             // the whole numbers from one to another, as a vector: 1:n
             if op == ":", case .number(let first, _)? = l, case .number(let last, _)? = r,
                first == first.rounded(), last == last.rounded(), last >= first, last - first <= 100000 {
@@ -1438,7 +1446,7 @@ class RevModelReader {
                         if !parts.isEmpty, case .name = argument.value {
                             switch evaluate(argument.value) {
                             case .number(let number, let whole)?:
-                                options.append(whole && abs(number) < 1e15 ? String(Int(number)) : ModelRevGenerator.number(number))
+                                options.append(whole && abs(number) < 1e15 ? String(RevModelReader.whole(number)) : ModelRevGenerator.number(number))
                                 continue
                             case .string(let word)?:
                                 options.append(ModelRevGenerator.quoted(word))
@@ -1790,11 +1798,11 @@ class RevModelReader {
     private func indexText(_ expression: RevExpr) -> String? {
         switch expression {
         case .number(let value, _):
-            return value == value.rounded() && abs(value) < 1e9 ? String(Int(value)) : nil
+            return value == value.rounded() && abs(value) < 1e9 ? String(RevModelReader.whole(value)) : nil
         case .name(let name):
             if let level = frames.firstIndex(where: { $0.index == name }) { return "@index\(level + 1)@" }
             if let counter = counters[name] { return indexText(counter) }
-            if case .number(let value, _)? = values[name] ?? constants[name], value == value.rounded() { return String(Int(value)) }
+            if case .number(let value, _)? = values[name] ?? constants[name], value == value.rounded() { return String(RevModelReader.whole(value)) }
             return nil
         case .unary("-", let inner):
             return indexText(inner).map { "-" + $0 }
@@ -2523,7 +2531,7 @@ class RevModelReader {
                             burnin, count(arguments, named: ["thinning"]) ?? 1)
         guard let given = arguments.first(where: { $0.label == "burnin" })?.value,
               case .number(let number, _)? = evaluate(given), number >= 0 else { return }
-        treeTraceBurnin[name] = number == number.rounded() && number >= 1 ? String(Int(number)) : String(number)
+        treeTraceBurnin[name] = number == number.rounded() && number >= 1 ? String(RevModelReader.whole(number)) : String(number)
     }
 
     /// A tree that sums up the sampled trees: mapTree(trace, file="output/x.tree", conditionalAges=TRUE).
@@ -2540,7 +2548,7 @@ class RevModelReader {
             var written: String?
             switch evaluate(argument.value) {
             case .bool(let flag)?: written = flag ? "TRUE" : "FALSE"
-            case .number(let number, _)?: written = number == number.rounded() && abs(number) < 1e12 ? String(Int(number)) : String(number)
+            case .number(let number, _)?: written = number == number.rounded() && abs(number) < 1e12 ? String(RevModelReader.whole(number)) : String(number)
             case .string(let text)? where RevModelReader.stateSummaries.contains(function): written = ModelRevGenerator.quoted(text)
             default: break
             }
@@ -2844,7 +2852,7 @@ class RevModelReader {
             if isData {
                 let texts = arguments.compactMap { argument -> String? in
                     // (the numbers of characters, given by the name of a vector, are written out)
-                    if case .vector(let numbers, _, _)? = evaluate(argument.value) { return "v(" + numbers.map { String(Int($0)) }.joined(separator: ", ") + ")" }
+                    if case .vector(let numbers, _, _)? = evaluate(argument.value) { return "v(" + numbers.map { String(RevModelReader.whole($0)) }.joined(separator: ", ") + ")" }
                     return literalText(argument.value)
                 }
                 if texts.count == arguments.count {
@@ -2928,7 +2936,7 @@ class RevModelReader {
         // vector of numbers (a row of a table that is read, say): y[i].clamp(y_obs[i])
         if method == "clamp", arguments.count == 1, case .index(let whole, .name(let loopIndex)) = arguments[0].value,
            frames.last?.index == loopIndex, case .vector(let numbers, let isInteger, _)? = evaluate(whole), !numbers.isEmpty {
-            let written = numbers.map { isInteger && abs($0) < 1e15 ? String(Int($0)) : ModelRevGenerator.number($0) }.joined(separator: ", ")
+            let written = numbers.map { isInteger && abs($0) < 1e15 ? String(RevModelReader.whole($0)) : ModelRevGenerator.number($0) }.joined(separator: ", ")
             node.observedValue = TypeBundle(value: (isInteger ? numbers.map { NSNumber(value: Int($0)) } : numbers.map { NSNumber(value: $0) }) as NSArray,
                                             type: node.node.type, dimension: 1, valueString: "v(\(written))[\(RevLiteral.platePlaceholder)]")
             return
@@ -2988,12 +2996,12 @@ class RevModelReader {
                 result.unclampedVariables.append(name)
                 note("The variable is observed, but no alignment is connected to the Model Tool. Connect one, then set the observed value of \(name).", needsData: true)
             case .number(let number, let isInteger):
-                let text = isInteger ? String(Int(number)) : ModelRevGenerator.number(number)
+                let text = isInteger ? String(RevModelReader.whole(number)) : ModelRevGenerator.number(number)
                 node.observedValue = TypeBundle(value: isInteger ? NSNumber(value: Int(number)) : NSNumber(value: number),
                                                 type: node.node.type, dimension: 0, valueString: text)
             case .vector(let numbers, let isInteger, let isSimplex):
                 // several numbers the script wrote out (counts of sites): kept as Rev writes them
-                let written = numbers.map { isInteger && !isSimplex && abs($0) < 1e15 ? String(Int($0)) : ModelRevGenerator.number($0) }.joined(separator: ", ")
+                let written = numbers.map { isInteger && !isSimplex && abs($0) < 1e15 ? String(RevModelReader.whole($0)) : ModelRevGenerator.number($0) }.joined(separator: ", ")
                 let text = isSimplex ? "simplex(\(written))" : "[\(written)]"
                 node.observedValue = TypeBundle(value: (isInteger ? numbers.map { NSNumber(value: Int($0)) } : numbers.map { NSNumber(value: $0) }) as NSArray,
                                                 type: node.node.type, dimension: 1, valueString: text)
@@ -3060,7 +3068,7 @@ class RevModelReader {
             }
             switch value {
             case .number(let number, let isInteger):
-                let text = isInteger ? String(Int(number)) : ModelRevGenerator.number(number)
+                let text = isInteger ? String(RevModelReader.whole(number)) : ModelRevGenerator.number(number)
                 node.startingValue = TypeBundle(value: isInteger ? NSNumber(value: Int(number)) : NSNumber(value: number),
                                                 type: node.node.type, dimension: 0, valueString: text)
             case .tree(let number):
@@ -3072,7 +3080,7 @@ class RevModelReader {
                 note("The chain starts from the data, but no alignment is connected to the Model Tool. Connect one, then read the script again.", needsData: true)
             case .vector(let numbers, let isInteger, let isSimplex):
                 // several numbers written out: kept as Rev writes them
-                let written = numbers.map { isInteger && !isSimplex ? String(Int($0)) : ModelRevGenerator.number($0) }.joined(separator: ", ")
+                let written = numbers.map { isInteger && !isSimplex ? String(RevModelReader.whole($0)) : ModelRevGenerator.number($0) }.joined(separator: ", ")
                 let text = isSimplex ? "simplex(\(written))" : "v(\(written))"
                 node.startingValue = TypeBundle(value: text as NSString, type: "RevExpression", dimension: 0, valueString: text)
             default:
@@ -3156,9 +3164,9 @@ class RevModelReader {
                 guard waiting.frames.isEmpty else { return nil }
                 switch waiting.value {
                 case .number(let value, let isInteger):
-                    return isInteger && abs(value) < 1e15 ? String(Int(value)) : ModelRevGenerator.number(value)
+                    return isInteger && abs(value) < 1e15 ? String(RevModelReader.whole(value)) : ModelRevGenerator.number(value)
                 case .vector(let numbers, let isInteger, let isSimplex):
-                    let written = numbers.map { isInteger && !isSimplex && abs($0) < 1e15 ? String(Int($0)) : ModelRevGenerator.number($0) }.joined(separator: ", ")
+                    let written = numbers.map { isInteger && !isSimplex && abs($0) < 1e15 ? String(RevModelReader.whole($0)) : ModelRevGenerator.number($0) }.joined(separator: ", ")
                     return isSimplex ? "simplex(\(written))" : "[\(written)]"
                 default:
                     return nil
@@ -3206,7 +3214,7 @@ class RevModelReader {
     private func literalText(_ expression: RevExpr) -> String? {
         switch expression {
         case .number(let value, let isInteger):
-            return isInteger && abs(value) < 1e15 ? String(Int(value)) : ModelRevGenerator.number(value)
+            return isInteger && abs(value) < 1e15 ? String(RevModelReader.whole(value)) : ModelRevGenerator.number(value)
         case .string(let text):
             return ModelRevGenerator.quoted(text)
         case .bool(let flag):
@@ -3214,7 +3222,7 @@ class RevModelReader {
         case .name(let name):
             // a name the script gave to a number
             if case .number(let value, let isInteger)? = values[name] ?? constants[name] {
-                return isInteger && abs(value) < 1e15 ? String(Int(value)) : ModelRevGenerator.number(value)
+                return isInteger && abs(value) < 1e15 ? String(RevModelReader.whole(value)) : ModelRevGenerator.number(value)
             }
             return nil
         case .unary("-", let inner):
@@ -3231,7 +3239,7 @@ class RevModelReader {
             return "\(function)(\(texts.joined(separator: ", ")))"
         default:
             if case .number(let value, let isInteger)? = evaluate(expression) {
-                return isInteger && abs(value) < 1e15 ? String(Int(value)) : ModelRevGenerator.number(value)
+                return isInteger && abs(value) < 1e15 ? String(RevModelReader.whole(value)) : ModelRevGenerator.number(value)
             }
             return nil
         }
@@ -3946,7 +3954,7 @@ class RevModelReader {
             }
             node = ModelNode(name: variable.type, frameOnCanvas: NSRect(origin: .zero, size: RevModelReader.nodeSize), analysis: analysis, node: variable)
             let integerType = ["Integer", "Natural", "IntegerPos"].contains(type)
-            node.constantValue = integerType ? NSNumber(value: Int(value)) : NSNumber(value: value)
+            node.constantValue = integerType ? NSNumber(value: RevModelReader.whole(value)) : NSNumber(value: value)
 
         case .vector(let numbers, let isInteger, let isSimplex):
             if isSimplex || parameter.type == "Simplex", abs(numbers.reduce(0, +) - 1) < 1e-6, numbers.allSatisfy({ $0 >= 0 }),
@@ -3959,7 +3967,7 @@ class RevModelReader {
             var types = [parameter.type]
             types += isInteger ? ["Natural", "Integer"] : []
             types += ["RealPos", "Real"]
-            let text = "[" + numbers.map { isInteger ? String(Int($0)) : ModelRevGenerator.number($0) }.joined(separator: ", ") + "]"
+            let text = "[" + numbers.map { isInteger ? String(RevModelReader.whole($0)) : ModelRevGenerator.number($0) }.joined(separator: ", ") + "]"
             var made: (PaletteVariable, TypeBundle)?
             for type in types where numbers.allSatisfy({ RevModelReader.fits($0, isInteger: isInteger, type: type) }) {
                 if let variable = self.variable(type: type, dimension: 1),
