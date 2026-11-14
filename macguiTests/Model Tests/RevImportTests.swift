@@ -1210,6 +1210,43 @@ class RevImportTests: XCTestCase {
         XCTAssertNil(model.scriptAnalysis)
     }
 
+    func testDistributionsGivenToDistributionsAndOtherNamesForVariables() throws {
+        let imported = model.readRev("""
+        MAX_AGE = 100
+        H = 0.5
+        ac_sigma ~ dnExponential(1)
+        events ~ dnAutocorrelatedEvent(eventDistribution = dnPoisson(lambda=10),
+                                       valueDistribution =[dnUniform(0.0,MAX_AGE),
+                                                           dnLognormal( ln(MAX_AGE), sd=2*H )],
+                                       names=["time","theta"],
+                                       minNumberEvents=[0,1],
+                                       autocorrelationTypes=["NONE","ACLN"],
+                                       autocorrelationDependencies=["none","time"],
+                                       autocorrelationSigmas=[0,ac_sigma],
+                                       sort = "time")
+        changePoints := events.getRealPosValues(name="time")
+        interval_times := changePoints
+        rate_prior = dnLognormal(0, 1)
+        fraction ~ dnBeta(1, 1)
+        monitors = VectorMonitors()
+        monitors.append( mnFile(filename="output/times.log", interval_times, printgen=10) )
+        """)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        let written = try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate()
+        XCTAssertTrue(written.text.contains("valueDistribution=[dnUniform(0.0, 100"), written.text)
+        XCTAssertTrue(written.text.contains("dnLognormal("), written.text)
+        // the other name stands for what it names, where a monitor records it
+        XCTAssertEqual(model.scriptAnalysis?.customMonitors.first?.revName, "mnFile")
+        XCTAssertEqual(model.scriptAnalysis?.customMonitors.first?.arguments.values.contains { $0.hasPrefix("interval_times := events.getRealPosValues(") }, true,
+                       "\(model.scriptAnalysis?.customMonitors.first?.arguments ?? [:])")
+        // and RevBayes takes the model
+        let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
+        let file = directory.appendingPathComponent("nested.Rev")
+        try ("clear()\n" + written.text + "\nmymodel = model(\(written.anyVariable))\n").write(to: file, atomically: true, encoding: .utf8)
+        _ = bridge.takeOutput()
+        XCTAssertEqual(bridge.sourceFile(file.path), 0, (bridge.takeOutput() ?? "") + written.text)
+    }
+
     func testANumberOfAVectorOfNumbersCanBeChangedBeforeItIsUsed() throws {
         let imported = model.readRev("""
         n <- 4

@@ -397,7 +397,7 @@ class RevModelReader {
         func walk(_ expression: RevExpr) {
             switch expression {
             case .name(let name):
-                if let named = namedExpressions[name] { walk(named) } else if let node = nodes[name], pending[name] == nil { add(node) }
+                if let named = namedExpressions[name] ?? namedDistributions[name] { walk(named) } else if let node = nodes[name], pending[name] == nil { add(node) }
             case .index(let base, let index):
                 if let key = elementKey(expression), let node = nodes[key] { add(node); return }
                 // (an element reckoned from the index of a loop: the first elements, which are variables of their own)
@@ -1946,6 +1946,12 @@ class RevModelReader {
                     return
                 }
             }
+            // another name for a variable, or for something that is written out where it is used
+            // (interval_times := changePoints): written out as that, wherever the name is used
+            if frames.isEmpty, case .name(let other) = value, nodes[name] == nil, namedExpressions[other] != nil || (nodes[other] != nil && pending[other] == nil) {
+                namedExpressions[name] = namedExpressions[other] ?? value
+                return
+            }
             guard let (function, arguments) = functionCall(value) else {
                 failedNames.insert(name)
                 if case .call(.name("simplex"), _) = value, frames.isEmpty, !literalNodes(in: value).isEmpty, modelText(value) != nil {
@@ -2716,6 +2722,8 @@ class RevModelReader {
             if frames.last?.index == name { return RevLiteral.platePlaceholder }
             // something the script gave a name to, written out where it is used
             if let named = namedExpressions[name] { return modelText(named) }
+            // a distribution the script gave a name to, given to another distribution
+            if let named = namedDistributions[name] { return modelText(named) }
             if pending[name] != nil { return nil }      // a constant that is not in the graph (yet)
             return nodes[name] != nil ? ModelRevGenerator.identifier(from: name) : nil
         case .index(let base, let index):
@@ -3132,6 +3140,27 @@ class RevModelReader {
             return RevLiteral(text: RevLiteral.dataPlaceholder)
         }
 
+        // several distributions given to a distribution (one for each kind of value of an event, say): kept as they are written
+        if parameter.type.hasPrefix("Distribution"), case .vector(let elements) = argument, !elements.isEmpty,
+           elements.allSatisfy({ distributionCall($0) != nil }) {
+            var texts: [String] = []
+            var mentioned: [ModelNode] = []
+            for element in elements {
+                guard let distribution = distributionCall(element), let text = literalText(distribution) ?? modelText(distribution) else {
+                    // (worked out from data or a tree that is not connected yet: it waits for them)
+                    if let distribution = distributionCall(element),
+                       needsData(distribution) || RevModelReader.names(in: distribution).contains(where: { comesFromData($0) }) {
+                        note("One of the distributions given for \(parameter.name) is worked out from the data or the tree. Connect them to the Model Tool, then read the script again.", needsData: true)
+                        return nil
+                    }
+                    note("One of the distributions given for \(parameter.name) has parameters the Model Tool cannot hold: they have to be numbers, or variables of the model.")
+                    return nil
+                }
+                texts.append(text)
+                for node in modelNodes(in: distribution) + literalNodes(in: distribution) where !mentioned.contains(node) { mentioned.append(node) }
+            }
+            return RevLiteral(text: "[" + texts.joined(separator: ", ") + "]", nodes: mentioned)
+        }
         // a distribution given to a distribution is kept as it is written
         if parameter.type.hasPrefix("Distribution") || parameter.type.hasSuffix("Distribution") {
             if let distribution = distributionCall(argument) {
