@@ -1261,6 +1261,38 @@ class RevImportTests: XCTestCase {
         XCTAssertTrue(text.contains("[1.0, 1.25, 1.0, 1.75]"), text)
     }
 
+    func testTheTablesOfAReadNumbersToolCanBeLookedAt() throws {
+        let times = try XCTUnwrap(NumberTable(text: "start,end\n3.7,2.2\n1.8,1.3\n0.7,0\n", fileName: "times.csv"))
+        let single = try XCTUnwrap(NumberTable(text: "1 0 0 1\n", fileName: "row.txt"))
+        let controller = NumberTablesWindowController(tables: [times, single], toolName: "Read Numbers")
+        XCTAssertEqual(controller.popup.itemTitles, ["times.csv", "row.txt"])
+        XCTAssertEqual(controller.tableView.tableColumns.map { $0.title }, ["Row", "start", "end"])
+        XCTAssertEqual(controller.numberOfRows(in: controller.tableView), 3)
+        func cell(_ row: Int, _ column: Int) -> String? {
+            return (controller.tableView(controller.tableView, viewFor: controller.tableView.tableColumns[column], row: row) as? NSTextField)?.stringValue
+        }
+        XCTAssertEqual(cell(0, 0), "1")
+        XCTAssertEqual(cell(0, 1), "3.7")
+        XCTAssertEqual(cell(2, 2), "0", "a whole number is shown without a point")
+        // the other table: no titles in its file, so the columns are numbered
+        controller.popup.selectItem(at: 1)
+        _ = controller.popup.sendAction(controller.popup.action, to: controller.popup.target)
+        XCTAssertEqual(controller.tableView.tableColumns.map { $0.title }, ["Row", "1", "2", "3", "4"])
+        XCTAssertEqual(controller.numberOfRows(in: controller.tableView), 1)
+        XCTAssertEqual(cell(0, 4), "1")
+        // a picture of the window, to look at
+        controller.window?.appearance = NSAppearance(named: .aqua)      // (the picture has no window behind it: dark text on its white)
+        controller.showWindow(nil)
+        controller.popup.selectItem(at: 0)
+        _ = controller.popup.sendAction(controller.popup.action, to: controller.popup.target)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        if let view = controller.window?.contentView, let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            try? bitmap.representation(using: .png, properties: [:])?.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("number-tables.png"))
+        }
+        controller.close()
+    }
+
     func testCountsMadeFromDataThatIsNotConnectedWaitForIt() throws {
         let empty = Analysis()
         let bare = Model(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: empty)

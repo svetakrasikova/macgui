@@ -86,7 +86,13 @@ class ActionButton: NSButton {
                 tool.observe(\DataTool.numberData.numberLists, options: [.initial]) {(tool, change) in
                 if self.buttonType == .Inspector {
                     guard tool.dataToolType == .numberData else  { return }
-                    if tool.numberData.isEmpty { self.isHidden = true} else { self.isHidden = false }
+                    self.isHidden = tool.numberData.isEmpty && tool.numberData.tables.isEmpty
+                    }
+                },
+                tool.observe(\DataTool.numberData.tables, options: [.initial]) {(tool, change) in
+                if self.buttonType == .Inspector {
+                    guard tool.dataToolType == .numberData else  { return }
+                    self.isHidden = tool.numberData.isEmpty && tool.numberData.tables.isEmpty
                     }
                 },
             ]

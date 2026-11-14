@@ -72,6 +72,9 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
     
     
     // MARK: - Read Numbers Window
+
+    /// The window that shows the tables of numbers of a Read Numbers tool.
+    private(set) var numberTablesWindowController: NumberTablesWindowController?
     
     private var _readNumbersWindowController: InspectorWindowController? = nil
     
@@ -290,7 +293,7 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
             switch tool.dataToolType {
             case .matrixData: return isDisplayDataTool() && !tool.dataMatrices.isEmpty
             case .treeData: return !tool.trees.isEmpty
-            case .numberData: return !tool.numberData.isEmpty
+            case .numberData: return !tool.numberData.isEmpty || !tool.numberData.tables.isEmpty
             default: return false
             }
         default:
@@ -513,8 +516,17 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
             resetMatrixInspectorWindowController()
             matrixInspectorWindowController.showWindow(self)
         case .numberData:
-            resetReadNumbersWindowController()
-            readNumbersWindowController.showWindow(self)
+            guard let numbers = (self.tool as? DataTool)?.numberData else { break }
+            // tables of numbers, read by the names of their files, have a viewer of their own
+            if !numbers.tables.isEmpty {
+                numberTablesWindowController?.close()
+                numberTablesWindowController = NumberTablesWindowController(tables: numbers.tables, toolName: self.tool?.descriptiveName ?? "Read Numbers")
+                numberTablesWindowController?.showWindow(self)
+            }
+            if !numbers.isEmpty {
+                resetReadNumbersWindowController()
+                readNumbersWindowController.showWindow(self)
+            }
         default: break
         }
     }
