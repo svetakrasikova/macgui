@@ -1044,6 +1044,152 @@ class ReadTreeTests: XCTestCase {
         XCTAssertNoThrow(try ModelRevGenerator(model: reopenedModel, dataDirectory: URL(fileURLWithPath: "/tmp/model")).generate())
     }
 
+    /// A chain starts from the tree an earlier analysis found, once that tree is given a root and made ultrametric as the script does it.
+    func testAChainStartsFromATreeThatIsMadeReadyFirst() throws {
+        let firstScript = """
+        data <- readDiscreteCharacterData("data/primates.nex")
+        taxa <- data.taxa()
+        num_branches <- 2 * data.ntaxa() - 3
+        topology ~ dnUniformTopology(taxa)
+        moves.append( mvNNI(topology, weight=5.0) )
+        for (i in 1:num_branches) {
+            bl[i] ~ dnExponential(10.0)
+            moves.append( mvScale(bl[i]) )
+        }
+        psi := treeAssembly(topology, bl)
+        Q <- fnJC(4)
+        seq ~ dnPhyloCTMC(tree=psi, Q=Q, type="DNA")
+        seq.clamp(data)
+        """
+        let secondScript = """
+        treetrace = readTreeTrace("output/genes.trees", treetype="non-clock", burnin=0.2)
+        taxa = treetrace.getTree(1).taxa()
+        n_species <- taxa.size()
+        clock_rate_mean ~ dnUniform(0,1E4)
+        clock_rate_mean.setValue( 0.1 )
+        clock_rate_sd ~ dnUniform(0,1E4)
+        clock_rate_sd.setValue( 0.01 )
+        clock_rate_ln_mean := ln(clock_rate_mean)
+        branch_rate_prior = dnLognormal(clock_rate_ln_mean, clock_rate_sd)
+        moves.append( mvScale( clock_rate_mean, weight=3 ) )
+        moves.append( mvScale( clock_rate_sd, weight=3 ) )
+        root_time ~ dnNormal( mean=42.5,sd=2.5, min=30, max=70)
+        root_time.setValue( 42.5 )
+        moves.append( mvScale(root_time, weight=2.0) )
+        birth_rate ~ dnUniform(0,1E6)
+        death_rate ~ dnUniform(0,1E6)
+        birth_rate.setValue( ln(n_species/2.0) / root_time )
+        death_rate.setValue( birth_rate / 1E4 )
+        moves.append( mvScale(birth_rate,lambda=1.0,tune=true,weight=3.0) )
+        moves.append( mvScale(death_rate,lambda=1.0,tune=true,weight=3.0) )
+        time_tree ~ dnBirthDeath(rootAge=root_time, lambda=birth_rate, mu=death_rate, taxa=taxa)
+        unrooted_MAP_tree = readBranchLengthTrees("output/genes_MAP.tre")[1]
+        root_index = 2*unrooted_MAP_tree.ntips() - 2
+        first_child = unrooted_MAP_tree.getDescendantTaxa( unrooted_MAP_tree.child( root_index, 1 ) )
+        unrooted_MAP_tree.reroot( clade(first_child), makeBifurcating=TRUE)
+        ultrametric_MAP_tree = unrooted_MAP_tree.makeUltrametric()
+        ultrametric_MAP_tree.rescale( root_time / ultrametric_MAP_tree.rootAge() )
+        time_tree.setValue( ultrametric_MAP_tree )
+        write(file="ultrametric.tre",time_tree)
+        time_tree.setValue( readTrees("ultrametric.tre")[1] )
+        moves.append( mvNodeTimeSlideUniform(time_tree,weight=n_species) )
+        moves.append( mvNarrow(time_tree,weight=n_species) )
+        root_branch_fraction ~ dnBeta(1,1)
+        moves.append( mvBetaProbability(root_branch_fraction, weight=2.0) )
+        phis ~ dnEmpiricalSample( dnBranchRateTree( time_tree, branch_rate_prior, root_branch_fraction ) )
+        phis.clamp(treetrace.getTrees())
+        """
+        let analysis = Analysis(name: "a tree made ready")
+        keptAnalyses.append(analysis)
+        let readData = ReadData(frameOnCanvas: frame, analysis: analysis)
+        readData.alignedDataMatrices = try readData.readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
+        let first = Model(frameOnCanvas: frame, analysis: analysis)
+        let firstChain = MCMC(frameOnCanvas: frame, analysis: analysis)
+        let treeSet = TreeSet(frameOnCanvas: frame, analysis: analysis)
+        let summary = TreeSetSummary(frameOnCanvas: frame, analysis: analysis)
+        summary.kind = .map
+        let second = Model(frameOnCanvas: frame, analysis: analysis)
+        let secondChain = MCMC(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [readData, first, firstChain, treeSet, summary, second, secondChain]
+        analysis.arrows = [
+            try XCTUnwrap(Connection(to: first, from: readData, type: .alignedData)),
+            try XCTUnwrap(Connection(to: firstChain, from: first, type: .purple)),
+            try XCTUnwrap(Connection(to: treeSet, from: firstChain, type: .treedata)),
+            try XCTUnwrap(Connection(to: summary, from: treeSet, type: .treeSummary)),
+            try XCTUnwrap(Connection(to: second, from: treeSet, type: .treedata)),
+            try XCTUnwrap(Connection(to: second, from: summary, type: .treedata)),
+            try XCTUnwrap(Connection(to: secondChain, from: second, type: .purple)),
+        ]
+        let readFirst = first.readRev(firstScript)
+        XCTAssertTrue(readFirst.notes.isEmpty, readFirst.notesText)
+        for chain in [firstChain, secondChain] {
+            chain.generations = 40
+            chain.burnin = 0
+            chain.sampleEvery = 10
+        }
+        treeSet.burninFraction = 0.2
+        _ = second.readRev(secondScript)
+        XCTAssertTrue(second.awaitsTreesOfARun)
+        let check = AnalysisCheck(analysis: analysis)
+        XCTAssertTrue(check.canRun, check.report)
+        let finished = expectation(description: "the document runs")
+        let runner = AnalysisRunner(analysis: analysis)
+        runner.start { outcome in
+            XCTAssertEqual(outcome, .finished, String(secondChain.log.suffix(3000)))
+            finished.fulfill()
+        }
+        wait(for: [finished], timeout: 300)
+        _ = runner
+
+        // Read again with the trees there, the model is whole: what is done to the tree is kept with the starting value,
+        // and the script's own names for the tree on its way are no variables of the graph.
+        let read = second.readRev(secondScript)
+        XCTAssertTrue(read.notes.isEmpty, read.notesText)
+        let tree = try XCTUnwrap(second.nodes.first { $0.parameterName == "time_tree" })
+        XCTAssertEqual(tree.startingValue?.inputTreeNumber, second.inputTrees.count)        // (the MAP tree comes after the sampled trees)
+        XCTAssertEqual(tree.startingTreeSteps, [
+            "unrooted_MAP_tree = @tree:non-clock@",
+            "root_index = 2*unrooted_MAP_tree.ntips() - 2",
+            "first_child = unrooted_MAP_tree.getDescendantTaxa( unrooted_MAP_tree.child( root_index, 1 ) )",
+            "unrooted_MAP_tree.reroot( clade(first_child), makeBifurcating=TRUE)",
+            "ultrametric_MAP_tree = unrooted_MAP_tree.makeUltrametric()",
+            "ultrametric_MAP_tree.rescale( root_time / ultrametric_MAP_tree.rootAge() )",
+            "@target@.setValue(ultrametric_MAP_tree)",
+            "write(@target@, filename=@file@)",
+            "@target@.setValue(readTrees(@file@)[1])",
+        ])
+        for name in ["unrooted_MAP_tree", "ultrametric_MAP_tree", "first_child", "root_index"] {
+            XCTAssertNil(second.nodes.first { $0.parameterName == name }, name)
+        }
+        let script = try ModelRevGenerator(model: second, dataDirectory: URL(fileURLWithPath: "/tmp/model")).generate()
+        let text = script.text
+        XCTAssertTrue(text.contains(" <- readBranchLengthTrees(\"/tmp/model/tree_"), text)
+        XCTAssertTrue(text.contains("unrooted_MAP_tree.reroot( clade(first_child), makeBifurcating=TRUE)\nultrametric_MAP_tree = unrooted_MAP_tree.makeUltrametric()"), text)
+        XCTAssertTrue(text.contains("time_tree.setValue(ultrametric_MAP_tree)\nwrite(time_tree, filename=\"/tmp/model/start_time_tree.tre\")\ntime_tree.setValue(readTrees(\"/tmp/model/start_time_tree.tre\")[1])"), text)
+        XCTAssertFalse(text.contains("unrooted_MAP_tree <-"), text)
+        XCTAssertTrue(secondChain.log.contains("The analysis is complete"), String(secondChain.log.suffix(2000)))
+
+        // saved and opened again, the steps are still with the tree
+        let source = DataSource()
+        source.analyses = [analysis]
+        let reopened = try XCTUnwrap((NSKeyedUnarchiver.unarchiveObject(with: NSKeyedArchiver.archivedData(withRootObject: source)) as? DataSource)?.analyses.first)
+        keptAnalyses.append(reopened)
+        let reopenedModel = try XCTUnwrap(reopened.tools.compactMap { $0 as? Model }.last)
+        XCTAssertEqual(reopenedModel.nodes.first { $0.parameterName == "time_tree" }?.startingTreeSteps.count, 9)
+
+        // A tree that is changed and then taken as a constant: the change is not kept, and the model says so.
+        let other = Model(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools.append(other)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: other, from: summary, type: .treedata)))
+        let changed = other.readRev("""
+        fixed = readBranchLengthTrees("output/genes_MAP.tre")[1]
+        fixed.rescale(2.0)
+        Q <- fnJC(4)
+        seq ~ dnPhyloCTMC(tree=fixed, Q=Q, type="DNA")
+        """)
+        XCTAssertTrue(changed.notes.contains { $0.reason.contains("The tree is changed after it is read") }, changed.notesText)
+    }
+
     func testTheRateOfABranchIsWorkedOutFromTheBranchBelowIt() throws {
         let analysis = Analysis(name: "relaxed")
         keptAnalyses.append(analysis)

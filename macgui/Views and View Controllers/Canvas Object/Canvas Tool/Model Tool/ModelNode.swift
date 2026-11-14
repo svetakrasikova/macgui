@@ -74,6 +74,15 @@ class ModelNode: Connectable {
         didSet { NotificationCenter.default.post(name: .didUpdateDocument, object: self) }
     }
 
+    /// What is done to the tree the chain starts from before it is taken (it is given a root, made
+    /// ultrametric, brought to the age of the root), as the script that was read does it: lines of
+    /// Rev, with @tree@ for the tree that is read, @target@ for the variable and @file@ for a file
+    /// the tree is written to and read from again. The last of them set the value. Empty if the
+    /// tree is taken as it is.
+    var startingTreeSteps: [String] = [] {
+        didSet { NotificationCenter.default.post(name: .didUpdateDocument, object: self) }
+    }
+
     /// For a variable on a plate whose element is not numbered by the index of the loop alone but by a
     /// formula of it (x[i+1]; x[i+(j*2)-2] in two loops, filling one vector): the formula, in Rev, with
     /// @index1@ for the index of the outermost plate, @index2@ for the next. Nil for x[i], x[i][j].
@@ -146,6 +155,7 @@ class ModelNode: Connectable {
         self.observedValue = aDecoder.decodeObject(forKey: CodingKeys.observedValue.rawValue)
         self.loopEmbedLevel = aDecoder.decodeInteger(forKey: CodingKeys.loopEmbedLevel.rawValue)
         self.startingValue = aDecoder.decodeObject(forKey: "startingValue") as? TypeBundle
+        self.startingTreeSteps = aDecoder.decodeObject(forKey: "startingTreeSteps") as? [String] ?? []
         self.preferredMoves = aDecoder.decodeObject(forKey: "preferredMoves") as? [MoveSetting]
         self.observedDataExpression = aDecoder.decodeObject(forKey: "observedDataExpression") as? DataExpression
         self.alternative = aDecoder.decodeObject(forKey: "alternative") as? RevAlternative
@@ -165,6 +175,7 @@ class ModelNode: Connectable {
         coder.encode(observedValue, forKey: CodingKeys.observedValue.rawValue)
         coder.encode(loopEmbedLevel, forKey: CodingKeys.loopEmbedLevel.rawValue)
         coder.encode(startingValue, forKey: "startingValue")
+        if !startingTreeSteps.isEmpty { coder.encode(startingTreeSteps, forKey: "startingTreeSteps") }
         coder.encode(preferredMoves, forKey: "preferredMoves")
         coder.encode(observedDataExpression, forKey: "observedDataExpression")
         coder.encode(observedCharacters, forKey: "observedCharacters")

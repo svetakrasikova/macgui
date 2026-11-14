@@ -475,6 +475,12 @@ class RevModelReader {
     func read(_ text: String) -> RevModelImport {
         result = RevModelImport()
         process(RevParser.parse(text))
+        // (a tree that was changed in place and then not taken as the tree a chain starts from)
+        for step in treeSteps where step.changes != nil && !step.used {
+            currentLine = step.line
+            currentText = step.text
+            note("The tree is changed after it is read, which the Model Tool keeps only for the tree a chain starts from.")
+        }
         completeVectorsGivenByElement()
         holdVariablesWithoutMoves()
         // in the order of the script
@@ -493,6 +499,108 @@ class RevModelReader {
     private func note(_ reason: String, needsData: Bool = false) {
         if !result.notes.contains(where: { $0.line == currentLine && $0.reason == reason }) {
             result.notes.append(RevModelImport.Note(line: currentLine, text: currentText, reason: reason, needsData: needsData))
+        }
+    }
+
+    // MARK: - A tree that is made ready before the chain starts from it
+
+    /// The trees that are read and given names, by name: the number of each.
+    private var treeRoots: [String: Int] = [:]
+    /// Where each was read, and whether as a tree without a clock (readBranchLengthTrees).
+    private var treeRootsRead: [String: (line: Int, withoutClock: Bool)] = [:]
+    /// The names of things the script works out from such a tree (the tree made ultrametric, the taxa of one of its groups).
+    private var treeDerived = Set<String>()
+    /// What the script does with such trees, in order: a name that is given a value worked out from one,
+    /// or something done to one in place (it is given another root). `used` once a starting value takes it.
+    private var treeSteps: [(line: Int, text: String, assigns: String?, changes: String?, names: [String], used: Bool)] = []
+    /// The files the script writes variables of the model to, by their paths.
+    private var filesWritten: [String: String] = [:]
+
+    /// Note what a statement does with a tree that is read. Returns whether the statement is one
+    /// that changes such a tree in place, which is all it does.
+    private func noteTreeStep(assigned name: String?, value: RevExpr) -> Bool {
+        guard frames.isEmpty, passDepth == 0 else { return false }
+        func known(_ name: String) -> Bool { return treeRoots[name] != nil || treeDerived.contains(name) }
+        if let name = name {
+            // (only what reads trees, or names trees that were read, is worked out here: reading data a second time would take the next matrix)
+            var readsTrees = false
+            func search(_ expression: RevExpr) {
+                switch expression {
+                case .call(.name(let function), _): if RevModelReader.treeReaders.contains(function) { readsTrees = true }
+                case .index(let inner, _): search(inner)
+                case .name(let other):
+                    switch values[other] {
+                    case .trees?, .treesAfter?, .tree?: readsTrees = true
+                    default: break
+                    }
+                default: break
+                }
+            }
+            search(value)
+            if readsTrees, case .tree(let number)? = evaluate(value), number >= 1 {
+                treeRoots[name] = number
+                var withoutClock = false
+                func look(_ expression: RevExpr) {
+                    switch expression {
+                    case .call(.name(let function), _): if function == "readBranchLengthTrees" { withoutClock = true }
+                    case .index(let inner, _): look(inner)
+                    default: break
+                    }
+                }
+                look(value)
+                treeRootsRead[name] = (currentLine, withoutClock)
+                treeDerived.remove(name)
+                return false
+            }
+            let used = RevModelReader.names(in: value).filter(known)
+            guard !used.isEmpty, nodes[name] == nil else { return false }
+            treeRoots[name] = nil
+            treeDerived.insert(name)
+            treeSteps.append((currentLine, currentText.trimmingCharacters(in: .whitespaces), name, nil, RevModelReader.names(in: value), false))
+            return false
+        }
+        guard case .call(.member(.name(let tree), let method), _) = value, known(tree),
+              ["reroot", "rescale", "makeUltrametric", "makeBifurcating", "dropTip", "renumberNodes", "removeDuplicateTaxa", "collapseNegativeBranches", "setNegativeConstraint"].contains(method) else { return false }
+        treeSteps.append((currentLine, currentText.trimmingCharacters(in: .whitespaces), nil, tree, RevModelReader.names(in: value), false))
+        return true
+    }
+
+    /// What is done to make the tree of the given name, from the tree that is read: the lines of the
+    /// script, in order, with the tree that is read named by @tree@. Nil if the name is no such tree,
+    /// or the tree is taken as it was read.
+    private func treePreparation(of name: String) -> (tree: Int, lines: [String], names: Set<String>, at: Set<Int>)? {
+        guard treeRoots[name] != nil || treeDerived.contains(name) else { return nil }
+        var needed: Set<String> = [name]
+        var chosen: [Int] = []
+        for index in treeSteps.indices.reversed() {
+            let step = treeSteps[index]
+            guard (step.assigns.map { needed.contains($0) } ?? false) || (step.changes.map { needed.contains($0) } ?? false) else { continue }
+            chosen.append(index)
+            needed.formUnion(step.names.filter { treeRoots[$0] != nil || treeDerived.contains($0) })
+        }
+        let roots = needed.filter { treeRoots[$0] != nil }
+        guard !chosen.isEmpty, roots.count == 1, let root = roots.first, let number = treeRoots[root] else { return nil }
+        for index in chosen { treeSteps[index].used = true }
+        let kind = treeRootsRead[root]?.withoutClock == true ? "@tree:non-clock@" : "@tree:clock@"
+        return (number, ["\(root) = \(kind)"] + chosen.reversed().map { treeSteps[$0].text },
+                needed, Set(chosen.map { treeSteps[$0].line } + [treeRootsRead[root]?.line ?? -1]))
+    }
+
+    /// Take out of the graph the variables that were made for the lines of the script that make a
+    /// starting tree ready, now that those lines are kept with the starting value: those nothing else uses.
+    private func dropVariables(named names: Set<String>, madeAt lines: Set<Int>) {
+        var changed = true
+        while changed {
+            changed = false
+            for (name, node) in nodes {
+                let made = lineOfNode[ObjectIdentifier(node)].map { lines.contains($0) } ?? false
+                guard names.contains(name) || made, !result.edges.contains(where: { $0.from === node }) else { continue }
+                for (known, value) in nodes where value === node { nodes[known] = nil }
+                result.edges.removeAll { $0.to === node }
+                result.nodes.removeAll { $0 === node }
+                changed = true
+                break
+            }
         }
     }
 
@@ -1481,6 +1589,11 @@ class RevModelReader {
             if method == "contains", arguments.count == 1, case .strings(let words)? = evaluate(base), case .string(let word)? = evaluate(arguments[0].value) {
                 return .bool(words.contains(word))
             }
+            // one of the trees of a trace that is read, by its place among those that are taken
+            if method == "getTree", case .name(let trace) = base, arguments.count == 1, case .number(let place, _)? = evaluate(arguments[0].value),
+               place == place.rounded(), place >= 1, case .treeSet(let set?)? = treesOfTrace(trace), (Int(place) - 1) * set.step < set.count {
+                return .tree(set.first + (Int(place) - 1) * set.step)
+            }
             // the name of a taxon of a table that is read, and of the species it is of (its own name, if the table names none)
             if ["getSpeciesName", "getName"].contains(method), arguments.isEmpty, case .taxon(let number)? = evaluate(base), number <= taxaTable.count {
                 let taxon = taxaTable[number - 1]
@@ -1763,6 +1876,8 @@ class RevModelReader {
             return
         }
         let value = withoutCounters(written)
+        // (a tree that is read and given a name, and what is worked out from it)
+        if op == "=" || op == "<-", case .name(let name) = expression { _ = noteTreeStep(assigned: name, value: value) }
         // (what each name is worked out from, to tell what waits for data that is not connected)
         if case .name(let made) = expression, op != "~" { madeFrom[made] = RevModelReader.names(in: value).filter { $0 != made } }
 
@@ -2650,6 +2765,17 @@ class RevModelReader {
     private var givenMissingTaxa = Set<String>()
 
     private func expression(_ expression: RevExpr) {
+        // something done in place to a tree that is read, before the chain starts from it: tree.reroot(...)
+        if noteTreeStep(assigned: nil, value: expression) {
+            result.otherStatements += 1
+            return
+        }
+        // a variable of the model written to a file: write(file="start.tre", time_tree)
+        if case .call(.name("write"), let given) = expression,
+           let file = given.first(where: { $0.label == "file" || $0.label == "filename" })?.value, case .string(let path)? = evaluate(file),
+           let written = given.first(where: { $0.label == nil })?.value, case .name(let variable) = written, nodes[variable] != nil {
+            filesWritten[path] = variable
+        }
         if case .call(.member(.name(let dataName), "addMissingTaxa"), let arguments) = expression, arguments.count == 1,
            case .data? = values[dataName], case .taxonTable? = evaluate(arguments[0].value) {
             givenMissingTaxa.insert(dataName)
@@ -2895,6 +3021,22 @@ class RevModelReader {
         case "setValue":
             guard node.nodeType == .randomVariable, arguments.count == 1 else {
                 note("The starting value could not be worked out.")
+                return
+            }
+            // a tree that is read and made ready first (given a root, made ultrametric): what is done to it is kept as it is written
+            if case .name(let made) = arguments[0].value, let ready = treePreparation(of: made) {
+                node.startingValue = treeBundle(ready.tree, name: "The starting value of \(name)")
+                node.startingTreeSteps = ready.lines + ["@target@.setValue(\(made))"]
+                dropVariables(named: ready.names, madeAt: ready.at)
+                return
+            }
+            // the variable read again from a file the script has just written it to (which numbers the nodes of a tree anew)
+            if case .index(.call(.name(let reader), let given), let position) = arguments[0].value, RevModelReader.treeReaders.contains(reader),
+               let file = given.first(where: { $0.label == nil || $0.label == "file" })?.value, case .string(let path)? = evaluate(file), filesWritten[path] == name,
+               let positionText = literalText(position) {
+                if !node.startingTreeSteps.isEmpty {
+                    node.startingTreeSteps += ["write(@target@, filename=@file@)", "@target@.setValue(\(reader)(@file@)[\(positionText)])"]
+                }
                 return
             }
             guard let value = evaluate(arguments[0].value) else {

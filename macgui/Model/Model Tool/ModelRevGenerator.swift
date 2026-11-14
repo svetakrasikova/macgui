@@ -265,8 +265,14 @@ class ModelRevGenerator {
                     if let number = Int(rest.prefix { $0.isNumber }) { wanted.append(number) }
                 }
             }
-            for number in wanted {
-                let key = treeKey(number, for: node)
+            // (a tree that is made ready before the chain starts from it is read as the script read it)
+            var kinds = wanted.map { _ in treeKind(for: node) }
+            if let first = node.startingTreeSteps.first, let number = node.startingValue?.inputTreeNumber {
+                let kind = first.contains("@tree:non-clock@") ? "non-clock" : "clock"
+                if kind != treeKind(for: node) { wanted.append(number); kinds.append(kind) }
+            }
+            for (number, kind) in zip(wanted, kinds) {
+                let key = "\(number) \(kind)"
                 guard treeNames[key] == nil else { continue }
                 guard number >= 1 && number <= inputTrees.count else {
                     problems.append(inputTrees.isEmpty
@@ -279,7 +285,7 @@ class ModelRevGenerator {
                 let url = dataDirectory.appendingPathComponent("\(treeName).tre")
                 script.treeFiles.append((inputTrees[number - 1].newick, url))
                 // a tree measured in time is read as such; any other with the branch lengths it has
-                let reader = treeKind(for: node) == "clock" ? "readTrees" : "readBranchLengthTrees"
+                let reader = kind == "clock" ? "readTrees" : "readBranchLengthTrees"
                 dataLines.append("\(treeName) <- \(reader)(\(ModelRevGenerator.quoted(url.path)))[1]")
             }
         }
@@ -871,7 +877,17 @@ class ModelRevGenerator {
                 } else {
                     // the value the chain starts from, if the model gives one
                     if let start = node.startingValue {
-                        if start.inputTreeNumber != nil {
+                        if start.inputTreeNumber != nil, !node.startingTreeSteps.isEmpty {
+                            // the tree is made ready first, as the script that was read does it
+                            let kind = node.startingTreeSteps[0].contains("@tree:non-clock@") ? "non-clock" : "clock"
+                            if let number = start.inputTreeNumber, let treeName = treeNames["\(number) \(kind)"] {
+                                let file = ModelRevGenerator.quoted(dataDirectory.appendingPathComponent("start_\(target).tre").path)
+                                for step in node.startingTreeSteps {
+                                    statements.append(step.replacingOccurrences(of: "@tree:\(kind)@", with: treeName).replacingOccurrences(of: "@target@", with: target)
+                                        .replacingOccurrences(of: "@file@", with: file))
+                                }
+                            }
+                        } else if start.inputTreeNumber != nil {
                             if let treeName = treeName(start, for: node) { statements.append("\(target).setValue(\(treeName))") }
                         } else if let matrix = start.value as? DataMatrix {
                             if let dataName = dataNames[ObjectIdentifier(current(matrix))] { statements.append("\(target).setValue(\(dataName))") }
