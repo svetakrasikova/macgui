@@ -181,6 +181,110 @@ class TreeViewerTests: XCTestCase {
     }
 
     /// Jumping a long way (to the last of many trees, say) shows that tree with its neighbours beside it.
+    /// While a chain runs the viewer is given more trees. The tree in the middle stays in the
+    /// middle, whether the new trees come after it or (as those of an earlier run do) before it.
+    func testTheViewerKeepsItsTreeWhenMoreTreesArrive() throws {
+        windowController.close()
+        func made(_ count: Int) throws -> [Tree] {
+            return try (0..<count).map { try Tree(newickString: $0 % 2 == 0 ? "((A:1,B:1):1,(C:1,D:1):1);" : "(A:1,(B:1,(C:1,D:1):1):1);") }
+        }
+        let firstRun = try made(40), secondRun = try made(40)
+        windowController = try XCTUnwrap(NSStoryboard.loadWC(StoryBoardName.treeInspector) as? TreeInspectorWindowController)
+        windowController.trees = firstRun + secondRun
+        windowController.showWindow(nil)
+        viewer = try XCTUnwrap(windowController.contentViewController as? TreeInspectorViewController)
+        letTheCarouselSettle()
+        viewer.goToTree(number: 10)
+        letTheCarouselSettle()
+        XCTAssertEqual(carousel.currentItemIndex, 9)
+        let inTheMiddle = try XCTUnwrap(carousel.currentItemView)
+
+        // more trees at the end, far out of sight: the viewer knows of them, and nothing is drawn again
+        let more = try made(25)
+        viewer.show(moreTrees: firstRun + secondRun + more)
+        XCTAssertEqual(carousel.numberOfItems, 105)
+        XCTAssertEqual(carousel.currentItemIndex, 9)
+        XCTAssertTrue(carousel.currentItemView === inTheMiddle, "the tree in the middle was not loaded anew")
+        XCTAssertEqual(viewer.positionText, "10/105")
+        // and they can be gone to
+        viewer.goToTree(number: 105)
+        letTheCarouselSettle()
+        XCTAssertEqual(carousel.currentItemIndex, 104)
+        XCTAssertTrue((carousel.currentItemView as? TreeSetView) != nil)
+
+        // on a tree of the second run; the first run is given more trees, which come before it
+        viewer.goToTree(number: 50)
+        letTheCarouselSettle()
+        let watched = viewer.trees[49]
+        XCTAssertTrue(watched === secondRun[9])
+        let moreOfFirst = try made(7)
+        viewer.show(moreTrees: firstRun + moreOfFirst + secondRun + more)
+        letTheCarouselSettle()
+        XCTAssertEqual(carousel.numberOfItems, 112)
+        XCTAssertEqual(carousel.currentItemIndex, 56, "the same tree, seven places further on")
+        XCTAssertTrue(viewer.trees[carousel.currentItemIndex] === watched)
+        XCTAssertEqual(viewer.positionText, "57/112")
+        // the trees are back in the window, the neighbours too
+        let shown = (carousel.indexesForVisibleItems as? [NSNumber])?.map { $0.intValue } ?? []
+        XCTAssertTrue(shown.contains(56) && shown.contains(55) && shown.contains(57), "\(shown)")
+        XCTAssertNotNil(carousel.itemView(at: 56)?.window)
+
+        // at the last tree, with more arriving right after it: it stays, and the new ones are beside it
+        viewer.goToTree(number: 112)
+        letTheCarouselSettle()
+        let last = viewer.trees[111]
+        viewer.show(moreTrees: viewer.trees + (try made(3)))
+        letTheCarouselSettle()
+        XCTAssertEqual(carousel.numberOfItems, 115)
+        XCTAssertTrue(viewer.trees[carousel.currentItemIndex] === last)
+        XCTAssertNotNil(carousel.itemView(at: 112), "the tree that came after the last one is loaded")
+
+        // the analysis is run again: other trees altogether, from the first
+        viewer.show(moreTrees: try made(5))
+        letTheCarouselSettle()
+        XCTAssertEqual(carousel.numberOfItems, 5)
+        XCTAssertEqual(carousel.currentItemIndex, 0)
+        XCTAssertEqual(viewer.positionText, "1/5")
+    }
+
+    /// The viewer of a Tree Set follows the tool: when the tool is given more trees, the viewer shows them.
+    func testTheViewerOfATreeSetFollowsTheTool() throws {
+        windowController.close()
+        let analysis = Analysis(name: "following")
+        let frame = NSRect(x: 0, y: 0, width: 50, height: 50)
+        let chain = MCMC(frameOnCanvas: frame, analysis: analysis)
+        let treeSet = TreeSet(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [chain, treeSet]
+        analysis.arrows = [try XCTUnwrap(Connection(to: treeSet, from: chain, type: .treedata))]
+        func made(_ count: Int) throws -> [Tree] {
+            return try (0..<count).map { _ in try Tree(newickString: "((A:1,B:1):1,(C:1,D:1):1);") }
+        }
+        var sampled = try made(30)
+        treeSet.burninFraction = 0.1
+        treeSet.replaceTrees(from: chain, with: sampled, runLengths: [30])
+        let controller = try XCTUnwrap(NSStoryboard.loadVC(.canvasTool) as? CanvasToolViewController)
+        controller.tool = treeSet
+        _ = controller.view
+        windowController = controller.treeInspectorWindowController
+        windowController.showWindow(nil)
+        viewer = try XCTUnwrap(windowController.contentViewController as? TreeInspectorViewController)
+        letTheCarouselSettle()
+        XCTAssertEqual(carousel.numberOfItems, 30)
+        viewer.goToTree(number: 4)
+        letTheCarouselSettle()
+        XCTAssertFalse(viewer.currentTreeIsBurnin, "the first three of thirty are burn-in")
+
+        // the chain has sampled more
+        sampled += try made(40)
+        treeSet.replaceTrees(from: chain, with: sampled, runLengths: [70])
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        letTheCarouselSettle()
+        XCTAssertEqual(carousel.numberOfItems, 70)
+        XCTAssertEqual(carousel.currentItemIndex, 3)
+        XCTAssertEqual(viewer.positionText, "4/70")
+        XCTAssertTrue(viewer.currentTreeIsBurnin, "of seventy, the first seven are burn-in: the fourth is now among them")
+    }
+
     func testJumpingFarShowsTheNeighboursToo() throws {
         windowController.close()
         var newicks: [String] = []

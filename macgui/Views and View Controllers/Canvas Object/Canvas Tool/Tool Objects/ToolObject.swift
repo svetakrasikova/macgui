@@ -16,6 +16,9 @@ class ToolObject: NSObject, NSCoding {
         return getDescriptiveNameString(name: name)
     }
     unowned let analysis: Analysis
+    /// The analysis, if it is still there. A tool can outlive its analysis for a moment (a view of
+    /// it is still about when the document has gone): asking `analysis` then would stop the program.
+    private(set) weak var analysisIfStillThere: Analysis?
     weak var delegate: ToolObjectDelegate?
     
     enum Key: String {
@@ -26,6 +29,7 @@ class ToolObject: NSObject, NSCoding {
         self.name = name
         self.frameOnCanvas = frameOnCanvas
         self.analysis = analysis
+        self.analysisIfStillThere = analysis
     }
     
     func encode(with aCoder: NSCoder) {
@@ -36,6 +40,7 @@ class ToolObject: NSObject, NSCoding {
     
     required init?(coder aDecoder: NSCoder) {
         analysis = aDecoder.decodeObject(forKey: Key.analysis.rawValue) as! Analysis
+        analysisIfStillThere = analysis
         frameOnCanvas = aDecoder.decodeRect(forKey: Key.frameOnCanvas.rawValue)
         name = aDecoder.decodeObject(forKey: Key.name.rawValue) as! String
     }

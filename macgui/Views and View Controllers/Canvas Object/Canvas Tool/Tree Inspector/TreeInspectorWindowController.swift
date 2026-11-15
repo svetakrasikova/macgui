@@ -20,6 +20,26 @@ class TreeInspectorWindowController: NSWindowController {
     var displayTree: ((Tree) -> Tree)?
     /// How the trees are drawn.
     var options = TreeViewOptions()
+    /// The watch kept on the tool whose trees are shown, while it is being given more of them.
+    var treesObservation: NSKeyValueObservation?
+    private var changeIsPending = false
+
+    /// The tool has other trees than it had (a chain that is running has sampled more): show them,
+    /// with the tree that is in the middle still in the middle. What the tool does to its list in
+    /// one go (taking the old ones out, putting the new ones in) is seen once, when it is done.
+    func treesMayHaveChanged(_ current: @escaping () -> (trees: [Tree], isBurnin: ((Int) -> Bool)?)) {
+        guard !changeIsPending else { return }
+        changeIsPending = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            self.changeIsPending = false
+            let now = current()
+            self.trees = now.trees
+            self.isBurnin = now.isBurnin
+            (self.contentViewController as? TreeInspectorViewController)?.show(moreTrees: now.trees)
+        }
+    }
+
     var toolType: String? {
         didSet {
             self.window?.title = (toolType ?? "Tree") + " Viewer"

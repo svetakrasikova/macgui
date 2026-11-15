@@ -207,6 +207,15 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
                 _treeInspectorWindowController!.isBurnin = { index in index >= 0 && index < flags.count && flags[index] }
                 // each tree is shown rooted as the Tree Set says
                 _treeInspectorWindowController!.displayTree = { [weak treeSet] tree in treeSet?.displayTree(tree) ?? tree }
+                // the viewer follows the Tree Set while a chain is filling it
+                let viewer = _treeInspectorWindowController!
+                viewer.treesObservation = treeSet.observe(\.trees) { [weak viewer, weak treeSet] _, _ in
+                    viewer?.treesMayHaveChanged {
+                        guard let treeSet = treeSet else { return ([], nil) }
+                        let flags = treeSet.burninFlags
+                        return (treeSet.trees, { index in index >= 0 && index < flags.count && flags[index] })
+                    }
+                }
             }
             _treeInspectorWindowController!.toolType = self.tool?.descriptiveName
         }
@@ -303,7 +312,8 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
     
     /// Show the warning mark if the tool is not ready to be run, with the reasons as its tooltip.
     @objc func updateStateBadge() {
-        guard isViewLoaded, let tool = self.tool else { return }
+        // (a view that is still about after its analysis has gone has nothing to say)
+        guard isViewLoaded, let tool = self.tool, tool.analysisIfStillThere != nil else { return }
         let showInspector = hasContentsToInspect
         if inspectorButton.isHidden == showInspector {
             inspectorButton.isHidden = !showInspector

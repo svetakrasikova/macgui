@@ -318,6 +318,62 @@ class TreeInspectorViewController: NSViewController, iCarouselDelegate, iCarouse
     }
 
     
+    // MARK: - Following a tool that is being given more trees
+
+    private var treesWaiting: [Tree]?
+
+    /// The tool has other trees than are shown: usually the same ones and more, as a chain that is
+    /// running samples them. The tree in the middle stays in the middle, wherever it now is in
+    /// the list. While the trees are being moved (swiped, or coasting) nothing is changed; the
+    /// new list is taken when they come to rest.
+    func show(moreTrees new: [Tree]) {
+        guard isViewLoaded, let carousel = Carousel else {
+            trees = new
+            return
+        }
+        if carousel.isDragging || carousel.isDecelerating || carousel.isScrolling {
+            treesWaiting = new
+            NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(showTreesThatWaited), object: nil)
+            perform(#selector(showTreesThatWaited), with: nil, afterDelay: 0.3)
+            return
+        }
+        treesWaiting = nil
+        let old = trees
+        guard new.count != old.count || new.last !== old.last || new.first !== old.first else { return }
+        let middle = old.isEmpty ? 0 : min(max(carousel.currentItemIndex, 0), old.count - 1)
+        // where the tree in the middle is now: trees are only ever added, so it is where it was or further on
+        var index: Int?
+        if !old.isEmpty, middle < new.count {
+            index = new[middle...].firstIndex { $0 === old[middle] }
+        }
+        trees = new
+        if index == nil {
+            // other trees altogether (the analysis was run again): from the start, with nothing kept
+            drawnTrees = [:]
+        }
+        let target = min(index ?? 0, max(new.count - 1, 0))
+        // If the trees in sight are where they were, and the end of the list is out of sight, the
+        // carousel only needs to know that there are more: nothing is drawn again.
+        let shown = (carousel.indexesForVisibleItems as? [NSNumber])?.map { $0.intValue } ?? []
+        let unmoved = index == middle && !shown.isEmpty && shown.allSatisfy { $0 < old.count && $0 < new.count && old[$0] === new[$0] }
+        if unmoved, let last = shown.max(), last + 4 < old.count {
+            carousel.setValue(NSNumber(value: new.count), forKey: "numberOfItems")
+        } else {
+            carousel.reloadData()
+            if new.count > 0 { carousel.scrollToItem(at: target, animated: false) }
+            // (the carousel takes its views away to load them anew, and puts them back when it is laid out)
+            carousel.resizeSubviews(withOldSize: carousel.bounds.size)
+        }
+        treeSelector.noteNumberOfItemsChanged()
+        installOptions()
+        updatePositionLabel()
+        updateTreeSelector()
+    }
+
+    @objc private func showTreesThatWaited() {
+        if let waiting = treesWaiting { show(moreTrees: waiting) }
+    }
+
 //    MARK: - iCarouselDataSource
     
     func numberOfItems(in carousel: iCarousel) -> Int {

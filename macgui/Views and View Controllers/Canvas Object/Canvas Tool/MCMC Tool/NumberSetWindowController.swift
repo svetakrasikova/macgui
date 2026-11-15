@@ -122,14 +122,47 @@ class NumberSetWindowController: NSWindowController, NSTableViewDataSource, NSTa
 
     /// Lay the samples out line by line: the runs one after another, each in the order it was sampled.
     func reload() {
+        // What is in sight, and what is selected, by run and sample: a chain that is running adds
+        // samples to every run, so the lines of the later runs move down the table.
+        func key(_ row: Int) -> (run: Int, sample: Int)? {
+            return row >= 0 && row < rows.count ? (rows[row].run, rows[row].sample) : nil
+        }
+        let visible = table.visibleRect
+        let topRow = table.rows(in: visible).location
+        let top = table.numberOfRows > 0 ? key(topRow) : nil
+        let offset = top == nil ? 0 : visible.minY - table.rect(ofRow: topRow).minY
+        let selected = table.selectedRowIndexes.compactMap(key)
+        let namesBefore = traces.map { $0.name }
+
         traces = tool.traces
         rows = []
+        var firstRowOfRun: [Int] = []
         let runs = traces.first?.runs ?? []
         for (runIndex, run) in runs.enumerated() {
+            firstRowOfRun.append(rows.count)
             let discarded = Int((Double(run.count) * tool.burninFraction).rounded(.down))
             for sample in 0..<run.count {
                 rows.append(Row(run: runIndex + 1, sample: sample + 1, isBurnin: sample < discarded))
             }
+        }
+        func row(of key: (run: Int, sample: Int)) -> Int? {
+            guard key.run >= 1, key.run <= runs.count, key.sample >= 1, key.sample <= runs[key.run - 1].count else { return nil }
+            return firstRowOfRun[key.run - 1] + key.sample - 1
+        }
+        defer {
+            // the same samples selected, and the same sample at the top, as before
+            let kept = IndexSet(selected.compactMap(row))
+            if kept != table.selectedRowIndexes { table.selectRowIndexes(kept, byExtendingSelection: false) }
+            if let top = top, let now = row(of: top), now < table.numberOfRows {
+                let y = table.rect(ofRow: now).minY + offset
+                if abs(y - table.visibleRect.minY) > 0.5 { table.scroll(NSPoint(x: visible.minX, y: y)) }
+            }
+        }
+        // the same parameters as before: only the lines are new, and the columns stay as the user left them
+        if !table.tableColumns.isEmpty, namesBefore == traces.map({ $0.name }), !traces.isEmpty {
+            table.reloadData()
+            updateStatus(runs: runs.count)
+            return
         }
 
         // a column for the run and the sample, then one for each parameter
@@ -150,7 +183,11 @@ class NumberSetWindowController: NSWindowController, NSTableViewDataSource, NSTa
             table.addTableColumn(column)
         }
         table.reloadData()
+        updateStatus(runs: runs.count)
+    }
 
+    private func updateStatus(runs runCount: Int) {
+        let runs = Array(repeating: 0, count: runCount)
         if traces.isEmpty {
             statusLabel.stringValue = "No samples yet. Connect an MCMC Tool to this tool and run the analysis."
         } else {

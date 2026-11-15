@@ -741,6 +741,51 @@ class MCMCToolTests: XCTestCase {
         XCTAssertEqual(windowController.numberOfRows(in: NSTableView()), 10, "one line for each sample of each run")
     }
 
+    /// While a chain runs the Numbers tool is given more samples. Its window keeps the sample that
+    /// is at the top, the samples that are selected, and its columns as they are.
+    func testTheNumbersWindowKeepsItsPlaceWhenMoreSamplesArrive() throws {
+        let numbers = NumberSet(frameOnCanvas: frame, analysis: analysis ?? Analysis(name: "numbers"))
+        func series(_ count: Int, from start: Double) -> [Double] { return (0..<count).map { start + Double($0) } }
+        numbers.burninFraction = 0
+        numbers.traces = [ParameterTrace(name: "alpha", runs: [series(200, from: 0), series(200, from: 1000)]),
+                          ParameterTrace(name: "beta", runs: [series(200, from: 5000), series(200, from: 6000)])]
+        let windowController = NumberSetWindowController(tool: numbers)
+        windowController.showWindow(nil)
+        defer { windowController.close() }
+        windowController.window?.layoutIfNeeded()
+        let table = windowController.table
+        XCTAssertEqual(table.numberOfRows, 400)
+        let columns = table.tableColumns
+        columns.last?.width = 173      // as the user left it
+
+        // looking at the second run: its sample 31 at the top, samples 35 and 36 selected
+        let top = 200 + 30
+        table.scroll(NSPoint(x: 0, y: table.rect(ofRow: top).minY))
+        table.selectRowIndexes(IndexSet([200 + 34, 200 + 35]), byExtendingSelection: false)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        XCTAssertEqual(table.rows(in: table.visibleRect).location, top)
+
+        // both runs have sampled fifty more: the lines of the second run are fifty further down
+        numbers.traces = [ParameterTrace(name: "alpha", runs: [series(250, from: 0), series(250, from: 1000)]),
+                          ParameterTrace(name: "beta", runs: [series(250, from: 5000), series(250, from: 6000)])]
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        XCTAssertEqual(table.numberOfRows, 500)
+        let nowAtTop = table.rows(in: table.visibleRect).location
+        XCTAssertEqual(windowController.rows[nowAtTop].run, 2)
+        XCTAssertEqual(windowController.rows[nowAtTop].sample, 31, "the same sample is at the top")
+        XCTAssertEqual(table.selectedRowIndexes.map { "\(windowController.rows[$0].run):\(windowController.rows[$0].sample)" }, ["2:35", "2:36"])
+        XCTAssertEqual(windowController.text(row: nowAtTop, column: "p0"), windowController.text(row: 250 + 30, column: "p0"))
+        // the columns are the ones there were, not made again
+        XCTAssertEqual(table.tableColumns.count, columns.count)
+        XCTAssertTrue(zip(table.tableColumns, columns).allSatisfy { $0 === $1 })
+        XCTAssertEqual(table.tableColumns.last?.width, 173)
+
+        // another parameter: the columns are made anew
+        numbers.traces += [ParameterTrace(name: "gamma", runs: [series(250, from: 0), series(250, from: 0)])]
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        XCTAssertEqual(table.tableColumns.count, columns.count + 1)
+    }
+
     func testParameterSummaries() {
         let trace = ParameterTrace(name: "x", runs: [[1, 2, 3, 4, 5], [6, 7, 8, 9, 10]])
         XCTAssertEqual(trace.mean, 5.5)
