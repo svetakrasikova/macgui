@@ -149,6 +149,48 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
     /// The window that shows the consensus tree of a Tree Set Summary tool.
     private(set) var consensusWindowController: TreeCloseUpWindowController?
     
+    // MARK: - A consensus that follows a chain that is running
+
+    private var consensusObservation: NSKeyValueObservation?
+    /// How many trees the consensus that is showing is of.
+    private(set) var consensusTreeCount = 0
+
+    /// Works the consensus out again, away from the main thread, as the Tree Set is given more trees.
+    private(set) lazy var consensusRefresher: BackgroundRefresher = {
+        let refresher = BackgroundRefresher()
+        refresher.minimumInterval = 2.0
+        refresher.makeJob = { [weak self] in
+            guard let self = self, let summary = self.tool as? TreeSetSummary, summary.kind == .consensus, let source = summary.source,
+                  let controller = self.consensusWindowController, controller.window?.isVisible == true else { return nil }
+            // what the consensus is of, and how it is made, as they are now
+            let trees = summary.trees
+            guard trees.count != self.consensusTreeCount, !trees.isEmpty else { return nil }
+            let threshold = summary.threshold, outgroup = source.outgroup, rooted = source.keepsRootOfTrees
+            return {
+                let made = MajorityRuleConsensus(trees: trees, threshold: threshold, outgroup: outgroup, rooted: rooted)
+                return { [weak self] in
+                    guard let self = self, let made = made, let controller = self.consensusWindowController, controller.window?.isVisible == true else { return }
+                    self.consensusTreeCount = made.treeCount
+                    controller.show(tree: made.tree, title: threshold <= 0.5 ? "Majority-Rule Consensus of \(made.treeCount) Trees"
+                        : String(format: "Consensus of %d trees: groups in more than %.0f%% of them", made.treeCount, threshold * 100))
+                }
+            }
+        }
+        return refresher
+    }()
+
+    /// While the window of a consensus is open, it follows the Tree Set: a chain that is running
+    /// gives the set more trees, and the consensus is made of them, in the background. (The MAP
+    /// and MCC trees are made by RevBayes, which is busy while a chain runs.)
+    private func followTreesForConsensus(of summary: TreeSetSummary) {
+        consensusObservation = nil
+        guard summary.kind == .consensus, let source = summary.source else { return }
+        consensusTreeCount = summary.trees.count
+        consensusObservation = source.observe(\.trees) { [weak self] _, _ in
+            self?.consensusRefresher.request()
+        }
+    }
+
     /// Work out the tree that sums up the trees (the consensus, or the MAP or MCC tree) and show it.
     func showConsensusTree() {
         guard let summary = self.tool as? TreeSetSummary else { return }
@@ -175,6 +217,7 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
             consensusWindowController = controller
             controller.showWindow(self)
             controller.fillWindow()
+            followTreesForConsensus(of: summary)
         } catch {
             say("The tree could not be made.", error.localizedDescription)
         }

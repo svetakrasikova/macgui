@@ -562,6 +562,285 @@ class SummaryToolTests: XCTestCase {
         XCTAssertTrue(window.treeView.isCloseUp)
     }
 
+    // MARK: - Summaries that follow a chain that is running
+
+    /// The work is done away from the main thread, one at a time; requests that come while it is
+    /// going are answered by doing it once more; work that takes long is done less often.
+    func testBackgroundWorkIsDoneOnceForManyRequestsAndNotOnTheMainThread() throws {
+        let refresher = BackgroundRefresher()
+        refresher.minimumInterval = 0.1
+        var onMain: [Bool] = [], applied = 0, together = 0, most = 0
+        let lock = NSLock()
+        refresher.makeJob = {
+            return {
+                lock.lock(); together += 1; most = max(most, together); onMain.append(Thread.isMainThread); lock.unlock()
+                Thread.sleep(forTimeInterval: 0.2)
+                lock.lock(); together -= 1; lock.unlock()
+                return { XCTAssertTrue(Thread.isMainThread); applied += 1 }
+            }
+        }
+        // asked a hundred times in a second and a half
+        let until = Date().addingTimeInterval(1.5)
+        while Date() < until {
+            refresher.request()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.015))
+        }
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        XCTAssertFalse(refresher.isBusy)
+        XCTAssertEqual(most, 1, "one at a time")
+        XCTAssertTrue(onMain.allSatisfy { !$0 }, "the work is not done on the main thread")
+        XCTAssertEqual(applied, refresher.timesDone)
+        XCTAssertGreaterThanOrEqual(applied, 2, "the requests that came while it was working were answered")
+        XCTAssertLessThanOrEqual(applied, 5, "work of a fifth of a second is done no more often than every three fifths: \(applied) times")
+    }
+
+    /// The window of a Number Set Summary follows the samples as they arrive, with the summary
+    /// worked out in the background; the line that is selected stays selected.
+    func testTheNumberSummaryFollowsSamplesThatArrive() throws {
+        let numbers = NumberSet(frameOnCanvas: frame, analysis: analysis)
+        let summary = NumberSetSummary(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [numbers, summary]
+        try connect(numbers, to: summary, .numberSummary)
+        numbers.burninFraction = 0
+        func series(_ count: Int, from start: Double) -> [Double] { return (0..<count).map { start + Double($0) } }
+        numbers.traces = [ParameterTrace(name: "alpha", runs: [series(100, from: 1)]), ParameterTrace(name: "beta", runs: [series(100, from: 1001)])]
+        let window = NumberSetSummaryWindowController(tool: summary)
+        window.showWindow(nil)
+        defer { window.close() }
+        XCTAssertEqual(window.rows.map { $0.mean }, [50.5, 1050.5])
+        window.table.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+        let done = window.refresher.timesDone
+
+        // the chain has sampled more
+        numbers.traces = [ParameterTrace(name: "alpha", runs: [series(200, from: 1)]), ParameterTrace(name: "beta", runs: [series(200, from: 1001)])]
+        XCTAssertEqual(window.rows.map { $0.mean }, [50.5, 1050.5], "not worked out there and then, on the main thread")
+        let deadline = Date().addingTimeInterval(5)
+        while window.refresher.timesDone == done && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+        XCTAssertEqual(window.refresher.timesDone, done + 1)
+        XCTAssertEqual(window.rows.map { $0.mean }, [100.5, 1100.5])
+        XCTAssertEqual(window.table.selectedRowIndexes, IndexSet(integer: 1))
+        // what is worked out in the background is what the tool itself gives
+        XCTAssertEqual(window.rows.map { $0.median }, summary.rows.map { $0.median })
+        XCTAssertEqual(window.rows.map { $0.effectiveSampleSize }, summary.rows.map { $0.effectiveSampleSize })
+    }
+
+    /// The window of a consensus follows the Tree Set while a chain gives it more trees.
+    func testTheConsensusFollowsTreesThatArrive() throws {
+        let chain = MCMC(frameOnCanvas: frame, analysis: analysis)
+        let treeSet = TreeSet(frameOnCanvas: frame, analysis: analysis)
+        let summary = TreeSetSummary(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [chain, treeSet, summary]
+        try connect(chain, to: treeSet, .treedata)
+        try connect(treeSet, to: summary, .treeSummary)
+        treeSet.burninFraction = 0
+        let first = "((A:1,B:1):1,(C:1,D:1):1,E:1);", second = "((A:1,C:1):1,(B:1,D:1):1,E:1);"
+        var sampled = try [first, first, second].map { try Tree(newickString: $0) }
+        treeSet.replaceTrees(from: chain, with: sampled, runLengths: [3])
+        let controller = try XCTUnwrap(NSStoryboard.loadVC(.canvasTool) as? CanvasToolViewController)
+        controller.tool = summary
+        _ = controller.view
+        controller.showConsensusTree()
+        let window = try XCTUnwrap(controller.consensusWindowController)
+        defer { window.close() }
+        XCTAssertEqual(window.window?.title, "Majority-Rule Consensus of 3 Trees")
+        func groups(_ tree: Tree) -> Set<String> {
+            return Set(tree.tSequence.filter { !$0.isLeaf }.map { node in node.passDown().filter { $0.isLeaf }.map { $0.name }.sorted().joined(separator: "+") })
+        }
+        // (the consensus is drawn rooted on the first taxon, A: C with D is the grouping of the first tree)
+        XCTAssertTrue(groups(window.tree).contains("C+D"), "\(groups(window.tree))")
+        XCTAssertFalse(groups(window.tree).contains("B+D"))
+        window.scrollView.magnification = 2.0
+
+        // the chain samples more, and now most trees have the other grouping
+        sampled += try Array(repeating: second, count: 6).map { try Tree(newickString: $0) }
+        treeSet.replaceTrees(from: chain, with: sampled, runLengths: [9])
+        let deadline = Date().addingTimeInterval(8)
+        while controller.consensusTreeCount != 9 && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+        XCTAssertEqual(window.window?.title, "Majority-Rule Consensus of 9 Trees")
+        XCTAssertTrue(groups(window.tree).contains("B+D"), "\(groups(window.tree))")
+        XCTAssertFalse(groups(window.tree).contains("C+D"))
+        XCTAssertEqual(window.scrollView.magnification, 2.0, "the zoom is kept")
+        XCTAssertTrue(window.treeView.tree === window.tree)
+    }
+
+    // MARK: - The distribution of a parameter, as a picture
+
+    /// Numbers that are spread as a bell is, from a seed: the same each time.
+    func bell(_ count: Int, mean: Double, sd: Double, seed: UInt64) -> [Double] {
+        var state = seed
+        func uniform() -> Double {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return (Double(state >> 11) + 0.5) / Double(1 << 53)
+        }
+        return (0..<count).map { _ in mean + sd * (-2 * log(uniform())).squareRoot() * cos(2 * Double.pi * uniform()) }
+    }
+
+    func picture(of distribution: ParameterDistribution, named name: String) throws {
+        let view = ParameterDistributionView(frame: NSRect(x: 0, y: 0, width: 640, height: 420))
+        view.distribution = distribution
+        let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        try bitmap.representation(using: .png, properties: [:])?.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("distribution-\(name).png"))
+    }
+
+    func testTheDistributionOfAParameterIsWorkedOutByTheKindOfNumberItIs() throws {
+        // a real number, of two runs that agree: a density that is a density
+        let real = ParameterTrace(name: "mu", runs: [bell(4000, mean: 2, sd: 1, seed: 1), bell(4000, mean: 2, sd: 1, seed: 2)])
+        var d = ParameterDistribution.make(of: real, burninFraction: 0.25)
+        XCTAssertEqual(d.kind, .real, "there are negative samples")
+        XCTAssertEqual(d.count, 6000, "without a quarter of each run")
+        XCTAssertEqual(d.burninLengths, [1000, 1000])
+        XCTAssertEqual(d.mean, 2, accuracy: 0.06)
+        XCTAssertEqual(d.lower, 2 - 1.96, accuracy: 0.15)
+        XCTAssertEqual(d.upper, 2 + 1.96, accuracy: 0.15)
+        func area(_ curve: [(x: Double, y: Double)]) -> Double {
+            return zip(curve, curve.dropFirst()).reduce(0) { $0 + ($1.1.x - $1.0.x) * ($1.0.y + $1.1.y) / 2 }
+        }
+        XCTAssertEqual(area(d.curve), 1, accuracy: 0.02)
+        XCTAssertEqual(d.bins.reduce(0) { $0 + ($1.upper - $1.lower) * $1.density }, 1, accuracy: 1e-9)
+        let peak = try XCTUnwrap(d.curve.max { $0.y < $1.y })
+        XCTAssertEqual(peak.x, 2, accuracy: 0.25)
+        XCTAssertEqual(peak.y, 0.399, accuracy: 0.03, "the height of a bell of that spread")
+        XCTAssertEqual(d.runCurves.count, 2)
+        XCTAssertEqual(d.traces.count, 2)
+        XCTAssertLessThanOrEqual(d.traces[0].count, 1200, "the samples are thinned for drawing")
+        XCTAssertTrue(d.caption.contains("6000 samples of 2 runs (real number)"), d.caption)
+        try picture(of: d, named: "real")
+        // one run of it
+        d = ParameterDistribution.make(of: real, burninFraction: 0.25, run: 2)
+        XCTAssertEqual(d.count, 3000)
+        XCTAssertTrue(d.runCurves.isEmpty)
+
+        // a positive number with most of its weight near zero: nothing of the density is below zero, and none is lost
+        let rates = ParameterTrace(name: "rate", runs: [bell(6000, mean: 0, sd: 1, seed: 3).map { abs($0) * 0.2 }])
+        d = ParameterDistribution.make(of: rates, burninFraction: 0)
+        XCTAssertEqual(d.kind, .positive)
+        XCTAssertEqual(d.low, 0)
+        XCTAssertTrue(d.curve.allSatisfy { $0.x >= 0 })
+        XCTAssertEqual(area(d.curve), 1, accuracy: 0.03)
+        XCTAssertGreaterThan(try XCTUnwrap(d.curve.first).y, 0.8 * (d.curve.map { $0.y }.max() ?? 0), "the density is highest at zero, not falling towards it")
+        try picture(of: d, named: "positive")
+
+        // a probability (the model says so): the picture is of 0 to 1
+        let share = ParameterTrace(name: "pi[2]", runs: [bell(3000, mean: 0.9, sd: 0.05, seed: 4).map { min(max($0, 0.001), 0.999) }])
+        d = ParameterDistribution.make(of: share, burninFraction: 0, hint: ParameterHint(kind: .probability))
+        XCTAssertEqual(d.kind, .probability)
+        XCTAssertEqual(d.low, 0)
+        XCTAssertEqual(d.high, 1)
+        XCTAssertEqual(area(d.curve), 1, accuracy: 0.03)
+        try picture(of: d, named: "probability")
+
+        // a count: a bar for each value, with the share of the samples at it
+        let counts = ParameterTrace(name: "num_shifts", runs: [bell(5000, mean: 3, sd: 1.2, seed: 5).map { max($0.rounded(), 0) }])
+        d = ParameterDistribution.make(of: counts, burninFraction: 0)
+        XCTAssertEqual(d.kind, .natural)
+        XCTAssertTrue(d.curve.isEmpty && d.bins.isEmpty, "a whole number is not smoothed")
+        XCTAssertEqual(d.bars.reduce(0) { $0 + $1.probability }, 1, accuracy: 1e-9)
+        XCTAssertEqual(d.bars.max { $0.probability < $1.probability }?.lower, 3)
+        XCTAssertTrue(d.bars.allSatisfy { $0.lower == $0.upper }, "a bar for each value")
+        try picture(of: d, named: "natural")
+        // of very many values, a bar for each stretch of them
+        d = ParameterDistribution.make(of: ParameterTrace(name: "n", runs: [(0..<5000).map { Double($0 % 1000) - 200 }]), burninFraction: 0)
+        XCTAssertEqual(d.kind, .integer)
+        XCTAssertLessThanOrEqual(d.bars.count, 60)
+        XCTAssertEqual(d.bars.reduce(0) { $0 + $1.probability }, 1, accuracy: 1e-9)
+
+        // an indicator, with the prior the model gives it: the posterior probability, and the Bayes factor
+        let indicator = ParameterTrace(name: "is_reversible", runs: [(0..<1000).map { $0 % 5 == 0 ? 0.0 : 1.0 }])
+        d = ParameterDistribution.make(of: indicator, burninFraction: 0, hint: ParameterHint(kind: nil, priorProbability: 0.5))
+        XCTAssertEqual(d.kind, .indicator)
+        XCTAssertEqual(d.bars.map { $0.probability }, [0.2, 0.8])
+        XCTAssertEqual(try XCTUnwrap(d.bayesFactor), 4, accuracy: 1e-9, "odds of 4 to 1 after, 1 to 1 before")
+        XCTAssertTrue(d.caption.contains("Posterior probability of 1: 0.800") && d.caption.contains("Bayes factor 4 in favour of 1"), d.caption)
+        try picture(of: d, named: "indicator")
+        // (every sample the same way: no Bayes factor can be put on it)
+        d = ParameterDistribution.make(of: ParameterTrace(name: "z", runs: [Array(repeating: 1.0, count: 50)]), burninFraction: 0, hint: ParameterHint(kind: .indicator, priorProbability: 0.5))
+        XCTAssertNil(d.bayesFactor)
+        XCTAssertTrue(d.isConstant)
+
+        // a rate that a reversible jump sets to zero in part of the samples: the share at zero apart, the rest as a density
+        let jumping = ParameterTrace(name: "delta", runs: [bell(4000, mean: 1.5, sd: 0.3, seed: 6).enumerated().map { $0.offset % 4 == 0 ? 0.0 : abs($0.element) }])
+        d = ParameterDistribution.make(of: jumping, burninFraction: 0, hint: ParameterHint(kind: .positive, priorProbability: 0.5))
+        let mass = try XCTUnwrap(d.pointMass)
+        XCTAssertEqual(mass.value, 0)
+        XCTAssertEqual(mass.probability, 0.25, accuracy: 1e-9)
+        XCTAssertEqual(area(d.curve), 0.75, accuracy: 0.03, "the density is of the samples that are not at zero")
+        XCTAssertEqual(try XCTUnwrap(d.bayesFactor), 1.0 / 3.0, accuracy: 1e-9)
+        XCTAssertTrue(d.caption.contains("25.0% of the samples are exactly 0") && d.caption.contains("Bayes factor 3 against 0"), d.caption)
+        try picture(of: d, named: "jump")
+
+        // nothing yet, and a parameter that never changed
+        XCTAssertEqual(ParameterDistribution.make(of: ParameterTrace(name: "x", runs: [[]]), burninFraction: 0).caption, "No samples yet.")
+        d = ParameterDistribution.make(of: ParameterTrace(name: "x", runs: [Array(repeating: 2.5, count: 40)]), burninFraction: 0)
+        XCTAssertTrue(d.isConstant)
+        XCTAssertTrue(d.caption.contains("did not change"), d.caption)
+        try picture(of: d, named: "constant")
+
+        // round numbers for the marks of an axis
+        XCTAssertEqual(ParameterDistributionView.ticks(from: 0, to: 1, wanted: 5), [0, 0.2, 0.4, 0.6, 0.8, 1.0].map { ($0 * 10).rounded() / 10 })
+        XCTAssertEqual(ParameterDistributionView.ticks(from: -3.2, to: 7.9, wanted: 6), [-2, 0, 2, 4, 6])
+    }
+
+    /// Double-clicking a line of the Number Set Summary opens the distribution of its parameter,
+    /// which follows the samples; the model says what kind of number the parameter is.
+    func testALineOfTheSummaryOpensTheDistributionOfItsParameter() throws {
+        let model = Model(frameOnCanvas: frame, analysis: analysis)
+        let chain = MCMC(frameOnCanvas: frame, analysis: analysis)
+        let numbers = NumberSet(frameOnCanvas: frame, analysis: analysis)
+        let summary = NumberSetSummary(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [model, chain, numbers, summary]
+        try connect(model, to: chain, .purple)
+        try connect(chain, to: numbers, .parameterSamples)
+        try connect(numbers, to: summary, .numberSummary)
+        let read = model.readRev("""
+        is_reversible ~ dnBernoulli(0.5)
+        moves.append( mvRandomIntegerWalk(is_reversible, weight=1.0) )
+        alpha ~ dnExponential(1.0)
+        moves.append( mvScale(alpha, weight=1.0) )
+        pi ~ dnDirichlet(v(1,1,1,1))
+        moves.append( mvBetaSimplex(pi, weight=1.0) )
+        """)
+        XCTAssertTrue(read.problems.isEmpty, read.notesText)
+        XCTAssertEqual(summary.hint(for: "alpha").kind, .positive)
+        XCTAssertEqual(summary.hint(for: "pi[3]").kind, .probability, "an element of a simplex")
+        XCTAssertEqual(summary.hint(for: "is_reversible").kind, .indicator)
+        XCTAssertEqual(summary.hint(for: "is_reversible").priorProbability, 0.5)
+        XCTAssertNil(summary.hint(for: "Posterior").kind, "not a variable of the model: the samples say what it is")
+
+        numbers.burninFraction = 0
+        numbers.traces = [ParameterTrace(name: "Posterior", runs: [bell(400, mean: -100, sd: 3, seed: 7)]),
+                          ParameterTrace(name: "alpha", runs: [bell(400, mean: 2, sd: 0.2, seed: 8)]),
+                          ParameterTrace(name: "is_reversible", runs: [(0..<400).map { $0 % 4 == 0 ? 0.0 : 1.0 }])]
+        let window = NumberSetSummaryWindowController(tool: summary)
+        window.showWindow(nil)
+        defer { window.close() }
+        XCTAssertNotNil(window.table.doubleAction)
+        let opened = try XCTUnwrap(window.showDistribution(ofRow: 2))
+        defer { window.distributionWindows.values.forEach { $0.close() } }
+        XCTAssertEqual(opened.window?.title, "is_reversible: distribution")
+        XCTAssertEqual(opened.picture.distribution.kind, .indicator)
+        XCTAssertEqual(opened.picture.distribution.bars.map { $0.probability }, [0.25, 0.75])
+        XCTAssertEqual(try XCTUnwrap(opened.picture.distribution.bayesFactor), 3, accuracy: 1e-9)
+        XCTAssertTrue(window.showDistribution(ofRow: 2) === opened, "the window that is open is brought forward, not another made")
+        let alpha = try XCTUnwrap(window.showDistribution(ofRow: 1))
+        XCTAssertEqual(alpha.picture.distribution.kind, .positive)
+        XCTAssertEqual(alpha.picture.distribution.count, 400)
+        XCTAssertGreaterThan(alpha.pictureAsPDF.count, 1000)
+
+        // the chain samples more: the picture follows, in the background
+        let done = alpha.refresher.timesDone
+        numbers.traces = [ParameterTrace(name: "Posterior", runs: [bell(900, mean: -100, sd: 3, seed: 7)]),
+                          ParameterTrace(name: "alpha", runs: [bell(900, mean: 2, sd: 0.2, seed: 8)]),
+                          ParameterTrace(name: "is_reversible", runs: [(0..<900).map { $0 % 3 == 0 ? 0.0 : 1.0 }])]
+        let deadline = Date().addingTimeInterval(6)
+        while (alpha.refresher.timesDone == done || opened.picture.distribution.count != 900) && Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        }
+        XCTAssertEqual(alpha.picture.distribution.count, 900)
+        XCTAssertEqual(opened.picture.distribution.bars.last?.probability ?? 0, 2.0 / 3.0, accuracy: 1e-9)
+        XCTAssertTrue(alpha.window?.contentView?.subviews.isEmpty == false)
+    }
+
     // MARK: - Registration
 
     func testTheSummaryToolsAreOnThePaletteWithTheirIcons() {

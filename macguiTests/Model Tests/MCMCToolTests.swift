@@ -396,6 +396,74 @@ class MCMCToolTests: XCTestCase {
         XCTAssertGreaterThan(mcmc.sampledTreeCount, seenWhileRunning.last?.trees ?? 0)
     }
 
+    /// With the samples, the trees and both summaries open in windows, a chain that samples at every
+    /// generation does not hold the main thread up for long, and the windows are kept up to date.
+    func testLookingAtARunningChainDoesNotHoldUpTheWindow() throws {
+        try buildGTRGamma()
+        let treeSet = TreeSet(frameOnCanvas: frame, analysis: analysis)
+        let numbers = NumberSet(frameOnCanvas: frame, analysis: analysis)
+        let treeSummary = TreeSetSummary(frameOnCanvas: frame, analysis: analysis)
+        let numberSummary = NumberSetSummary(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools += [treeSet, numbers, treeSummary, numberSummary]
+        analysis.arrows.append(try XCTUnwrap(Connection(to: treeSet, from: mcmc, type: .treedata)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: numbers, from: mcmc, type: .parameterSamples)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: treeSummary, from: treeSet, type: .treeSummary)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: numberSummary, from: numbers, type: .numberSummary)))
+        mcmc.burnin = 0
+        mcmc.sampleEvery = 1
+        mcmc.generations = 200000
+        mcmc.deliversSamplesWhileRunning = true
+
+        let numbersWindow = NumberSetWindowController(tool: numbers)
+        let summaryWindow = NumberSetSummaryWindowController(tool: numberSummary)
+        numbersWindow.showWindow(nil)
+        summaryWindow.showWindow(nil)
+        defer { numbersWindow.close(); summaryWindow.close() }
+        let treeSetController = try XCTUnwrap(NSStoryboard.loadVC(.canvasTool) as? CanvasToolViewController)
+        treeSetController.tool = treeSet
+        _ = treeSetController.view
+        let summaryController = try XCTUnwrap(NSStoryboard.loadVC(.canvasTool) as? CanvasToolViewController)
+        summaryController.tool = treeSummary
+        _ = summaryController.view
+        var viewer: TreeInspectorWindowController?
+        defer { viewer?.close(); summaryController.consensusWindowController?.close() }
+
+        // the main thread is asked to do something every fiftieth of a second: how late it is says how long it was held up
+        var longestWait: TimeInterval = 0
+        var lastBeat = Date()
+        let beat = Timer.scheduledTimer(withTimeInterval: 0.02, repeats: true) { _ in
+            let now = Date()
+            if self.mcmc.isRunning { longestWait = max(longestWait, now.timeIntervalSince(lastBeat)) }
+            lastBeat = now
+        }
+        let finished = expectation(description: "the analysis finishes")
+        let started = Date()
+        let look = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { _ in
+            guard self.mcmc.isRunning else { return }
+            // the windows of the trees are opened once there are trees
+            if viewer == nil, treeSet.trees.count >= 4 {
+                viewer = treeSetController.treeInspectorWindowController
+                viewer?.showWindow(nil)
+                summaryController.showConsensusTree()
+            }
+            if Date().timeIntervalSince(started) > 10 { self.mcmc.cancel() }
+        }
+        mcmc.run { _ in finished.fulfill() }
+        wait(for: [finished], timeout: 240)
+        look.invalidate()
+        beat.invalidate()
+        RunLoop.current.run(until: Date().addingTimeInterval(1.0))
+
+        let sampled = mcmc.readSampledTreesByRun().flatMap { $0 }.count
+        XCTAssertGreaterThan(sampled, 200, "the chain sampled plenty")
+        XCTAssertNotNil(viewer, "the viewers were opened while it ran")
+        XCTAssertGreaterThan(summaryWindow.refresher.timesDone, 1, "the summary of the numbers was worked out again as samples came")
+        XCTAssertGreaterThan(summaryController.consensusTreeCount, 4, "and the consensus was made of more trees than it started with")
+        XCTAssertLessThan(longestWait, 0.75, "the main thread was held up for \(longestWait) seconds")
+        print("LOOKING AT A RUNNING CHAIN: \(sampled) trees sampled in about ten seconds; the main thread was never held up longer than \(String(format: "%.3f", longestWait)) s; "
+              + "numbers summary worked out \(summaryWindow.refresher.timesDone) times; consensus of \(summaryController.consensusTreeCount) trees")
+    }
+
     func testRunSendsTreesToATreeSet() throws {
         try buildGTRGamma()
         let treeSet = TreeSet(frameOnCanvas: frame, analysis: analysis)

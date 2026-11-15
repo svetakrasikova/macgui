@@ -11,7 +11,17 @@ import Cocoa
 
 class TreeCloseUpWindowController: NSWindowController {
 
-    let tree: Tree
+    private(set) var tree: Tree
+
+    /// Show another tree in the window (the summary of more trees than before), with the zoom and
+    /// the place the window is scrolled to kept.
+    func show(tree new: Tree, title: String) {
+        tree = new
+        new.drawsBranchLengths = options.drawsBranchLengths
+        treeView.tree = new
+        treeView.needsDisplay = true
+        window?.title = title
+    }
     let scrollView = NSScrollView()
     private(set) var treeView: TreeSetView!
     private let zoomLabel = NSTextField(labelWithString: "100%")

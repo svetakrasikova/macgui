@@ -135,31 +135,83 @@ class NumberSetSummary: Connectable {
         }
     }
 
-    private func row(_ trace: ParameterTrace, run: Int?, scaleReduction: Double) -> Row {
-        let bounds = interval(of: trace)
-        return Row(name: trace.name, run: run, mean: trace.mean, standardDeviation: trace.standardDeviation, median: trace.median,
-                   lower: bounds.lower, upper: bounds.upper, effectiveSampleSize: trace.effectiveSampleSize, scaleReduction: scaleReduction)
+    /// What a summary is made of, as it is at one moment: the samples and the settings. It is
+    /// taken on the main thread, and the summary can then be worked out away from it.
+    struct Snapshot {
+        var isConnected: Bool
+        /// The samples of the Number Set tool, with their burn-in.
+        var samples: [ParameterTrace]
+        var burninFraction: Double
+        var excluded: Set<String>
+        var runsSeparately: Bool
+        var intervalKind: IntervalKind
+        var intervalLevel: Double
+    }
+
+    /// The summary of a snapshot, with what is said about it under the table.
+    struct Summary {
+        var rows: [Row] = []
+        /// How many parameters are summarized, and how many are left out.
+        var parameterCount = 0
+        var leftOut = 0
+        /// How many samples there are without the burn-in, and with it; in how many runs.
+        var used = 0
+        var sampled = 0
+        var runs = 0
+        var isConnected = false
+        var hasSamples = false
+    }
+
+    func snapshot() -> Snapshot {
+        let source = self.source
+        return Snapshot(isConnected: source != nil, samples: source?.traces ?? [], burninFraction: source?.burninFraction ?? 0,
+                        excluded: Set(excludedParameters), runsSeparately: runsSeparately, intervalKind: intervalKind, intervalLevel: intervalLevel)
+    }
+
+    /// Work out the summary of a snapshot. Nothing of the tool is touched: this can run on any thread.
+    static func summary(of snapshot: Snapshot) -> Summary {
+        let available = snapshot.samples.map { $0.discardingBurnin(snapshot.burninFraction) }
+        let traces = available.filter { !snapshot.excluded.contains($0.name) }
+        func row(_ trace: ParameterTrace, run: Int?, scaleReduction: Double) -> Row {
+            let bounds: (lower: Double, upper: Double)
+            switch snapshot.intervalKind {
+            case .highestDensity: bounds = trace.highestDensityInterval(level: snapshot.intervalLevel)
+            case .equalTailed: bounds = trace.equalTailedInterval(level: snapshot.intervalLevel)
+            }
+            return Row(name: trace.name, run: run, mean: trace.mean, standardDeviation: trace.standardDeviation, median: trace.median,
+                       lower: bounds.lower, upper: bounds.upper, effectiveSampleSize: trace.effectiveSampleSize, scaleReduction: scaleReduction)
+        }
+        var summary = Summary()
+        for trace in traces {
+            let agreement = trace.potentialScaleReduction
+            if snapshot.runsSeparately && trace.runs.count > 1 {
+                for (index, run) in trace.runs.enumerated() {
+                    summary.rows.append(row(ParameterTrace(name: trace.name, runs: [run]), run: index + 1, scaleReduction: agreement))
+                }
+            } else {
+                summary.rows.append(row(trace, run: nil, scaleReduction: agreement))
+            }
+        }
+        summary.parameterCount = traces.count
+        summary.leftOut = available.count - traces.count
+        summary.used = traces.first?.values.count ?? available.first?.values.count ?? 0
+        summary.sampled = snapshot.samples.first?.values.count ?? 0
+        summary.runs = traces.first?.runs.count ?? available.first?.runs.count ?? 0
+        summary.isConnected = snapshot.isConnected
+        summary.hasSamples = !available.isEmpty
+        return summary
     }
 
     /// The summary, line by line.
     var rows: [Row] {
-        var rows: [Row] = []
-        for trace in traces {
-            let agreement = trace.potentialScaleReduction
-            if runsSeparately && trace.runs.count > 1 {
-                for (index, run) in trace.runs.enumerated() {
-                    rows.append(row(ParameterTrace(name: trace.name, runs: [run]), run: index + 1, scaleReduction: agreement))
-                }
-            } else {
-                rows.append(row(trace, run: nil, scaleReduction: agreement))
-            }
-        }
-        return rows
+        return NumberSetSummary.summary(of: snapshot()).rows
     }
 
-    /// Whether the samples are of more than one run.
+    /// Whether the samples are of more than one run. (Asked of the samples as they are, burn-in
+    /// and all: leaving the burn-in out makes copies of them, and does not change how many runs there are.)
     var hasSeveralRuns: Bool {
-        return traces.contains { $0.runs.count > 1 }
+        let excluded = Set(excludedParameters)
+        return (source?.traces ?? []).contains { !excluded.contains($0.name) && $0.runs.count > 1 }
     }
 
     /// How the credible interval is called in the heads of its columns: "95% HPD", "90% CI".
@@ -406,6 +458,10 @@ class NumberSetSummaryWindowController: NSWindowController, NSTableViewDataSourc
         table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         table.usesAlternatingRowBackgroundColors = true
         table.dataSource = self
+        // a line is opened, as a picture of the distribution of its parameter, by double-clicking it
+        table.target = self
+        table.doubleAction = #selector(rowDoubleClicked(_:))
+        table.toolTip = "Double-click a line to see the distribution of its parameter"
         table.delegate = self
         let scrollView = NSScrollView()
         scrollView.documentView = table
@@ -465,10 +521,47 @@ class NumberSetSummaryWindowController: NSWindowController, NSTableViewDataSourc
         NotificationCenter.default.removeObserver(self)
     }
 
+    // MARK: - The distribution of a parameter, as a picture
+
+    /// The windows of the distributions that are open, by parameter and run.
+    private(set) var distributionWindows: [String: ParameterDistributionWindowController] = [:]
+
+    /// Show the distribution of the parameter of a line of the table, in a window of its own
+    /// (the one that is already open for it, if there is one).
+    @discardableResult
+    func showDistribution(ofRow row: Int) -> ParameterDistributionWindowController? {
+        guard row >= 0, row < rows.count else { return nil }
+        let line = rows[row]
+        let key = "\(line.name)\u{0}\(line.run ?? 0)"
+        let controller = distributionWindows[key] ?? ParameterDistributionWindowController(tool: tool, parameter: line.name, run: line.run)
+        distributionWindows[key] = controller
+        controller.reload()
+        controller.showWindow(self)
+        return controller
+    }
+
+    @objc func rowDoubleClicked(_ sender: Any?) {
+        showDistribution(ofRow: table.clickedRow)
+    }
+
+    /// Works the summary out away from the main thread when the samples or the settings change
+    /// (as they do every second while a chain runs), no more often than it can keep up with.
+    private(set) lazy var refresher: BackgroundRefresher = {
+        let refresher = BackgroundRefresher()
+        refresher.makeJob = { [weak self] in
+            guard let self = self, self.window?.isVisible == true else { return nil }
+            let snapshot = self.tool.snapshot()
+            return {
+                let summary = NumberSetSummary.summary(of: snapshot)
+                return { [weak self] in self?.show(summary) }
+            }
+        }
+        return refresher
+    }()
+
     @objc private func sourceMayHaveChanged(_ notification: Notification) {
         guard window?.isVisible == true else { return }
-        NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(reload), object: nil)
-        perform(#selector(reload), with: nil, afterDelay: 0.3)
+        refresher.request()
     }
 
     override func showWindow(_ sender: Any?) {
@@ -505,24 +598,31 @@ class NumberSetSummaryWindowController: NSWindowController, NSTableViewDataSourc
         table.sizeToFit()
     }
 
+    /// Work the summary out now, and show it. (While a chain runs it is worked out in the
+    /// background instead: see `refresher`.)
     @objc func reload() {
-        rows = tool.rows
+        show(NumberSetSummary.summary(of: tool.snapshot()))
+    }
+
+    /// Show a summary that has been worked out. The lines that are selected stay selected, by
+    /// the parameter (and the run) they are of.
+    private func show(_ summary: NumberSetSummary.Summary) {
+        func key(_ row: NumberSetSummary.Row) -> String { return "\(row.name)\u{0}\(row.run ?? 0)" }
+        let selected = Set(table.selectedRowIndexes.compactMap { $0 < rows.count ? key(rows[$0]) : nil })
+        rows = summary.rows
         updateColumns()
         table.reloadData()
+        if !selected.isEmpty {
+            table.selectRowIndexes(IndexSet(rows.indices.filter { selected.contains(key(rows[$0])) }), byExtendingSelection: false)
+        }
         copyButton.isEnabled = !rows.isEmpty
         exportButton.isEnabled = !rows.isEmpty
-        guard let source = tool.source else {
+        if !summary.isConnected {
             statusLabel.stringValue = "Connect a Number Set tool to this tool."
-            return
-        }
-        let traces = tool.traces
-        if tool.availableTraces.isEmpty {
+        } else if !summary.hasSamples {
             statusLabel.stringValue = "The Number Set tool has no samples yet."
         } else {
-            let runs = traces.first?.runs.count ?? tool.availableTraces.first?.runs.count ?? 0
-            let used = traces.first?.values.count ?? tool.availableTraces.first?.values.count ?? 0
-            let leftOut = tool.availableTraces.count - traces.count
-            statusLabel.stringValue = "\(traces.count) \(traces.count == 1 ? "parameter" : "parameters")\(leftOut > 0 ? " (\(leftOut) left out)" : ""), summarized from \(used) of \(source.sampleCount) samples in \(runs) \(runs == 1 ? "run" : "runs"). \(tool.burninDescription)"
+            statusLabel.stringValue = "\(summary.parameterCount) \(summary.parameterCount == 1 ? "parameter" : "parameters")\(summary.leftOut > 0 ? " (\(summary.leftOut) left out)" : ""), summarized from \(summary.used) of \(summary.sampled) samples in \(summary.runs) \(summary.runs == 1 ? "run" : "runs"). \(tool.burninDescription)"
         }
     }
 
@@ -563,6 +663,66 @@ class NumberSetSummaryWindowController: NSWindowController, NSTableViewDataSourc
                 try text.write(to: url, atomically: true, encoding: .utf8)
             } catch {
                 NSAlert.runInfoAlert(message: "The table could not be saved.", infoText: error.localizedDescription)
+            }
+        }
+    }
+}
+
+
+// MARK: - Working something out in the background, as often as it can be kept up with
+
+/// Does a piece of work again each time it is asked for, away from the main thread, one at a
+/// time. A request that comes while the work is going is remembered, and the work is done once
+/// more when it ends. It is not started more often than every `minimumInterval` seconds, nor
+/// more often than three times as long as it last took: a summary that takes long is made less
+/// often, so that it never falls behind what it is a summary of. Used from the main thread.
+final class BackgroundRefresher {
+
+    /// Called on the main thread when the work is to be done: takes what the work needs (a
+    /// snapshot), and gives back the work. The work runs in the background and gives back what
+    /// is to be done with its result, which is called on the main thread. Nil if there is
+    /// nothing to do now.
+    var makeJob: (() -> (() -> (() -> Void))?)?
+
+    var minimumInterval: TimeInterval = 1.0
+
+    private static let queue = DispatchQueue(label: "macgui.summaries", qos: .utility, attributes: .concurrent)
+    private var isWaiting = false
+    private var isWorking = false
+    private var askedAgain = false
+    private var lastDuration: TimeInterval = 0
+    private var lastEnded = Date.distantPast
+
+    /// How many times the work has been done.
+    private(set) var timesDone = 0
+    var isBusy: Bool { return isWaiting || isWorking }
+
+    func request() {
+        if isWorking { askedAgain = true; return }
+        guard !isWaiting else { return }
+        isWaiting = true
+        let wait = max(minimumInterval, 3 * lastDuration) - Date().timeIntervalSince(lastEnded)
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(wait, 0.05)) { [weak self] in self?.start() }
+    }
+
+    private func start() {
+        isWaiting = false
+        guard let job = makeJob?() else { return }
+        isWorking = true
+        let began = Date()
+        BackgroundRefresher.queue.async { [weak self] in
+            let finish = job()
+            DispatchQueue.main.async {
+                finish()
+                guard let self = self else { return }
+                self.isWorking = false
+                self.lastDuration = Date().timeIntervalSince(began)
+                self.lastEnded = Date()
+                self.timesDone += 1
+                if self.askedAgain {
+                    self.askedAgain = false
+                    self.request()
+                }
             }
         }
     }
