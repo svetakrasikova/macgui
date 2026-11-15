@@ -758,6 +758,25 @@ class SummaryToolTests: XCTestCase {
         XCTAssertNil(d.bayesFactor)
         XCTAssertTrue(d.isConstant)
 
+        // a parameter the model calls a probability (or a real number) that is only ever 0 or 1: two bars all the same
+        for said in [ParameterKind.probability, .real, .positive] {
+            d = ParameterDistribution.make(of: ParameterTrace(name: "prob_reversible", runs: [(0..<1000).map { $0 % 4 == 0 ? 1.0 : 0.0 }]),
+                                           burninFraction: 0, hint: ParameterHint(kind: said))
+            XCTAssertEqual(d.kind, .indicator, "said to be a \(said.title)")
+            XCTAssertEqual(d.bars.map { $0.probability }, [0.75, 0.25])
+            XCTAssertNil(d.pointMass)
+            XCTAssertTrue(d.curve.isEmpty)
+            XCTAssertTrue(d.caption.contains("Posterior probability of 1: 0.250; of 0: 0.750"), d.caption)
+        }
+        try picture(of: d, named: "indicator-called-real")
+        // (and a real number that is only ever whole: a bar for each value)
+        d = ParameterDistribution.make(of: ParameterTrace(name: "k", runs: [(0..<600).map { Double($0 % 3) + 2 }]), burninFraction: 0, hint: ParameterHint(kind: .positive))
+        XCTAssertEqual(d.kind, .natural)
+        XCTAssertEqual(d.bars.count, 3)
+        // (a probability that is not: a density between 0 and 1, as before)
+        d = ParameterDistribution.make(of: ParameterTrace(name: "p", runs: [(0..<600).map { 0.2 + Double($0 % 7) / 20 }]), burninFraction: 0, hint: ParameterHint(kind: .probability))
+        XCTAssertEqual(d.kind, .probability)
+
         // a rate that a reversible jump sets to zero in part of the samples: the share at zero apart, the rest as a density
         let jumping = ParameterTrace(name: "delta", runs: [bell(4000, mean: 1.5, sd: 0.3, seed: 6).enumerated().map { $0.offset % 4 == 0 ? 0.0 : abs($0.element) }])
         d = ParameterDistribution.make(of: jumping, burninFraction: 0, hint: ParameterHint(kind: .positive, priorProbability: 0.5))

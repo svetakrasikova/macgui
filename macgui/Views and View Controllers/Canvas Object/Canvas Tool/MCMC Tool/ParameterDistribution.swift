@@ -152,8 +152,17 @@ struct ParameterDistribution {
         result.upper = interval.upper
         result.kind = hint.kind ?? ParameterKind.inferred(from: values)
         result.isConstant = least == most
-        // (a parameter that was said to be whole but has other samples is drawn as what it is)
-        if result.kind.isWhole, !values.allSatisfy({ $0 == $0.rounded() }) { result.kind = least >= 0 ? .positive : .real }
+        // The samples have the last word on whether the parameter is whole. One that the model calls
+        // a real number or a probability, but that is only ever 0 or 1 (whether the model is the
+        // reversible one, worked out from an indicator), is drawn as an indicator: two bars. One
+        // that is only ever a whole number is drawn with a bar for each value. And one that was
+        // said to be whole but has other samples is drawn as the real number it is.
+        let allWhole = values.allSatisfy { $0 == $0.rounded() }
+        if allWhole, !result.kind.isWhole {
+            result.kind = ParameterKind.inferred(from: values)
+        } else if !allWhole, result.kind.isWhole {
+            result.kind = least >= 0 ? .positive : .real
+        }
 
         if result.kind.isWhole {
             result.makeBars(values, least: least, most: most)
