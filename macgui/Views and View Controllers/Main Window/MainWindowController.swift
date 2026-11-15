@@ -226,7 +226,47 @@ class MainWindowController: NSWindowController, NSWindowDelegate, NSUserInterfac
                                                selector: #selector(closeNotebookWindow(notification:)),
                                                name: NSWindow.willCloseNotification,
                                                object: nil)
-        
+        widenAsFirstShown()
+    }
+
+    /// How many times wider the window is when it is first shown than the storyboard makes it.
+    static let firstWidthFactor: CGFloat = 2.5
+
+    /// The width the storyboard gave the window, before it was widened.
+    private(set) var widthAsLoaded: CGFloat = 0
+
+    /// A window is first shown wide, so that a whole analysis fits side by side on the canvas:
+    /// as wide as the screen has room for, at most. Its height and its top left corner stay,
+    /// unless it would then run off the screen, in which case it is moved left.
+    private func widenAsFirstShown() {
+        guard let window = self.window else { return }
+        var frame = window.frame
+        widthAsLoaded = frame.width
+        var width = (frame.width * MainWindowController.firstWidthFactor).rounded()
+        let room = (window.screen ?? NSScreen.main)?.visibleFrame
+        if let room = room { width = min(width, room.width) }
+        frame.size.width = width
+        if let room = room {
+            if frame.maxX > room.maxX { frame.origin.x = room.maxX - width }
+            if frame.minX < room.minX { frame.origin.x = room.minX }
+        }
+        // (the workspace shows the top left corner of its paper, as it does in a window of the first size:
+        // where it shows the paper is taken before the window is widened, and put back after)
+        let canvas = canvasViewController
+        let scroll = canvas?.canvasView.enclosingScrollView
+        var fromTop: CGFloat?
+        if let canvas = canvas, let scroll = scroll {
+            contentViewController?.view.layoutSubtreeIfNeeded()
+            fromTop = canvas.canvasView.bounds.height - scroll.documentVisibleRect.maxY
+        }
+        window.setFrame(frame, display: false)
+        if let canvas = canvas, let scroll = scroll, let fromTop = fromTop {
+            contentViewController?.view.layoutSubtreeIfNeeded()
+            let seen = scroll.documentVisibleRect
+            canvas.canvasView.scroll(NSPoint(x: seen.minX, y: max(canvas.canvasView.bounds.height - fromTop - seen.height, 0)))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            canvas.fitCanvasToVisibleArea()
+        }
     }
     
     func windowWillClose(_ notification: Notification) {

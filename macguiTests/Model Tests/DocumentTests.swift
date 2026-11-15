@@ -39,6 +39,15 @@ class DocumentTests: XCTestCase {
         document.makeWindowControllers()
         let windowController = try XCTUnwrap(document.windowControllers.first as? MainWindowController)
         windowController.showWindow(nil)
+        // the window is first shown two and a half times as wide as the storyboard makes it (or as wide as the screen allows)
+        if let window = windowController.window, windowController.widthAsLoaded > 0 {
+            let wanted = (windowController.widthAsLoaded * MainWindowController.firstWidthFactor).rounded()
+            let room = (window.screen ?? NSScreen.main)?.visibleFrame.width ?? wanted
+            XCTAssertEqual(MainWindowController.firstWidthFactor, 2.5)
+            XCTAssertEqual(window.frame.width, min(wanted, room), accuracy: 1)
+        } else {
+            XCTFail("the window was not widened")
+        }
         RunLoop.current.run(until: Date().addingTimeInterval(0.2))
 
         // the list of analyses is gone: the window is the workspace
