@@ -270,6 +270,132 @@ class MCMCToolTests: XCTestCase {
         XCTAssertTrue(result.output.contains("dnNoSuchDistribution"), result.output)
     }
 
+    /// The reader of a running chain takes only what was added to the files since it last looked,
+    /// leaves a line that is still being written, and ends with what a reading of the whole files gives.
+    func testTheSamplesOfARunningChainAreReadAsTheyAreWritten() throws {
+        let trees = directory.appendingPathComponent("samples_run_1.trees"), log = directory.appendingPathComponent("samples_run_1.log")
+        func append(_ text: String, to file: URL) throws {
+            if !FileManager.default.fileExists(atPath: file.path) { FileManager.default.createFile(atPath: file.path, contents: nil) }
+            let handle = try FileHandle(forWritingTo: file)
+            defer { try? handle.close() }
+            try handle.seekToEnd()
+            try handle.write(contentsOf: Data(text.utf8))
+        }
+        let reader = SampleReader(directory: directory, prefix: "samples")
+        // nothing written yet
+        var found = reader.poll(parsing: true)
+        XCTAssertEqual(found.treeCount, 0)
+        XCTAssertEqual(found.samples?.traces.count, 0)
+
+        try append("Iteration\tPosterior\tLikelihood\tPrior\tpsi\n0\t-10\t-8\t-2\t((A:1,B:1):1,C:2);\n10\t-9\t-7\t-2\t((A:1,C:1):1,B:2);\n20\t-9\t-7", to: trees)
+        try append("Iteration\tPosterior\talpha\tname\n0\t-10\t0.5\tx\n10\t-9\t0.7\ty\n20\t-9", to: log)
+        found = reader.poll(parsing: true)
+        XCTAssertEqual(found.samples?.treeRuns.map { $0.count }, [2], "the third line is not whole yet")
+        XCTAssertEqual(found.samples?.traces.map { $0.name }, ["Posterior", "alpha"], "a column of words is no parameter")
+        XCTAssertEqual(found.samples?.traces.last?.runs, [[0.5, 0.7]])
+        XCTAssertEqual(found.parameterSampleCount, 2)
+
+        // the rest of the third line, and a fourth; nothing is read twice
+        try append("\t-2\t((B:1,C:1):1,A:2);\n30\t-8\t-6\t-2\t((A:1,B:1):1,C:2);\n", to: trees)
+        try append("\t0.9\tz\n30\t-8\t1.1\tw\n", to: log)
+        found = reader.poll(parsing: true)
+        XCTAssertEqual(found.samples?.treeRuns.map { $0.count }, [4])
+        XCTAssertEqual(found.samples?.traces.last?.runs, [[0.5, 0.7, 0.9, 1.1]])
+        // the same as reading the whole files at once
+        let whole = MCMC.trees(inTrace: try String(contentsOf: trees, encoding: .utf8))
+        XCTAssertEqual(found.samples?.treeRuns.first?.map { $0.newick }, whole.map { $0.newick })
+        let wholeLog = ParameterTrace.traces(fromLogs: [try String(contentsOf: log, encoding: .utf8)])
+        XCTAssertEqual(found.samples?.traces.map { $0.name }, wholeLog.map { $0.name })
+        XCTAssertEqual(found.samples?.traces.map { $0.runs }, wholeLog.map { $0.runs })
+        // what was handed on before is not changed by what is read later
+        let earlier = try XCTUnwrap(found.samples)
+        try append("40\t-8\t-6\t-2\t((A:1,C:1):1,B:2);\n", to: trees)
+        try append("40\t-8\t1.3\tv\n", to: log)
+
+        // while nobody is looking the lines are only counted; the next look takes them all
+        found = reader.poll(parsing: false)
+        XCTAssertNil(found.samples)
+        XCTAssertEqual(found.treeCount, 5)
+        XCTAssertEqual(found.parameterSampleCount, 5)
+        found = reader.poll(parsing: true)
+        XCTAssertEqual(found.samples?.treeRuns.map { $0.count }, [5])
+        XCTAssertEqual(found.samples?.traces.last?.runs, [[0.5, 0.7, 0.9, 1.1, 1.3]])
+        XCTAssertEqual(earlier.treeRuns.map { $0.count }, [4])
+        XCTAssertEqual(earlier.traces.last?.runs, [[0.5, 0.7, 0.9, 1.1]])
+
+        // a second run, and the trees of the elements of a tree on a plate
+        try append("Iteration\tpsi\n0\t((A:1,B:1):1,C:2);\n", to: directory.appendingPathComponent("samples_run_2.trees"))
+        try append("Iteration\tgene_tree[2]\n0\t((A:1,B:1):1,C:2);\n10\t((A:1,C:1):1,B:2);\n", to: directory.appendingPathComponent("samples_gene_tree_2_run_1.vtrees"))
+        try append("Iteration\tgene_tree[1]\n0\t((A:1,B:1):1,C:2);\n", to: directory.appendingPathComponent("samples_gene_tree_1_run_1.vtrees"))
+        found = reader.poll(parsing: true)
+        XCTAssertEqual(found.samples?.treeRuns.map { $0.count }, [5, 1])
+        XCTAssertEqual(found.samples?.elementTraces.map { $0.name }, ["gene_tree[1]", "gene_tree[2]"])
+        XCTAssertEqual(found.samples?.elementTraces.map { $0.trees.count }, [1, 2])
+    }
+
+    /// While a chain runs, its samples reach the tools that show them, and the chain's own thread
+    /// does not read them. When the run ends the tools hold all that was sampled.
+    func testTheToolsAreGivenTheSamplesWhileTheChainRuns() throws {
+        try buildGTRGamma()
+        let treeSet = TreeSet(frameOnCanvas: frame, analysis: analysis)
+        let numbers = NumberSet(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools += [treeSet, numbers]
+        analysis.arrows.append(try XCTUnwrap(Connection(to: treeSet, from: mcmc, type: .treedata)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: numbers, from: mcmc, type: .parameterSamples)))
+        mcmc.burnin = 0
+        mcmc.sampleEvery = 1
+        mcmc.generations = 60000
+        mcmc.deliversSamplesWhileRunning = true
+
+        let finished = expectation(description: "the analysis finishes")
+        var outcome: MCMC.RunOutcome?
+        var seenWhileRunning: [(trees: Int, samples: Int)] = []
+        let started = Date()
+        let watch = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { _ in
+            guard self.mcmc.isRunning else { return }
+            let count = treeSet.trees.count
+            if count > 0, count != seenWhileRunning.last?.trees {
+                seenWhileRunning.append((count, numbers.traces.first?.runs.first?.count ?? 0))
+            }
+            // long enough to have been looked at several times
+            if Date().timeIntervalSince(started) > 6 { self.mcmc.cancel() }
+        }
+        mcmc.run { result in
+            outcome = result
+            finished.fulfill()
+        }
+        wait(for: [finished], timeout: 180)
+        watch.invalidate()
+        XCTAssertTrue(outcome == .finished || outcome == .stopped, mcmc.log)
+        XCTAssertGreaterThanOrEqual(seenWhileRunning.count, 2, "the Tree Set was given trees more than once while the chain ran: \(seenWhileRunning)")
+        XCTAssertEqual(seenWhileRunning.map { $0.trees }, seenWhileRunning.map { $0.trees }.sorted(), "and ever more of them")
+        XCTAssertTrue(seenWhileRunning.allSatisfy { $0.samples > 0 }, "the Numbers tool was given the parameters with them: \(seenWhileRunning)")
+        // at the end, all that was sampled: what a reading of the whole files gives
+        let whole = mcmc.readSampledTreesByRun().flatMap { $0 }
+        XCTAssertEqual(treeSet.trees.count, whole.count)
+        XCTAssertGreaterThan(whole.count, seenWhileRunning.last?.trees ?? 0)
+        XCTAssertEqual(treeSet.trees.last?.newick, whole.last?.newick)
+        XCTAssertEqual(numbers.traces.first?.runs.first?.count, mcmc.readSampledParameters().first?.runs.first?.count)
+
+        // With nobody looking, the tools are given a first batch (so that they can be opened) and then left until the end.
+        mcmc.deliversSamplesWhileRunning = false
+        seenWhileRunning = []
+        let again = expectation(description: "the analysis finishes again")
+        let restarted = Date()
+        let watchAgain = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { _ in
+            guard self.mcmc.isRunning else { return }
+            let count = treeSet.trees.count
+            if count > 0, count != seenWhileRunning.last?.trees { seenWhileRunning.append((count, 0)) }
+            if Date().timeIntervalSince(restarted) > 6 { self.mcmc.cancel() }
+        }
+        mcmc.run { _ in again.fulfill() }
+        wait(for: [again], timeout: 180)
+        watchAgain.invalidate()
+        XCTAssertLessThanOrEqual(seenWhileRunning.count, 1, "only the first batch while the chain ran: \(seenWhileRunning)")
+        XCTAssertEqual(treeSet.trees.count, mcmc.readSampledTreesByRun().flatMap { $0 }.count, "and everything at the end")
+        XCTAssertGreaterThan(mcmc.sampledTreeCount, seenWhileRunning.last?.trees ?? 0)
+    }
+
     func testRunSendsTreesToATreeSet() throws {
         try buildGTRGamma()
         let treeSet = TreeSet(frameOnCanvas: frame, analysis: analysis)

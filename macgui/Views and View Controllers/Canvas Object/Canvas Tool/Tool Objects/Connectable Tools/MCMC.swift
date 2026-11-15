@@ -971,6 +971,9 @@ class MCMC: DataTool {
                 outcome = .failed("RevBayes could not set up the analysis.\n\n" + MCMC.errorReport(in: setupOutput))
             }
 
+            // what is sampled is read as it is written, for the tools that show it while the chain runs
+            let reader = SampleReader(directory: self.outputDirectory, prefix: MCMC.outputPrefix)
+            self.setCurrentReader(reader)
             // the length of a segment is adjusted to take about a third of a second
             var segment = 20
             var lastResults = Date.distantPast
@@ -999,12 +1002,10 @@ class MCMC: DataTool {
 
                     let fraction = Double(alreadyDone + done) / total
                     let sampling = alreadyDone > 0 || burnin == 0
-                    var trees: [[Tree]]?
-                    var traces: [ParameterTrace]?
+                    // What has been sampled so far is read by the reader, on its own queue: this thread runs the chain.
                     if sampling, Date().timeIntervalSince(lastResults) > 1.0, done < length {
                         lastResults = Date()
-                        trees = self.readSampledTreesByRun()
-                        traces = self.readSampledParameters()
+                        self.peekAtSamples(with: reader)
                     }
                     var report: String?
                     if reportEvery > 0, done / reportEvery > reported || done == length {
@@ -1017,9 +1018,7 @@ class MCMC: DataTool {
                         if let report = report {
                             self.log += (self.revbayesBridge.takeOutput() ?? "") + report
                         }
-                        if let trees = trees, let traces = traces {
-                            self.deliver(treeRuns: trees, traces: traces)
-                        }
+                        self.noteWhetherSamplesAreWatched()
                     }
                 }
             }
@@ -1084,9 +1083,12 @@ class MCMC: DataTool {
             }
 
             let output = setupOutput + (self.revbayesBridge.takeOutput() ?? "")
+            // (nothing more is taken from the reader: what follows is the whole of what was sampled)
+            self.setCurrentReader(nil)
             let treeRuns = self.readSampledTreesByRun()
             let trees = treeRuns.flatMap { $0 }
             let traces = self.readSampledParameters()
+            let elementTraces = self.readSampledTreeTraces()
             DispatchQueue.main.async {
                 self.progressTimer?.invalidate()
                 self.progressTimer = nil
@@ -1124,7 +1126,7 @@ class MCMC: DataTool {
                 if case .failed = outcome {
                     // the samples of a failed run are not passed on
                 } else {
-                    self.deliver(treeRuns: treeRuns, traces: traces)
+                    self.deliver(treeRuns: treeRuns, traces: traces, elementTraces: elementTraces)
                     NotificationCenter.default.post(name: .didUpdateDocument, object: self)
                 }
                 completion?(outcome)
@@ -1157,10 +1159,77 @@ class MCMC: DataTool {
         return report.isEmpty ? "RevBayes gave no reason. The log of the MCMC Tool has what it printed." : report
     }
 
+    // MARK: - Looking at the samples while the chain runs
+
+    /// The reader of the run in progress. What an earlier reader read is not passed on.
+    private var currentReader: SampleReader?
+    private let readerLock = NSLock()
+    /// The queue the files of a run are read on while its chain runs: neither the thread of the
+    /// chain nor the main thread waits for it.
+    private let readerQueue = DispatchQueue(label: "macgui.mcmc.samples", qos: .utility)
+    private var peekInProgress = false
+    private var samplesAreWatched = false
+    private var hasShownSamplesOfThisRun = false
+
+    /// Whether the samples are passed on while the chain runs, whoever is looking: for tests.
+    /// Nil to pass them on only while a window that may show them is open.
+    var deliversSamplesWhileRunning: Bool?
+
+    private func setCurrentReader(_ reader: SampleReader?) {
+        readerLock.lock()
+        currentReader = reader
+        peekInProgress = false
+        hasShownSamplesOfThisRun = false
+        readerLock.unlock()
+    }
+
+    /// Whether a window is open that may show what is being sampled: any window but the main
+    /// window of a document, the window of an MCMC Tool and the lab notebook. (On the main thread.)
+    private func noteWhetherSamplesAreWatched() {
+        let watched = deliversSamplesWhileRunning ?? NSApp.windows.contains { window in
+            guard window.isVisible, !window.isMiniaturized, let controller = window.windowController else { return false }
+            return !(controller is MainWindowController) && !(controller is MCMCWindowController) && !(controller is NotebookWindowController)
+        }
+        readerLock.lock()
+        samplesAreWatched = watched
+        readerLock.unlock()
+    }
+
+    /// Have the reader take what was written since it last looked, and pass it on. Only what is
+    /// new is read. While nobody is looking the lines are only counted, once the tools have been
+    /// given a first batch (so that they can be opened). A look that finds the last one still
+    /// going is skipped.
+    private func peekAtSamples(with reader: SampleReader) {
+        readerLock.lock()
+        let busy = peekInProgress
+        let parse = samplesAreWatched || !hasShownSamplesOfThisRun
+        if !busy { peekInProgress = true }
+        readerLock.unlock()
+        guard !busy else { return }
+        readerQueue.async { [weak self] in
+            let found = reader.poll(parsing: parse)
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.readerLock.lock()
+                let current = self.currentReader === reader
+                self.peekInProgress = false
+                if current, found.samples != nil, found.treeCount + found.parameterSampleCount > 0 { self.hasShownSamplesOfThisRun = true }
+                self.readerLock.unlock()
+                guard current, self.isRunning else { return }
+                if let samples = found.samples {
+                    self.deliver(treeRuns: samples.treeRuns, traces: samples.traces, elementTraces: samples.elementTraces)
+                } else {
+                    // (only how many there are so far: the tools get them when someone looks, or at the end)
+                    self.sampledTreeCount = self.earlierTrees.count + found.treeCount
+                }
+            }
+        }
+    }
+
     /// Take the samples read from the files of the run and pass them on.
-    private func deliver(treeRuns given: [[Tree]], traces: [ParameterTrace]) {
+    private func deliver(treeRuns given: [[Tree]], traces: [ParameterTrace], elementTraces: [TreeTrace]) {
         // a model whose only trees are on a plate: the set shows those of the first of them
-        deliveredTreeTraces = readSampledTreeTraces()
+        deliveredTreeTraces = elementTraces
         var treeRuns = given
         if treeRuns.allSatisfy({ $0.isEmpty }), let first = deliveredTreeTraces.first {
             treeRuns = []
@@ -1340,15 +1409,21 @@ class MCMC: DataTool {
     /// The extension of the files the trees of the elements of a variable on a plate are written to.
     static let elementTreesExtension = "vtrees"
 
+    /// The variable and the element a file of the trees of one element is of, from its name.
+    static func elementOfTreeFile(_ file: URL) -> (name: String, element: Int)? {
+        var stem = String(file.deletingPathExtension().lastPathComponent.dropFirst(MCMC.outputPrefix.count + 1))
+        if let run = stem.range(of: #"_run_\d+$"#, options: .regularExpression) { stem.removeSubrange(run) }
+        guard let cut = stem.lastIndex(of: "_"), let element = Int(stem[stem.index(after: cut)...]) else { return nil }
+        return (String(stem[..<cut]), element)
+    }
+
     /// The trees the last run sampled for each element of the trees on a plate, of each run in
     /// turn: in the order of the variables' names and of their elements.
     func readSampledTreeTraces(in folder: URL? = nil) -> [TreeTrace] {
         var found: [(name: String, element: Int, file: URL)] = []
         for file in outputFiles(withExtension: MCMC.elementTreesExtension, in: folder) {
-            var stem = String(file.deletingPathExtension().lastPathComponent.dropFirst(MCMC.outputPrefix.count + 1))
-            if let run = stem.range(of: #"_run_\d+$"#, options: .regularExpression) { stem.removeSubrange(run) }
-            guard let cut = stem.lastIndex(of: "_"), let element = Int(stem[stem.index(after: cut)...]) else { continue }
-            found.append((String(stem[..<cut]), element, file))
+            guard let key = MCMC.elementOfTreeFile(file) else { continue }
+            found.append((key.name, key.element, file))
         }
         var traces: [TreeTrace] = []
         let keys = found.map { ($0.name, $0.element) }.reduce(into: [(String, Int)]()) { list, key in
@@ -1413,5 +1488,167 @@ class MCMC: DataTool {
             }
         }
         return strings
+    }
+}
+
+
+// MARK: - Reading what a chain has sampled so far
+
+/// Reads the files a chain writes as it writes them: each time it is asked, only what was added
+/// since it last looked. Used on one queue only. What it hands on is finished and is not changed
+/// afterwards, so it can be given to the main thread.
+final class SampleReader {
+
+    struct Samples {
+        let treeRuns: [[Tree]]
+        let traces: [ParameterTrace]
+        let elementTraces: [TreeTrace]
+    }
+
+    private let directory: URL?
+    private let prefix: String
+
+    /// One file being followed: how far it has been read, and what was read of it.
+    private final class Followed {
+        var offset: UInt64 = 0          // how far the file has been taken apart
+        var counted: UInt64 = 0         // how far its lines have been counted
+        var lines = 0                   // the lines of samples counted so far (not the first line of titles)
+        var sawTitles = false
+        var trees: [Tree] = []
+        // a table of parameters
+        var names: [String] = []
+        var columns: [[Double]] = []
+        var isNumeric: [Bool] = []
+    }
+    private var followed: [URL: Followed] = [:]
+
+    init(directory: URL?, prefix: String) {
+        self.directory = directory
+        self.prefix = prefix
+    }
+
+    private func files(withExtension ext: String) -> [URL] {
+        guard let directory = directory,
+              let all = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return [] }
+        return all.filter { $0.pathExtension == ext && $0.lastPathComponent.hasPrefix(prefix) }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+
+    /// The whole lines added to a file since the given place, and the place after them. A last
+    /// line that is still being written is left for the next time.
+    private func newLines(of file: URL, from offset: UInt64) -> (text: String, end: UInt64)? {
+        guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
+        defer { try? handle.close() }
+        guard (try? handle.seek(toOffset: offset)) != nil, let data = try? handle.readToEnd(), !data.isEmpty,
+              let lastBreak = data.lastIndex(of: 0x0A) else { return nil }
+        let whole = data[data.startIndex...lastBreak]
+        guard let text = String(data: whole, encoding: .utf8) ?? String(data: whole, encoding: .isoLatin1) else { return nil }
+        return (text, offset + UInt64(whole.count))
+    }
+
+    private func state(of file: URL) -> Followed {
+        if let known = followed[file] { return known }
+        let new = Followed()
+        followed[file] = new
+        return new
+    }
+
+    /// Count the lines of samples added to a file, without taking them apart.
+    private func count(_ file: URL) {
+        let state = self.state(of: file)
+        guard let added = newLines(of: file, from: max(state.counted, state.offset)) else { return }
+        var lines = added.text.utf8.reduce(0) { $1 == 0x0A ? $0 + 1 : $0 }
+        if !state.sawTitles, lines > 0 { lines -= 1; state.sawTitles = true }
+        state.lines += lines
+        state.counted = added.end
+    }
+
+    private func readTrees(_ file: URL) {
+        let state = self.state(of: file)
+        guard let added = newLines(of: file, from: state.offset) else { return }
+        state.trees.append(contentsOf: MCMC.trees(inTrace: added.text))
+        state.offset = added.end
+        state.counted = max(state.counted, added.end)
+        state.sawTitles = true
+        state.lines = state.trees.count
+    }
+
+    /// The same reading of a table of parameters as ParameterTrace.columns(inLog:), a piece at a time.
+    private func readLog(_ file: URL) {
+        let state = self.state(of: file)
+        guard let added = newLines(of: file, from: state.offset) else { return }
+        var samples = 0
+        for line in added.text.split(separator: "\n") where !line.hasPrefix("#") {
+            let fields = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+            if state.names.isEmpty {
+                state.names = fields
+                state.columns = Array(repeating: [], count: fields.count)
+                state.isNumeric = Array(repeating: true, count: fields.count)
+                continue
+            }
+            samples += 1
+            for (index, field) in fields.enumerated() where index < state.names.count {
+                if let value = Double(field) { state.columns[index].append(value) } else { state.isNumeric[index] = false }
+            }
+        }
+        state.offset = added.end
+        state.counted = max(state.counted, added.end)
+        state.sawTitles = true
+        state.lines += samples
+    }
+
+    /// Take what was added to the files since the last time. With `parsing`, the samples so far
+    /// are handed on; without, only how many there are (of the trees, and of the samples of the parameters).
+    func poll(parsing: Bool) -> (samples: Samples?, treeCount: Int, parameterSampleCount: Int) {
+        var treeFiles = files(withExtension: "trees")
+        let logFiles = files(withExtension: "log")
+        if treeFiles.isEmpty {
+            // trees written with values on their branches, by the first monitor of that kind (as readSampledTreesByRun takes them)
+            let start = "\(prefix)_mnExtNewick_"
+            let written = files(withExtension: "txt").filter { $0.lastPathComponent.hasPrefix(start) }
+            if let first = written.first?.lastPathComponent.dropFirst(start.count).prefix(while: { $0.isNumber }) {
+                treeFiles = written.filter { $0.lastPathComponent.dropFirst(start.count).prefix(while: { $0.isNumber }) == first }
+            }
+        }
+        let elementFiles = files(withExtension: MCMC.elementTreesExtension)
+        guard parsing else {
+            (treeFiles + logFiles).forEach(count)
+            return (nil, treeFiles.reduce(0) { $0 + state(of: $1).lines }, logFiles.reduce(0) { $0 + state(of: $1).lines })
+        }
+        treeFiles.forEach(readTrees)
+        elementFiles.forEach(readTrees)
+        logFiles.forEach(readLog)
+        let treeRuns = treeFiles.map { state(of: $0).trees }
+        // the parameters of the runs put together, as ParameterTrace.traces(fromLogs:) does
+        var traces: [ParameterTrace] = []
+        var index: [String: Int] = [:]
+        for file in logFiles {
+            let state = self.state(of: file)
+            for (column, name) in state.names.enumerated() where state.isNumeric[column] && !state.columns[column].isEmpty {
+                if name == "Iteration" || name == "Replicate_ID" { continue }
+                if let known = index[name] {
+                    traces[known].runs.append(state.columns[column])
+                } else {
+                    index[name] = traces.count
+                    traces.append(ParameterTrace(name: name, runs: [state.columns[column]]))
+                }
+            }
+        }
+        // the trees of each element of the trees on a plate, in the order of the names and the elements
+        var keys: [(name: String, element: Int)] = []
+        var filesOfKey: [String: [URL]] = [:]
+        for file in elementFiles {
+            guard let key = MCMC.elementOfTreeFile(file) else { continue }
+            let label = "\(key.name)[\(key.element)]"
+            if filesOfKey[label] == nil { keys.append(key) }
+            filesOfKey[label, default: []].append(file)
+        }
+        keys.sort { $0.name != $1.name ? $0.name < $1.name : $0.element < $1.element }
+        let elementTraces = keys.map { key -> TreeTrace in
+            let label = "\(key.name)[\(key.element)]"
+            let runs = (filesOfKey[label] ?? []).map { state(of: $0).trees }
+            return TreeTrace(name: label, trees: runs.flatMap { $0 }, runLengths: runs.map { $0.count })
+        }
+        return (Samples(treeRuns: treeRuns, traces: traces, elementTraces: elementTraces),
+                treeRuns.reduce(0) { $0 + $1.count }, logFiles.reduce(0) { $0 + state(of: $1).lines })
     }
 }
