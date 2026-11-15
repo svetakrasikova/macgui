@@ -103,6 +103,34 @@ enum PriorDensity: Equatable {
         }
     }
 
+    /// The logarithm of the density: it stays a number far out where the density itself is too
+    /// small to be written. Minus infinity where the parameter cannot be.
+    func logDensity(at x: Double) -> Double {
+        let halfLogTwoPi: Double = 0.5 * log(2 * Double.pi)
+        switch self {
+        case .exponential(let rate, let offset):
+            return x >= offset && rate > 0 ? log(rate) - rate * (x - offset) : -.infinity
+        case .uniform(let lower, let upper):
+            return x >= lower && x <= upper && upper > lower ? -log(upper - lower) : -.infinity
+        case .gamma(let shape, let rate):
+            guard x > 0, shape > 0, rate > 0 else { return -.infinity }
+            let kernel: Double = (shape - 1) * log(x) - rate * x
+            return kernel + shape * log(rate) - lgamma(shape)
+        case .lognormal(let mean, let sd):
+            guard x > 0, sd > 0 else { return -.infinity }
+            let z = (log(x) - mean) / sd
+            return -0.5 * z * z - log(x) - log(sd) - halfLogTwoPi
+        case .normal(let mean, let sd):
+            guard sd > 0 else { return -.infinity }
+            let z = (x - mean) / sd
+            return -0.5 * z * z - log(sd) - halfLogTwoPi
+        case .beta(let a, let b):
+            guard x > 0, x < 1, a > 0, b > 0 else { return -.infinity }
+            let kernel: Double = (a - 1) * log(x) + (b - 1) * log(1 - x)
+            return kernel + lgamma(a + b) - lgamma(a) - lgamma(b)
+        }
+    }
+
     var title: String {
         func n(_ value: Double) -> String { return ParameterDistribution.format(value) }
         switch self {
@@ -124,6 +152,108 @@ struct ParameterHint {
     var priorProbability: Double?
     /// The prior density of the parameter, if the model gives it one that can be drawn.
     var prior: PriorDensity?
+}
+
+// MARK: - How far the posterior is from the prior
+
+/// The Kullback-Leibler divergence of the posterior of one parameter from its prior, in nats:
+/// how much the data changed what is known of the parameter. Zero if the posterior is the prior.
+/// It is of the parameter alone (its marginal distribution), estimated from the samples.
+struct PriorDivergence: Equatable {
+    var value: Double
+    /// Half the width of the range the divergence is in (95%), given how many independent
+    /// samples the samples are worth; not a number if that cannot be said.
+    var error = Double.nan
+
+    var range: (lower: Double, upper: Double)? {
+        return error.isFinite ? (max(value - error, 0), value + error) : nil
+    }
+
+    /// In words: "1.04 nats (0.98 to 1.10)".
+    var text: String {
+        let number = ParameterDistribution.format(value, digits: 3)
+        guard let range = range else { return "\(number) nats" }
+        return "\(number) nats (\(ParameterDistribution.format(range.lower, digits: 3)) to \(ParameterDistribution.format(range.upper, digits: 3)))"
+    }
+
+    /// The divergence of the samples of a parameter (without their burn-in) from the prior the
+    /// model gives it; nil if the model gives none that can be used, or the samples do not allow it.
+    ///
+    /// For an indicator it is worked out from the share of the samples that are 1. For a real
+    /// number it is the mean, over the samples, of the logarithm of the posterior density over
+    /// the prior density. The prior density is known; the posterior density at a sample is
+    /// taken from how close together the samples around it are (the spacing between the samples
+    /// some places below and above it, as Vasicek does for the entropy), which needs no
+    /// smoothing width and holds at the edge of what the parameter can be.
+    /// The digamma function (the slope of the logarithm of the gamma function), for a positive number.
+    static func digamma(_ x: Double) -> Double {
+        var x = x, result = 0.0
+        while x < 8 {
+            result -= 1 / x
+            x += 1
+        }
+        let inverse = 1 / (x * x)
+        let tail: Double = 1.0 / 252 - inverse / 240
+        let series: Double = inverse * (1.0 / 12 - inverse * (1.0 / 120 - inverse * tail))
+        return result + log(x) - 0.5 / x - series
+    }
+
+    static func estimate(values: [Double], hint: ParameterHint, effectiveSampleSize: Double) -> PriorDivergence? {
+        let count = values.count
+        guard count > 0 else { return nil }
+        let n = Double(count)
+        let independent: Double = effectiveSampleSize.isFinite && effectiveSampleSize >= 1 ? min(effectiveSampleSize, n) : n
+
+        if let prior = hint.priorProbability, prior > 0, prior < 1, values.allSatisfy({ $0 == 0 || $0 == 1 }) {
+            let p = Double(values.filter { $0 == 1 }.count) / n
+            func part(_ posterior: Double, _ prior: Double) -> Double { return posterior > 0 ? posterior * log(posterior / prior) : 0 }
+            var result = PriorDivergence(value: part(p, prior) + part(1 - p, 1 - prior))
+            if p > 0, p < 1 {
+                // (how fast the divergence changes with the share, times how well the share is known)
+                let slope: Double = log(p / prior) - log((1 - p) / (1 - prior))
+                result.error = 1.96 * abs(slope) * (p * (1 - p) / independent).squareRoot()
+            }
+            return result
+        }
+
+        guard let prior = hint.prior, count >= 50 else { return nil }
+        let sorted = values.sorted()
+        // A chain that stays where it is when a move is refused repeats its samples: how many
+        // times each value is there, on average. The spacing is then taken over more samples, and
+        // counted as being between that many times fewer.
+        var distinct = 1
+        for index in 1..<count where sorted[index] != sorted[index - 1] { distinct += 1 }
+        let repeats = n / Double(distinct)
+        let reach = max(Int((repeats * pow(n / repeats, 1.0 / 3.0)).rounded()), 2)
+        var terms: [Double] = []
+        terms.reserveCapacity(count)
+        for index in 0..<count {
+            let logPrior = prior.logDensity(at: sorted[index])
+            // (a sample where the prior has nothing: no divergence can be given)
+            guard logPrior.isFinite else { return nil }
+            // the samples some places below and above this one (fewer near the ends); further
+            // out if those are all at one value
+            var span = reach
+            var below = max(index - span, 0), above = min(index + span, count - 1)
+            while sorted[above] == sorted[below], below > 0 || above < count - 1 {
+                span *= 2
+                below = max(index - span, 0)
+                above = min(index + span, count - 1)
+            }
+            let width = sorted[above] - sorted[below]
+            guard width > 0 else { return nil }        // (the parameter did not change)
+            // the logarithm of the share of the samples that is between them is, on average,
+            // the digamma function of how many spacings there are, less the logarithm of how many samples
+            let spacings = max(Double(above - below) / repeats, 1)
+            let logPosterior: Double = digamma(spacings) + log(repeats) - log(n) - log(width)
+            terms.append(logPosterior - logPrior)
+        }
+        let mean = terms.reduce(0, +) / n
+        var squares = 0.0
+        for term in terms { squares += (term - mean) * (term - mean) }
+        let deviation = (squares / max(n - 1, 1)).squareRoot()
+        return PriorDivergence(value: max(mean, 0), error: 1.96 * deviation / independent.squareRoot())
+    }
 }
 
 // MARK: - The distribution, worked out
@@ -172,6 +302,9 @@ struct ParameterDistribution {
     /// The prior density, on the same scale as the density of the samples, and what it is called.
     var priorCurve: [(x: Double, y: Double)] = []
     var priorTitle: String?
+
+    /// How far the posterior of the parameter is from its prior, if the model gives a prior that says.
+    var divergence: PriorDivergence?
 
     /// Whether the picture is of the logarithm (to base 10) of the parameter: its densities are
     /// then of that, and `low` and `high` too.
@@ -246,6 +379,7 @@ struct ParameterDistribution {
         }
 
         result.effectiveSampleSize = used.effectiveSampleSize
+        result.divergence = PriorDivergence.estimate(values: values, hint: hint, effectiveSampleSize: result.effectiveSampleSize)
         result.makeDiagnostics(kept)
         if result.kind.isWhole {
             result.makeBars(values, least: least, most: most)
@@ -519,6 +653,7 @@ struct ParameterDistribution {
                                     : String(format: " Bayes factor %.3g against %@.", 1 / factor, what)
             }
         }
+        if let divergence = divergence { text += " Divergence from the prior (Kullback-Leibler): \(divergence.text)." }
         return text
     }
 }
@@ -1228,11 +1363,27 @@ extension NumberSetSummary {
     /// kind of number it is, and for an indicator or a reversible-jump mixture the prior
     /// probability the model gives. Empty if there is no model to ask, or it has no such variable.
     func hint(for parameter: String) -> ParameterHint {
-        guard let model = sampledModel else { return ParameterHint() }
-        let base = parameter.firstIndex(of: "[").map { String(parameter[..<$0]) } ?? parameter
-        guard let node = model.nodes.first(where: { ($0.parameterName.map { ModelRevGenerator.identifier(from: $0) } ?? "") == base }) else {
-            return ParameterHint()
+        return hints(for: [parameter])[parameter] ?? ParameterHint()
+    }
+
+    /// What the model says of each of several parameters; those it says nothing of are left out.
+    /// (The variables of the model are looked through once for all of them.)
+    func hints(for parameters: [String]) -> [String: ParameterHint] {
+        guard !parameters.isEmpty, let model = sampledModel else { return [:] }
+        var byName: [String: ModelNode] = [:]
+        for node in model.nodes {
+            guard let name = node.parameterName.map({ ModelRevGenerator.identifier(from: $0) }), byName[name] == nil else { continue }
+            byName[name] = node
         }
+        var result: [String: ParameterHint] = [:]
+        for parameter in parameters {
+            let base = parameter.firstIndex(of: "[").map { String(parameter[..<$0]) } ?? parameter
+            if let node = byName[base] { result[parameter] = hint(for: parameter, of: node) }
+        }
+        return result
+    }
+
+    private func hint(for parameter: String, of node: ModelNode) -> ParameterHint {
         var hint = ParameterHint()
         hint.kind = ParameterKind(revType: node.node.type)
         let distribution = node.distribution?.revName ?? ""

@@ -949,6 +949,118 @@ class SummaryToolTests: XCTestCase {
         XCTAssertFalse(ParameterDistribution.make(of: ParameterTrace(name: "x", runs: [[0, 1, 2, 3.5, 0.5, 2.5, 1.5, 4.5]]), burninFraction: 0, logScale: true).isLog)
     }
 
+    func testHowFarThePosteriorIsFromThePrior() throws {
+        func divergence(_ values: [Double], _ prior: PriorDensity, independent: Double? = nil) -> PriorDivergence? {
+            return PriorDivergence.estimate(values: values, hint: ParameterHint(kind: nil, priorProbability: nil, prior: prior),
+                                            effectiveSampleSize: independent ?? Double(values.count))
+        }
+        // the logarithms of the densities are those of the densities
+        let priors: [(PriorDensity, Double)] = [(.exponential(rate: 2, offset: 0), 0.7), (.uniform(lower: -1, upper: 3), 0.2), (.gamma(shape: 2.5, rate: 1.5), 1.1),
+                                                (.lognormal(mean: 0.2, sd: 0.5), 1.4), (.normal(mean: 1, sd: 2), -0.6), (.beta(alpha: 2, beta: 5), 0.3)]
+        for (prior, x) in priors {
+            XCTAssertEqual(prior.logDensity(at: x), log(prior.density(at: x)), accuracy: 1e-9, prior.title)
+        }
+        XCTAssertEqual(PriorDensity.normal(mean: 0, sd: 1).logDensity(at: 60), -1800 - 0.5 * log(2 * Double.pi), accuracy: 1e-9, "where the density itself is written as zero")
+        XCTAssertEqual(PriorDensity.exponential(rate: 1, offset: 0).logDensity(at: -1), -.infinity)
+        XCTAssertEqual(PriorDivergence.digamma(1), -0.5772156649015329, accuracy: 1e-9)
+        XCTAssertEqual(PriorDivergence.digamma(2.5), 0.7031566406452432, accuracy: 1e-9)
+        XCTAssertEqual(PriorDivergence.digamma(40), 3.6763273740348428, accuracy: 1e-9)
+
+        // a bell against a wider bell: the divergence is known
+        let narrow = bell(20000, mean: 1, sd: 0.5, seed: 71)
+        let known: Double = log(4.0) + (0.25 + 1) / 8 - 0.5
+        let bellDivergence = try XCTUnwrap(divergence(narrow, .normal(mean: 0, sd: 2)))
+        XCTAssertEqual(bellDivergence.value, known, accuracy: 0.04)
+        let range = try XCTUnwrap(bellDivergence.range)
+        XCTAssertTrue(range.lower < known && known < range.upper, "\(range) should hold \(known)")
+        XCTAssertLessThan(range.upper - range.lower, 0.1)
+        // (samples that are worth fewer independent ones: the same divergence, known less well)
+        let fewer = try XCTUnwrap(divergence(narrow, .normal(mean: 0, sd: 2), independent: 200))
+        XCTAssertEqual(fewer.value, bellDivergence.value)
+        XCTAssertEqual(fewer.error, bellDivergence.error * 10, accuracy: 1e-9)
+        XCTAssertTrue(bellDivergence.text.hasSuffix(")") && bellDivergence.text.contains(" nats ("), bellDivergence.text)
+
+        // a posterior that is the prior: nothing was learned
+        let same = try XCTUnwrap(divergence(bell(20000, mean: 0, sd: 1, seed: 72), .normal(mean: 0, sd: 1)))
+        XCTAssertLessThan(same.value, 0.03)
+
+        // against the edge of what the parameter can be: rates that are crowded at zero
+        let a = bell(20000, mean: 0, sd: 1, seed: 73), b = bell(20000, mean: 0, sd: 1, seed: 74)
+        let rates = zip(a, b).map { ($0 * $0 + $1 * $1) / 2 / 5 }          // exponential, with rate 5
+        let crowded = try XCTUnwrap(divergence(rates, .exponential(rate: 1, offset: 0)))
+        XCTAssertEqual(crowded.value, log(5.0) + 0.2 - 1, accuracy: 0.04)
+
+        // against a flat prior: the logarithm of its width, less the entropy of the posterior
+        let flat = try XCTUnwrap(divergence(bell(20000, mean: 5, sd: 0.5, seed: 75), .uniform(lower: 0, upper: 10)))
+        XCTAssertEqual(flat.value, log(10.0) - 0.5 * log(2 * Double.pi * M_E * 0.25), accuracy: 0.04)
+
+        // a chain that stays where it is when a move is refused repeats its samples
+        let repeated = bell(5000, mean: 1, sd: 0.5, seed: 76).flatMap { [$0, $0, $0, $0] }
+        XCTAssertEqual(try XCTUnwrap(divergence(repeated, .normal(mean: 0, sd: 2))).value, known, accuracy: 0.05)
+        // (and may stay for long: where a stretch of the samples is all one value, the spacing is taken further out)
+        let stuck = Array(repeating: 1.0, count: 300) + bell(20000, mean: 1, sd: 0.5, seed: 80)
+        XCTAssertEqual(try XCTUnwrap(divergence(stuck, .normal(mean: 0, sd: 2))).value, known, accuracy: 0.08)
+
+        // what cannot be said
+        XCTAssertNil(divergence(narrow + [-3], .exponential(rate: 1, offset: 0)), "a sample where the prior has nothing")
+        XCTAssertNil(divergence(Array(repeating: 2.0, count: 500), .normal(mean: 0, sd: 2)), "a parameter that did not change")
+        XCTAssertNil(divergence(Array(narrow.prefix(20)), .normal(mean: 0, sd: 2)), "too few samples")
+        XCTAssertNil(PriorDivergence.estimate(values: narrow, hint: ParameterHint(), effectiveSampleSize: 20000), "no prior")
+
+        // an indicator: from the share of the samples that are 1
+        let indicator = ParameterHint(kind: .indicator, priorProbability: 0.5, prior: nil)
+        let flags = (0..<1000).map { $0 % 5 == 0 ? 0.0 : 1.0 }
+        let model = try XCTUnwrap(PriorDivergence.estimate(values: flags, hint: indicator, effectiveSampleSize: 1000))
+        XCTAssertEqual(model.value, 0.8 * log(1.6) + 0.2 * log(0.4), accuracy: 1e-9)
+        XCTAssertEqual(model.error, 1.96 * log(4.0) * (0.16 / 1000).squareRoot(), accuracy: 1e-9)
+        let always = try XCTUnwrap(PriorDivergence.estimate(values: Array(repeating: 1.0, count: 300), hint: indicator, effectiveSampleSize: 300))
+        XCTAssertEqual(always.value, log(2.0), accuracy: 1e-9)
+        XCTAssertNil(always.range)
+        XCTAssertEqual(always.text, "0.693 nats")
+
+        // in the picture of the parameter, and in the table of the summary
+        let d = ParameterDistribution.make(of: ParameterTrace(name: "mu", runs: [narrow]), burninFraction: 0,
+                                           hint: ParameterHint(kind: .real, priorProbability: nil, prior: .normal(mean: 0, sd: 2)))
+        XCTAssertEqual(try XCTUnwrap(d.divergence).value, bellDivergence.value, accuracy: 1e-9)
+        XCTAssertTrue(d.caption.contains("Divergence from the prior (Kullback-Leibler): "), d.caption)
+        XCTAssertNil(ParameterDistribution.make(of: ParameterTrace(name: "mu", runs: [narrow]), burninFraction: 0).divergence)
+
+        let numbers = NumberSet(frameOnCanvas: frame, analysis: analysis)
+        let summary = NumberSetSummary(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [numbers, summary]
+        try connect(numbers, to: summary, .numberSummary)
+        numbers.traces = [ParameterTrace(name: "Posterior", runs: [bell(2000, mean: -100, sd: 3, seed: 77)]),
+                          ParameterTrace(name: "mu", runs: [Array(narrow.prefix(2000))]),
+                          ParameterTrace(name: "nu", runs: [bell(2000, mean: 0, sd: 1, seed: 78).map { abs($0) }])]
+        XCTAssertFalse(summary.columns.contains { $0.id == "kl" }, "without a model there are no priors to be far from")
+        let modelTool = Model(frameOnCanvas: frame, analysis: analysis)
+        let chain = MCMC(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools += [modelTool, chain]
+        try connect(modelTool, to: chain, .purple)
+        try connect(chain, to: numbers, .parameterSamples)
+        let read = modelTool.readRev("""
+        mu ~ dnNormal(0.0, 2.0)
+        moves.append( mvSlide(mu, weight=1.0) )
+        nu ~ dnExponential(mu)
+        moves.append( mvScale(nu, weight=1.0) )
+        """)
+        XCTAssertTrue(read.problems.isEmpty, read.notesText)
+        let column = try XCTUnwrap(summary.columns.first { $0.id == "kl" })
+        XCTAssertEqual(column.title, "KL from prior")
+        let rows = summary.rows
+        XCTAssertEqual(rows.map { $0.name }, ["Posterior", "mu", "nu"])
+        XCTAssertEqual(try XCTUnwrap(rows[1].divergence).value, known, accuracy: 0.1)
+        XCTAssertEqual(column.value(rows[1]), summary.format(try XCTUnwrap(rows[1].divergence).value))
+        XCTAssertNil(rows[0].divergence, "not a variable of the model")
+        XCTAssertNil(rows[2].divergence, "its prior depends on another variable")
+        XCTAssertEqual(column.value(rows[2]), "–")
+        XCTAssertTrue(summary.tableText.hasPrefix("Parameter\tMean\tStd. dev.\tMedian\t95% HPD lower\t95% HPD upper\tESS\tKL from prior\n"), String(summary.tableText.prefix(120)))
+        // with the burn-in left out, it is of the samples that are left
+        numbers.traces = [ParameterTrace(name: "mu", runs: [bell(2000, mean: -6, sd: 0.1, seed: 79) + Array(narrow.prefix(2000))])]
+        numbers.burninFraction = 0.5
+        XCTAssertEqual(try XCTUnwrap(summary.rows[0].divergence).value, known, accuracy: 0.1)
+    }
+
     func testTheDiagnosticsOfARun() throws {
         // samples that follow one another closely: each is nine tenths of the one before, and a little more
         var walk: [Double] = [0]

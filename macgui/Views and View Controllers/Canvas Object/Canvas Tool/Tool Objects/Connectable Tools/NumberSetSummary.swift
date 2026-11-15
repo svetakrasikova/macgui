@@ -126,6 +126,9 @@ class NumberSetSummary: Connectable {
         var effectiveSampleSize: Double
         /// How well the runs of the parameter agree; not a number with a single run.
         var scaleReduction: Double
+        /// How far the posterior of the parameter is from its prior (the Kullback-Leibler
+        /// divergence); nil if the model gives no prior that says.
+        var divergence: PriorDivergence? = nil
     }
 
     func interval(of trace: ParameterTrace) -> (lower: Double, upper: Double) {
@@ -146,6 +149,8 @@ class NumberSetSummary: Connectable {
         var runsSeparately: Bool
         var intervalKind: IntervalKind
         var intervalLevel: Double
+        /// What the model says of the parameters, by their names: their priors.
+        var hints: [String: ParameterHint] = [:]
     }
 
     /// The summary of a snapshot, with what is said about it under the table.
@@ -165,7 +170,8 @@ class NumberSetSummary: Connectable {
     func snapshot() -> Snapshot {
         let source = self.source
         return Snapshot(isConnected: source != nil, samples: source?.traces ?? [], burninFraction: source?.burninFraction ?? 0,
-                        excluded: Set(excludedParameters), runsSeparately: runsSeparately, intervalKind: intervalKind, intervalLevel: intervalLevel)
+                        excluded: Set(excludedParameters), runsSeparately: runsSeparately, intervalKind: intervalKind, intervalLevel: intervalLevel,
+                        hints: hints(for: (source?.traces ?? []).map { $0.name }))
     }
 
     /// Work out the summary of a snapshot. Nothing of the tool is touched: this can run on any thread.
@@ -178,8 +184,11 @@ class NumberSetSummary: Connectable {
             case .highestDensity: bounds = trace.highestDensityInterval(level: snapshot.intervalLevel)
             case .equalTailed: bounds = trace.equalTailedInterval(level: snapshot.intervalLevel)
             }
+            let independent = trace.effectiveSampleSize
+            let divergence = snapshot.hints[trace.name].flatMap { PriorDivergence.estimate(values: trace.values, hint: $0, effectiveSampleSize: independent) }
             return Row(name: trace.name, run: run, mean: trace.mean, standardDeviation: trace.standardDeviation, median: trace.median,
-                       lower: bounds.lower, upper: bounds.upper, effectiveSampleSize: trace.effectiveSampleSize, scaleReduction: scaleReduction)
+                       lower: bounds.lower, upper: bounds.upper, effectiveSampleSize: independent, scaleReduction: scaleReduction,
+                       divergence: divergence)
         }
         var summary = Summary()
         for trace in traces {
@@ -249,6 +258,9 @@ class NumberSetSummary: Connectable {
             Column(id: "upper", title: "\(intervalName) upper", value: { [unowned self] in self.format($0.upper) }),
             Column(id: "ess", title: "ESS", value: { String(format: "%.0f", $0.effectiveSampleSize) }),
         ]
+        if sampledModel != nil {
+            columns.append(Column(id: "kl", title: "KL from prior", value: { [unowned self] in $0.divergence.map { self.format($0.value) } ?? "–" }))
+        }
         if hasSeveralRuns {
             columns.append(Column(id: "rhat", title: "R\u{0302}", value: { $0.scaleReduction.isNaN ? "–" : String(format: "%.3f", $0.scaleReduction) }))
         }
@@ -710,6 +722,12 @@ class NumberSetSummaryWindowController: NSWindowController, NSTableViewDataSourc
         if id == "ess", tool.isLow(effectiveSampleSize: rows[row].effectiveSampleSize) {
             field.textColor = .systemRed
             field.toolTip = String(format: "Below %.0f: the chain may not have run long enough for this parameter.", tool.lowESS)
+        }
+        if id == "kl" {
+            field.toolTip = rows[row].divergence.map {
+                "The Kullback-Leibler divergence of the posterior of this parameter from its prior: \($0.text). "
+                    + "Near zero, the data say little of the parameter."
+            } ?? "The model gives this parameter no prior that the divergence can be worked out from."
         }
         return field
     }
