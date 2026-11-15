@@ -66,12 +66,64 @@ enum ParameterKind: String {
     }
 }
 
+/// The prior a model gives a parameter, where it is one of the usual distributions with numbers
+/// for its parameters: drawn behind the posterior, to show what the data added.
+enum PriorDensity: Equatable {
+    case exponential(rate: Double, offset: Double)
+    case uniform(lower: Double, upper: Double)
+    case gamma(shape: Double, rate: Double)
+    case lognormal(mean: Double, sd: Double)
+    case normal(mean: Double, sd: Double)
+    case beta(alpha: Double, beta: Double)
+
+    func density(at x: Double) -> Double {
+        switch self {
+        case .exponential(let rate, let offset):
+            return x >= offset && rate > 0 ? rate * exp(-rate * (x - offset)) : 0
+        case .uniform(let lower, let upper):
+            return x >= lower && x <= upper && upper > lower ? 1 / (upper - lower) : 0
+        case .gamma(let shape, let rate):
+            guard x > 0, shape > 0, rate > 0 else { return 0 }
+            let kernel: Double = (shape - 1) * log(x) - rate * x
+            let constant: Double = shape * log(rate) - lgamma(shape)
+            return exp(kernel + constant)
+        case .lognormal(let mean, let sd):
+            guard x > 0, sd > 0 else { return 0 }
+            let z = (log(x) - mean) / sd
+            return exp(-0.5 * z * z) / (x * sd * (2 * Double.pi).squareRoot())
+        case .normal(let mean, let sd):
+            guard sd > 0 else { return 0 }
+            let z = (x - mean) / sd
+            return exp(-0.5 * z * z) / (sd * (2 * Double.pi).squareRoot())
+        case .beta(let a, let b):
+            guard x > 0, x < 1, a > 0, b > 0 else { return 0 }
+            let kernel: Double = (a - 1) * log(x) + (b - 1) * log(1 - x)
+            let constant: Double = lgamma(a + b) - lgamma(a) - lgamma(b)
+            return exp(kernel + constant)
+        }
+    }
+
+    var title: String {
+        func n(_ value: Double) -> String { return ParameterDistribution.format(value) }
+        switch self {
+        case .exponential(let rate, let offset): return "Exponential(\(n(rate)))" + (offset != 0 ? " + \(n(offset))" : "")
+        case .uniform(let lower, let upper): return "Uniform(\(n(lower)), \(n(upper)))"
+        case .gamma(let shape, let rate): return "Gamma(\(n(shape)), \(n(rate)))"
+        case .lognormal(let mean, let sd): return "Lognormal(\(n(mean)), \(n(sd)))"
+        case .normal(let mean, let sd): return "Normal(\(n(mean)), \(n(sd)))"
+        case .beta(let a, let b): return "Beta(\(n(a)), \(n(b)))"
+        }
+    }
+}
+
 /// What a model says of a parameter, for drawing its distribution.
 struct ParameterHint {
     var kind: ParameterKind?
     /// The prior probability of the value 1 of an indicator, or of the fixed value of a
     /// parameter that is at a fixed value with some probability (a reversible-jump mixture).
     var priorProbability: Double?
+    /// The prior density of the parameter, if the model gives it one that can be drawn.
+    var prior: PriorDensity?
 }
 
 // MARK: - The distribution, worked out
@@ -117,6 +169,33 @@ struct ParameterDistribution {
     var priorProbability: Double?
     var bayesFactor: Double?
 
+    /// The prior density, on the same scale as the density of the samples, and what it is called.
+    var priorCurve: [(x: Double, y: Double)] = []
+    var priorTitle: String?
+
+    /// Whether the picture is of the logarithm (to base 10) of the parameter: its densities are
+    /// then of that, and `low` and `high` too.
+    var isLog = false
+
+    /// Where a value is along the picture.
+    func position(_ value: Double) -> Double {
+        return isLog ? (value > 0 ? log10(value) : -.infinity) : value
+    }
+
+    /// How far each sample is tied to the ones before it: for each run, the correlation of the
+    /// samples with those 0, 1, 2, ... places earlier.
+    var autocorrelation: [[Double]] = []
+
+    /// How the summary settled as each run went on: after each stretch of a run (without its
+    /// burn-in), the mean of its samples so far and the interval that holds 95% of them.
+    var running: [[(index: Int, mean: Double, lower: Double, upper: Double)]] = []
+
+    /// How many independent samples the samples are worth.
+    var effectiveSampleSize = Double.nan
+    /// For an indicator: the range the posterior probability of 1 is in, given how few
+    /// independent samples there may be (95%).
+    var probabilityInterval: (lower: Double, upper: Double)?
+
     /// The samples in the order they were taken, run by run, with their burn-in: thinned for
     /// drawing, each point with its place in its run (from 0).
     var traces: [[(index: Int, value: Double)]] = []
@@ -128,8 +207,10 @@ struct ParameterDistribution {
     /// - Parameters:
     ///   - samples: the samples of the parameter, with their burn-in.
     ///   - run: the run to draw (from 1), or nil for all runs together.
+    ///   - logScale: draw a positive parameter by its logarithm.
     static func make(of samples: ParameterTrace, burninFraction: Double, run: Int? = nil, hint: ParameterHint = ParameterHint(),
-                     intervalKind: NumberSetSummary.IntervalKind = .highestDensity, intervalLevel: Double = 0.95) -> ParameterDistribution {
+                     intervalKind: NumberSetSummary.IntervalKind = .highestDensity, intervalLevel: Double = 0.95,
+                     logScale: Bool = false) -> ParameterDistribution {
         var result = ParameterDistribution()
         result.name = samples.name
         let all = run.map { $0 >= 1 && $0 <= samples.runs.count ? [samples.runs[$0 - 1]] : [] } ?? samples.runs
@@ -164,11 +245,20 @@ struct ParameterDistribution {
             result.kind = least >= 0 ? .positive : .real
         }
 
+        result.effectiveSampleSize = used.effectiveSampleSize
+        result.makeDiagnostics(kept)
         if result.kind.isWhole {
             result.makeBars(values, least: least, most: most)
-            if result.kind == .indicator, let prior = hint.priorProbability, prior > 0, prior < 1 {
+            if result.kind == .indicator {
                 let posterior = Double(values.filter { $0 == 1 }.count) / Double(values.count)
-                if posterior > 0, posterior < 1 { result.bayesFactor = (posterior / (1 - posterior)) / (prior / (1 - prior)) }
+                if let prior = hint.priorProbability, prior > 0, prior < 1, posterior > 0, posterior < 1 {
+                    result.bayesFactor = (posterior / (1 - posterior)) / (prior / (1 - prior))
+                }
+                // (samples that follow one another closely say less than as many independent ones would)
+                if result.effectiveSampleSize >= 1, posterior > 0, posterior < 1 {
+                    let error = 1.96 * (posterior * (1 - posterior) / result.effectiveSampleSize).squareRoot()
+                    result.probabilityInterval = (max(posterior - error, 0), min(posterior + error, 1))
+                }
             }
             return result
         }
@@ -186,8 +276,65 @@ struct ParameterDistribution {
                 result.bayesFactor = (share / (1 - share)) / (prior / (1 - prior))
             }
         }
-        result.makeDensity(rest, runs: kept.map { run in result.pointMass.map { mass in run.filter { $0 != mass.value } } ?? run }, all: values)
+        var runsOfRest = kept.map { run in result.pointMass.map { mass in run.filter { $0 != mass.value } } ?? run }
+        // by its logarithm, if that is asked for and can be: the parameter is positive in every sample that is drawn
+        if logScale, rest.allSatisfy({ $0 > 0 }) {
+            result.isLog = true
+            rest = rest.map { log10($0) }
+            runsOfRest = runsOfRest.map { $0.map { log10($0) } }
+        }
+        result.makeDensity(rest, runs: runsOfRest)
+        // the prior, on the grid of the density (of the logarithm, the density is that of the logarithm)
+        if let prior = hint.prior, !result.curve.isEmpty {
+            result.priorTitle = prior.title
+            result.priorCurve = result.curve.map { point in
+                if result.isLog {
+                    let x = pow(10, point.x)
+                    return (point.x, prior.density(at: x) * x * log(10))
+                }
+                return (point.x, prior.density(at: point.x))
+            }
+        }
         return result
+    }
+
+    /// The autocorrelation of each run, and how its mean and its spread settled as it went on.
+    private mutating func makeDiagnostics(_ runs: [[Double]]) {
+        autocorrelation = runs.map { run -> [Double] in
+            let n = run.count
+            guard n >= 10 else { return [] }
+            let mean = run.reduce(0, +) / Double(n)
+            let centred = run.map { $0 - mean }
+            let variance = centred.reduce(0) { $0 + $1 * $1 } / Double(n)
+            guard variance > 0 else { return [] }
+            return (0...min(100, n / 3)).map { lag in
+                var sum = 0.0
+                for index in 0..<(n - lag) { sum += centred[index] * centred[index + lag] }
+                return sum / Double(n) / variance
+            }
+        }
+        running = runs.map { run -> [(index: Int, mean: Double, lower: Double, upper: Double)] in
+            let n = run.count
+            guard n >= 10 else { return [] }
+            let stops = min(60, n)
+            var points: [(index: Int, mean: Double, lower: Double, upper: Double)] = []
+            var sum = 0.0, done = 0
+            for stop in 1...stops {
+                let end = Int((Double(stop) / Double(stops) * Double(n)).rounded())
+                guard end > done else { continue }
+                for index in done..<end { sum += run[index] }
+                done = end
+                // (the interval is of the samples so far, sorted: not asked of very long runs at every stop)
+                var lower = Double.nan, upper = Double.nan
+                if end >= 20, n <= 400_000 {
+                    let sorted = run[..<end].sorted()
+                    lower = sorted[Int(0.025 * Double(end - 1))]
+                    upper = sorted[Int((0.975 * Double(end - 1)).rounded(.up))]
+                }
+                points.append((end, sum / Double(end), lower, upper))
+            }
+            return points
+        }
     }
 
     /// A bar for each value; or, of more than sixty values, for each of sixty stretches of them.
@@ -209,11 +356,12 @@ struct ParameterDistribution {
     }
 
     /// The histogram and the smoothed density of the samples that are not at a fixed value.
-    private mutating func makeDensity(_ values: [Double], runs: [[Double]], all: [Double]) {
+    private mutating func makeDensity(_ values: [Double], runs: [[Double]]) {
         let sorted = values.sorted()
         guard let least = sorted.first, let most = sorted.last else { return }
-        let floor: Double? = kind == .positive || kind == .probability ? 0 : nil
-        let ceiling: Double? = kind == .probability ? 1 : nil
+        // (the logarithm of a positive number is any number)
+        let floor: Double? = !isLog && (kind == .positive || kind == .probability) ? 0 : nil
+        let ceiling: Double? = !isLog && kind == .probability ? 1 : nil
         let share = 1 - (pointMass?.probability ?? 0)       // of all the samples, those that are drawn as a density
         guard most > least else {
             // (all at one value besides the fixed one: a bar there)
@@ -240,8 +388,8 @@ struct ParameterDistribution {
         var from = least - 3 * bandwidth, to = most + 3 * bandwidth
         if let floor = floor { from = max(from, floor) }
         if let ceiling = ceiling { to = min(to, ceiling) }
-        if let mass = pointMass?.value { from = min(from, mass); to = max(to, mass) }
-        if kind == .probability { from = 0; to = 1 }
+        if let mass = pointMass?.value, !isLog { from = min(from, mass); to = max(to, mass) }
+        if kind == .probability, !isLog { from = 0; to = 1 }
         low = from
         high = to
 
@@ -314,6 +462,29 @@ struct ParameterDistribution {
         return points
     }
 
+    // MARK: The numbers behind the picture
+
+    /// What is drawn, as a table with a tab between columns: for taking into another program.
+    var tableText: String {
+        var lines: [String] = []
+        func n(_ value: Double) -> String { return String(format: "%.8g", value) }
+        if !bars.isEmpty {
+            lines.append("value\tprobability")
+            for bar in bars { lines.append((bar.lower == bar.upper ? n(bar.lower) : "\(n(bar.lower)) to \(n(bar.upper))") + "\t" + n(bar.probability)) }
+        } else {
+            if let mass = pointMass { lines.append("# share of the samples that are exactly \(n(mass.value)): \(n(mass.probability))") }
+            let x = isLog ? "log10(\(name))" : name
+            lines.append(([x, "density"] + runCurves.indices.map { "density of run \($0 + 1)" } + (priorCurve.isEmpty ? [] : ["prior density"])).joined(separator: "\t"))
+            for (index, point) in curve.enumerated() {
+                var cells = [n(point.x), n(point.y)]
+                for run in runCurves { cells.append(index < run.count ? n(run[index].y) : "") }
+                if !priorCurve.isEmpty { cells.append(index < priorCurve.count ? n(priorCurve[index].y) : "") }
+                lines.append(cells.joined(separator: "\t"))
+            }
+        }
+        return lines.joined(separator: "\n") + "\n"
+    }
+
     // MARK: Saying it
 
     static func format(_ value: Double, digits: Int = 4) -> String {
@@ -328,6 +499,9 @@ struct ParameterDistribution {
         if kind == .indicator {
             let one = bars.last?.probability ?? 0
             text += String(format: " Posterior probability of 1: %.3f; of 0: %.3f.", one, 1 - one)
+            if let range = probabilityInterval {
+                text += String(format: " With an effective sample size of %.0f, that of 1 is between %.3f and %.3f.", effectiveSampleSize, range.lower, range.upper)
+            }
         } else {
             text += " Mean \(ParameterDistribution.format(mean)), median \(ParameterDistribution.format(median)), "
                 + "\(intervalName) \(ParameterDistribution.format(lower)) to \(ParameterDistribution.format(upper))."
@@ -335,6 +509,8 @@ struct ParameterDistribution {
         if let mass = pointMass {
             text += String(format: " %.1f%% of the samples are exactly %@.", mass.probability * 100, ParameterDistribution.format(mass.value))
         }
+        if let prior = priorTitle { text += " Prior: \(prior) (dashed)." }
+        if isLog { text += " Drawn by its logarithm." }
         if let prior = priorProbability {
             let what = kind == .indicator ? "1" : (pointMass.map { ParameterDistribution.format($0.value) } ?? "the fixed value")
             text += String(format: " Prior probability of %@: %.3f.", what, prior)
@@ -354,6 +530,79 @@ final class ParameterDistributionView: NSView {
 
     var distribution = ParameterDistribution() {
         didSet { needsDisplay = true }
+    }
+
+    /// What the upper part of the picture shows.
+    enum Mode: Int {
+        /// The distribution of the samples.
+        case distribution
+        /// How far each sample is tied to the ones before it.
+        case autocorrelation
+        /// How the mean and the spread of the samples settled as the runs went on.
+        case running
+    }
+    var mode = Mode.distribution {
+        didSet { needsDisplay = true }
+    }
+
+    /// Called when the edge of the burn-in has been dragged to another place in the samples below
+    /// the picture: with the share of each run that is now burn-in.
+    var onBurninChange: ((Double) -> Void)?
+
+    /// Where the parts of the picture were last drawn, and where the pointer is over them.
+    private(set) var plotRect = NSRect.zero
+    private(set) var traceRect = NSRect.zero
+    private var pointer: NSPoint?
+    /// The share of a run that is burn-in while its edge is being dragged.
+    private(set) var draggedBurnin: Double?
+
+    // MARK: The pointer
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil))
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        pointer = convert(event.locationInWindow, from: nil)
+        needsDisplay = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        pointer = nil
+        needsDisplay = true
+    }
+
+    override func resetCursorRects() {
+        if !traceRect.isEmpty, onBurninChange != nil { addCursorRect(traceRect, cursor: .resizeLeftRight) }
+    }
+
+    /// The share of a run that a place across the samples below the picture stands for: at most nine tenths.
+    func burninFraction(at point: NSPoint) -> Double {
+        guard traceRect.width > 0 else { return 0 }
+        return min(max(Double((point.x - traceRect.minX) / traceRect.width), 0), 0.9)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        guard onBurninChange != nil, traceRect.insetBy(dx: -4, dy: -4).contains(point) else { return super.mouseDown(with: event) }
+        draggedBurnin = burninFraction(at: point)
+        needsDisplay = true
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard draggedBurnin != nil else { return super.mouseDragged(with: event) }
+        draggedBurnin = burninFraction(at: convert(event.locationInWindow, from: nil))
+        needsDisplay = true
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard let fraction = draggedBurnin else { return super.mouseUp(with: event) }
+        draggedBurnin = nil
+        needsDisplay = true
+        // (to a whole per cent, as the Number Set tool shows it)
+        onBurninChange?((fraction * 100).rounded() / 100)
     }
 
     /// The colours of the runs, in turn.
@@ -406,9 +655,126 @@ final class ParameterDistributionView: NSView {
         let left: CGFloat = 54, right: CGFloat = 16
         let plot = NSRect(x: left, y: traceHeight + 34, width: bounds.width - left - right, height: bounds.height - traceHeight - 34 - 16)
         guard plot.width > 40, plot.height > 40 else { return }
-        if d.kind.isWhole { drawBars(d, in: plot) } else { drawDensity(d, in: plot) }
-        if hasTrace {
-            drawTrace(d, in: NSRect(x: left, y: 22, width: plot.width, height: traceHeight - 24))
+        plotRect = plot
+        switch mode {
+        case .distribution:
+            if d.kind.isWhole { drawBars(d, in: plot) } else { drawDensity(d, in: plot) }
+        case .autocorrelation:
+            drawAutocorrelation(d, in: plot)
+        case .running:
+            drawRunning(d, in: plot)
+        }
+        let trace = hasTrace ? NSRect(x: left, y: 22, width: plot.width, height: traceHeight - 24) : .zero
+        if trace != traceRect {
+            traceRect = trace
+            window?.invalidateCursorRects(for: self)
+        }
+        if hasTrace { drawTrace(d, in: trace) }
+    }
+
+    /// What is under the pointer, said beside it: the value along the picture, and how high the picture is there.
+    private func drawReadout(_ text: String, at x: CGFloat, in rect: NSRect) {
+        NSColor.labelColor.withAlphaComponent(0.45).setStroke()
+        NSBezierPath.strokeLine(from: NSPoint(x: x, y: rect.minY), to: NSPoint(x: x, y: rect.maxY))
+        let string = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: NSColor.labelColor])
+        let size = string.size()
+        var origin = NSPoint(x: x + 6, y: rect.maxY - 28)
+        if origin.x + size.width + 6 > rect.maxX { origin.x = x - 6 - size.width }
+        NSColor.textBackgroundColor.withAlphaComponent(0.85).setFill()
+        NSRect(x: origin.x - 3, y: origin.y - 2, width: size.width + 6, height: size.height + 4).fill()
+        string.draw(at: origin)
+    }
+
+    private func runColor(_ index: Int) -> NSColor {
+        return ParameterDistributionView.runColors[index % ParameterDistributionView.runColors.count]
+    }
+
+    private func drawAutocorrelation(_ d: ParameterDistribution, in rect: NSRect) {
+        let longest = d.autocorrelation.map { $0.count }.max() ?? 0
+        guard longest > 1 else {
+            draw("Too few samples, or samples that are all alike", at: NSPoint(x: rect.midX, y: rect.midY))
+            return
+        }
+        let least = min(d.autocorrelation.flatMap { $0 }.min() ?? 0, -0.1)
+        let x: (Double) -> CGFloat = { rect.minX + CGFloat($0 / Double(longest - 1)) * rect.width }
+        let y: (Double) -> CGFloat = { rect.minY + CGFloat(($0 - least) / (1 - least)) * rect.height }
+        frame(rect)
+        for mark in ParameterDistributionView.ticks(from: 0, to: Double(longest - 1), wanted: max(Int(rect.width / 80), 2)) where mark == mark.rounded() {
+            NSColor.separatorColor.setStroke()
+            NSBezierPath.strokeLine(from: NSPoint(x: x(mark), y: rect.minY), to: NSPoint(x: x(mark), y: rect.minY - 4))
+            draw(String(Int(mark)), at: NSPoint(x: x(mark), y: rect.minY - 17))
+        }
+        for mark in ParameterDistributionView.ticks(from: least, to: 1, wanted: max(Int(rect.height / 50), 2)) {
+            NSColor.separatorColor.withAlphaComponent(mark == 0 ? 1 : 0.35).setStroke()
+            NSBezierPath.strokeLine(from: NSPoint(x: rect.minX, y: y(mark)), to: NSPoint(x: rect.maxX, y: y(mark)))
+            draw(ParameterDistribution.format(mark, digits: 3), at: NSPoint(x: rect.minX - 6, y: y(mark) - 6), align: .right)
+        }
+        for (index, run) in d.autocorrelation.enumerated() where run.count > 1 {
+            let path = NSBezierPath()
+            path.move(to: NSPoint(x: x(0), y: y(run[0])))
+            for (lag, value) in run.enumerated().dropFirst() { path.line(to: NSPoint(x: x(Double(lag)), y: y(value))) }
+            path.lineWidth = 1.5
+            runColor(index).setStroke()
+            path.stroke()
+        }
+        draw("correlation of the samples with those this many places before them", at: NSPoint(x: rect.maxX, y: rect.maxY - 12), align: .right)
+        if let pointer = pointer, rect.contains(pointer) {
+            let lag = Int((Double((pointer.x - rect.minX) / rect.width) * Double(longest - 1)).rounded())
+            let values = d.autocorrelation.compactMap { lag < $0.count ? String(format: "%.3f", $0[lag]) : nil }
+            drawReadout("\(lag) before: " + values.joined(separator: ", "), at: x(Double(lag)), in: rect)
+        }
+    }
+
+    private func drawRunning(_ d: ParameterDistribution, in rect: NSRect) {
+        let points = d.running.flatMap { $0 }
+        guard let last = d.running.map({ $0.last?.index ?? 0 }).max(), last > 1, !points.isEmpty else {
+            draw("Too few samples", at: NSPoint(x: rect.midX, y: rect.midY))
+            return
+        }
+        // an indicator: the share of the samples so far that are 1, between 0 and 1
+        let isShare = d.kind == .indicator
+        var low = isShare ? 0 : (points.map { $0.lower.isNaN ? $0.mean : $0.lower }.min() ?? 0)
+        var high = isShare ? 1 : (points.map { $0.upper.isNaN ? $0.mean : $0.upper }.max() ?? 1)
+        if high == low { high += 1; low -= 1 }
+        let pad = isShare ? 0 : (high - low) * 0.05
+        low -= pad
+        high += pad
+        let x: (Int) -> CGFloat = { rect.minX + CGFloat($0) / CGFloat(last) * rect.width }
+        let y: (Double) -> CGFloat = { rect.minY + CGFloat(($0 - low) / (high - low)) * rect.height }
+        frame(rect)
+        for mark in ParameterDistributionView.ticks(from: low, to: high, wanted: max(Int(rect.height / 50), 2)) {
+            NSColor.separatorColor.withAlphaComponent(0.35).setStroke()
+            NSBezierPath.strokeLine(from: NSPoint(x: rect.minX, y: y(mark)), to: NSPoint(x: rect.maxX, y: y(mark)))
+            draw(ParameterDistribution.format(mark, digits: 3), at: NSPoint(x: rect.minX - 6, y: y(mark) - 6), align: .right)
+        }
+        for (index, run) in d.running.enumerated() where run.count > 1 {
+            let color = runColor(index)
+            // the interval that holds 95% of the samples so far, as a band
+            let banded = run.filter { !$0.lower.isNaN && !$0.upper.isNaN }
+            if !isShare, banded.count > 1 {
+                let band = NSBezierPath()
+                band.move(to: NSPoint(x: x(banded[0].index), y: y(banded[0].upper)))
+                for point in banded.dropFirst() { band.line(to: NSPoint(x: x(point.index), y: y(point.upper))) }
+                for point in banded.reversed() { band.line(to: NSPoint(x: x(point.index), y: y(point.lower))) }
+                band.close()
+                color.withAlphaComponent(0.12).setFill()
+                band.fill()
+            }
+            let line = NSBezierPath()
+            line.move(to: NSPoint(x: x(run[0].index), y: y(run[0].mean)))
+            for point in run.dropFirst() { line.line(to: NSPoint(x: x(point.index), y: y(point.mean))) }
+            line.lineWidth = 1.8
+            color.setStroke()
+            line.stroke()
+        }
+        draw(isShare ? "share of the samples so far that are 1, run by run" : "mean of the samples so far (line) and the range of 95% of them (band), run by run",
+             at: NSPoint(x: rect.maxX, y: rect.maxY - 12), align: .right)
+        draw("1", at: NSPoint(x: rect.minX, y: rect.minY - 17), align: .left)
+        draw("sample \(last) after the burn-in", at: NSPoint(x: rect.maxX, y: rect.minY - 17), align: .right)
+        if let pointer = pointer, rect.contains(pointer) {
+            let at = Int((Double((pointer.x - rect.minX) / rect.width) * Double(last)).rounded())
+            let values = d.running.compactMap { run in run.min { abs($0.index - at) < abs($1.index - at) }.map { ParameterDistribution.format($0.mean) } }
+            drawReadout("after \(at): " + values.joined(separator: ", "), at: pointer.x, in: rect)
         }
     }
 
@@ -423,7 +789,8 @@ final class ParameterDistributionView: NSView {
     }
 
     /// The marks along the bottom of a plot, and the lines up the side.
-    private func drawAxes(in rect: NSRect, low: Double, high: Double, top: Double, x: (Double) -> CGFloat, y: (Double) -> CGFloat, wholeNumbers: Bool = false) {
+    private func drawAxes(in rect: NSRect, low: Double, high: Double, top: Double, x: (Double) -> CGFloat, y: (Double) -> CGFloat, wholeNumbers: Bool = false,
+                          isLog: Bool = false) {
         frame(rect)
         var marks = ParameterDistributionView.ticks(from: low, to: high, wanted: max(Int(rect.width / 80), 2))
         if wholeNumbers { marks = marks.filter { $0 == $0.rounded() } }
@@ -431,7 +798,7 @@ final class ParameterDistributionView: NSView {
             let at = x(mark)
             NSColor.separatorColor.setStroke()
             NSBezierPath.strokeLine(from: NSPoint(x: at, y: rect.minY), to: NSPoint(x: at, y: rect.minY - 4))
-            draw(ParameterDistribution.format(mark), at: NSPoint(x: at, y: rect.minY - 17))
+            draw(ParameterDistribution.format(isLog ? pow(10, mark) : mark, digits: isLog ? 3 : 4), at: NSPoint(x: at, y: rect.minY - 17))
         }
         for mark in ParameterDistributionView.ticks(from: 0, to: top, wanted: max(Int(rect.height / 50), 2)) {
             let at = y(mark)
@@ -443,8 +810,8 @@ final class ParameterDistributionView: NSView {
 
     /// The mean and the median, as lines across the plot with their names at the top.
     private func drawCentre(_ d: ParameterDistribution, in rect: NSRect, x: (Double) -> CGFloat) {
-        for (value, name, dashed) in [(d.mean, "mean", false), (d.median, "median", true)] where value.isFinite {
-            let at = x(value)
+        for (value, name, dashed) in [(d.mean, "mean", false), (d.median, "median", true)] where value.isFinite && d.position(value).isFinite {
+            let at = x(d.position(value))
             guard at >= rect.minX - 0.5, at <= rect.maxX + 0.5 else { continue }
             let line = NSBezierPath()
             line.move(to: NSPoint(x: at, y: rect.minY))
@@ -478,7 +845,7 @@ final class ParameterDistributionView: NSView {
         guard top > 0, d.high > d.low else { return }
         let x: (Double) -> CGFloat = { plot.minX + CGFloat(($0 - d.low) / (d.high - d.low)) * plot.width }
         let y: (Double) -> CGFloat = { plot.minY + CGFloat($0 / top) * plot.height }
-        drawAxes(in: plot, low: d.low, high: d.high, top: top, x: x, y: y)
+        drawAxes(in: plot, low: d.low, high: d.high, top: top, x: x, y: y, isLog: d.isLog)
 
         // the histogram, pale
         NSColor.systemBlue.withAlphaComponent(0.18).setFill()
@@ -487,7 +854,8 @@ final class ParameterDistributionView: NSView {
         }
         // the credible interval, shaded under the curve
         if !d.curve.isEmpty, d.lower.isFinite, d.upper.isFinite, d.upper > d.lower {
-            let inside = d.curve.filter { $0.x >= d.lower && $0.x <= d.upper }
+            let from = d.position(d.lower), to = d.position(d.upper)
+            let inside = d.curve.filter { $0.x >= from && $0.x <= to }
             if let first = inside.first, let last = inside.last {
                 let area = NSBezierPath()
                 area.move(to: NSPoint(x: x(first.x), y: plot.minY))
@@ -513,7 +881,28 @@ final class ParameterDistributionView: NSView {
             stroke(run, color: ParameterDistributionView.runColors[index % ParameterDistributionView.runColors.count].withAlphaComponent(0.8), width: 1)
         }
         stroke(d.curve, color: d.runCurves.isEmpty ? .systemBlue : .labelColor, width: 2)
+        // the prior, dashed, and no higher than the picture
+        if d.priorCurve.count > 1 {
+            NSGraphicsContext.saveGraphicsState()
+            NSBezierPath(rect: plot).addClip()
+            let path = NSBezierPath()
+            path.move(to: NSPoint(x: x(d.priorCurve[0].x), y: y(d.priorCurve[0].y)))
+            for point in d.priorCurve.dropFirst() { path.line(to: NSPoint(x: x(point.x), y: y(point.y))) }
+            path.lineWidth = 1.5
+            path.setLineDash([6, 4], count: 2, phase: 0)
+            NSColor.systemGray.setStroke()
+            path.stroke()
+            NSGraphicsContext.restoreGraphicsState()
+            draw("prior (dashed)", at: NSPoint(x: plot.maxX - 4, y: plot.maxY - 26), align: .right)
+        }
         drawCentre(d, in: plot, x: x)
+        if let pointer = pointer, plot.contains(pointer), !d.curve.isEmpty {
+            let at = d.low + Double((pointer.x - plot.minX) / plot.width) * (d.high - d.low)
+            if let nearest = d.curve.min(by: { abs($0.x - at) < abs($1.x - at) }) {
+                let value = d.isLog ? pow(10, nearest.x) : nearest.x
+                drawReadout("\(ParameterDistribution.format(value)): density \(ParameterDistribution.format(nearest.y, digits: 3))", at: x(nearest.x), in: plot)
+            }
+        }
     }
 
     private func drawBars(_ d: ParameterDistribution, in rect: NSRect) {
@@ -535,7 +924,28 @@ final class ParameterDistributionView: NSView {
                 draw(String(format: "%.3f", bar.probability), at: NSPoint(x: box.midX, y: min(box.maxY + 3, rect.maxY - 12)), color: .labelColor)
             }
         }
+        // the prior probabilities of an indicator, as marks across its bars
+        if d.kind == .indicator, let prior = d.priorProbability, d.bars.count == 2 {
+            for (bar, share) in zip(d.bars, [1 - prior, prior]) where share <= top {
+                let from = x(bar.lower - 0.5), to = x(bar.upper + 0.5)
+                let line = NSBezierPath()
+                line.move(to: NSPoint(x: from + (to - from) * 0.15, y: y(share)))
+                line.line(to: NSPoint(x: to - (to - from) * 0.15, y: y(share)))
+                line.lineWidth = 1.5
+                line.setLineDash([6, 4], count: 2, phase: 0)
+                NSColor.systemGray.setStroke()
+                line.stroke()
+            }
+            draw("prior (dashed)", at: NSPoint(x: rect.maxX - 4, y: rect.maxY - 12), align: .right)
+        }
         if d.kind != .indicator { drawCentre(d, in: rect, x: x) }
+        if let pointer = pointer, rect.contains(pointer) {
+            let at = d.low + Double((pointer.x - rect.minX) / rect.width) * (d.high - d.low)
+            if let bar = d.bars.first(where: { at >= $0.lower - 0.5 && at < $0.upper + 0.5 }) {
+                let value = bar.lower == bar.upper ? ParameterDistribution.format(bar.lower) : "\(ParameterDistribution.format(bar.lower)) to \(ParameterDistribution.format(bar.upper))"
+                drawReadout("\(value): \(String(format: "%.4f", bar.probability))", at: x((bar.lower + bar.upper) / 2), in: rect)
+            }
+        }
     }
 
     private func drawTrace(_ d: ParameterDistribution, in rect: NSRect) {
@@ -549,10 +959,12 @@ final class ParameterDistributionView: NSView {
         let y: (Double) -> CGFloat = { rect.minY + CGFloat(($0 - low) / (high - low)) * rect.height }
         frame(rect)
         // the burn-in of the longest run, greyed
-        if let burnin = d.burninLengths.max(), burnin > 0 {
-            NSColor.systemGray.withAlphaComponent(0.16).setFill()
+        // (as it is being dragged, where it is dragged to)
+        let burnin = draggedBurnin.map { Int($0 * Double(longest - 1)) } ?? d.burninLengths.max() ?? 0
+        if burnin > 0 {
+            NSColor.systemGray.withAlphaComponent(draggedBurnin == nil ? 0.16 : 0.3).setFill()
             NSRect(x: rect.minX, y: rect.minY, width: x(burnin) - rect.minX, height: rect.height).fill()
-            draw("burn-in", at: NSPoint(x: rect.minX + 4, y: rect.maxY - 13), align: .left)
+            draw(draggedBurnin.map { String(format: "burn-in %.0f%%", $0 * 100) } ?? "burn-in", at: NSPoint(x: rect.minX + 4, y: rect.maxY - 13), align: .left)
         }
         for (index, run) in d.traces.enumerated() where run.count > 1 {
             let path = NSBezierPath()
@@ -566,6 +978,11 @@ final class ParameterDistributionView: NSView {
         draw(ParameterDistribution.format(low + pad, digits: 3), at: NSPoint(x: rect.minX - 6, y: rect.minY - 2), align: .right)
         draw("1", at: NSPoint(x: rect.minX, y: rect.minY - 15), align: .left)
         draw("sample \(longest)", at: NSPoint(x: rect.maxX, y: rect.minY - 15), align: .right)
+        if let pointer = pointer, rect.contains(pointer), draggedBurnin == nil {
+            let at = Int((Double((pointer.x - rect.minX) / rect.width) * Double(longest - 1)).rounded())
+            let values = d.traces.compactMap { run in run.min { abs($0.index - at) < abs($1.index - at) }.map { ParameterDistribution.format($0.value) } }
+            drawReadout("sample \(at + 1): " + values.joined(separator: ", "), at: pointer.x, in: rect)
+        }
     }
 }
 
@@ -581,7 +998,35 @@ final class ParameterDistributionWindowController: NSWindowController {
     let run: Int?
     let picture = ParameterDistributionView()
     private let captionLabel = NSTextField(wrappingLabelWithString: "")
+    /// What the model says of the parameter.
     private(set) var hint = ParameterHint()
+
+    /// Which picture is shown: the distribution, the autocorrelation, or how the runs settled.
+    let modeControl = NSSegmentedControl(labels: ["Distribution", "Autocorrelation", "Running mean"], trackingMode: .selectOne, target: nil, action: nil)
+    /// Whether a positive parameter is drawn by its logarithm.
+    let logBox = NSButton(checkboxWithTitle: "Log scale", target: nil, action: nil)
+    /// The kind of number the parameter is drawn as: as the model and the samples say, or as chosen here.
+    let kindPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    static let kindChoices: [ParameterKind?] = [nil, .real, .positive, .probability, .integer, .natural, .indicator]
+    var kindOverride: ParameterKind? {
+        didSet {
+            kindPopup.selectItem(at: ParameterDistributionWindowController.kindChoices.firstIndex { $0 == kindOverride } ?? 0)
+            reload()
+        }
+    }
+    var drawsLogScale = false {
+        didSet {
+            logBox.state = drawsLogScale ? .on : .off
+            reload()
+        }
+    }
+    var mode: ParameterDistributionView.Mode {
+        get { return picture.mode }
+        set {
+            picture.mode = newValue
+            modeControl.selectedSegment = newValue.rawValue
+        }
+    }
 
     init(tool: NumberSetSummary, parameter: String, run: Int?) {
         self.tool = tool
@@ -599,9 +1044,30 @@ final class ParameterDistributionWindowController: NSWindowController {
         captionLabel.isSelectable = true
         let copy = NSButton(title: "Copy Picture", target: self, action: #selector(copyPicture(_:)))
         let export = NSButton(title: "Export PDF…", target: self, action: #selector(exportPicture(_:)))
-        let buttons = NSStackView(views: [copy, export])
+        let exportData = NSButton(title: "Export Data…", target: self, action: #selector(exportData(_:)))
+        let buttons = NSStackView(views: [copy, export, exportData])
         buttons.orientation = .horizontal
-        let stack = NSStackView(views: [picture, captionLabel, buttons])
+        modeControl.target = self
+        modeControl.action = #selector(modeChosen(_:))
+        modeControl.selectedSegment = 0
+        logBox.target = self
+        logBox.action = #selector(logToggled(_:))
+        logBox.toolTip = "Draw a positive parameter by its logarithm: for one that ranges over several powers of ten"
+        for kind in ParameterDistributionWindowController.kindChoices {
+            kindPopup.addItem(withTitle: kind.map { "As " + ($0 == .integer || $0 == .indicator ? "an " : "a ") + $0.title } ?? "As the model and the samples say")
+        }
+        kindPopup.target = self
+        kindPopup.action = #selector(kindChosen(_:))
+        kindPopup.toolTip = "The kind of number the parameter is drawn as"
+        let controls = NSStackView(views: [modeControl, logBox, kindPopup])
+        controls.orientation = .horizontal
+        controls.spacing = 12
+        picture.onBurninChange = { [weak self] fraction in
+            // the burn-in is that of the Number Set tool: every summary of its samples follows
+            self?.tool.source?.burninFraction = fraction
+            self?.reload()
+        }
+        let stack = NSStackView(views: [controls, picture, captionLabel, buttons])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 8
@@ -645,6 +1111,16 @@ final class ParameterDistributionWindowController: NSWindowController {
     private func show(_ distribution: ParameterDistribution) {
         picture.distribution = distribution
         captionLabel.stringValue = distribution.caption
+            + (picture.onBurninChange != nil && distribution.count > 0 ? " Drag across the samples below the picture to set the burn-in." : "")
+        // (the logarithm is of a positive number that is drawn as a density)
+        logBox.isEnabled = !distribution.kind.isWhole && (distribution.isLog || distribution.low >= 0)
+    }
+
+    /// What the model says of the parameter, with the kind chosen in the window in place of the model's.
+    private var hintInUse: ParameterHint {
+        var hint = self.hint
+        if let chosen = kindOverride { hint.kind = chosen }
+        return hint
     }
 
     /// Work the distribution out now, and show it.
@@ -653,7 +1129,37 @@ final class ParameterDistributionWindowController: NSWindowController {
             show(ParameterDistribution())
             return
         }
-        show(ParameterDistribution.make(of: now.samples, burninFraction: now.burnin, run: run, hint: hint, intervalKind: now.kind, intervalLevel: now.level))
+        show(ParameterDistribution.make(of: now.samples, burninFraction: now.burnin, run: run, hint: hintInUse, intervalKind: now.kind, intervalLevel: now.level,
+                                        logScale: drawsLogScale))
+    }
+
+    @objc func modeChosen(_ sender: Any?) {
+        picture.mode = ParameterDistributionView.Mode(rawValue: modeControl.selectedSegment) ?? .distribution
+    }
+
+    @objc func logToggled(_ sender: Any?) {
+        drawsLogScale = logBox.state == .on
+    }
+
+    @objc func kindChosen(_ sender: Any?) {
+        let index = kindPopup.indexOfSelectedItem
+        kindOverride = index >= 0 && index < ParameterDistributionWindowController.kindChoices.count ? ParameterDistributionWindowController.kindChoices[index] : nil
+    }
+
+    @objc func exportData(_ sender: Any?) {
+        guard let window = self.window else { return }
+        let text = picture.distribution.tableText
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = parameter.replacingOccurrences(of: "/", with: "_") + ".tsv"
+        panel.allowedContentTypes = [UTType.tabSeparatedText, UTType.plainText]
+        panel.beginSheetModal(for: window) { response in
+            guard response == .OK, let url = panel.url else { return }
+            do {
+                try text.write(to: url, atomically: true, encoding: .utf8)
+            } catch {
+                NSAlert(error: error).beginSheetModal(for: window, completionHandler: nil)
+            }
+        }
     }
 
     /// Works the distribution out in the background as samples arrive.
@@ -661,9 +1167,10 @@ final class ParameterDistributionWindowController: NSWindowController {
         let refresher = BackgroundRefresher()
         refresher.makeJob = { [weak self] in
             guard let self = self, self.window?.isVisible == true, let now = self.snapshot() else { return nil }
-            let run = self.run, hint = self.hint
+            let run = self.run, hint = self.hintInUse, logScale = self.drawsLogScale
             return {
-                let made = ParameterDistribution.make(of: now.samples, burninFraction: now.burnin, run: run, hint: hint, intervalKind: now.kind, intervalLevel: now.level)
+                let made = ParameterDistribution.make(of: now.samples, burninFraction: now.burnin, run: run, hint: hint, intervalKind: now.kind, intervalLevel: now.level,
+                                                      logScale: logScale)
                 return { [weak self] in self?.show(made) }
             }
         }
@@ -743,11 +1250,54 @@ extension NumberSetSummary {
             default: return nil
             }
         }
-        if distribution == "dnBernoulli" {
+        /// The numbers of a parameter that is several numbers (the concentrations of a Dirichlet distribution).
+        func numbers(_ name: String) -> [Double]? {
+            guard let parameters = node.distribution?.parameters, let index = parameters.firstIndex(where: { $0.name == name }),
+                  index < node.distributionParameters.count else { return nil }
+            var written: String?
+            switch node.distributionParameters[index] {
+            case let values as [NSNumber]: return values.map { $0.doubleValue }
+            case let constant as ModelNode where constant.nodeType == .constant:
+                if let values = constant.constantValue as? [NSNumber] { return values.map { $0.doubleValue } }
+                if let bundle = constant.constantValue as? TypeBundle {
+                    if let values = bundle.value as? [NSNumber] { return values.map { $0.doubleValue } }
+                    written = bundle.valueString
+                }
+            case let literal as RevLiteral: written = literal.text
+            default: break
+            }
+            // (written out: v(1, 1, 1, 1), or [1.0, 1.0])
+            guard var text = written?.trimmingCharacters(in: .whitespaces) else { return nil }
+            for start in ["v(", "simplex(", "["] where text.hasPrefix(start) { text = String(text.dropFirst(start.count).dropLast()) }
+            let values = text.split(separator: ",").map { Double($0.trimmingCharacters(in: .whitespaces)) }
+            return values.isEmpty || values.contains(where: { $0 == nil }) ? nil : values.compactMap { $0 }
+        }
+        switch distribution {
+        case "dnBernoulli":
             hint.kind = .indicator
             hint.priorProbability = number("p")
-        } else if distribution == "dnReversibleJumpMixture" || distribution == "dnRJMixture" {
+        case "dnReversibleJumpMixture", "dnRJMixture":
             hint.priorProbability = number("p")
+        case "dnExponential":
+            if let rate = number("lambda"), rate > 0 { hint.prior = .exponential(rate: rate, offset: number("offset") ?? 0) }
+        case "dnUniform":
+            if let lower = number("lower"), let upper = number("upper"), upper > lower { hint.prior = .uniform(lower: lower, upper: upper) }
+        case "dnGamma":
+            if let shape = number("shape"), let rate = number("rate"), shape > 0, rate > 0 { hint.prior = .gamma(shape: shape, rate: rate) }
+        case "dnLognormal":
+            if let mean = number("mean"), let sd = number("sd"), sd > 0 { hint.prior = .lognormal(mean: mean, sd: sd) }
+        case "dnNormal":
+            if let mean = number("mean"), let sd = number("sd"), sd > 0 { hint.prior = .normal(mean: mean, sd: sd) }
+        case "dnBeta":
+            if let a = number("alpha"), let b = number("beta"), a > 0, b > 0 { hint.prior = .beta(alpha: a, beta: b) }
+        case "dnDirichlet":
+            // one element of it, alone, is Beta: its own concentration against the sum of the others
+            if let alpha = numbers("alpha"), let open = parameter.firstIndex(of: "["), let close = parameter.lastIndex(of: "]"),
+               let element = Int(parameter[parameter.index(after: open)..<close]), element >= 1, element <= alpha.count, alpha.allSatisfy({ $0 > 0 }), alpha.count >= 2 {
+                hint.prior = .beta(alpha: alpha[element - 1], beta: alpha.reduce(0, +) - alpha[element - 1])
+            }
+        default:
+            break
         }
         if let prior = hint.priorProbability, !(prior > 0 && prior < 1) { hint.priorProbability = nil }
         return hint

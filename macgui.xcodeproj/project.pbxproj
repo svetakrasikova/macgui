@@ -197,6 +197,7 @@
 		C0FFEE0000000000000000C2 /* MCMCEditors.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE0000000000000000C1 /* MCMCEditors.swift */; };
 		C0FFEE0000000000000000D2 /* NumberSetSummary.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE0000000000000000D1 /* NumberSetSummary.swift */; };
 		C0FFEE000000000000000B02 /* ParameterDistribution.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000B01 /* ParameterDistribution.swift */; };
+		C0FFEE000000000000000B04 /* ParameterPlots.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000B03 /* ParameterPlots.swift */; };
 		C0FFEE0000000000000000D4 /* TreeSetSummary.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE0000000000000000D3 /* TreeSetSummary.swift */; };
 		C0FFEE0000000000000000D6 /* SummaryToolTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE0000000000000000D5 /* SummaryToolTests.swift */; };
 		C0FFEE0000000000000000E2 /* EditorChangeTracker.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE0000000000000000E1 /* EditorChangeTracker.swift */; };
@@ -432,6 +433,7 @@
 		C0FFEE0000000000000000C1 /* MCMCEditors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MCMCEditors.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/MCMC Tool/MCMCEditors.swift"; sourceTree = SOURCE_ROOT; };
 		C0FFEE0000000000000000D1 /* NumberSetSummary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NumberSetSummary.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/NumberSetSummary.swift"; sourceTree = SOURCE_ROOT; };
 		C0FFEE000000000000000B01 /* ParameterDistribution.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ParameterDistribution.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/MCMC Tool/ParameterDistribution.swift"; sourceTree = SOURCE_ROOT; };
+		C0FFEE000000000000000B03 /* ParameterPlots.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ParameterPlots.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/MCMC Tool/ParameterPlots.swift"; sourceTree = SOURCE_ROOT; };
 		C0FFEE0000000000000000D3 /* TreeSetSummary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TreeSetSummary.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/TreeSetSummary.swift"; sourceTree = SOURCE_ROOT; };
 		C0FFEE0000000000000000D5 /* SummaryToolTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SummaryToolTests.swift; sourceTree = "<group>"; };
 		C0FFEE0000000000000000E1 /* EditorChangeTracker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = EditorChangeTracker.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/Model Tool/EditorChangeTracker.swift"; sourceTree = SOURCE_ROOT; };
@@ -509,6 +511,7 @@
 				C0FFEE0000000000000000E1 /* EditorChangeTracker.swift */,
 				C0FFEE0000000000000000D1 /* NumberSetSummary.swift */,
 				C0FFEE000000000000000B01 /* ParameterDistribution.swift */,
+				C0FFEE000000000000000B03 /* ParameterPlots.swift */,
 				C0FFEE0000000000000000D3 /* TreeSetSummary.swift */,
 				C0FFEE0000000000000000C1 /* MCMCEditors.swift */,
 				C0FFEE0000000000000000B1 /* AnalysisIssuesWindowController.swift */,
@@ -1246,6 +1249,7 @@
 				C0FFEE0000000000000000E2 /* EditorChangeTracker.swift in Sources */,
 				C0FFEE0000000000000000D2 /* NumberSetSummary.swift in Sources */,
 				C0FFEE000000000000000B02 /* ParameterDistribution.swift in Sources */,
+				C0FFEE000000000000000B04 /* ParameterPlots.swift in Sources */,
 				C0FFEE0000000000000000D4 /* TreeSetSummary.swift in Sources */,
 				C0FFEE0000000000000000C2 /* MCMCEditors.swift in Sources */,
 				C0FFEE0000000000000000B2 /* AnalysisIssuesWindowController.swift in Sources */,

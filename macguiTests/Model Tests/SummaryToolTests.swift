@@ -860,6 +860,289 @@ class SummaryToolTests: XCTestCase {
         XCTAssertTrue(alpha.window?.contentView?.subviews.isEmpty == false)
     }
 
+    // MARK: - More pictures: the prior, the diagnostics, two parameters, several parameters
+
+    func picture(of view: NSView, named name: String) throws {
+        let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        try bitmap.representation(using: .png, properties: [:])?.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("distribution-\(name).png"))
+    }
+
+    func testThePriorIsDrawnWithThePosterior() throws {
+        // the usual priors are densities: each has an area of one
+        func area(_ prior: PriorDensity, from low: Double, to high: Double) -> Double {
+            let steps = 20000, width = (high - low) / Double(steps)
+            return (0..<steps).reduce(0) { $0 + prior.density(at: low + (Double($1) + 0.5) * width) * width }
+        }
+        XCTAssertEqual(area(.exponential(rate: 2, offset: 0), from: 0, to: 20), 1, accuracy: 1e-3)
+        XCTAssertEqual(area(.uniform(lower: -1, upper: 3), from: -2, to: 4), 1, accuracy: 1e-3)
+        XCTAssertEqual(area(.gamma(shape: 2.5, rate: 1.5), from: 0, to: 40), 1, accuracy: 1e-3)
+        XCTAssertEqual(area(.lognormal(mean: 0.2, sd: 0.5), from: 0, to: 60), 1, accuracy: 1e-3)
+        XCTAssertEqual(area(.normal(mean: 1, sd: 2), from: -20, to: 22), 1, accuracy: 1e-3)
+        XCTAssertEqual(area(.beta(alpha: 2, beta: 5), from: 0, to: 1), 1, accuracy: 1e-3)
+        XCTAssertEqual(PriorDensity.exponential(rate: 2, offset: 0).density(at: 0.5), 2 * exp(-1), accuracy: 1e-12)
+        XCTAssertEqual(PriorDensity.beta(alpha: 1, beta: 3).density(at: 0.5), 3 * 0.25, accuracy: 1e-9, "Beta(1, 3) is 3(1-x)^2")
+
+        // the model says what the prior of each parameter is
+        let model = Model(frameOnCanvas: frame, analysis: analysis)
+        let chain = MCMC(frameOnCanvas: frame, analysis: analysis)
+        let numbers = NumberSet(frameOnCanvas: frame, analysis: analysis)
+        let summary = NumberSetSummary(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [model, chain, numbers, summary]
+        try connect(model, to: chain, .purple)
+        try connect(chain, to: numbers, .parameterSamples)
+        try connect(numbers, to: summary, .numberSummary)
+        let read = model.readRev("""
+        alpha ~ dnExponential(2.0)
+        moves.append( mvScale(alpha, weight=1.0) )
+        beta ~ dnUniform(0, 10)
+        moves.append( mvSlide(beta, weight=1.0) )
+        kappa ~ dnGamma(2.0, 0.5)
+        moves.append( mvScale(kappa, weight=1.0) )
+        mu ~ dnNormal(1.0, 3.0)
+        moves.append( mvSlide(mu, weight=1.0) )
+        rate ~ dnLognormal(0.0, 1.5)
+        moves.append( mvScale(rate, weight=1.0) )
+        p ~ dnBeta(2, 3)
+        moves.append( mvBetaProbability(p, weight=1.0) )
+        pi ~ dnDirichlet(v(1,2,3,4))
+        moves.append( mvBetaSimplex(pi, weight=1.0) )
+        nu ~ dnExponential(alpha)
+        moves.append( mvScale(nu, weight=1.0) )
+        """)
+        XCTAssertTrue(read.problems.isEmpty, read.notesText)
+        XCTAssertEqual(summary.hint(for: "alpha").prior, .exponential(rate: 2, offset: 0))
+        XCTAssertEqual(summary.hint(for: "beta").prior, .uniform(lower: 0, upper: 10))
+        XCTAssertEqual(summary.hint(for: "kappa").prior, .gamma(shape: 2, rate: 0.5))
+        XCTAssertEqual(summary.hint(for: "mu").prior, .normal(mean: 1, sd: 3))
+        XCTAssertEqual(summary.hint(for: "rate").prior, .lognormal(mean: 0, sd: 1.5))
+        XCTAssertEqual(summary.hint(for: "p").prior, .beta(alpha: 2, beta: 3))
+        XCTAssertEqual(summary.hint(for: "pi[2]").prior, .beta(alpha: 2, beta: 8), "one element of a Dirichlet: its own concentration against the others")
+        XCTAssertNil(summary.hint(for: "nu").prior, "its prior depends on another variable: there is no one curve to draw")
+        XCTAssertNil(summary.hint(for: "Posterior").prior)
+
+        // drawn on the grid of the posterior, as a density
+        let samples = ParameterTrace(name: "alpha", runs: [bell(4000, mean: 0, sd: 1, seed: 11).map { 0.05 + abs($0) * 0.1 }])
+        var d = ParameterDistribution.make(of: samples, burninFraction: 0, hint: summary.hint(for: "alpha"))
+        XCTAssertEqual(d.priorCurve.count, d.curve.count)
+        XCTAssertEqual(d.priorTitle, "Exponential(2)")
+        let first = try XCTUnwrap(d.priorCurve.first)
+        XCTAssertEqual(first.y, 2 * exp(-2 * first.x), accuracy: 1e-9)
+        XCTAssertTrue(d.caption.contains("Prior: Exponential(2) (dashed)"), d.caption)
+        XCTAssertTrue(d.tableText.hasPrefix("alpha\tdensity\tprior density\n"), String(d.tableText.prefix(80)))
+        try picture(of: d, named: "prior")
+
+        // by its logarithm: the densities are of the logarithm, and still densities
+        let wide = ParameterTrace(name: "rate", runs: [bell(5000, mean: 0, sd: 1.5, seed: 12).map { exp($0) }])
+        d = ParameterDistribution.make(of: wide, burninFraction: 0, hint: summary.hint(for: "rate"), logScale: true)
+        XCTAssertTrue(d.isLog)
+        func area(_ curve: [(x: Double, y: Double)]) -> Double {
+            return zip(curve, curve.dropFirst()).reduce(0) { $0 + ($1.1.x - $1.0.x) * ($1.0.y + $1.1.y) / 2 }
+        }
+        XCTAssertEqual(area(d.curve), 1, accuracy: 0.03)
+        XCTAssertEqual(area(d.priorCurve), 1, accuracy: 0.06, "the prior and the posterior agree here: both are of the logarithm")
+        XCTAssertEqual(try XCTUnwrap(d.curve.max { $0.y < $1.y }).x, 0, accuracy: 0.25, "the logarithm of the samples is centred on 0")
+        XCTAssertEqual(d.position(100), 2)
+        XCTAssertTrue(d.caption.contains("Drawn by its logarithm"), d.caption)
+        try picture(of: d, named: "log")
+        // (a parameter with samples at zero is not drawn by its logarithm)
+        XCTAssertFalse(ParameterDistribution.make(of: ParameterTrace(name: "x", runs: [[0, 1, 2, 3.5, 0.5, 2.5, 1.5, 4.5]]), burninFraction: 0, logScale: true).isLog)
+    }
+
+    func testTheDiagnosticsOfARun() throws {
+        // samples that follow one another closely: each is nine tenths of the one before, and a little more
+        var walk: [Double] = [0]
+        let steps = bell(6000, mean: 0, sd: 1, seed: 21)
+        for step in steps.dropFirst() { walk.append(0.9 * (walk.last ?? 0) + step) }
+        let independent = bell(6000, mean: 0, sd: 1, seed: 22)
+        let d = ParameterDistribution.make(of: ParameterTrace(name: "x", runs: [walk, independent]), burninFraction: 0)
+        XCTAssertEqual(d.autocorrelation.count, 2)
+        XCTAssertEqual(d.autocorrelation[0][0], 1, accuracy: 1e-9)
+        XCTAssertEqual(d.autocorrelation[0][1], 0.9, accuracy: 0.03)
+        XCTAssertEqual(d.autocorrelation[0][5], pow(0.9, 5), accuracy: 0.08)
+        XCTAssertEqual(d.autocorrelation[1][1], 0, accuracy: 0.05, "independent samples are not tied to the ones before")
+        XCTAssertEqual(d.autocorrelation[0].count, 101)
+        // the mean so far, and the range of 95% of the samples so far
+        XCTAssertEqual(d.running.count, 2)
+        let last = try XCTUnwrap(d.running[1].last)
+        XCTAssertEqual(last.index, 6000)
+        XCTAssertEqual(last.mean, independent.reduce(0, +) / 6000, accuracy: 1e-9)
+        XCTAssertEqual(last.lower, -1.96, accuracy: 0.12)
+        XCTAssertEqual(last.upper, 1.96, accuracy: 0.12)
+        XCTAssertEqual(d.running[1].count, 60)
+        XCTAssertLessThan(d.effectiveSampleSize, 8000, "the run that crawls is worth far fewer samples than it has")
+
+        let view = ParameterDistributionView(frame: NSRect(x: 0, y: 0, width: 640, height: 420))
+        view.distribution = d
+        view.mode = .autocorrelation
+        try picture(of: view, named: "autocorrelation")
+        view.mode = .running
+        try picture(of: view, named: "running")
+
+        // an indicator: how sure the share of ones is, given how few independent samples there may be
+        let sticky: [Double] = (0..<4000).map { (index: Int) -> Double in (index / 200) % 2 == 0 ? 1.0 : 0.0 }       // long stretches of one value
+        let loose: [Double] = (0..<4000).map { (index: Int) -> Double in index % 2 == 0 ? 1.0 : 0.0 }
+        let slow = ParameterDistribution.make(of: ParameterTrace(name: "z", runs: [sticky]), burninFraction: 0)
+        let quick = ParameterDistribution.make(of: ParameterTrace(name: "z", runs: [loose]), burninFraction: 0)
+        let wide = try XCTUnwrap(slow.probabilityInterval), narrow = try XCTUnwrap(quick.probabilityInterval)
+        XCTAssertGreaterThan(wide.upper - wide.lower, 3 * (narrow.upper - narrow.lower), "samples that stick say less")
+        XCTAssertTrue(slow.caption.contains("effective sample size"), slow.caption)
+        view.distribution = slow
+        try picture(of: view, named: "running-indicator")
+    }
+
+    func testTheBurninIsSetByDraggingAcrossTheSamples() throws {
+        let numbers = NumberSet(frameOnCanvas: frame, analysis: analysis)
+        let summary = NumberSetSummary(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [numbers, summary]
+        try connect(numbers, to: summary, .numberSummary)
+        numbers.burninFraction = 0.1
+        // a run that starts far from where it settles
+        var start: [Double] = []
+        for index in 0..<1000 {
+            let value: Double = index < 300 ? 50.0 - Double(index) / 6.0 : Double(index % 7) / 7.0
+            start.append(value)
+        }
+        numbers.traces = [ParameterTrace(name: "x", runs: [start])]
+        let window = ParameterDistributionWindowController(tool: summary, parameter: "x", run: nil)
+        window.showWindow(nil)
+        defer { window.close() }
+        window.window?.layoutIfNeeded()
+        try picture(of: window.picture, named: "in-its-window")      // (drawn, so that it knows where its parts are)
+        XCTAssertEqual(window.picture.distribution.count, 900)
+        XCTAssertGreaterThan(window.picture.distribution.mean, 2, "the start of the run pulls the mean up")
+        let trace = window.picture.traceRect
+        XCTAssertGreaterThan(trace.width, 100)
+        XCTAssertEqual(window.picture.burninFraction(at: NSPoint(x: trace.minX + trace.width * 0.4, y: trace.midY)), 0.4, accuracy: 1e-9)
+        XCTAssertEqual(window.picture.burninFraction(at: NSPoint(x: trace.maxX + 50, y: trace.midY)), 0.9, "never more than nine tenths")
+        // dragged to four tenths of the way across
+        window.picture.onBurninChange?(0.4)
+        XCTAssertEqual(numbers.burninFraction, 0.4, "the burn-in is that of the Number Set tool")
+        XCTAssertEqual(window.picture.distribution.count, 600)
+        XCTAssertLessThan(window.picture.distribution.mean, 1)
+
+        // the controls of the window
+        window.mode = .autocorrelation
+        XCTAssertEqual(window.modeControl.selectedSegment, 1)
+        XCTAssertEqual(window.picture.mode, .autocorrelation)
+        window.mode = .distribution
+        XCTAssertEqual(window.picture.distribution.kind, .positive)
+        window.kindOverride = .real
+        XCTAssertEqual(window.picture.distribution.kind, .real, "drawn as the kind that is chosen")
+        window.kindOverride = nil
+        numbers.traces = [ParameterTrace(name: "x", runs: [bell(2000, mean: 0, sd: 1, seed: 31).map { exp(2 * $0) }])]
+        window.reload()
+        XCTAssertTrue(window.logBox.isEnabled)
+        window.drawsLogScale = true
+        XCTAssertTrue(window.picture.distribution.isLog)
+        XCTAssertEqual(window.logBox.state, .on)
+    }
+
+    func testTwoParametersAgainstEachOther() throws {
+        let a = bell(5000, mean: 0, sd: 1, seed: 41), noise = bell(5000, mean: 0, sd: 1, seed: 42)
+        let b = zip(a, noise).map { 0.8 * $0 + 0.6 * $1 }       // goes with a: a correlation of 0.8
+        let joint = JointDistribution.make(x: ParameterTrace(name: "a", runs: [a]), y: ParameterTrace(name: "b", runs: [b]), burninFraction: 0.2)
+        XCTAssertEqual(joint.count, 4000)
+        XCTAssertEqual(joint.correlation, 0.8, accuracy: 0.03)
+        XCTAssertLessThanOrEqual(joint.points.count, 4000)
+        XCTAssertEqual(joint.grid.flatMap { $0 }.reduce(0, +), 1, accuracy: 0.02)
+        XCTAssertEqual(joint.levels.map { $0.share }, [0.5, 0.95])
+        XCTAssertGreaterThan(joint.levels[0].height, joint.levels[1].height, "the densest half is higher up than the densest 95%")
+        // the cells above each height hold that share of the samples
+        for level in joint.levels {
+            let held = joint.grid.flatMap { $0 }.filter { $0 >= level.height }.reduce(0, +)
+            XCTAssertEqual(held, level.share, accuracy: 0.03)
+        }
+        XCTAssertFalse(joint.outline(atHeight: joint.levels[0].height).isEmpty)
+        XCTAssertTrue(joint.caption.contains("go strongly together"), joint.caption)
+        let view = JointPlotView(frame: NSRect(x: 0, y: 0, width: 560, height: 480))
+        view.joint = joint
+        try picture(of: view, named: "joint")
+        // against each other
+        let against = JointDistribution.make(x: ParameterTrace(name: "a", runs: [a]), y: ParameterTrace(name: "c", runs: [a.map { -$0 }]), burninFraction: 0)
+        XCTAssertEqual(against.correlation, -1, accuracy: 1e-9)
+        XCTAssertTrue(JointDistribution.make(x: ParameterTrace(name: "a", runs: [a]), y: ParameterTrace(name: "k", runs: [a.map { _ in 3.0 }]), burninFraction: 0).correlation.isNaN)
+    }
+
+    func testSeveralParametersSideBySide() throws {
+        var traces: [ParameterTrace] = []
+        for index in 1...6 {
+            let samples: [Double] = bell(3000, mean: Double(index), sd: 0.3 * Double(index), seed: UInt64(50 + index))
+            traces.append(ParameterTrace(name: "rate[\(index)]", runs: [samples]))
+        }
+        let comparison = ParameterComparison.make(of: traces, burninFraction: 0)
+        XCTAssertEqual(comparison.rows.map { $0.name }, traces.map { $0.name })
+        for (index, row) in comparison.rows.enumerated() {
+            let centre = Double(index + 1), sd = 0.3 * centre
+            XCTAssertEqual(row.median, centre, accuracy: 0.1 * centre)
+            XCTAssertEqual(row.upper - row.lower, 2 * 1.96 * sd, accuracy: 0.2 * sd + 0.1)
+            XCTAssertEqual(row.innerUpper - row.innerLower, 2 * 0.674 * sd, accuracy: 0.15 * sd + 0.05, "the middle half of a bell")
+            XCTAssertTrue(row.innerLower >= row.lower && row.innerUpper <= row.upper)
+            XCTAssertFalse(row.curve.isEmpty)
+        }
+        XCTAssertLessThan(comparison.low, comparison.rows[0].lower)
+        XCTAssertGreaterThan(comparison.high, comparison.rows[5].upper)
+        let view = ComparisonView(frame: NSRect(x: 0, y: 0, width: 600, height: 6 * ComparisonView.rowHeight + 56))
+        view.comparison = comparison
+        XCTAssertEqual(view.intrinsicContentSize.height, 6 * ComparisonView.rowHeight + 56)
+        try picture(of: view, named: "compare-intervals")
+        view.mode = .densities
+        view.frame = NSRect(x: 0, y: 0, width: 600, height: 380)
+        try picture(of: view, named: "compare-densities")
+    }
+
+    /// The buttons of the summary's window open the pictures of the lines that are selected.
+    func testTheSummaryOpensPicturesOfTheParametersThatAreSelected() throws {
+        let numbers = NumberSet(frameOnCanvas: frame, analysis: analysis)
+        let summary = NumberSetSummary(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [numbers, summary]
+        try connect(numbers, to: summary, .numberSummary)
+        numbers.burninFraction = 0
+        let a = bell(600, mean: 1, sd: 0.2, seed: 61)
+        numbers.traces = [ParameterTrace(name: "a", runs: [a]), ParameterTrace(name: "b", runs: [a.map { 2 * $0 + 1 }]),
+                          ParameterTrace(name: "c", runs: [bell(600, mean: 5, sd: 1, seed: 62)])]
+        let window = NumberSetSummaryWindowController(tool: summary)
+        window.showWindow(nil)
+        defer {
+            window.plotWindows.forEach { $0.close() }
+            window.distributionWindows.values.forEach { $0.close() }
+            window.close()
+        }
+        XCTAssertFalse(window.distributionButton.isEnabled || window.jointButton.isEnabled || window.compareButton.isEnabled, "nothing is selected")
+        window.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        window.updatePlotButtons()
+        XCTAssertTrue(window.distributionButton.isEnabled)
+        XCTAssertFalse(window.jointButton.isEnabled || window.compareButton.isEnabled)
+        window.table.selectRowIndexes(IndexSet([0, 1]), byExtendingSelection: false)
+        window.updatePlotButtons()
+        XCTAssertTrue(window.jointButton.isEnabled && window.compareButton.isEnabled)
+        window.showJointPlotOfSelection(nil)
+        let joint = try XCTUnwrap(window.plotWindows.last as? JointPlotWindowController)
+        XCTAssertEqual(joint.window?.title, "a and b: joint distribution")
+        XCTAssertEqual(joint.picture.joint.correlation, 1, accuracy: 1e-9)
+        XCTAssertGreaterThan(joint.pictureAsPDF.count, 1000)
+
+        window.table.selectRowIndexes(IndexSet([0, 1, 2]), byExtendingSelection: false)
+        window.updatePlotButtons()
+        XCTAssertFalse(window.jointButton.isEnabled, "a joint plot is of two")
+        window.showComparisonOfSelection(nil)
+        let compared = try XCTUnwrap(window.plotWindows.last as? ComparisonWindowController)
+        XCTAssertEqual(compared.picture.comparison.rows.map { $0.name }, ["a", "b", "c"])
+        compared.mode = .densities
+        XCTAssertEqual(compared.picture.mode, .densities)
+        window.showDistributionsOfSelection(nil)
+        XCTAssertEqual(window.distributionWindows.count, 3)
+
+        // they follow the samples
+        let done = joint.refresher.timesDone
+        numbers.traces = [ParameterTrace(name: "a", runs: [a + a]), ParameterTrace(name: "b", runs: [(a + a).map { -$0 }]),
+                          ParameterTrace(name: "c", runs: [bell(1200, mean: 5, sd: 1, seed: 62)])]
+        let deadline = Date().addingTimeInterval(6)
+        while (joint.refresher.timesDone == done || compared.refresher.isBusy) && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+        XCTAssertEqual(joint.picture.joint.count, 1200)
+        XCTAssertEqual(joint.picture.joint.correlation, -1, accuracy: 1e-9)
+    }
+
     // MARK: - Registration
 
     func testTheSummaryToolsAreOnThePaletteWithTheirIcons() {

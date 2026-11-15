@@ -444,6 +444,10 @@ class NumberSetSummaryWindowController: NSWindowController, NSTableViewDataSourc
     private(set) var columns: [NumberSetSummary.Column] = []
     let copyButton = NSButton(title: "Copy Table", target: nil, action: nil)
     let exportButton = NSButton(title: "Export…", target: nil, action: nil)
+    /// Pictures of the parameters whose lines are selected.
+    let distributionButton = NSButton(title: "Distribution", target: nil, action: nil)
+    let jointButton = NSButton(title: "Joint Plot", target: nil, action: nil)
+    let compareButton = NSButton(title: "Compare", target: nil, action: nil)
 
     init(tool: NumberSetSummary) {
         self.tool = tool
@@ -480,7 +484,18 @@ class NumberSetSummaryWindowController: NSWindowController, NSTableViewDataSourc
         exportButton.toolTip = "Save the table as a text file with tabs between the columns"
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        let buttons = NSStackView(views: [spacer, copyButton, exportButton])
+        distributionButton.target = self
+        distributionButton.action = #selector(showDistributionsOfSelection(_:))
+        distributionButton.toolTip = "The distribution of each parameter that is selected, as a picture (or double-click its line)"
+        jointButton.target = self
+        jointButton.action = #selector(showJointPlotOfSelection(_:))
+        jointButton.toolTip = "Two parameters against each other: select the lines of two parameters"
+        compareButton.target = self
+        compareButton.action = #selector(showComparisonOfSelection(_:))
+        compareButton.toolTip = "Several parameters side by side on one axis: select the lines of two or more parameters"
+        // (several lines can be selected, for the pictures of several parameters)
+        table.allowsMultipleSelection = true
+        let buttons = NSStackView(views: [distributionButton, jointButton, compareButton, spacer, copyButton, exportButton])
         buttons.orientation = .horizontal
         buttons.spacing = 8
 
@@ -542,6 +557,61 @@ class NumberSetSummaryWindowController: NSWindowController, NSTableViewDataSourc
 
     @objc func rowDoubleClicked(_ sender: Any?) {
         showDistribution(ofRow: table.clickedRow)
+    }
+
+    /// The parameters of the lines that are selected, each once, in the order of the table.
+    var selectedParameters: [String] {
+        var names: [String] = []
+        for row in table.selectedRowIndexes where row < rows.count && !names.contains(rows[row].name) { names.append(rows[row].name) }
+        return names
+    }
+
+    /// The pictures of several parameters that are open.
+    private(set) var plotWindows: [SamplePlotWindowController] = []
+
+    @objc func showDistributionsOfSelection(_ sender: Any?) {
+        for row in table.selectedRowIndexes { showDistribution(ofRow: row) }
+    }
+
+    /// Two parameters against each other: the first that is selected across, the second up.
+    @discardableResult
+    func showJointPlot(of x: String, and y: String) -> JointPlotWindowController {
+        let controller = JointPlotWindowController(tool: tool, x: x, y: y)
+        plotWindows.append(controller)
+        controller.showWindow(self)
+        return controller
+    }
+
+    @objc func showJointPlotOfSelection(_ sender: Any?) {
+        let names = selectedParameters
+        if names.count == 2 { showJointPlot(of: names[0], and: names[1]) }
+    }
+
+    /// Several parameters side by side on one axis.
+    @discardableResult
+    func showComparison(of parameters: [String]) -> ComparisonWindowController {
+        let controller = ComparisonWindowController(tool: tool, parameters: parameters)
+        plotWindows.append(controller)
+        controller.showWindow(self)
+        return controller
+    }
+
+    @objc func showComparisonOfSelection(_ sender: Any?) {
+        let names = selectedParameters
+        if names.count >= 2 { showComparison(of: names) }
+    }
+
+    /// The buttons for pictures are for the lines that are selected: one or more for a
+    /// distribution, the lines of two parameters for a joint plot, of two or more to compare.
+    func updatePlotButtons() {
+        let count = selectedParameters.count
+        distributionButton.isEnabled = count >= 1
+        jointButton.isEnabled = count == 2
+        compareButton.isEnabled = count >= 2
+    }
+
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        updatePlotButtons()
     }
 
     /// Works the summary out away from the main thread when the samples or the settings change
@@ -617,6 +687,7 @@ class NumberSetSummaryWindowController: NSWindowController, NSTableViewDataSourc
         }
         copyButton.isEnabled = !rows.isEmpty
         exportButton.isEnabled = !rows.isEmpty
+        updatePlotButtons()
         if !summary.isConnected {
             statusLabel.stringValue = "Connect a Number Set tool to this tool."
         } else if !summary.hasSamples {
