@@ -313,11 +313,12 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
         let reasons = tool.unresolvedReasons
         if stateBadge == nil {
             let size: CGFloat = max(min(view.bounds.width, view.bounds.height) * 0.3, 12)
-            let badge = NSImageView(frame: NSRect(x: view.bounds.maxX - size - 1, y: view.bounds.maxY - size - 1, width: size, height: size))
+            // at the top, in the middle: clear of the inlets down the left side and the outlets down the right
+            let badge = NSImageView(frame: NSRect(x: ((view.bounds.width - size) / 2).rounded(), y: view.bounds.maxY - size - 1, width: size, height: size))
             badge.image = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: "Not ready")
             badge.contentTintColor = .systemYellow
             badge.imageScaling = .scaleProportionallyUpOrDown
-            badge.autoresizingMask = [.minXMargin, .minYMargin]
+            badge.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin]
             view.addSubview(badge, positioned: .above, relativeTo: imageView)
             stateBadge = badge
         }

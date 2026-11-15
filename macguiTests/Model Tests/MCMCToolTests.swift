@@ -1590,6 +1590,23 @@ class MCMCToolTests: XCTestCase {
         XCTAssertFalse(treeSetController.inspectorButton.isHidden)
     }
 
+    /// The warning mark is at the top of a tool, in the middle, where neither the inlets nor the outlets cover it.
+    func testTheWarningMarkIsClearOfTheInletsAndOutlets() throws {
+        try buildGTRGamma()
+        let alone = MCMC(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools.append(alone)
+        let controller = try XCTUnwrap(NSStoryboard.loadVC(.canvasTool) as? CanvasToolViewController)
+        controller.tool = alone
+        _ = controller.view
+        controller.updateStateBadge()
+        let badge = try XCTUnwrap(controller.stateBadge)
+        XCTAssertFalse(badge.isHidden, "an MCMC Tool with no model is not ready")
+        XCTAssertFalse(badge.frame.intersects(controller.inletsScrollView.frame), "\(badge.frame) \(controller.inletsScrollView.frame)")
+        XCTAssertFalse(badge.frame.intersects(controller.outletsScrollView.frame), "\(badge.frame) \(controller.outletsScrollView.frame)")
+        XCTAssertEqual(badge.frame.midX, controller.view.bounds.midX, accuracy: 1)
+        XCTAssertEqual(badge.frame.maxY, controller.view.bounds.maxY - 1, accuracy: 1)
+    }
+
     /// A button on a tool is highlighted while the pointer is over the button, not while it is elsewhere on the tool.
     func testToolButtonsHighlightOnlyUnderThePointer() throws {
         let controller = try XCTUnwrap(NSStoryboard.loadVC(.canvasTool) as? CanvasToolViewController)
