@@ -196,6 +196,9 @@ class RevModelReader {
     private var nodes: [String: ModelNode] = [:]
     private var framesOfNode: [ObjectIdentifier: [LoopFrame]] = [:]
     private var lineOfNode: [ObjectIdentifier: Int] = [:]
+    /// The order in which the nodes were made: several can be made by one line (a variable and
+    /// the plain numbers its distribution is given), and they are then kept in this order.
+    private var orderOfNode: [ObjectIdentifier: Int] = [:]
     /// Names whose definition was reported as not placed; uses of them are not reported again.
     private var failedNames = Set<String>()
     /// A value that could not be held is reported only if the model turns out to need it.
@@ -492,7 +495,12 @@ class RevModelReader {
         completeVectorsGivenByElement()
         holdVariablesWithoutMoves()
         // in the order of the script
-        let ordered = nodes.values.sorted { (lineOfNode[ObjectIdentifier($0)] ?? 0) < (lineOfNode[ObjectIdentifier($1)] ?? 0) }
+        // (the nodes are kept by name, in no order of their own: those of one line are put in the
+        // order they were made, so that a script is read the same way each time)
+        func place(_ node: ModelNode) -> (line: Int, made: Int) {
+            return (lineOfNode[ObjectIdentifier(node)] ?? 0, orderOfNode[ObjectIdentifier(node)] ?? Int.max)
+        }
+        let ordered = nodes.values.sorted { place($0) < place($1) }
         for (index, node) in ordered.enumerated() {
             node.frameOnCanvas = NSRect(origin: NSPoint(x: 40 + CGFloat(index) * 60, y: 400), size: RevModelReader.nodeSize)
         }
@@ -3580,6 +3588,7 @@ class RevModelReader {
         failedNames.remove(name)
         framesOfNode[ObjectIdentifier(node)] = nodeFrames
         lineOfNode[ObjectIdentifier(node)] = line
+        if orderOfNode[ObjectIdentifier(node)] == nil { orderOfNode[ObjectIdentifier(node)] = orderOfNode.count }
         if let formula = targetIndex, formula.name == name, !nodeFrames.isEmpty { node.elementIndex = formula.text }
         // An element that was given on its own before the loop (x[1]) and that the loop defines again
         // is what the loop makes it: the one given before is left out, unless something uses it.

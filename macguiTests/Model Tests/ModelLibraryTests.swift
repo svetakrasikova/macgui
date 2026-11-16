@@ -56,6 +56,33 @@ class ModelLibraryTests: XCTestCase {
         XCTAssertNil(LibraryModel(id: "../x", text: "#@ title: X"))
     }
 
+    /// A script is read the same way each time: the nodes one line makes (a variable and the plain
+    /// numbers its distribution is given) are kept in the order they are made.
+    func testAScriptIsReadTheSameWayEachTime() throws {
+        let text = """
+        alpha ~ dnUniform(0.0, 1E8)
+        moves.append( mvScale(alpha, weight=2.0) )
+        beta ~ dnGamma(2.0, 4.0)
+        moves.append( mvScale(beta, weight=2.0) )
+        mu ~ dnNormal(alpha, beta)
+        moves.append( mvSlide(mu, weight=2.0) )
+        """
+        var orders = Set<[String]>()
+        var scripts = Set<String>()
+        for _ in 0..<40 {
+            let model = newModel(withData: false)
+            let read = model.readRev(text)
+            XCTAssertTrue(read.problems.isEmpty, read.notesText)
+            orders.insert(model.nodes.map { $0.parameterName ?? "?" })
+            scripts.insert(try ModelRevGenerator(model: model, dataDirectory: directory).generate().text)
+        }
+        XCTAssertEqual(orders.count, 1, "\(orders)")
+        XCTAssertEqual(scripts.count, 1)
+        let order = try XCTUnwrap(orders.first)
+        XCTAssertEqual(order.count, 7, "\(order)")
+        XCTAssertEqual(order.filter { ["alpha", "beta", "mu"].contains($0) }, ["alpha", "beta", "mu"])
+    }
+
     /// Every model is drawn whole without data, and with data it is a model RevBayes builds.
     func testEveryModelIsDrawnAndIsBuiltByRevBayes() throws {
         let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
