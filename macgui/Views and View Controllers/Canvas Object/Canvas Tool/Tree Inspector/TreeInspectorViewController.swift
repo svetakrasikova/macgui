@@ -299,6 +299,7 @@ class TreeInspectorViewController: NSViewController, iCarouselDelegate, iCarouse
         var title = "Tree"
         if let index = trees.firstIndex(where: { $0 === tree }) {
             title = "Tree \(index + 1) of \(trees.count)"
+            if abs(tree.weight - 1) > 1e-9 { title += String(format: " (weight %.3g)", tree.weight) }
         }
         let controller = TreeCloseUpWindowController(tree: shown, title: title, options: options)
         closeUpWindowController = controller

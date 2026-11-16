@@ -45,6 +45,23 @@ class ActionButton: NSButton {
     var mouseIsInside = false
     
     var labelColor: NSColor? = NSColor.white
+
+    /// Whether the button shows when the pointer is not over it: its letter in grey, which
+    /// turns white on a grey disc when the pointer is over it. (Otherwise the letter has the
+    /// colour of the label, which on a pale loop is white, and cannot be seen.)
+    var isAlwaysVisible = false { didSet { needsLayout = true } }
+
+    /// The colour of the letter, for the state the button is in.
+    private var infoColor: NSColor? {
+        guard isAlwaysVisible else { return labelColor }
+        return buttonState == .idle ? Appearance.gray : NSColor.white
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        // what the button shows is drawn when it is laid out, which may have been before it was in a window
+        needsLayout = true
+    }
     
     var buttonType: ActionButtonType {
         switch tag {
@@ -170,10 +187,9 @@ class ActionButton: NSButton {
         shapeLayer.path = CGPath(ellipseIn: bounds, transform: nil)
         switch buttonType {
         case .Info:
-            if  let backingScaleFactor = self.window?.backingScaleFactor {
-                shapeLayer.contentsScale = backingScaleFactor * 4
-                addInfoLabel(scaleFactor: backingScaleFactor * 4)
-            }
+            let backingScaleFactor = self.window?.backingScaleFactor ?? 2.0
+            shapeLayer.contentsScale = backingScaleFactor * 4
+            addInfoLabel(scaleFactor: backingScaleFactor * 4)
         case .Inspector:
             addMagnifierImage()
         default:
@@ -182,18 +198,22 @@ class ActionButton: NSButton {
     }
     
     
+    /// The layer that shows the letter. There is one, however often the button is laid out.
+    private var infoLayer: CATextLayer?
+
     private func addInfoLabel(scaleFactor: CGFloat) {
-        let textLayer = CATextLayer()
+        let textLayer = infoLayer ?? CATextLayer()
+        infoLayer = textLayer
         textLayer.frame = bounds
         textLayer.contentsScale = scaleFactor
         textLayer.font = "Hoefler Text" as CFTypeRef
-        textLayer.foregroundColor = self.labelColor?.cgColor
+        textLayer.foregroundColor = self.infoColor?.cgColor
         textLayer.fontSize = 7 * bounds.height / 8      // in proportion to the button
         textLayer.string = "i"
         textLayer.allowsFontSubpixelQuantization = true
         textLayer.position = bounds.center()
         textLayer.alignmentMode = .center;
-        shapeLayer.addSublayer(textLayer)
+        if textLayer.superlayer !== shapeLayer { shapeLayer.addSublayer(textLayer) }
     }
    
     /// The layer that shows the magnifying glass. There is one, however often the button is laid out.
@@ -225,6 +245,16 @@ class ActionButton: NSButton {
     }
     
     private func setAppearanceForState() {
+        shapeLayer.strokeColor = nil
+        shapeLayer.lineWidth = 0
+        if isAlwaysVisible {
+            switch buttonState {
+            case .pressed: shapeLayer.fillColor = Appearance.dark.cgColor
+            case .highlighted: shapeLayer.fillColor = Appearance.gray.cgColor
+            case .idle: shapeLayer.fillColor = Appearance.clear.cgColor
+            }
+            return
+        }
         switch buttonState {
         case .pressed:
             shapeLayer.fillColor = (labelColor?.isLight() ?? true) ? Appearance.dark.cgColor : Appearance.gray.cgColor

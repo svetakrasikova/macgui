@@ -64,6 +64,15 @@ class ResizableCanvasObjectViewController: CanvasObjectViewController, ActionBut
         guard let upperRange = upperRangeString() else { return }
         resizableView.labelText = "\(loop.index) \(Symbol.element.rawValue) \(upperRange)"
     }
+
+    /// Open the editor of the loop: what its information button does.
+    func openEditor() {
+        guard let button = actionButton else { return }
+        actionButtonClicked(button)
+    }
+
+    /// The label was clicked. A loop of the analysis lets its count be typed there.
+    func labelClicked() {}
     
     func upperRangeString() -> String? {
         let range: String = loop.upperRange == 1 ?
@@ -73,9 +82,7 @@ class ResizableCanvasObjectViewController: CanvasObjectViewController, ActionBut
     
     
     func setLabelFrameOrigin() {
-        guard let labelText = resizableView.labelText else { return }
-        let attributes: [NSAttributedString.Key: Any] = [.font: NSFont(name: "Hoefler Text", size: resizableView.labelFontSize) as Any]
-        let attributedString = NSAttributedString(string: labelText, attributes: attributes)
+        guard let attributedString = resizableView.attributedLabel else { return }
         let frame = attributedString.boundingRect(with: NSMakeSize(1e10, 1e10), options: [.usesLineFragmentOrigin], context: nil)
         let origin = NSPoint(x: resizableView.insetFrame.maxX - frame.width - 2.0, y: resizableView.insetFrame.minY + 2.0 )
         resizableView.labelFrame = frame
@@ -89,8 +96,11 @@ class ResizableCanvasObjectViewController: CanvasObjectViewController, ActionBut
         guard let view = self.view as? ResizableCanvasObjectView else { return }
         guard let fillColor = view.backgroundColor else { return }
         let infoButton = ActionButton()
-        let buttonWidth: CGFloat = 8.0
-        let buttonHeight: CGFloat = 8.0
+        // a little larger than the buttons of a tool, and shown whether or not the pointer is over it
+        let buttonWidth: CGFloat = 10.0
+        let buttonHeight: CGFloat = 10.0
+        infoButton.isAlwaysVisible = true
+        infoButton.toolTip = "Edit the loop"
         if fillColor.isLight() ?? true { infoButton.labelColor = NSColor.black }
         infoButton.frame = CGRect(origin: .zero, size: CGSize(width: buttonWidth, height: buttonHeight))
         infoButton.tag = 0
@@ -113,7 +123,7 @@ class ResizableCanvasObjectViewController: CanvasObjectViewController, ActionBut
                 button.labelColor = NSColor.white
             }
             setActionButtonOrigin()
-            view.addSubview(button)
+            if button.superview !== view { view.addSubview(button) }
             button.needsLayout = true
         }
     }

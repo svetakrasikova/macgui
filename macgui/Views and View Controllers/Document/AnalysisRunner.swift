@@ -129,6 +129,11 @@ struct AnalysisCheck {
                 }
             case let tool as Parsimony:
                 if !tool.trees.isEmpty { add(tool, count(tool.trees.count, "tree", "trees")) }
+                for connection in analysis.arrows where connection.from === tool {
+                    if let treeSet = connection.to as? TreeSet, !treeSet.trees.isEmpty {
+                        add(treeSet, count(treeSet.trees.count, "tree", "trees"))
+                    }
+                }
             case let tool as Align:
                 if !tool.alignedDataMatrices.isEmpty { add(tool, count(tool.alignedDataMatrices.count, "alignment", "alignments")) }
             case let tool as Bootstrap:
@@ -355,18 +360,58 @@ class AnalysisRunner {
             default: break
             }
         }
+        // so does a Tree Set that a tool of the run gives its trees to: none of an earlier run stays
+        let toolsOfRun = check.schedule.map { $0.tool }
+        for case let search as Parsimony in toolsOfRun { search.clearResults() }
+        for case let treeSet as TreeSet in analysis.tools {
+            let isFed = analysis.arrows.contains { arrow in
+                arrow.to === treeSet && (arrow.from is MCMC || arrow.from is Parsimony) && toolsOfRun.contains { $0 === arrow.from }
+            }
+            if isFed { treeSet.emptyForRun() }
+        }
+        for case let loop as Loop in analysis.tools { loop.runState = .idle }
         NotificationCenter.default.post(name: .analysisRunDidChange, object: self)
         run(check.schedule[...])
+    }
+
+    /// Tell the loops the tool of a step is in which of their passes the run is on.
+    private func showPass(of step: AnalysisCheck.Step) {
+        let loops = analysis.tools.compactMap { $0 as? Loop }
+        guard let pass = step.pass, let count = step.passes,
+              let block = AnalysisCheck.outermostLoop(of: step.tool, in: analysis) else {
+            // outside a loop: the loops that were run through are done
+            for loop in loops { if case .running = loop.runState { loop.runState = .idle } }
+            return
+        }
+        for loop in loops {
+            // the loops of the block: the outermost, and those inside it
+            var outermost = loop, passesWithOuter = max(loop.upperRange, 1)
+            while let outer = outermost.outerLoop {
+                outermost = outer
+                passesWithOuter *= max(outer.upperRange, 1)
+            }
+            if outermost === block {
+                loop.runState = .running(pass: loop.pass(atFlatPass: pass, inner: count / max(passesWithOuter, 1)), of: max(loop.upperRange, 1))
+            } else if case .running = loop.runState {
+                loop.runState = .idle
+            }
+        }
     }
 
     /// The pass of a loop that is being run, and how many there are, if the current tool is in a loop.
     private(set) var currentPass: (pass: Int, of: Int)?
 
-    /// Stop after the step the current tool is on.
+    /// Stop the run: the tool it is on is stopped (the chain, or the program the tool runs,
+    /// is ended), and the tools after it are not run.
     func stop() {
         guard isRunning else { return }
         stopRequested = true
-        (currentTool as? MCMC)?.cancel()
+        switch currentTool {
+        case let mcmc as MCMC: mcmc.cancel()
+        case let search as Parsimony: search.cancel()
+        case let align as Align: align.cancel()
+        default: break
+        }
     }
 
     private func run(_ remaining: ArraySlice<AnalysisCheck.Step>) {
@@ -385,6 +430,8 @@ class AnalysisRunner {
         if let pass = step.pass, pass > 1 {
             (tool as? MCMC)?.keepResultsForNextRun()
         }
+        (tool as? Parsimony)?.addsToEarlierSearches = (step.pass ?? 1) > 1
+        showPass(of: step)
         NotificationCenter.default.post(name: .analysisRunDidChange, object: self)
         execute(tool) { [weak self] outcome in
             guard let self = self else { return }
@@ -406,6 +453,12 @@ class AnalysisRunner {
         if AnalysisRunner.current === self { AnalysisRunner.current = nil }
         currentTool = nil
         currentPass = nil
+        // a loop the run did not get through says where it stopped
+        for case let loop as Loop in analysis.tools {
+            if case .running(let pass, let count) = loop.runState {
+                loop.runState = outcome == .finished ? .idle : .stopped(pass: pass, of: count)
+            }
+        }
         // the samples are with the tools that collect them
         for case let mcmc as MCMC in analysis.tools { mcmc.releaseResults() }
         let completion = self.completion
@@ -438,7 +491,8 @@ class AnalysisRunner {
             }
         case let align as Align:
             do {
-                try align.alignMatricesWithClustal(align.unalignedDataMatrices, options: align.clustalOptions ?? ClustalOmegaOptions()) { succeeded in
+                try align.alignMatricesWithClustal(align.unalignedDataMatrices, options: align.clustalOptions ?? ClustalOmegaOptions()) { [weak self] succeeded in
+                    if self?.stopRequested == true { completion(.stopped); return }
                     completion(succeeded ? .finished : .failed("The alignment could not be made."))
                 }
             } catch {
@@ -446,7 +500,8 @@ class AnalysisRunner {
             }
         case let parsimony as Parsimony:
             do {
-                try parsimony.createTreesWithPaup(parsimony.alignedDataMatrices, options: parsimony.options) { succeeded in
+                try parsimony.createTreesWithPaup(parsimony.alignedDataMatrices, options: parsimony.options) { [weak self] succeeded in
+                    if self?.stopRequested == true { completion(.stopped); return }
                     completion(succeeded ? .finished : .failed("The trees could not be read."))
                 }
             } catch {

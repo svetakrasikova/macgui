@@ -96,6 +96,8 @@ class TreeSet: DataTool {
             for (n, start) in starts.enumerated() {
                 let length = (n + 1 < starts.count ? starts[n + 1] : trees.count) - start
                 let source = sources.first { $0.hashVal == treeSourcesMap[start] && $0.count == length }
+                // the trees of a search are not samples of a chain: none of them is burn-in
+                if source?.tool is Parsimony { continue }
                 if let lengths = source?.runLengths, lengths.reduce(0, +) == length, !lengths.isEmpty {
                     var offset = start
                     for run in lengths {
@@ -151,6 +153,23 @@ class TreeSet: DataTool {
         trees.removeAll()
     }
     
+    /// Start afresh for a run of the analysis: the trees that tools of the run gave before are
+    /// dropped, whatever is known of where they came from. The trees of tools that hold their
+    /// own (a Read Tree tool) are taken from those tools again.
+    func emptyForRun() {
+        let feeders = analysis.arrows.filter { $0.to === self }.compactMap { $0.from as? DataTool }
+        trees = []
+        treeSourcesMap = []
+        traces = []
+        sources = []
+        for feeder in feeders {
+            let held = (feeder is MCMC || feeder is Parsimony) ? [] : feeder.trees
+            trees.append(contentsOf: held)
+            addTreeSource(tool: feeder, key: feeder.description, count: held.count)
+        }
+        if sources.isEmpty { sources = [TreeSource()] }
+    }
+
     func removeTreeSource(hash: Int) {
         
         var sourceToRemove: TreeSource?

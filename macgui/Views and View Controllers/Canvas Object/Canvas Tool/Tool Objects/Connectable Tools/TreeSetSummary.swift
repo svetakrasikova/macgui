@@ -545,25 +545,29 @@ struct MajorityRuleConsensus {
         let reference = taxa[0]
 
         // count the divisions of the taxa over the trees
-        var counts: [Set<String>: Int] = [:]
+        // (a tree counts by its weight: the equally parsimonious trees of one search count as one)
+        var counts: [Set<String>: Double] = [:]
         // The lengths of the branches, added up over the trees, by the taxa a
         // branch has on its far side: for the mean length of each branch of
         // the consensus over the trees that have that branch.
         var lengths: [Set<String>: Double] = [:]
         var used = 0
+        var total = 0.0
         for tree in trees {
             var below: [ObjectIdentifier: Set<String>] = [:]
             var divisions = Set<Set<String>>()
             let nodes = tree.tSequence          // descendants before ancestors
             guard Set(nodes.filter { $0.isLeaf }.map { $0.name }) == all else { continue }     // a tree on other taxa
             used += 1
+            let weight = max(tree.weight, 0)
+            total += weight
             for node in nodes {
                 if node.isLeaf {
                     below[ObjectIdentifier(node)] = [node.name]
                     if node.ancestor != nil {
                         // (without roots, the branch to the reference taxon is known by all the others)
                         let key: Set<String> = (!rooted && node.name == reference) ? all.subtracting([reference]) : [node.name]
-                        lengths[key, default: 0] += max(node.branchLength, 0)
+                        lengths[key, default: 0] += weight * max(node.branchLength, 0)
                     }
                     continue
                 }
@@ -575,7 +579,7 @@ struct MajorityRuleConsensus {
                 if node.ancestor != nil {
                     // (the two branches at a root that only divides a branch are one branch, and add up)
                     let key = rooted ? group : (group.contains(reference) ? all.subtracting(group) : group)
-                    lengths[key, default: 0] += max(node.branchLength, 0)
+                    lengths[key, default: 0] += weight * max(node.branchLength, 0)
                 }
                 if rooted {
                     // the taxa below the branch; single taxa and the whole set say nothing
@@ -591,15 +595,15 @@ struct MajorityRuleConsensus {
                 }
             }
             for division in divisions {
-                counts[division, default: 0] += 1
+                counts[division, default: 0] += weight
             }
         }
-        guard used > 0 else { return nil }
+        guard used > 0, total > 0 else { return nil }
 
         // those in more than half of the trees (or more than the share asked for); any two of them fit in one tree
-        let majority = counts.filter { Double($0.value) > Double(used) * threshold }
+        let majority = counts.filter { $0.value > total * threshold * (1 + 1e-12) }
             .sorted { $0.value == $1.value ? $0.key.count > $1.key.count : $0.value > $1.value }
-        groups = majority.map { ($0.key.sorted(), Double($0.value) / Double(used)) }
+        groups = majority.map { ($0.key.sorted(), $0.value / total) }
         treeCount = used
 
         // build the tree: each group hangs from the smallest group that contains it
@@ -608,8 +612,8 @@ struct MajorityRuleConsensus {
         var nodes: [(group: Set<String>, node: Node)] = [(everything, root)]
         for (group, count) in majority.sorted(by: { $0.key.count > $1.key.count }) {
             let node = Node()
-            node.name = String(format: "%.0f", 100.0 * Double(count) / Double(used))
-            node.branchLength = (lengths[group] ?? 0) / Double(count)       // the mean over the trees that have the group
+            node.name = String(format: "%.0f", 100.0 * count / total)
+            node.branchLength = (lengths[group] ?? 0) / count       // the mean over the trees that have the group
             let parent = nodes.filter { group.isSubset(of: $0.group) }.min { $0.group.count < $1.group.count }!.node
             node.ancestor = parent
             parent.descendants.append(node)
@@ -618,7 +622,7 @@ struct MajorityRuleConsensus {
         for taxon in taxa where rooted || taxon != reference {
             let leaf = Node()
             leaf.name = taxon
-            leaf.branchLength = (lengths[[taxon]] ?? 0) / Double(used)
+            leaf.branchLength = (lengths[[taxon]] ?? 0) / total
             let parent = nodes.filter { $0.group.contains(taxon) }.min { $0.group.count < $1.group.count }!.node
             leaf.ancestor = parent
             parent.descendants.append(leaf)

@@ -19,6 +19,14 @@ class BinaryController: NSObject {
         taskQueue.async {
             
             self.task = Process()
+            if self.stopRequested {
+                // stopped before the program was started: there is nothing to end
+                DispatchQueue.main.async {
+                    self.isRunning = false
+                    self.group?.leave()
+                }
+                return
+            }
             self.task!.launchPath = binary
             self.task!.arguments = arguments
             self.task!.terminationHandler = {
@@ -85,11 +93,18 @@ class BinaryController: NSObject {
     
     }
 
+    /// Whether the program was told to stop, rather than ending by itself.
+    private(set) var stopRequested = false
+
+    /// End the program. It is asked to end (SIGTERM, which a program can attend to), and if it
+    /// is still running a moment later it is ended outright. The termination handler runs as
+    /// it does when the program ends by itself.
     func stopBinary() {
-    
-        if isRunning {
-            task!.terminate()
-            self.isRunning = false
+        stopRequested = true
+        guard let task = task, task.isRunning else { return }
+        task.terminate()
+        DispatchQueue.global().asyncAfter(deadline: .now() + 1.5) {
+            if task.isRunning { kill(task.processIdentifier, SIGKILL) }
         }
     }
 }

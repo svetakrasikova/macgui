@@ -17,7 +17,7 @@ class TreePlateView: ResizableCanvasObjectView {
     override func updateLayer() {
         super.updateLayer()
         layer?.zPosition = ModelCanvasItemView.plateDepth      // under the names of the nodes
-        self.clearSublayers()
+        self.clearDrawnLayers()
         guard let backgroundColor = backgroundColor else { return }
         guard let borderColor = borderColor else { return }
        

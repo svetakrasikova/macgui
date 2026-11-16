@@ -64,9 +64,18 @@ class Align: DataTool {
     }
     
     
+    /// The alignment that is being made, if one is.
+    private var runningClustal: RunClustal?
+
+    /// Stop the alignment that is being made, by ending Clustal. The tool keeps what it held.
+    func cancel() {
+        runningClustal?.stop()
+    }
+
     func alignMatricesWithClustal (_ data: [DataMatrix], options: ClustalOmegaOptions, finished: ((Bool) -> Void)? = nil) throws {
         
         let clustal = RunClustal()
+        runningClustal = clustal
         
         self.delegate?.startProgressIndicator()
         
@@ -75,9 +84,13 @@ class Align: DataTool {
             [unowned self] in
             
             var successfullyReadData: Bool = true
+            // an alignment that was stopped is not read: what Clustal left is unfinished
+            let wasStopped = clustal.wasStopped
+            if self.runningClustal === clustal { self.runningClustal = nil }
             
             DispatchQueue.global(qos: .background).async {
                 do {
+                    if wasStopped { throw RunBinaryError.noData }
                     let readMatrices = try self.readMatrixDataTask(clustal.exeDirURL)
                     // the outgroup comes with the data: the alignment of sequences has the outgroup of the sequences
                     let before = self.unalignedDataMatrices
@@ -97,7 +110,7 @@ class Align: DataTool {
                 }
                 DispatchQueue.main.async {
                     self.delegate?.endProgressIndicator()
-                    if !successfullyReadData, finished == nil {
+                    if !successfullyReadData, finished == nil, !wasStopped {
                         self.runReadDataAlert(informativeText: "Data could not be read")
                     }
                     finished?(successfullyReadData)

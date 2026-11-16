@@ -133,7 +133,9 @@ extension Tree {
         for (index, node) in newRoot.passDown().enumerated() {
             node.index = index
         }
-        return Tree(root: newRoot)
+        let rooted = Tree(root: newRoot)
+        rooted.weight = weight
+        return rooted
     }
 }
 

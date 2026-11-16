@@ -37,6 +37,7 @@ class ReadTreeTests: XCTestCase {
         analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: data, type: .alignedData)))
         analysis.arrows.append(try XCTUnwrap(Connection(to: treeSet, from: search, type: .treedata)))
         search.alignedDataMatrices = data.alignedDataMatrices
+        var found = 0
         for turn in 1...2 {
             let done = expectation(description: "PAUP* has searched (\(turn))")
             try search.createTreesWithPaup(search.alignedDataMatrices, options: search.options) { succeeded in
@@ -45,9 +46,200 @@ class ReadTreeTests: XCTestCase {
             }
             wait(for: [done], timeout: 60)
             XCTAssertFalse(search.trees.isEmpty)
-            XCTAssertEqual(treeSet.trees.count, search.trees.count, "the trees of the search, and not those of the one before as well")
+            found = search.trees.count
+            XCTAssertEqual(treeSet.trees.count, found, "the trees of the search, and not those of the one before as well")
             XCTAssertEqual(Set(try XCTUnwrap(treeSet.trees.first).taxonNames), ["Human", "Chimp", "Gorilla", "Orangutan", "Gibbon"])
+            XCTAssertEqual(search.trees.reduce(0) { $0 + $1.weight }, 1, accuracy: 1e-9, "the trees of one search share a weight of 1")
         }
+        // in a loop (a search of each bootstrap replicate), the trees of the later passes are added
+        search.addsToEarlierSearches = true
+        let done = expectation(description: "PAUP* has searched again")
+        try search.createTreesWithPaup(search.alignedDataMatrices, options: search.options) { _ in done.fulfill() }
+        wait(for: [done], timeout: 60)
+        XCTAssertEqual(search.trees.count, 2 * found)
+        XCTAssertEqual(treeSet.trees.count, 2 * found)
+        XCTAssertEqual(search.searchSizes, [found, found])
+        XCTAssertEqual(treeSet.trees.reduce(0) { $0 + $1.weight }, 2, accuracy: 1e-9)
+        // none of the trees of a search is burn-in
+        treeSet.burninFraction = 0.5
+        XCTAssertEqual(treeSet.summarizedTrees.count, 2 * found)
+    }
+
+    /// Stop ends PAUP*: a search that would take very long (branch and bound, of random
+    /// sequences) is over a moment after the run is stopped, and gives no trees.
+    func testStoppingARunEndsPaup() throws {
+        var generator = SystemRandomNumberGenerator()
+        var text = "#NEXUS\nbegin data;\ndimensions ntax=30 nchar=400;\nformat datatype=dna;\nmatrix\n"
+        for taxon in 1...30 {
+            text += "t\(taxon) " + String((0..<400).map { _ in "ACGT".randomElement(using: &generator)! }) + "\n"
+        }
+        text += ";\nend;\n"
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let data = ReadData(frameOnCanvas: frame, analysis: analysis)
+        let search = Parsimony(frameOnCanvas: frame, analysis: analysis)
+        let treeSet = TreeSet(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [data, search, treeSet]
+        data.alignedDataMatrices = try data.readMatrixDataTask(try file("random.nex", text))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: data, type: .alignedData)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: treeSet, from: search, type: .treedata)))
+        search.alignedDataMatrices = data.alignedDataMatrices
+        search.options.searchMethod = PaupOptions.SearchMethod.branchAndBound.rawValue
+        let loop = Loop(frameOnCanvas: frame, analysis: analysis, index: "i")
+        loop.upperRange = 5
+        loop.embeddedNodes = [search]
+        analysis.tools.append(loop)
+
+        let runner = AnalysisRunner(analysis: analysis)
+        let ended = expectation(description: "the run has ended")
+        var outcome: AnalysisRunner.Outcome?
+        runner.start { outcome = $0; ended.fulfill() }
+        // PAUP* is searching
+        let searching = expectation(description: "PAUP* is searching")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { searching.fulfill() }
+        wait(for: [searching], timeout: 10)
+        XCTAssertNil(outcome, "the search is still being made")
+        XCTAssertTrue(search.isSearching)
+        XCTAssertEqual(loop.runState, .running(pass: 1, of: 5))
+        XCTAssertEqual(loop.canvasLabel(range: "(1,...,5)").text, "i = 1 of 5")
+        XCTAssertEqual(loop.runProgress, 0)
+        let stopped = Date()
+        runner.stop()
+        wait(for: [ended], timeout: 20)
+        XCTAssertEqual(outcome, .stopped)
+        XCTAssertLessThan(Date().timeIntervalSince(stopped), 5)
+        XCTAssertFalse(search.isSearching)
+        XCTAssertFalse(runner.isRunning)
+        XCTAssertTrue(search.trees.isEmpty)
+        XCTAssertTrue(treeSet.trees.isEmpty)
+        // the loop says where the run stopped, until the loop is edited
+        XCTAssertEqual(loop.runState, .stopped(pass: 1, of: 5))
+        let label = loop.canvasLabel(range: "(1,...,5)")
+        XCTAssertEqual(label.text, "stopped at i = 1 of 5")
+        XCTAssertEqual((label.text as NSString).substring(with: NSRange(location: label.italic, length: 1)), "i")
+        XCTAssertNil(loop.runProgress)
+        loop.upperRange = 4
+        XCTAssertEqual(loop.runState, .idle)
+        XCTAssertEqual(loop.canvasLabel(range: "(1,...,4)").text, "i \u{2208} (1,...,4)")
+    }
+
+    /// A loop inside another: the inner one turns fastest. And what is in a loop: a tool
+    /// that lies within its frame, give or take a point.
+    func testThePassesOfNestedLoopsAndWhatIsInALoop() {
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let outer = Loop(frameOnCanvas: frame, analysis: analysis, index: "i")
+        let inner = Loop(frameOnCanvas: frame, analysis: analysis, index: "j")
+        outer.upperRange = 2
+        inner.upperRange = 3
+        inner.outerLoop = outer
+        // six passes in all: (i, j) = (1,1) (1,2) (1,3) (2,1) (2,2) (2,3)
+        XCTAssertEqual((1...6).map { outer.pass(atFlatPass: $0, inner: 3) }, [1, 1, 1, 2, 2, 2])
+        XCTAssertEqual((1...6).map { inner.pass(atFlatPass: $0, inner: 1) }, [1, 2, 3, 1, 2, 3])
+        outer.runState = .running(pass: 2, of: 2)
+        XCTAssertEqual(outer.runProgress, 0.5)
+
+        let loopFrame = NSRect(x: 100, y: 100, width: 200, height: 120)
+        XCTAssertTrue(CanvasObjectViewController.frame(NSRect(x: 150, y: 130, width: 50, height: 50), isInside: loopFrame))
+        // on the border, a fraction of a point out (as frames on a magnified canvas come to be)
+        XCTAssertTrue(CanvasObjectViewController.frame(NSRect(x: 99.6, y: 100, width: 50, height: 50.0000001), isInside: loopFrame))
+        XCTAssertTrue(CanvasObjectViewController.frame(NSRect(x: 250.5, y: 170.2, width: 50, height: 50), isInside: loopFrame))
+        // half out of the loop, or beside it
+        XCTAssertFalse(CanvasObjectViewController.frame(NSRect(x: 275, y: 130, width: 50, height: 50), isInside: loopFrame))
+        XCTAssertFalse(CanvasObjectViewController.frame(NSRect(x: 400, y: 130, width: 50, height: 50), isInside: loopFrame))
+
+        XCTAssertEqual(CanvasLoopViewController.count(from: " 250 "), 250)
+        XCTAssertNil(CanvasLoopViewController.count(from: "0"))
+        XCTAssertNil(CanvasLoopViewController.count(from: "ten"))
+    }
+
+    /// A bootstrap: the alignment is resampled and searched on each pass of a loop, and the Tree
+    /// Set gathers the trees of every pass. Running it again starts the Tree Set afresh.
+    func testABootstrapRunAgainStartsItsTreeSetAfresh() throws {
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let data = ReadData(frameOnCanvas: frame, analysis: analysis)
+        let bootstrap = Bootstrap(frameOnCanvas: frame, analysis: analysis)
+        let search = Parsimony(frameOnCanvas: frame, analysis: analysis)
+        let treeSet = TreeSet(frameOnCanvas: frame, analysis: analysis)
+        let loop = Loop(frameOnCanvas: frame, analysis: analysis, index: "i")
+        loop.upperRange = 3
+        loop.embeddedNodes = [bootstrap, search]
+        analysis.tools = [data, bootstrap, search, treeSet, loop]
+        data.alignedDataMatrices = try data.readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: bootstrap, from: data, type: .alignedData)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: bootstrap, type: .alignedData)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: treeSet, from: search, type: .treedata)))
+        data.propagateData()
+        // the loop says which pass the run is on, and nothing when the run is over
+        var passesShown: [Loop.RunState] = []
+        let watching = NotificationCenter.default.addObserver(forName: .loopRunStateDidChange, object: loop, queue: nil) { _ in
+            passesShown.append(loop.runState)
+        }
+        defer {
+            NotificationCenter.default.removeObserver(watching)
+            XCTAssertEqual(Array(passesShown.prefix(4)), [.running(pass: 1, of: 3), .running(pass: 2, of: 3), .running(pass: 3, of: 3), .idle])
+            XCTAssertEqual(loop.runState, .idle)
+        }
+        var sizes: [Int] = []
+        for turn in 1...3 {
+            XCTAssertEqual(AnalysisCheck(analysis: analysis).resultsToBeReplaced.contains { $0.tool === treeSet }, turn > 1, "the Tree Set is named among the tools whose results are replaced")
+            let done = expectation(description: "the analysis has run (\(turn))")
+            let runner = AnalysisRunner(analysis: analysis)
+            runner.start { outcome in
+                XCTAssertEqual(outcome, .finished)
+                done.fulfill()
+            }
+            wait(for: [done], timeout: 120)
+            XCTAssertEqual(search.searchSizes.count, 3, "a search of each of the three replicates")
+            XCTAssertEqual(treeSet.trees.count, search.trees.count, "run \(turn): the trees of this run only")
+            XCTAssertEqual(treeSet.trees.reduce(0) { $0 + $1.weight }, 3, accuracy: 1e-9, "each replicate counts as one")
+            sizes.append(treeSet.trees.count)
+            if turn == 2 {
+                // the document is closed and opened again between runs
+                let copy = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: NSKeyedArchiver.archivedData(withRootObject: analysis)) as? Analysis)
+                keptAnalyses.append(copy)
+                let again = try XCTUnwrap(copy.tools.compactMap { $0 as? TreeSet }.first), searched = try XCTUnwrap(copy.tools.compactMap { $0 as? Parsimony }.first)
+                let finished = expectation(description: "the copy has run")
+                XCTAssertEqual(again.trees.count, sizes[1])
+                // trees the Tree Set no longer knows as those of the search (as a document from before may hold)
+                again.sources = [TreeSource()]
+                again.treeSourcesMap = Array(repeating: 0, count: again.trees.count)
+                let copyRunner = AnalysisRunner(analysis: copy)
+                defer { _ = copyRunner }
+                copyRunner.start { outcome in
+                    XCTAssertEqual(outcome, .finished)
+                    finished.fulfill()
+                }
+                wait(for: [finished], timeout: 120)
+                XCTAssertEqual(again.trees.count, searched.trees.count, "a document that was opened again")
+                XCTAssertEqual(searched.searchSizes.count, 3)
+            }
+        }
+    }
+
+    /// Trees count by their weights when they are summed up: the equally parsimonious trees of
+    /// one bootstrap replicate count as one tree. A weight is kept with the document.
+    func testTreesCountByTheirWeights() throws {
+        let ab = "((A,B),C,(D,E));", ac = "((A,C),B,(D,E));"
+        // three replicates: two found one tree, the third found two trees that disagree
+        let trees = try [ab, ab, ab, ac].map { try Tree(newickString: $0) }
+        trees[2].weight = 0.5
+        trees[3].weight = 0.5
+        let consensus = try XCTUnwrap(MajorityRuleConsensus(trees: trees))
+        let support = Dictionary(uniqueKeysWithValues: consensus.groups.map { ($0.taxa, $0.frequency) })
+        XCTAssertEqual(try XCTUnwrap(support[["D", "E"]]), 1, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(support[["A", "B"]] ?? support[["C", "D", "E"]]), 2.5 / 3, accuracy: 1e-9, "not 3 of 4")
+        XCTAssertEqual(consensus.treeCount, 4)
+        // unweighted, as before
+        let plain = try [ab, ab, ab, ac].map { try Tree(newickString: $0) }
+        let counted = try XCTUnwrap(MajorityRuleConsensus(trees: plain))
+        XCTAssertTrue(counted.groups.contains { abs($0.frequency - 0.75) < 1e-9 })
+        // kept with the document, and by a tree rooted on an outgroup
+        let restored = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: NSKeyedArchiver.archivedData(withRootObject: trees[3])) as? Tree)
+        XCTAssertEqual(restored.weight, 0.5)
+        XCTAssertEqual(trees[3].rooted(onOutgroup: ["E"]).weight, 0.5)
+        XCTAssertEqual(plain[0].weight, 1)
     }
 
     func file(_ name: String, _ text: String) throws -> URL {

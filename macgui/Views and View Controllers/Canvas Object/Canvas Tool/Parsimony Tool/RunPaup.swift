@@ -33,6 +33,15 @@ class RunPaup {
         }
     }
     
+    /// Whether the search was stopped before PAUP* finished it.
+    private(set) var wasStopped = false
+
+    /// End PAUP*. The completion of the run is still called.
+    func stop() {
+        wasStopped = true
+        for controller in binaryControllers { controller.stopBinary() }
+    }
+
     func runPaup(dataMatrix: DataMatrix, options: PaupOptions) throws {
         
         guard let paupPath = Bundle.main.path(forResource: ExecutableTool.paup.rawValue, ofType: nil) else {

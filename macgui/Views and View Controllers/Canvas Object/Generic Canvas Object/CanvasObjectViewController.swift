@@ -134,6 +134,8 @@ class CanvasObjectViewController: NSViewController, NSWindowDelegate, ToolTipDel
         guard let canvasVC = self.parent as? GenericCanvasViewController else { return }
         let loopViewControllers = canvasVC.children.filter {$0.isKind(of: ResizableCanvasObjectViewController.self)} as! [ResizableCanvasObjectViewController]
         if let smallestOuterLoop = findSmallestOuterLoopFrom(loopViewControllers), let newLoop = smallestOuterLoop.tool as? Loop {
+            // the loop shows that it has taken the tool in
+            if !newLoop.contains(node: tool) { smallestOuterLoop.resizableView.flashBorder() }
             newLoop.addEmbeddedNode(tool)
             if let outerloopViewController = outerLoopViewController, let currentLoop = outerloopViewController.tool as? Loop, currentLoop !== newLoop {
                 currentLoop.removeEmbeddedNode(tool)
@@ -150,9 +152,15 @@ class CanvasObjectViewController: NSViewController, NSWindowDelegate, ToolTipDel
     }
     
     func isIncludedInLoop(_ loopVC: ResizableCanvasObjectViewController) -> Bool {
-        
-        let isIncluded = loopVC.view.frame.intersection(self.view.frame) == self.view.frame
-        return  isIncluded
+        return CanvasObjectViewController.frame(self.view.frame, isInside: loopVC.view.frame)
+    }
+
+    /// Whether something with the frame `inner` is in the loop with the frame `outer`: it
+    /// lies within it, give or take a point. (Frames on a magnified canvas come to be a
+    /// fraction of a point off, so a tool that touches the border is still inside.)
+    static func frame(_ inner: NSRect, isInside outer: NSRect, tolerance: CGFloat = 1) -> Bool {
+        guard !inner.isEmpty, !outer.isEmpty else { return false }
+        return outer.insetBy(dx: -tolerance, dy: -tolerance).contains(inner)
     }
     func findSmallestOuterLoopFrom(_ list: [ResizableCanvasObjectViewController]) -> ResizableCanvasObjectViewController? {
         let newList = list.filter {self.isIncludedInLoop($0)}

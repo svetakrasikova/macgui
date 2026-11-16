@@ -23,6 +23,36 @@ class ResizableCanvasObjectView: MovingCanvasObjectView {
     var labelFontSize: CGFloat = 8.0
     
     var labelText: String?
+
+    /// The colour of the label, whether it is set heavier, and which of its characters are in italics.
+    var labelColor: NSColor = NSColor.black
+    var labelIsBold = false
+    var labelItalicIndices: [Int] = [0]
+
+    /// The font of the label.
+    var labelFont: NSFont {
+        let font = NSFont(name: "Hoefler Text", size: labelFontSize) ?? NSFont.systemFont(ofSize: labelFontSize)
+        return labelIsBold ? font.bold() : font
+    }
+
+    /// The label as it is drawn.
+    var attributedLabel: NSAttributedString? {
+        guard let text = labelText else { return nil }
+        let font = labelFont
+        let string = NSMutableAttributedString(string: text, attributes: [.font: font, .foregroundColor: labelColor])
+        let italics = labelIsBold ? font.boldItalics() : font.italics()
+        for index in labelItalicIndices where index < (text as NSString).length {
+            string.addAttribute(.font, value: italics, range: NSRange(location: index, length: 1))
+        }
+        return string
+    }
+
+    /// How much of a run through the loop is done (0 to 1), shown as a bar along the bottom
+    /// edge. Nil when there is nothing to show.
+    var progress: CGFloat?
+
+    /// Whether the label is left undrawn: while the count in it is being edited.
+    var hidesLabel = false
     
     enum resizeDirection {
         case topLeft, topRight, bottomLeft, bottomRight, up, down, left, right
@@ -150,8 +180,56 @@ class ResizableCanvasObjectView: MovingCanvasObjectView {
         guard let delegate = delegate as? ResizableCanvasObjectViewController else { return }
         delegate.setBackgroundColor()
         delegate.setLabel()
-        clearSublayers()
+        clearDrawnLayers()
         delegate.updateActionButton()
+    }
+
+    /// Remove what was drawn (the border, the anchors, the label), and leave the layers of
+    /// the subviews: the information button, which would otherwise go with them and have to
+    /// be put back, and came to lie under the border.
+    func clearDrawnLayers() {
+        let kept = subviews.compactMap { $0.layer }
+        for sublayer in layer?.sublayers ?? [] where !kept.contains(where: { $0 === sublayer }) {
+            sublayer.removeFromSuperlayer()
+        }
+        // the subviews stay above what is drawn after this
+        for sublayer in kept { sublayer.zPosition = 10 }
+    }
+
+    /// Show for a moment that the loop has taken a tool in: its border lights up and fades.
+    func flashBorder() {
+        guard let layer = layer else { return }
+        let flash = CAShapeLayer()
+        flash.path = NSBezierPath(rect: insetFrame).cgPath
+        flash.strokeColor = NSColor.controlAccentColor.cgColor
+        flash.fillColor = NSColor.controlAccentColor.withAlphaComponent(0.12).cgColor
+        flash.lineWidth = 1.5
+        flash.zPosition = 5
+        flash.opacity = 0
+        layer.addSublayer(flash)
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 1
+        fade.toValue = 0
+        fade.duration = 0.8
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { flash.removeFromSuperlayer() }
+        flash.add(fade, forKey: "flash")
+        CATransaction.commit()
+    }
+
+    /// The bar that shows how far a run is through the loop, along the bottom edge.
+    func drawProgress() {
+        guard let progress = progress else { return }
+        let height: CGFloat = 1.5
+        let track = NSRect(x: insetFrame.minX, y: insetFrame.minY, width: insetFrame.width, height: height)
+        let trackLayer = CAShapeLayer()
+        trackLayer.path = CGPath(rect: track, transform: nil)
+        trackLayer.fillColor = NSColor.black.withAlphaComponent(0.12).cgColor
+        layer?.addSublayer(trackLayer)
+        let done = CAShapeLayer()
+        done.path = CGPath(rect: NSRect(x: track.minX, y: track.minY, width: track.width * min(max(progress, 0), 1), height: height), transform: nil)
+        done.fillColor = NSColor.controlAccentColor.cgColor
+        layer?.addSublayer(done)
     }
     
     
@@ -161,7 +239,7 @@ class ResizableCanvasObjectView: MovingCanvasObjectView {
         if label {
             drawLabel()
         }
-        
+        drawProgress()
     }
     
     func drawBorder(fillcolor: NSColor, strokeColor: NSColor, dash: Bool = false) {
@@ -199,7 +277,7 @@ class ResizableCanvasObjectView: MovingCanvasObjectView {
     }
     
     func drawLabel() {
-        guard let text = labelText else { return }
+        guard !hidesLabel, let text = attributedLabel else { return }
         let textLayer = CATextLayer()
         textLayer.allowsEdgeAntialiasing = false;
         textLayer.allowsFontSubpixelQuantization = true;
@@ -215,7 +293,7 @@ class ResizableCanvasObjectView: MovingCanvasObjectView {
         textLayer.foregroundColor = NSColor.black.cgColor
         textLayer.alignmentMode = .center
         textLayer.fontSize = labelFontSize
-        textLayer.setAttributedTextWithItalics(text: text, indicesOfSubscripts: [0])
+        textLayer.string = text
         layer?.addSublayer(textLayer)
     }
 
@@ -302,11 +380,21 @@ class ResizableCanvasObjectView: MovingCanvasObjectView {
     
     
     override func mouseUp(with event: NSEvent) {
+        let wasDragged = isMouseDragged
         if isMouseDragged {
             delegate?.checkForLoopInclusion()
         }
         
         super.mouseUp(with: event)
+        // a click on the label, or a double click anywhere on the loop, opens it for editing
+        if !wasDragged, self.resizeDirection == nil, let controller = delegate as? ResizableCanvasObjectViewController {
+            let point = convert(event.locationInWindow, from: nil)
+            if event.clickCount == 2 {
+                controller.openEditor()
+            } else if event.clickCount == 1, let label = labelFrame, label.insetBy(dx: -1, dy: -1).contains(point) {
+                controller.labelClicked()
+            }
+        }
         if let _ = self.resizeDirection {
             self.resizeDirection = nil
             needsDisplay = true

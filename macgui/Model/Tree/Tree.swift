@@ -30,18 +30,24 @@ class Tree: NSObject, NSCoding {
     /// in Newick format with those values as comments. The tree itself holds
     /// only names and lengths; this is what RevBayes is given to sum up.
     var annotatedNewick: String?
+
+    /// How much the tree counts when trees are summed up: 1, unless it is one of several trees
+    /// that stand for one result (the equally parsimonious trees of one search share a weight of 1).
+    var weight: Double = 1
     
     
     func encode(with coder: NSCoder) {
         coder.encode(root, forKey: Key.root.rawValue)
         coder.encode(nodeCoordinates, forKey: Key.nodeCoordinates.rawValue)
         coder.encode(annotatedNewick, forKey: Key.annotatedNewick.rawValue)
+        coder.encode(weight, forKey: "weight")
     }
     
     required init?(coder: NSCoder) {
         root = coder.decodeObject(forKey: Key.root.rawValue) as! Node
         nodeCoordinates = coder.decodeObject(forKey: Key.nodeCoordinates.rawValue) as? [NSPoint] ?? []
         annotatedNewick = coder.decodeObject(forKey: Key.annotatedNewick.rawValue) as? String
+        if coder.containsValue(forKey: "weight") { weight = coder.decodeDouble(forKey: "weight") }     // (a document from before has none)
     }
     
     init(root: Node) {

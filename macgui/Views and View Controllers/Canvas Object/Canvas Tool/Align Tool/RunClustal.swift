@@ -27,6 +27,15 @@ class RunClustal {
         }
     }
     
+    /// Whether the alignment was stopped before Clustal finished it.
+    private(set) var wasStopped = false
+
+    /// End Clustal. The completion of the run is still called.
+    func stop() {
+        wasStopped = true
+        for controller in binaryControllers { controller.stopBinary() }
+    }
+
     func runClustal(dataMatrix: DataMatrix, options: ClustalOmegaOptions) throws {
         
         let dataFileURL = FileManager.createDataFileURL(dataFileName: dataMatrix.matrixName)
