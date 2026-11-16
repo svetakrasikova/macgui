@@ -21,6 +21,8 @@ class TreeSetToolViewController: InfoToolViewController, NSTableViewDelegate, NS
     }
     
     var widthConstraint = NSLayoutConstraint()
+    /// The least width of the rows under the box: the burn-in and the outgroup.
+    static let leastWidthOfRows: CGFloat = 330
     
     @IBOutlet weak var boxView: NSBox!
     
@@ -261,7 +263,7 @@ class TreeSetToolViewController: InfoToolViewController, NSTableViewDelegate, NS
             row.topAnchor.constraint(equalTo: box.bottomAnchor, constant: 12),
             row.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 22),
             row.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),
-            row.widthAnchor.constraint(greaterThanOrEqualToConstant: 330),
+            row.widthAnchor.constraint(greaterThanOrEqualToConstant: TreeSetToolViewController.leastWidthOfRows),
         ])
         if let buttons = buttons {
             buttons.topAnchor.constraint(equalTo: row.bottomAnchor, constant: 12).isActive = true
@@ -298,7 +300,8 @@ class TreeSetToolViewController: InfoToolViewController, NSTableViewDelegate, NS
         showRooting()
         inletsTableView.reloadData()
         resizeColumnsToFitContent()
-        addWidthConstraintToBox(width: boxView.fittingSize.width)
+        // as wide as its table needs, and no narrower than the rows under it (which are 2 points in from it)
+        addWidthConstraintToBox(width: max(boxView.fittingSize.width, TreeSetToolViewController.leastWidthOfRows + 2))
         
     }
     @IBAction func okClicked(_ sender: NSButton) {

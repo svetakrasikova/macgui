@@ -24,6 +24,32 @@ class ReadTreeTests: XCTestCase {
         try? FileManager.default.removeItem(at: directory)
     }
 
+    /// The trees a parsimony search finds are given to the Tree Set connected to the tool, in
+    /// place of those of the search before.
+    func testTheTreesOfAParsimonySearchReachTheTreeSet() throws {
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let data = ReadData(frameOnCanvas: frame, analysis: analysis)
+        let search = Parsimony(frameOnCanvas: frame, analysis: analysis)
+        let treeSet = TreeSet(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [data, search, treeSet]
+        data.alignedDataMatrices = try data.readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: data, type: .alignedData)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: treeSet, from: search, type: .treedata)))
+        search.alignedDataMatrices = data.alignedDataMatrices
+        for turn in 1...2 {
+            let done = expectation(description: "PAUP* has searched (\(turn))")
+            try search.createTreesWithPaup(search.alignedDataMatrices, options: search.options) { succeeded in
+                XCTAssertTrue(succeeded)
+                done.fulfill()
+            }
+            wait(for: [done], timeout: 60)
+            XCTAssertFalse(search.trees.isEmpty)
+            XCTAssertEqual(treeSet.trees.count, search.trees.count, "the trees of the search, and not those of the one before as well")
+            XCTAssertEqual(Set(try XCTUnwrap(treeSet.trees.first).taxonNames), ["Human", "Chimp", "Gorilla", "Orangutan", "Gibbon"])
+        }
+    }
+
     func file(_ name: String, _ text: String) throws -> URL {
         let url = directory.appendingPathComponent(name)
         try text.write(to: url, atomically: true, encoding: .utf8)

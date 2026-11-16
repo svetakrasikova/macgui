@@ -1433,6 +1433,67 @@ extension NumberSetSummary {
         return 1 / (1 + exp(-logOdds))
     }
 
+    /// How many elements a variable that is drawn in a loop has: as many as were sampled, or
+    /// else as many as its plate is repeated (over the branches of a tree, by the alignment).
+    private func numberOfElements(of elements: ModelNode, in model: Model) -> Int? {
+        if let name = elements.parameterName.map({ ModelRevGenerator.identifier(from: $0) }) {
+            let sampled = (source?.traces ?? []).filter { $0.name.hasPrefix(name + "[") }.count
+            if sampled > 0 { return sampled }
+        }
+        guard elements.loopEmbedLevel == 1, let plate = model.plates.first(where: { $0.embeddedNodes.contains { $0 === elements } }) else { return nil }
+        guard plate.rangeType == Plate.IteratorRange.numberBranches.rawValue else { return plate.upperRange >= 1 ? plate.upperRange : nil }
+        let matrix = plate.assignedMatrix.flatMap { assigned in model.dataMatrices.first { $0.matrixName == assigned.matrixName } }
+            ?? (model.dataMatrices.count == 1 ? model.dataMatrices[0] : nil)
+        guard let taxa = matrix?.numTaxa, taxa >= 2 else { return nil }
+        return Tree.numBranches(numLeaves: taxa, rooted: plate.numBranchesFunc == Plate.NumBrFunction.rooted.rawValue)
+    }
+
+    /// How many branches a tree that is drawn with its branch lengths has: by the taxa of its
+    /// alignment, and one more if it is rooted.
+    private func numberOfBranches(of tree: ModelNode, in model: Model) -> Int? {
+        var matrix: DataMatrix?
+        for case let pair as MatrixTaxaPair in tree.distributionParameters {
+            matrix = model.dataMatrices.first { $0.matrixName == pair.matrixName }
+            if matrix != nil { break }
+        }
+        if matrix == nil, model.dataMatrices.count == 1 { matrix = model.dataMatrices[0] }
+        guard let taxa = matrix?.numTaxa, taxa >= 3 else { return nil }
+        var rooted = false
+        if let parameters = tree.distribution?.parameters, let index = parameters.firstIndex(where: { $0.name == "rooted" }), index < tree.distributionParameters.count {
+            switch tree.distributionParameters[index] {
+            case let flag as ModelNode:
+                if let value = flag.constantValue as? NSNumber { rooted = value.boolValue }
+                else if let bundle = flag.constantValue as? TypeBundle { rooted = (bundle.value as? NSNumber)?.boolValue ?? (bundle.valueString.uppercased() == "TRUE") }
+                else { return nil }
+            case let literal as RevLiteral:
+                rooted = literal.text.trimmingCharacters(in: .whitespaces).uppercased() == "TRUE"
+            case let value as Bool:
+                rooted = value
+            default:
+                break
+            }
+        }
+        return Tree.numBranches(numLeaves: taxa, rooted: rooted)
+    }
+
+    /// The rate of the exponential distribution the branch lengths of a tree are drawn from,
+    /// if they are, and it is a plain number: dnExponential(10.0), dnExp(lambda=10).
+    private func rateOfExponentialBranchLengths(of tree: ModelNode, plain: (Any) -> Double?) -> Double? {
+        guard let parameters = tree.distribution?.parameters, let index = parameters.firstIndex(where: { $0.name == "branchLengthDistribution" }),
+              index < tree.distributionParameters.count, let literal = tree.distributionParameters[index] as? RevLiteral else { return nil }
+        var text = literal.text.replacingOccurrences(of: " ", with: "")
+        guard text.hasSuffix(")"), let start = ["dnExponential(", "dnExp("].first(where: { text.hasPrefix($0) }) else { return nil }
+        text = String(text.dropFirst(start.count).dropLast())
+        if text.hasPrefix("lambda=") { text = String(text.dropFirst("lambda=".count)) }
+        guard !text.contains(",") else { return nil }   // (an offset as well)
+        var rate = Double(text)
+        if rate == nil, literal.nodes.count == 1, let name = literal.nodes[0].parameterName.map({ ModelRevGenerator.identifier(from: $0) }), name == text {
+            rate = plain(literal.nodes[0])   // a constant of the model
+        }
+        guard let value = rate, value > 0, value.isFinite else { return nil }
+        return value
+    }
+
     private func hint(for parameter: String, of node: ModelNode, in model: Model) -> ParameterHint {
         var hint = ParameterHint()
         hint.kind = ParameterKind(revType: node.node.type)
@@ -1522,6 +1583,21 @@ extension NumberSetSummary {
             if let matrix = rateMatrix(node, method: "isReversible") {
                 hint.kind = .indicator
                 hint.priorProbability = priorProbabilityOfReversible(matrix, in: model, plain: plain)
+            }
+        case "sum":
+            // the sum of independent exponentials that all have one rate is Gamma: the length of a
+            // tree, whose branch lengths are each drawn in a loop
+            if let elements = node.distributionParameters.first as? ModelNode, elements.distribution?.revName == "dnExponential",
+               elements.loopEmbedLevel >= 1, elements.distributionParameters.count >= 1, let rate = plain(elements.distributionParameters[0]), rate > 0,
+               elements.distributionParameters.count < 2 || elements.distributionParameters[1] is NSNull || plain(elements.distributionParameters[1]) == 0,
+               let count = numberOfElements(of: elements, in: model), count >= 1 {
+                hint.prior = .gamma(shape: Double(count), rate: rate)
+            }
+        case ".treeLength":
+            // the same of a tree that has its branch lengths drawn with it
+            if let tree = node.distributionParameters.first as? ModelNode, tree.distribution?.revName == "dnUniformTopologyBranchLength",
+               let rate = rateOfExponentialBranchLengths(of: tree, plain: plain), let count = numberOfBranches(of: tree, in: model), count >= 1 {
+                hint.prior = .gamma(shape: Double(count), rate: rate)
             }
         case "ifelse":
             // 1 or 0 by whether the rate matrix is time reversible: ifelse( Q.isReversible(), 1.0, 0.0 )

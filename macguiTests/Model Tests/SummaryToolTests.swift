@@ -165,6 +165,9 @@ class SummaryToolTests: XCTestCase {
         XCTAssertTrue(controller.burninField.isDescendant(of: controller.view))
         XCTAssertEqual(controller.outgroupLabel.stringValue, "Outgroup: A (the first taxon)")
         XCTAssertFalse(controller.useDataOutgroupButton.isEnabled, "no outgroup has been chosen here")
+        // the box of the table is as wide as it was told to be, and the rows under it as they need
+        XCTAssertEqual(controller.boxView.frame.width, controller.widthConstraint.constant, accuracy: 0.5)
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(controller.outgroupLabel.superview).frame.width, TreeSetToolViewController.leastWidthOfRows - 0.5)
         for control in [controller.outgroupLabel, controller.chooseOutgroupButton, controller.ignoreRootCheckbox] as [NSView] {
             let frame = control.convert(control.bounds, to: nil)
             XCTAssertTrue(window.contentView!.bounds.insetBy(dx: 4, dy: 4).contains(frame), "part of the sheet is cut off: \(frame) in \(window.contentView!.bounds)")
@@ -1059,6 +1062,115 @@ class SummaryToolTests: XCTestCase {
         numbers.traces = [ParameterTrace(name: "mu", runs: [bell(2000, mean: -6, sd: 0.1, seed: 79) + Array(narrow.prefix(2000))])]
         numbers.burninFraction = 0.5
         XCTAssertEqual(try XCTUnwrap(summary.rows[0].divergence).value, known, accuracy: 0.1)
+    }
+
+    /// The length of a tree is the sum of its branch lengths; when each of them is exponential
+    /// with one rate, the prior of the length is Gamma, with as many as there are branches.
+    func testThePriorOfTheLengthOfATree() throws {
+        let data = ReadData(frameOnCanvas: frame, analysis: analysis)
+        let matrix = DataMatrix(name: "primates")
+        matrix.numTaxa = 5
+        data.alignedDataMatrices = [matrix]
+        let model = Model(frameOnCanvas: frame, analysis: analysis)
+        let chain = MCMC(frameOnCanvas: frame, analysis: analysis)
+        let numbers = NumberSet(frameOnCanvas: frame, analysis: analysis)
+        let summary = NumberSetSummary(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [data, model, chain, numbers, summary]
+        try connect(data, to: model, .alignedData)
+        try connect(model, to: chain, .purple)
+        try connect(chain, to: numbers, .parameterSamples)
+        try connect(numbers, to: summary, .numberSummary)
+        XCTAssertEqual(model.dataMatrices.count, 1)
+        func read(_ text: String) {
+            let result = model.readRev(text)
+            XCTAssertTrue(result.problems.isEmpty, result.notesText)
+        }
+        // the branch lengths drawn in a loop, as many as the alignment gives an unrooted tree
+        read("""
+        data <- readDiscreteCharacterData("primates.nex")
+        n_species <- data.ntaxa()
+        n_branches <- 2 * n_species - 3
+        for (i in 1:n_branches) {
+          br_lens[i] ~ dnExponential(10.0)
+          moves.append( mvScale(br_lens[i]) )
+        }
+        TL := sum(br_lens)
+        """)
+        XCTAssertEqual(summary.hint(for: "TL").prior, .gamma(shape: 7, rate: 10))
+        XCTAssertEqual(summary.hint(for: "br_lens[3]").prior, .exponential(rate: 10, offset: 0))
+        // a loop of a plain number of turns
+        read("""
+        for (i in 1:12) {
+          bl[i] ~ dnExponential(2.5)
+        }
+        TL := sum(bl)
+        """)
+        XCTAssertEqual(summary.hint(for: "TL").prior, .gamma(shape: 12, rate: 2.5))
+        // as many as were sampled, when they were
+        numbers.traces = (1...9).map { ParameterTrace(name: "bl[\($0)]", runs: [[0.1, 0.2]]) } + [ParameterTrace(name: "TL", runs: [[1, 2]])]
+        XCTAssertEqual(summary.hint(for: "TL").prior, .gamma(shape: 9, rate: 2.5))
+        numbers.traces = []
+        // not when the rate has a prior of its own, or the lengths are not exponential
+        read("""
+        lambda ~ dnExponential(1)
+        for (i in 1:12) {
+          bl[i] ~ dnExponential(lambda)
+        }
+        TL := sum(bl)
+        """)
+        XCTAssertNil(summary.hint(for: "TL").prior)
+        read("""
+        for (i in 1:12) {
+          bl[i] ~ dnGamma(2, 4)
+        }
+        TL := sum(bl)
+        """)
+        XCTAssertNil(summary.hint(for: "TL").prior)
+
+        // a tree drawn with its branch lengths: rooted, one branch more
+        read("""
+        data <- readDiscreteCharacterData("primates.nex")
+        taxa <- data.taxa()
+        tree ~ dnUniformTopologyBranchLength( branchLengthDistribution=dnExp(10.0), taxa, rooted=TRUE )
+        psi ~ dnUniformTopologyBranchLength( taxa, branchLengthDistribution=dnExponential(lambda=4) )
+        TL := tree.treeLength()
+        TL2 := psi.treeLength()
+        """)
+        XCTAssertEqual(summary.hint(for: "TL").prior, .gamma(shape: 8, rate: 10))
+        XCTAssertEqual(summary.hint(for: "TL2").prior, .gamma(shape: 7, rate: 4))
+        read("""
+        data <- readDiscreteCharacterData("primates.nex")
+        taxa <- data.taxa()
+        lambda ~ dnExponential(1)
+        psi ~ dnUniformTopologyBranchLength( taxa, branchLengthDistribution=dnExponential(lambda) )
+        TL := psi.treeLength()
+        """)
+        XCTAssertNil(summary.hint(for: "TL").prior, "the rate has a prior of its own")
+        read("""
+        data <- readDiscreteCharacterData("primates.nex")
+        taxa <- data.taxa()
+        psi ~ dnUniformTopologyBranchLength( taxa, branchLengthDistribution=dnGamma(2, 4) )
+        TL := psi.treeLength()
+        """)
+        XCTAssertNil(summary.hint(for: "TL").prior)
+
+        // in the table: samples from the prior itself are no distance from it
+        read("""
+        for (i in 1:4) {
+          bl[i] ~ dnExponential(1.0)
+        }
+        TL := sum(bl)
+        """)
+        var state: UInt64 = 77
+        func uniform() -> Double {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return (Double(state >> 11) + 0.5) / Double(1 << 53)
+        }
+        let lengths = (0..<4000).map { _ in (0..<4).reduce(0.0) { sum, _ in sum - log(uniform()) } }
+        numbers.traces = [ParameterTrace(name: "TL", runs: [lengths])]
+        XCTAssertEqual(summary.hint(for: "TL").prior, .gamma(shape: 4, rate: 1))
+        let divergence = try XCTUnwrap(summary.rows.first?.divergence)
+        XCTAssertLessThan(abs(divergence.value), 0.05, divergence.text)
     }
 
     func testThePriorsOfWhatIsWorkedOutFromARateMatrixThatIsReversibleOrNot() throws {

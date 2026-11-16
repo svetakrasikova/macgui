@@ -55,27 +55,16 @@ class Parsimony: DataTool, ResolveStateOnExecution {
             
             [unowned self] in
             
-            var successfullyReadData: Bool = true
-            
             DispatchQueue.global(qos: .background).async {
-                do {
-                    let trees = try self.readTreeDataTask(paup.exeDirURL)
-                    if !trees.isEmpty {
-                        DispatchQueue.main.async {
-                            self.trees = trees
-                            self.propagateData()
-                        }
-                        
-                    }
-                } catch {
-                   successfullyReadData = false
-                }
+                // (a search that found nothing leaves no file of trees)
+                let trees = (try? TreeFileReader.trees(at: paup.exeDirURL)) ?? []
                 DispatchQueue.main.async {
+                    if !trees.isEmpty { self.take(trees) }
                     self.delegate?.endProgressIndicator()
-                    if !successfullyReadData, finished == nil {
+                    if trees.isEmpty, finished == nil {
                         self.runReadDataAlert(informativeText: "Tree data output from paup could not be read")
                     }
-                    finished?(successfullyReadData)
+                    finished?(!trees.isEmpty)
                 }
             }
             
@@ -86,6 +75,15 @@ class Parsimony: DataTool, ResolveStateOnExecution {
     
 
     
+    /// Holds the trees PAUP* found, and gives them to the Tree Sets connected to the tool, in
+    /// place of those of an earlier search.
+    func take(_ newTrees: [Tree]) {
+        trees = newTrees
+        for connection in analysis.arrows where connection.from === self {
+            (connection.to as? TreeSet)?.replaceTrees(from: self, with: newTrees)
+        }
+    }
+
 //    MARK: -- Resolve State on Execution
     
     func execute() {
