@@ -1253,6 +1253,9 @@ final class ParameterDistributionWindowController: NSWindowController {
 
     /// What the model says of the parameter, with the kind chosen in the window in place of the model's.
     private var hintInUse: ParameterHint {
+        // (asked of the model each time: some of what it says is in the samples, such as the
+        // prior odds of two models that are settled while the chain burns in)
+        self.hint = tool.hint(for: parameter)
         var hint = self.hint
         if let chosen = kindOverride { hint.kind = chosen }
         return hint
@@ -1378,15 +1381,75 @@ extension NumberSetSummary {
         var result: [String: ParameterHint] = [:]
         for parameter in parameters {
             let base = parameter.firstIndex(of: "[").map { String(parameter[..<$0]) } ?? parameter
-            if let node = byName[base] { result[parameter] = hint(for: parameter, of: node) }
+            if let node = byName[base] { result[parameter] = hint(for: parameter, of: node, in: model) }
         }
         return result
     }
 
-    private func hint(for parameter: String, of node: ModelNode) -> ParameterHint {
+    /// The name of the distribution of a rate matrix that is time reversible or not.
+    static let rateMatrixMixture = "dnNucleotideRateMatrixMixture"
+
+    /// The rate matrix (drawn from the mixture of the time-reversible and the non-reversible
+    /// models) that a value is a method of, if the value is the method `name` of one: `Q.getPi()`.
+    private func rateMatrix(_ value: Any, method name: String) -> ModelNode? {
+        func isMixture(_ node: ModelNode) -> Bool { return node.distribution?.revName == NumberSetSummary.rateMatrixMixture }
+        switch value {
+        case let node as ModelNode:
+            if isMixture(node) { return name.isEmpty ? node : nil }
+            guard node.distribution?.methodName == name else { return nil }
+            return node.distributionParameters.compactMap { $0 as? ModelNode }.first(where: isMixture)
+        case let literal as RevLiteral:
+            guard literal.text.replacingOccurrences(of: " ", with: "").contains(".\(name)()") else { return nil }
+            return literal.nodes.first(where: isMixture)
+        default:
+            return nil
+        }
+    }
+
+    /// The prior probability that a rate matrix drawn from the mixture is time reversible. The
+    /// model is given the logarithm of the odds; a move may settle other odds while the chain
+    /// burns in, and those are then in the samples of a variable that is `Q.lnPriorOdds()`.
+    private func priorProbabilityOfReversible(_ matrix: ModelNode, in model: Model, plain: (Any) -> Double?) -> Double? {
+        var odds: Double?
+        for node in model.nodes where node.distribution?.methodName == "lnPriorOdds" && node.distributionParameters.contains(where: { $0 as AnyObject === matrix }) {
+            guard let name = node.parameterName.map({ ModelRevGenerator.identifier(from: $0) }),
+                  let last = source?.traces.first(where: { $0.name == name })?.runs.last?.last else { continue }
+            odds = last
+        }
+        if odds == nil {
+            // as the model is written, if no move changes them
+            let moves = matrix.preferredMoves ?? []
+            let adapts = moves.contains { $0.isEnabled && $0.options.replacingOccurrences(of: " ", with: "").lowercased().contains("tunemodelprior=true") }
+            guard !adapts else { return nil }
+            if let parameters = matrix.distribution?.parameters, let index = parameters.firstIndex(where: { $0.name == "lnPriorOdds" }),
+               index < matrix.distributionParameters.count, !(matrix.distributionParameters[index] is NSNull) {
+                guard let written = plain(matrix.distributionParameters[index]) else { return nil }
+                odds = written
+            } else {
+                odds = 0
+            }
+        }
+        guard let logOdds = odds, logOdds.isFinite else { return nil }
+        return 1 / (1 + exp(-logOdds))
+    }
+
+    private func hint(for parameter: String, of node: ModelNode, in model: Model) -> ParameterHint {
         var hint = ParameterHint()
         hint.kind = ParameterKind(revType: node.node.type)
         let distribution = node.distribution?.revName ?? ""
+        /// A value of a parameter that is one plain number.
+        func plain(_ value: Any) -> Double? {
+            switch value {
+            case let value as NSNumber: return value.doubleValue
+            case let value as Double: return value
+            case let constant as ModelNode where constant.nodeType == .constant:
+                if let value = constant.constantValue as? NSNumber { return value.doubleValue }
+                if let bundle = constant.constantValue as? TypeBundle { return (bundle.value as? NSNumber)?.doubleValue ?? Double(bundle.valueString) }
+                return nil
+            case let literal as RevLiteral: return Double(literal.text)
+            default: return nil
+            }
+        }
         func number(_ name: String) -> Double? {
             guard let parameters = node.distribution?.parameters, let index = parameters.firstIndex(where: { $0.name == name }),
                   index < node.distributionParameters.count else { return nil }
@@ -1402,11 +1465,12 @@ extension NumberSetSummary {
             }
         }
         /// The numbers of a parameter that is several numbers (the concentrations of a Dirichlet distribution).
-        func numbers(_ name: String) -> [Double]? {
-            guard let parameters = node.distribution?.parameters, let index = parameters.firstIndex(where: { $0.name == name }),
-                  index < node.distributionParameters.count else { return nil }
+        func numbers(_ name: String, of owner: ModelNode? = nil) -> [Double]? {
+            let owner: ModelNode = owner ?? node
+            guard let parameters = owner.distribution?.parameters, let index = parameters.firstIndex(where: { $0.name == name }),
+                  index < owner.distributionParameters.count else { return nil }
             var written: String?
-            switch node.distributionParameters[index] {
+            switch owner.distributionParameters[index] {
             case let values as [NSNumber]: return values.map { $0.doubleValue }
             case let constant as ModelNode where constant.nodeType == .constant:
                 if let values = constant.constantValue as? [NSNumber] { return values.map { $0.doubleValue } }
@@ -1446,6 +1510,31 @@ extension NumberSetSummary {
             if let alpha = numbers("alpha"), let open = parameter.firstIndex(of: "["), let close = parameter.lastIndex(of: "]"),
                let element = Int(parameter[parameter.index(after: open)..<close]), element >= 1, element <= alpha.count, alpha.allSatisfy({ $0 > 0 }), alpha.count >= 2 {
                 hint.prior = .beta(alpha: alpha[element - 1], beta: alpha.reduce(0, +) - alpha[element - 1])
+            }
+        case ".getPi":
+            // the frequencies of a rate matrix that is time reversible or not: Dirichlet in both models
+            if let matrix = rateMatrix(node, method: "getPi"), let alpha = numbers("alpha", of: matrix),
+               let open = parameter.firstIndex(of: "["), let close = parameter.lastIndex(of: "]"),
+               let element = Int(parameter[parameter.index(after: open)..<close]), element >= 1, element <= alpha.count, alpha.allSatisfy({ $0 > 0 }), alpha.count >= 2 {
+                hint.prior = .beta(alpha: alpha[element - 1], beta: alpha.reduce(0, +) - alpha[element - 1])
+            }
+        case ".isReversible":
+            if let matrix = rateMatrix(node, method: "isReversible") {
+                hint.kind = .indicator
+                hint.priorProbability = priorProbabilityOfReversible(matrix, in: model, plain: plain)
+            }
+        case "ifelse":
+            // 1 or 0 by whether the rate matrix is time reversible: ifelse( Q.isReversible(), 1.0, 0.0 )
+            let values = node.distributionParameters
+            if values.count == 3, let matrix = rateMatrix(values[0], method: "isReversible"), let whenTrue = plain(values[1]), let whenFalse = plain(values[2]),
+               let reversible = priorProbabilityOfReversible(matrix, in: model, plain: plain) {
+                if whenTrue == 1, whenFalse == 0 {
+                    hint.kind = .indicator
+                    hint.priorProbability = reversible
+                } else if whenTrue == 0, whenFalse == 1 {
+                    hint.kind = .indicator
+                    hint.priorProbability = 1 - reversible
+                }
             }
         default:
             break

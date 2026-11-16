@@ -1061,6 +1061,86 @@ class SummaryToolTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(summary.rows[0].divergence).value, known, accuracy: 0.1)
     }
 
+    func testThePriorsOfWhatIsWorkedOutFromARateMatrixThatIsReversibleOrNot() throws {
+        let model = Model(frameOnCanvas: frame, analysis: analysis)
+        let chain = MCMC(frameOnCanvas: frame, analysis: analysis)
+        let numbers = NumberSet(frameOnCanvas: frame, analysis: analysis)
+        let summary = NumberSetSummary(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [model, chain, numbers, summary]
+        try connect(model, to: chain, .purple)
+        try connect(chain, to: numbers, .parameterSamples)
+        try connect(numbers, to: summary, .numberSummary)
+        func read(_ text: String) {
+            let result = model.readRev(text)
+            XCTAssertTrue(result.problems.isEmpty, result.notesText)
+        }
+        let rest = """
+        prob_reversible := ifelse( Q.isReversible(), 1.0, 0.0 )
+        prob_not := ifelse( Q.isReversible(), 0.0, 1.0 )
+        ln_prior_odds := Q.lnPriorOdds()
+        pi := Q.getPi()
+        q_rates := Q.getRates()
+        """
+        // the prior odds are settled as the chain burns in: they are in the samples
+        read("""
+        Q ~ dnNucleotideRateMatrixMixture( alpha=v(1,2,3,4) )
+        moves.append( mvMPQRateMatrix( Q, weight=50, tune=TRUE, tuneModelPrior=TRUE ) )
+        \(rest)
+        """)
+        XCTAssertEqual(summary.hint(for: "pi[1]").prior, .beta(alpha: 1, beta: 9), "the frequencies are Dirichlet in both models")
+        XCTAssertEqual(summary.hint(for: "pi[4]").prior, .beta(alpha: 4, beta: 6))
+        XCTAssertNil(summary.hint(for: "q_rates[3]").prior, "the rates have no prior that can be written down")
+        XCTAssertNil(summary.hint(for: "prob_reversible").priorProbability, "not known before there are samples: a move settles the odds")
+        let flags = (0..<1000).map { $0 % 2 == 0 ? 1.0 : 0.0 }
+        numbers.traces = [ParameterTrace(name: "prob_reversible", runs: [flags]),
+                          ParameterTrace(name: "prob_not", runs: [flags.map { 1 - $0 }]),
+                          ParameterTrace(name: "ln_prior_odds", runs: [Array(repeating: -5.396, count: 1000)]),
+                          ParameterTrace(name: "pi[1]", runs: [bell(1000, mean: 0.37, sd: 0.01, seed: 91)])]
+        let prior: Double = 1 / (1 + exp(5.396))
+        let hint = summary.hint(for: "prob_reversible")
+        XCTAssertEqual(hint.kind, .indicator)
+        XCTAssertEqual(try XCTUnwrap(hint.priorProbability), prior, accuracy: 1e-12)
+        XCTAssertEqual(try XCTUnwrap(summary.hint(for: "prob_not").priorProbability), 1 - prior, accuracy: 1e-12)
+        // in the table: how far each is from its prior
+        let rows = summary.rows
+        XCTAssertEqual(rows.map { $0.name }, ["prob_reversible", "prob_not", "ln_prior_odds", "pi[1]"])
+        let expected: Double = 0.5 * log(0.5 / prior) + 0.5 * log(0.5 / (1 - prior))
+        XCTAssertEqual(try XCTUnwrap(rows[0].divergence).value, expected, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(rows[1].divergence).value, expected, accuracy: 1e-9)
+        XCTAssertNil(rows[2].divergence)
+        XCTAssertGreaterThan(try XCTUnwrap(rows[3].divergence).value, 1)
+        // in the picture: the Bayes factor, with the odds the chain ran with
+        let d = ParameterDistribution.make(of: numbers.traces[0], burninFraction: 0, hint: hint)
+        XCTAssertEqual(try XCTUnwrap(d.bayesFactor), exp(5.396), accuracy: 1e-6)
+        XCTAssertTrue(d.caption.contains("Prior probability of 1: 0.005."), d.caption)
+        try picture(of: d, named: "reversible")
+        // a window that was opened before there were samples takes the prior up when they come
+        numbers.traces = []
+        let opened = ParameterDistributionWindowController(tool: summary, parameter: "prob_reversible", run: nil)
+        _ = opened.window
+        XCTAssertNil(opened.hint.priorProbability)
+        numbers.traces = [ParameterTrace(name: "prob_reversible", runs: [flags]), ParameterTrace(name: "ln_prior_odds", runs: [Array(repeating: -5.396, count: 1000)])]
+        opened.reload()
+        XCTAssertEqual(try XCTUnwrap(opened.hint.priorProbability), prior, accuracy: 1e-12)
+        opened.close()
+
+        // odds that no move changes are as the model is written
+        numbers.traces = []
+        read("""
+        Q ~ dnNucleotideRateMatrixMixture( alpha=v(1,1,1,1), lnPriorOdds=2.0 )
+        moves.append( mvMPQRateMatrix( Q, weight=50, tune=TRUE ) )
+        \(rest)
+        """)
+        XCTAssertEqual(try XCTUnwrap(summary.hint(for: "prob_reversible").priorProbability), 1 / (1 + exp(-2.0)), accuracy: 1e-12)
+        XCTAssertEqual(summary.hint(for: "pi[2]").prior, .beta(alpha: 1, beta: 3))
+        read("""
+        Q ~ dnNucleotideRateMatrixMixture( alpha=v(1,1,1,1) )
+        moves.append( mvMPQRateMatrix( Q, weight=50, tune=TRUE ) )
+        \(rest)
+        """)
+        XCTAssertEqual(try XCTUnwrap(summary.hint(for: "prob_reversible").priorProbability), 0.5, accuracy: 1e-12, "even odds, if none are given")
+    }
+
     func testTheDiagnosticsOfARun() throws {
         // samples that follow one another closely: each is nine tenths of the one before, and a little more
         var walk: [Double] = [0]
