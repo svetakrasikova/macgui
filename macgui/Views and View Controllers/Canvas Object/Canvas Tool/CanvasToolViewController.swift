@@ -35,7 +35,7 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
     }
     
    
-    var progressSpinner: NSProgressIndicator?
+    var progressSpinner: ToolSpinner?
     
     /// A bar across the middle of the tool, shown while it works on a task
     /// whose progress is known.
@@ -467,8 +467,8 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
     func addProgressSpinner() {
         let center = self.view.bounds.center()
         let side = max(min(view.bounds.width, view.bounds.height) * 0.4, 12)
-        let indicator = NSProgressIndicator(frame: NSRect(x: center.x - side / 2, y: center.y - side / 2, width: side, height: side))
-        indicator.style = .spinning
+        let indicator = ToolSpinner(frame: NSRect(x: center.x - side / 2, y: center.y - side / 2, width: side, height: side))
+        indicator.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin, .maxYMargin]
         indicator.isHidden = true
         self.view.addSubview(indicator, positioned: .above, relativeTo: imageView)
         progressSpinner = indicator
@@ -480,16 +480,14 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
         guard let progressSpinner = self.progressSpinner else {
             return
         }
-        progressSpinner.isHidden = false
-        progressSpinner.startAnimation(self.view)
+        progressSpinner.start()
     }
     
     func endProgressIndicator() {
         guard let progressSpinner = self.progressSpinner else {
             return
         }
-        progressSpinner.isHidden = true
-        progressSpinner.stopAnimation(self.view)
+        progressSpinner.stop()
     }
     
     // MARK: - Action Button Delegate
@@ -526,6 +524,10 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
                     (tool as? NumberSetSummary)?.editSettings(in: view.window)
                 case .treesetsummary?:
                     (tool as? TreeSetSummary)?.editSettings(in: view.window)
+                case .concatenate?:
+                    (tool as? Concatenate)?.editSettings(in: view.window)
+                case .simulate?:
+                    (tool as? Simulate)?.editSettings(in: view.window)
                 default:
                     self.presentAsModalWindow(sheetViewController)
                 }
@@ -599,7 +601,7 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
                 return true
             case .mcmc:
                 return false
-            case .bootstrap, .simulate:
+            case .bootstrap, .simulate, .concatenate:
                 return true
             case .parsimony:
                 return false

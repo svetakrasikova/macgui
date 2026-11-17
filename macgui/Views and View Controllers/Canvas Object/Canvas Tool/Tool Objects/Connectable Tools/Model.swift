@@ -66,6 +66,113 @@ class Model: DataTool {
         didSet { if matchesTaxaToTree != oldValue { NotificationCenter.default.post(name: .didUpdateDocument, object: self) } }
     }
 
+    // MARK: - A model that stands by itself (to simulate from)
+
+    /// How many taxa the model has when nothing gives it its taxa: no alignment, no tree and
+    /// no Read Taxa tool is connected. They are named t1, t2, … unless `ownTaxaNames` names them.
+    /// Zero if the model has no taxa of its own.
+    var ownTaxaCount = 0 {
+        didSet { if ownTaxaCount != oldValue { NotificationCenter.default.post(name: .didUpdateDocument, object: self) } }
+    }
+
+    /// The names of the taxa of the model's own, if they were given. Empty for t1, t2, ….
+    var ownTaxaNames: [String] = [] {
+        didSet { if ownTaxaNames != oldValue { NotificationCenter.default.post(name: .didUpdateDocument, object: self) } }
+    }
+
+    /// How many sites a variable of character data has when it is not observed, and nothing
+    /// else says: the length of the sequences that are simulated.
+    var ownSites = Model.defaultOwnSites {
+        didSet { if ownSites != oldValue { NotificationCenter.default.post(name: .didUpdateDocument, object: self) } }
+    }
+
+    /// The kind of character data a variable has when it is not observed and does not say: "DNA", "RNA" or "AA".
+    var ownDataType = "DNA" {
+        didSet { if ownDataType != oldValue { NotificationCenter.default.post(name: .didUpdateDocument, object: self) } }
+    }
+
+    static let defaultOwnSites = 1000
+    static let ownDataTypes = ["DNA", "RNA", "AA"]
+
+    /// The taxa of the model's own, by name.
+    var ownTaxa: [String] {
+        if !ownTaxaNames.isEmpty { return ownTaxaNames }
+        return ownTaxaCount > 0 ? (1...ownTaxaCount).map { "t\($0)" } : []
+    }
+
+    /// Whether the model takes its taxa from itself: it has taxa of its own, and nothing that
+    /// is connected to it gives it taxa.
+    var usesOwnTaxa: Bool {
+        return !ownTaxa.isEmpty && dataMatrices.isEmpty && taxaSources.isEmpty && inputTrees.isEmpty
+    }
+
+    /// Names typed as a list: on lines, or with commas between them. A name is one word, as in a file of trees.
+    static func taxonNames(from text: String) -> [String] {
+        var names: [String] = []
+        for piece in text.split(whereSeparator: { $0 == "," || $0.isNewline }) {
+            let name = piece.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: " ", with: "_")
+            if !name.isEmpty && !names.contains(name) { names.append(name) }
+        }
+        return names
+    }
+
+    /// Where the model takes its taxa from, in words.
+    var taxaSourceSummary: String {
+        func count(_ number: Int) -> String { return number == 1 ? "1 taxon" : "\(number) taxa" }
+        if !dataMatrices.isEmpty { return "The taxa are those of the data connected to the Model Tool (\(count(dataMatrices[0].numTaxa)))." }
+        if !taxaSources.isEmpty { return "The taxa are those of the Read Taxa tool connected to the Model Tool (\(count(inputTaxa.count)))." }
+        if !inputTrees.isEmpty { return "The taxa are those of the tree connected to the Model Tool." }
+        if usesOwnTaxa { return "The model has \(count(ownTaxa.count)) of its own\(ownTaxaNames.isEmpty ? ", named t1, t2, …" : "")." }
+        return "Nothing gives the model its taxa: no data, tree or Read Taxa tool is connected, and it has none of its own."
+    }
+
+    /// Set the taxa and the sites the model has when it stands by itself.
+    func editOwnDimensions(in window: NSWindow?) {
+        let alert = NSAlert()
+        alert.messageText = "Taxa and Sites of the Model"
+        alert.informativeText = "A model usually takes its taxa and the number of its sites from the data it is connected to. To simulate data from a model that is connected to none, give it taxa of its own, and the length and kind of the sequences. These are used only when no data, tree or Read Taxa tool is connected to the Model Tool, and for variables of character data that are not observed.\n\n\(taxaSourceSummary)"
+        func label(_ text: String, _ y: CGFloat) -> NSTextField {
+            let label = NSTextField(labelWithString: text)
+            label.alignment = .right
+            label.frame = NSRect(x: 0, y: y + 3, width: 150, height: 17)
+            return label
+        }
+        let taxaField = NSTextField(string: String(ownTaxaNames.isEmpty ? ownTaxaCount : ownTaxaNames.count))
+        taxaField.frame = NSRect(x: 155, y: 148, width: 70, height: 22)
+        let namesField = NSTextField(string: ownTaxaNames.joined(separator: ", "))
+        namesField.placeholderString = "t1, t2, … (or type names, with commas between them)"
+        namesField.frame = NSRect(x: 155, y: 62, width: 285, height: 78)
+        namesField.usesSingleLineMode = false
+        namesField.cell?.wraps = true
+        namesField.cell?.isScrollable = false
+        let sitesField = NSTextField(string: String(ownSites))
+        sitesField.frame = NSRect(x: 155, y: 31, width: 70, height: 22)
+        let kinds = NSPopUpButton(frame: NSRect(x: 153, y: -2, width: 120, height: 26), pullsDown: false)
+        kinds.addItems(withTitles: ["DNA", "RNA", "Protein"])
+        kinds.selectItem(at: Model.ownDataTypes.firstIndex(of: ownDataType) ?? 0)
+        let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 440, height: 172))
+        for view in [label("Number of taxa:", 148), taxaField, label("Names of the taxa:", 123), namesField,
+                     label("Number of sites:", 31), sitesField, label("Kind of sequences:", 0), kinds] as [NSView] {
+            accessory.addSubview(view)
+        }
+        alert.accessoryView = accessory
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Cancel")
+        let apply: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard response == .alertFirstButtonReturn, let self = self else { return }
+            let names = Model.taxonNames(from: namesField.stringValue)
+            self.ownTaxaNames = names
+            self.ownTaxaCount = names.isEmpty ? min(max(taxaField.integerValue, 0), 100000) : names.count
+            self.ownSites = min(max(sitesField.integerValue, 1), 100_000_000)
+            self.ownDataType = Model.ownDataTypes[max(kinds.indexOfSelectedItem, 0)]
+        }
+        if let window = window {
+            alert.beginSheetModal(for: window, completionHandler: apply)
+        } else {
+            apply(alert.runModal())
+        }
+    }
+
     var unitesTaxa = false {
         didSet { if unitesTaxa != oldValue { NotificationCenter.default.post(name: .didUpdateDocument, object: self) } }
     }
@@ -142,6 +249,10 @@ class Model: DataTool {
         seed = (aDecoder.decodeObject(forKey: "seed") as? NSNumber)?.intValue
         unitesTaxa = aDecoder.decodeBool(forKey: "unitesTaxa")
         matchesTaxaToTree = aDecoder.decodeInteger(forKey: "matchesTaxaToTree")
+        ownTaxaCount = aDecoder.decodeInteger(forKey: "ownTaxaCount")
+        ownTaxaNames = aDecoder.decodeObject(forKey: "ownTaxaNames") as? [String] ?? []
+        if aDecoder.containsValue(forKey: "ownSites") { ownSites = max(aDecoder.decodeInteger(forKey: "ownSites"), 1) }
+        ownDataType = aDecoder.decodeObject(forKey: "ownDataType") as? String ?? "DNA"
         treeLayout = (aDecoder.decodeObject(forKey: "treeLayout") as? [NSNumber] ?? []).map { $0.intValue }
         sourceScript = aDecoder.decodeObject(forKey: "sourceScript") as? String
         signatureWhenRead = aDecoder.decodeObject(forKey: "signatureWhenRead") as? String
@@ -167,6 +278,10 @@ class Model: DataTool {
         coder.encode(seed.map { NSNumber(value: $0) }, forKey: "seed")
         coder.encode(unitesTaxa, forKey: "unitesTaxa")
         coder.encode(matchesTaxaToTree, forKey: "matchesTaxaToTree")
+        coder.encode(ownTaxaCount, forKey: "ownTaxaCount")
+        coder.encode(ownTaxaNames, forKey: "ownTaxaNames")
+        coder.encode(ownSites, forKey: "ownSites")
+        coder.encode(ownDataType, forKey: "ownDataType")
         coder.encode(treeLayout.map { NSNumber(value: $0) }, forKey: "treeLayout")
         coder.encode(sourceScript, forKey: "sourceScript")
         coder.encode(signatureWhenRead, forKey: "signatureWhenRead")

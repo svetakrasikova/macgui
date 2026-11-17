@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<document type="com.apple.InterfaceBuilder3.Cocoa.Storyboard.XIB" version="3.0" toolsVersion="20037" targetRuntime="MacOSX.Cocoa" propertyAccessControl="none" useAutolayout="YES">
+<document type="com.apple.InterfaceBuilder3.Cocoa.Storyboard.XIB" version="3.0" toolsVersion="24765" targetRuntime="MacOSX.Cocoa" propertyAccessControl="none" useAutolayout="YES">
     <dependencies>
         <deployment identifier="macosx"/>
-        <plugIn identifier="com.apple.InterfaceBuilder.CocoaPlugin" version="20037"/>
+        <plugIn identifier="com.apple.InterfaceBuilder.CocoaPlugin" version="24765"/>
         <capability name="documents saved in the Xcode 8 format" minToolsVersion="8.0"/>
     </dependencies>
     <scenes>
@@ -691,7 +691,7 @@ CA
                         <windowPositionMask key="initialPositionMask" leftStrut="YES" rightStrut="YES" topStrut="YES" bottomStrut="YES"/>
                         <rect key="contentRect" x="196" y="240" width="480" height="270"/>
                         <rect key="screenRect" x="0.0" y="0.0" width="1680" height="1027"/>
-                        <toolbar key="toolbar" implicitIdentifier="098DA229-9451-47CA-B1EF-7B0E9105714B" autosavesConfiguration="NO" displayMode="iconOnly" sizeMode="regular" id="h4m-rH-hcW">
+                        <toolbar key="toolbar" implicitIdentifier="098DA229-9451-47CA-B1EF-7B0E9105714B" autosavesConfiguration="NO" showsBaselineSeparator="NO" displayMode="iconOnly" sizeMode="regular" id="h4m-rH-hcW">
                             <allowedToolbarItems>
                                 <toolbarItem implicitItemIdentifier="NSToolbarSpaceItem" id="WYg-MI-QdS"/>
                                 <toolbarItem implicitItemIdentifier="NSToolbarFlexibleSpaceItem" id="Dzc-es-9Az"/>
@@ -713,7 +713,7 @@ CA
                                         <autoresizingMask key="autoresizingMask"/>
                                         <popUpButtonCell key="cell" type="roundTextured" title="100%" bezelStyle="texturedRounded" imagePosition="below" alignment="center" lineBreakMode="truncatingTail" borderStyle="border" tag="1" imageScaling="axesIndependently" inset="2" pullsDown="YES" selectedItem="p3j-MU-iWT" id="x4u-Va-0Vm" userLabel="zoom">
                                             <behavior key="behavior" pushIn="YES" lightByBackground="YES" lightByGray="YES"/>
-                                            <font key="font" metaFont="menu"/>
+                                            <font key="font" metaFont="message"/>
                                             <menu key="menu" id="JJw-60-Ano">
                                                 <items>
                                                     <menuItem title="100%" tag="1" hidden="YES" id="p3j-MU-iWT" userLabel="100%"/>
@@ -736,7 +736,7 @@ CA
                                 </toolbarItem>
                                 <toolbarItem implicitItemIdentifier="7C1D0A10-0000-4000-8000-00000000C0A1" label="Check" paletteLabel="Check" image="NSMenuOnStateTemplate" sizingBehavior="auto" id="rbC-hk-001" userLabel="Check">
                                     <nil key="toolTip"/>
-                                    <button key="view" toolTip="Check Analysis: is every tool ready to run?" verticalHuggingPriority="750" allowsExpansionToolTips="YES" id="rbC-hk-002">
+                                    <button key="view" toolTip="Check Analysis: is every tool ready to run?" allowsExpansionToolTips="YES" verticalHuggingPriority="750" id="rbC-hk-002">
                                         <rect key="frame" x="9" y="14" width="30" height="23"/>
                                         <autoresizingMask key="autoresizingMask"/>
                                         <buttonCell key="cell" type="roundTextured" bezelStyle="texturedRounded" image="NSMenuOnStateTemplate" imagePosition="only" alignment="center" lineBreakMode="truncatingTail" state="on" borderStyle="border" imageScaling="proportionallyDown" inset="2" id="rbC-hk-003">
@@ -750,7 +750,7 @@ CA
                                 </toolbarItem>
                                 <toolbarItem implicitItemIdentifier="7C1D0A10-0000-4000-8000-00000000C0A2" label="Run" paletteLabel="Run" image="NSTouchBarPlayTemplate" sizingBehavior="auto" id="rbR-un-001" userLabel="Run">
                                     <nil key="toolTip"/>
-                                    <button key="view" toolTip="Run Analysis: run the tools in order" verticalHuggingPriority="750" allowsExpansionToolTips="YES" id="rbR-un-002">
+                                    <button key="view" toolTip="Run Analysis: run the tools in order" allowsExpansionToolTips="YES" verticalHuggingPriority="750" id="rbR-un-002">
                                         <rect key="frame" x="9" y="14" width="30" height="23"/>
                                         <autoresizingMask key="autoresizingMask"/>
                                         <buttonCell key="cell" type="roundTextured" bezelStyle="texturedRounded" image="NSTouchBarPlayTemplate" imagePosition="only" alignment="center" lineBreakMode="truncatingTail" state="on" borderStyle="border" imageScaling="proportionallyDown" inset="2" id="rbR-un-003">
@@ -764,7 +764,7 @@ CA
                                 </toolbarItem>
                                 <toolbarItem implicitItemIdentifier="7C1D0A10-0000-4000-8000-00000000C0A3" label="Stop" paletteLabel="Stop" image="NSTouchBarRecordStopTemplate" sizingBehavior="auto" id="rbS-tp-001" userLabel="Stop">
                                     <nil key="toolTip"/>
-                                    <button key="view" toolTip="Stop Analysis" verticalHuggingPriority="750" allowsExpansionToolTips="YES" id="rbS-tp-002">
+                                    <button key="view" toolTip="Stop Analysis" allowsExpansionToolTips="YES" verticalHuggingPriority="750" id="rbS-tp-002">
                                         <rect key="frame" x="9" y="14" width="30" height="23"/>
                                         <autoresizingMask key="autoresizingMask"/>
                                         <buttonCell key="cell" type="roundTextured" bezelStyle="texturedRounded" image="NSTouchBarRecordStopTemplate" imagePosition="only" alignment="center" lineBreakMode="truncatingTail" state="on" borderStyle="border" imageScaling="proportionallyDown" inset="2" id="rbS-tp-003">
@@ -844,8 +844,8 @@ CA
         </scene>
     </scenes>
     <resources>
-        <image name="NSMenuOnStateTemplate" width="12" height="12"/>
-        <image name="NSTouchBarPlayTemplate" width="15" height="16"/>
-        <image name="NSTouchBarRecordStopTemplate" width="14" height="14"/>
+        <image name="NSMenuOnStateTemplate" width="18" height="17"/>
+        <image name="NSTouchBarPlayTemplate" width="15" height="17"/>
+        <image name="NSTouchBarRecordStopTemplate" width="18" height="17"/>
     </resources>
 </document>

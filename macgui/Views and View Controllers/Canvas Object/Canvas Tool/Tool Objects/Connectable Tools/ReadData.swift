@@ -34,14 +34,16 @@ class ReadData: DataTool {
         let panel = NSOpenPanel()
         let textType : UInt32 = UInt32(NSHFSTypeCodeFromFileType("TEXT"))
         panel.allowedFileTypes = ["nex", "phy", "fasta", "fas", "in", "tsv", "csv", "txt", NSFileTypeForHFSTypeCode(textType)]
-        panel.allowsMultipleSelection = false
+        // (several files, or folders, can be chosen at once)
+        panel.allowsMultipleSelection = true
         panel.canChooseDirectories = true
         panel.canChooseFiles = true
         panel.begin {
             [unowned self]
             result in
             if result == .OK {
-                guard let fileURL = panel.url else { return }
+                let chosen = panel.urls
+                guard !chosen.isEmpty else { return }
                 if !self.unalignedDataMatrices.isEmpty {
                     let alert = NSAlert()
                     alert.messageText = "Warning: Do you want to overwrite the data currently on this tool?"
@@ -56,7 +58,7 @@ class ReadData: DataTool {
                            }
                 }
                 do {
-                    try self.readFromFileURL(fileURL)
+                    try self.readFromFileURLs(chosen)
                 }
                 catch {
                 
@@ -66,15 +68,38 @@ class ReadData: DataTool {
     }
     
     
+    /// What is said of the files of a folder that were passed over.
+    static func skippedFilesMessage(read: Int, skipped: [String]) -> String {
+        let shown = skipped.prefix(12).joined(separator: ", ")
+        let more = skipped.count > 12 ? ", and \(skipped.count - 12) more" : ""
+        let matrices = read == 1 ? "1 data matrix was" : "\(read) data matrices were"
+        let files = skipped.count == 1 ? "1 file was" : "\(skipped.count) files were"
+        return "\(matrices) read. \(files) passed over, as holding no data the program can read: \(shown)\(more)."
+    }
+
+    /// Tell the user which files of a folder were not read.
+    func runSkippedFilesAlert(read: Int, skipped: [String], folder: URL?) {
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = folder.map { "Some files of “\($0.lastPathComponent)” were not read" } ?? "Some of the files were not read"
+        alert.informativeText = ReadData.skippedFilesMessage(read: read, skipped: skipped)
+        alert.runModal()
+    }
+
     func readFromFileURL(_ fileURL: URL) throws {
-        
+        try readFromFileURLs([fileURL])
+    }
+
+    /// Read the files that were chosen: one file or folder, or several.
+    func readFromFileURLs(_ urls: [URL]) throws {
+        guard let fileURL = urls.first else { return }
         var readMatrices: [DataMatrix] = []
         var successfullyReadData: Bool = true
         var message = ""
         self.delegate?.startProgressIndicator()
         DispatchQueue.global(qos: .background).async {
             do {
-                try readMatrices = self.readMatrixDataTask(fileURL)
+                try readMatrices = urls.count == 1 ? self.readMatrixDataTask(fileURL) : self.readMatrixData(from: urls)
                 if !readMatrices.isEmpty {
                     DispatchQueue.main.async {
                         self.unalignedDataMatrices = readMatrices
@@ -84,12 +109,15 @@ class ReadData: DataTool {
             }
             catch {
                 successfullyReadData = false
-                message = "Error parsing data at \(fileURL)"
+                message = urls.count == 1 ? "Error parsing data at \(fileURL)" : "None of the \(urls.count) files that were chosen could be read as data."
             }
+            let skipped = self.skippedFiles
             DispatchQueue.main.async {
                 self.delegate?.endProgressIndicator()
                 if !successfullyReadData {
                     self.runReadDataAlert(informativeText: message)
+                } else if !skipped.isEmpty {
+                    self.runSkippedFilesAlert(read: readMatrices.count, skipped: skipped, folder: urls.count == 1 ? fileURL : nil)
                 }
             }
         }

@@ -39,10 +39,12 @@ extension ToolObject {
             return tool.source == nil ? ["No Number Set tool is connected to its inlet."] : []
         case let tool as TreeSetSummary:
             return tool.source == nil ? ["No Tree Set tool is connected to its inlet."] : []
-        case is Align, is Parsimony, is Bootstrap:
+        case is Align, is Parsimony, is Bootstrap, is Concatenate:
             // these produce their output when the analysis is run
             let connectable = self as! Connectable
-            return connectable.connectedInlets.isEmpty ? ["No data is connected to its inlet."] : []
+            if connectable.connectedInlets.isEmpty { return ["No data is connected to its inlet."] }
+            // (a method that cannot align the sequences the tool has been given)
+            return ((self as? Align)?.methodProblem).map { [$0] } ?? []
         case is TreeSet, is NumberSet:
             return []       // these wait for values
         case let loop as Loop:
@@ -365,7 +367,7 @@ class AnalysisRunner {
         for case let search as Parsimony in toolsOfRun { search.clearResults() }
         for case let treeSet as TreeSet in analysis.tools {
             let isFed = analysis.arrows.contains { arrow in
-                arrow.to === treeSet && (arrow.from is MCMC || arrow.from is Parsimony) && toolsOfRun.contains { $0 === arrow.from }
+                arrow.to === treeSet && (arrow.from is MCMC || arrow.from is Parsimony || arrow.from is Simulate) && toolsOfRun.contains { $0 === arrow.from }
             }
             if isFed { treeSet.emptyForRun() }
         }
@@ -491,12 +493,12 @@ class AnalysisRunner {
             }
         case let align as Align:
             do {
-                try align.alignMatricesWithClustal(align.unalignedDataMatrices, options: align.clustalOptions ?? ClustalOmegaOptions()) { [weak self] succeeded in
+                try align.alignMatrices(align.unalignedDataMatrices) { [weak self] succeeded in
                     if self?.stopRequested == true { completion(.stopped); return }
                     completion(succeeded ? .finished : .failed("The alignment could not be made."))
                 }
             } catch {
-                completion(.failed("Clustal could not be run."))
+                completion(.failed(align.methodProblem ?? "\(Align.title(of: align.method)) could not be run."))
             }
         case let parsimony as Parsimony:
             do {

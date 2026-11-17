@@ -65,6 +65,600 @@ class ReadTreeTests: XCTestCase {
         XCTAssertEqual(treeSet.summarizedTrees.count, 2 * found)
     }
 
+    /// Sequences of unequal length are aligned by Clustal, and the alignment goes on to the
+    /// tool after: it has the name and the outgroup of the sequences it was made from.
+    func testSequencesAreAlignedAndGoOnToTheNextTool() throws {
+        // eight sequences from one, each with its own changes and a stretch left out
+        var seed: UInt64 = 20261116
+        func next(_ bound: Int) -> Int {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            return Int((seed >> 33) % UInt64(bound))
+        }
+        let bases = Array("ACGT")
+        let ancestor = (0..<300).map { _ in bases[next(4)] }
+        var text = ""
+        var names: [String] = []
+        for taxon in 1...8 {
+            var sequence = ancestor
+            for _ in 0..<(6 * taxon) { sequence[next(sequence.count)] = bases[next(4)] }
+            let start = 20 * taxon
+            sequence.removeSubrange(start..<(start + 3 * taxon))
+            names.append("taxon_\(taxon)")
+            text += ">taxon_\(taxon)\n" + String(sequence) + "\n"
+        }
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let data = ReadData(frameOnCanvas: frame, analysis: analysis)
+        let align = Align(frameOnCanvas: frame, analysis: analysis)
+        let search = Parsimony(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [data, align, search]
+        let read = try data.readMatrixDataTask(try file("eight.sequences.fasta", text))
+        let sequences = try XCTUnwrap(read.first)
+        XCTAssertFalse(sequences.homologyEstablished)
+        XCTAssertEqual(sequences.matrixName, "eight.sequences")
+        data.unalignedDataMatrices = read
+        analysis.arrows.append(try XCTUnwrap(Connection(to: align, from: data, type: .unalignedData)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: align, type: .alignedData)))
+        data.propagateData()
+        XCTAssertEqual(align.unalignedDataMatrices.count, 1)
+
+        func run() -> AnalysisRunner.Outcome? {
+            let runner = AnalysisRunner(analysis: analysis)
+            let done = expectation(description: "the analysis has run")
+            var outcome: AnalysisRunner.Outcome?
+            runner.start { outcome = $0; done.fulfill() }
+            wait(for: [done], timeout: 120)
+            return outcome
+        }
+        // in the order of Clustal's tree (what the tool does unless told otherwise), and in that of the file
+        for order in [ClustalOmegaOptions.Order.aligned, .input] {
+            align.clustalOptions?.order = order
+            XCTAssertEqual(run(), .finished, "the tool after the alignment is run as well")
+            let aligned = try XCTUnwrap(align.alignedDataMatrices.first)
+            XCTAssertEqual(align.alignedDataMatrices.count, 1)
+            XCTAssertTrue(aligned.homologyEstablished)
+            XCTAssertEqual(aligned.matrixName, "eight.sequences", "the name of the sequences, not of the folder Clustal wrote to")
+            XCTAssertEqual(Set(aligned.getTaxaNames()), Set(names))
+            let lengths = Set(names.map { aligned.getTaxonData(name: $0)?.characterDataString().count ?? 0 })
+            XCTAssertEqual(lengths.count, 1, "every sequence has the length of the alignment")
+            XCTAssertGreaterThanOrEqual(lengths.first ?? 0, 297)
+            for name in names {
+                XCTAssertEqual(aligned.getTaxonData(name: name)?.characterDataString().replacingOccurrences(of: "-", with: ""),
+                               sequences.getTaxonData(name: name)?.characterDataString(), "the sequence itself is unchanged")
+            }
+            XCTAssertEqual(aligned.outgroup, ["taxon_1"], "the outgroup of the sequences, whatever order Clustal put them in")
+            if order == .input { XCTAssertEqual(aligned.getTaxaNames(), names) }
+            XCTAssertEqual(search.alignedDataMatrices.first?.matrixName, "eight.sequences")
+            XCTAssertFalse(search.trees.isEmpty, "PAUP* searched the alignment")
+        }
+        // an outgroup that was chosen is kept
+        sequences.outgroupTaxa = ["taxon_7", "taxon_8"]
+        align.clustalOptions?.order = .aligned
+        XCTAssertEqual(run(), .finished)
+        XCTAssertEqual(Set(try XCTUnwrap(align.alignedDataMatrices.first).outgroup), ["taxon_7", "taxon_8"])
+
+        // the other programs: MAFFT, and (on a Mac with Apple silicon) T-Coffee
+        // (MUSCLE has no way of being told the order: the tool puts the sequences back)
+        let methods = Align.methods.dropFirst().filter { RunAlignment.canRun($0) && $0 != .probcons }
+        XCTAssertTrue(methods.contains(.mafft) && methods.contains(.muscle))
+        for method in methods {
+            for aligned in [false, true] {
+                align.selectedAlignMethod = method.rawValue
+                align.mafftOptions.order = aligned ? MafftOptions.Order.aligned.rawValue : MafftOptions.Order.input.rawValue
+                align.tcoffeeOptions.order = aligned ? TCoffeeOptions.Order.aligned.rawValue : TCoffeeOptions.Order.input.rawValue
+                align.muscleOptions.order = aligned ? MuscleOptions.Order.aligned.rawValue : MuscleOptions.Order.input.rawValue
+                align.dialignOptions.sensitivity = aligned ? 1 : 0
+                align.alignedDataMatrices = []
+                XCTAssertEqual(run(), .finished, Align.title(of: method))
+                let made = try XCTUnwrap(align.alignedDataMatrices.first, Align.title(of: method))
+                XCTAssertEqual(made.matrixName, "eight.sequences")
+                XCTAssertTrue(made.homologyEstablished)
+                XCTAssertEqual(Set(made.getTaxaNames()), Set(names))
+                if !aligned { XCTAssertEqual(made.getTaxaNames(), names, Align.title(of: method)) }
+                XCTAssertEqual(Set(names.map { made.getTaxonData(name: $0)?.characterDataString().count ?? 0 }).count, 1)
+                for name in names {
+                    XCTAssertEqual(made.getTaxonData(name: name)?.characterDataString().replacingOccurrences(of: "-", with: ""),
+                                   sequences.getTaxonData(name: name)?.characterDataString(), "\(Align.title(of: method)): the sequence itself is unchanged")
+                }
+                XCTAssertEqual(Set(made.outgroup), ["taxon_7", "taxon_8"])
+                XCTAssertFalse(search.trees.isEmpty)
+            }
+        }
+        // each program takes the options the window offers, set to other than its own
+        for method in Align.methods where RunAlignment.canRun(method) && method != .probcons {
+            let options = Align.defaultOptionSet(of: method)
+            for field in AlignOptionForms.form(of: method).fields {
+                switch field.kind {
+                case .choice(let titles):
+                    // (the kind of sequences is said rightly: these are DNA)
+                    let dna = titles.firstIndex { $0 == "DNA" || $0 == "Nucleotide" }
+                    options.setOptionValue(field.key == "sequenceType" ? (dna ?? 0) : titles.count - 1, for: field.key)
+                case .whole(_, let most): options.setOptionValue(min(2, most), for: field.key)
+                case .number: options.setOptionValue(field.key == "maxHours" ? 1.0 : 2.5, for: field.key)
+                case .toggle: options.setOptionValue(!((options.optionValue(field.key) as? Bool) ?? false), for: field.key)
+                case .text: break
+                }
+            }
+            XCTAssertFalse(options.sameSettings(as: Align.defaultOptionSet(of: method)))
+            align.setOptionSet(options, of: method)
+            align.selectedAlignMethod = method.rawValue
+            align.alignedDataMatrices = []
+            XCTAssertEqual(run(), .finished, "\(Align.title(of: method)) with every option changed")
+            let made = try XCTUnwrap(align.alignedDataMatrices.first, "\(Align.title(of: method)) with every option changed")
+            XCTAssertEqual(Set(made.getTaxaNames()), Set(names), Align.title(of: method))
+            for name in names {
+                XCTAssertEqual(made.getTaxonData(name: name)?.characterDataString().replacingOccurrences(of: "-", with: ""),
+                               sequences.getTaxonData(name: name)?.characterDataString(), "\(Align.title(of: method)), every option changed: the sequence itself is unchanged")
+            }
+            align.setOptionSet(Align.defaultOptionSet(of: method), of: method)
+        }
+        // PROBCONS aligns proteins only: with these sequences the analysis is not run
+        align.selectedAlignMethod = Align.Method.probcons.rawValue
+        if RunAlignment.canRun(.probcons) {
+            XCTAssertEqual(align.methodProblem, "PROBCONS aligns protein sequences only. Choose another method for these sequences.")
+            XCTAssertFalse(AnalysisCheck(analysis: analysis).canRun)
+        }
+        align.selectedAlignMethod = (methods.last ?? .mafft).rawValue
+        XCTAssertNil(align.methodProblem)
+        // the method and its options are saved with the tool
+        align.mafftOptions.strategy = MafftOptions.Strategy.linsi.rawValue
+        align.mafftOptions.gapOpening = 2.5
+        let archived = try NSKeyedArchiver.archivedData(withRootObject: align, requiringSecureCoding: false)
+        let unarchiver = try NSKeyedUnarchiver(forReadingFrom: archived)
+        unarchiver.requiresSecureCoding = false
+        let copy = try XCTUnwrap(unarchiver.decodeObject(forKey: NSKeyedArchiveRootObjectKey) as? Align)
+        XCTAssertEqual(copy.method, methods.last)
+        XCTAssertEqual(copy.mafftOptions.strategy, MafftOptions.Strategy.linsi.rawValue)
+        XCTAssertEqual(copy.mafftOptions.gapOpening, 2.5)
+        XCTAssertEqual(copy.tcoffeeOptions.order, TCoffeeOptions.Order.input.rawValue)
+        XCTAssertTrue(copy.mafftOptions.hasSameSettings(as: align.mafftOptions))
+    }
+
+    /// The window of the alignment tool has a tab for each method there is a program for (DCA
+    /// is not one), with a control for each option. OK gives the tool the options and the
+    /// method that is shown; until then the tool keeps its own.
+    func testTheWindowOfTheAlignmentTool() throws {
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let align = Align(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [align]
+        let storyboard = NSStoryboard(name: "AlignTool", bundle: nil)
+        let window = try XCTUnwrap(storyboard.instantiateController(withIdentifier: "AlignTool") as? AlignToolViewController)
+        window.tool = align
+        _ = window.view
+        XCTAssertEqual(window.tabTitles, ["Clustal", "MAFFT", "MUSCLE", "T-Coffee", "DIALIGN", "PROBCONS"])
+        XCTAssertFalse(window.tabTitles.contains { $0.uppercased().contains("DCA") })
+        XCTAssertFalse(Align.methods.contains(.dca))
+        XCTAssertEqual(window.forms.count, 6)
+        window.viewWillAppear()
+        XCTAssertEqual(window.shownMethod, .clustal)
+        // the window is tall enough for the longest form
+        let tallest = try XCTUnwrap(window.forms.map { $0.neededHeight }.max())
+        XCTAssertGreaterThan(tallest, 200)
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(window.heightOfTabs), tallest)
+
+        // every option of every method has a control, which shows what the tool holds
+        for form in window.forms {
+            for field in form.fields {
+                let control = try XCTUnwrap(form.control(of: field.key), field.label)
+                let held = align.optionSet(of: form.method).optionValue(field.key)
+                XCTAssertNotNil(held, "\(Align.title(of: form.method)): \(field.label)")
+                switch field.kind {
+                case .choice: XCTAssertEqual((control as? NSPopUpButton)?.indexOfSelectedItem, held as? Int, field.label)
+                case .whole: XCTAssertEqual(control.integerValue, held as? Int, field.label)
+                case .number: XCTAssertEqual(control.doubleValue, held as? Double ?? .nan, accuracy: 1e-9, field.label)
+                case .toggle: XCTAssertEqual((control as? NSButton)?.state == .on, held as? Bool, field.label)
+                case .text: XCTAssertEqual(control.stringValue, held as? String, field.label)
+                }
+            }
+        }
+
+        // what is changed in the window is the tool's only after OK
+        let mafft = try XCTUnwrap(window.form(of: .mafft))
+        (mafft.control(of: "strategy") as? NSPopUpButton)?.selectItem(at: MafftOptions.Strategy.ginsi.rawValue)
+        mafft.control(of: "threads")?.integerValue = 4
+        (mafft.control(of: "adjustsDirection") as? NSButton)?.state = .on
+        mafft.control(of: "extraArguments")?.stringValue = "--nofft  --retree 1"
+        let clustal = try XCTUnwrap(window.form(of: .clustal))
+        (clustal.control(of: "order") as? NSPopUpButton)?.selectItem(at: 1)
+        clustal.control(of: "numberCombinedIter")?.integerValue = 3
+        (clustal.control(of: "usesKimura") as? NSButton)?.state = .on
+        XCTAssertEqual(align.mafftOptions.strategy, MafftOptions.Strategy.auto.rawValue)
+        XCTAssertEqual(align.clustalOptions?.numberCombinedIter, 0)
+        window.tabViewController?.selectedTabViewItemIndex = 1
+        window.writeOptionsToTool()
+        XCTAssertEqual(align.method, .mafft)
+        XCTAssertEqual(align.mafftOptions.arguments, ["--globalpair", "--maxiterate", "1000", "--adjustdirection", "--thread", "4", "--inputorder", "--preservecase", "--nofft", "--retree", "1"])
+        XCTAssertEqual(align.clustalOptions?.order, .input)
+        XCTAssertEqual(align.clustalOptions?.numberCombinedIter, 3)
+        align.clustalOptions?.addArgs(inFile: "/in", outFile: "/out")
+        XCTAssertEqual(align.clustalOptions?.args, ["--infile=/in", "--outfile=/out", "--output-order=input-order", "--iter=3", "--force", "--use-kimura"])
+        // the window opens again on the method, with its options
+        window.readOptionsFromTool()
+        XCTAssertEqual(window.shownMethod, .mafft)
+        XCTAssertEqual(mafft.control(of: "threads")?.integerValue, 4)
+        // changes that are not given to the tool (Cancel) are gone when it opens again
+        mafft.control(of: "threads")?.integerValue = 9
+        mafft.changed(nil)
+        window.readOptionsFromTool()
+        XCTAssertEqual(mafft.control(of: "threads")?.integerValue, 4)
+        XCTAssertEqual(align.mafftOptions.int("threads"), 4)
+    }
+
+    /// What MAFFT and T-Coffee are told.
+    func testTheArgumentsGivenToMafftAndTCoffee() {
+        let mafft = MafftOptions()
+        XCTAssertEqual(mafft.arguments, ["--auto", "--inputorder", "--preservecase"])
+        mafft.strategy = MafftOptions.Strategy.linsi.rawValue
+        mafft.order = MafftOptions.Order.aligned.rawValue
+        XCTAssertEqual(mafft.arguments, ["--localpair", "--maxiterate", "1000", "--reorder", "--preservecase"])
+        mafft.maxIterations = 16
+        mafft.gapOpening = 3
+        mafft.gapExtension = 0.123
+        XCTAssertEqual(mafft.arguments, ["--localpair", "--maxiterate", "16", "--op", "3.0", "--ep", "0.123", "--reorder", "--preservecase"])
+        let fast = MafftOptions()
+        fast.strategy = MafftOptions.Strategy.fftns2.rawValue
+        XCTAssertEqual(fast.arguments, ["--retree", "2", "--maxiterate", "0", "--inputorder", "--preservecase"])
+        fast.strategy = MafftOptions.Strategy.einsi.rawValue
+        XCTAssertEqual(fast.arguments, ["--genafpair", "--maxiterate", "1000", "--ep", "0", "--inputorder", "--preservecase"])
+        XCTAssertTrue(mafft.copyOfOptions().hasSameSettings(as: mafft))
+        XCTAssertFalse(fast.hasSameSettings(as: mafft))
+
+        let tuned = MafftOptions()
+        tuned.setOptionValue(2, for: "sequenceType")
+        tuned.setOptionValue(4, for: "proteinMatrix")
+        tuned.setOptionValue(1, for: "nucleotideMatrix")
+        tuned.setOptionValue(true, for: "leavesGappyRegions")
+        tuned.setOptionValue(0, for: "threads")
+        XCTAssertEqual(tuned.arguments, ["--auto", "--amino", "--jtt", "100", "--kimura", "20", "--leavegappyregion", "--thread", "-1", "--inputorder", "--preservecase"])
+
+        let tcoffee = TCoffeeOptions()
+        XCTAssertEqual(tcoffee.arguments, ["-outorder", "input"])
+        let slow = TCoffeeOptions()
+        for (key, value) in [("sequenceType", 2), ("method", 3), ("tree", 1), ("cores", 2)] { slow.setOptionValue(value, for: key) }
+        slow.setOptionValue(50.0, for: "gapOpening")
+        slow.setOptionValue(5.0, for: "gapExtension")
+        XCTAssertEqual(slow.arguments, ["-outorder", "input", "-type", "dna", "-method", "lalign_id_pair,slow_pair", "-tree_mode", "upgma",
+                                        "-gapopen", "-50.0", "-gapext", "-5.0", "-n_core", "2"])
+        tcoffee.order = TCoffeeOptions.Order.aligned.rawValue
+        XCTAssertEqual(tcoffee.arguments, ["-outorder", "aligned"])
+        let muscle = MuscleOptions()
+        XCTAssertEqual(muscle.arguments, [])
+        muscle.maxIterations = 4
+        muscle.findsDiagonals = true
+        XCTAssertEqual(muscle.arguments, ["-maxiters", "4", "-diags"])
+        muscle.setOptionValue(2, for: "sequenceType")
+        muscle.setOptionValue(2, for: "clustering")
+        muscle.setOptionValue(400.0, for: "gapOpening")
+        muscle.setOptionValue(1.5, for: "maxHours")
+        muscle.extraArguments = "-sv"
+        XCTAssertEqual(muscle.arguments, ["-seqtype", "dna", "-maxiters", "4", "-diags", "-cluster1", "neighborjoining", "-cluster2", "neighborjoining",
+                                          "-gapopen", "-400.0", "-maxhours", "1.5", "-sv"])
+        let dialign = DialignOptions()
+        XCTAssertEqual(dialign.arguments, [])
+        dialign.sensitivity = 2
+        dialign.usesOverlapWeights = true
+        XCTAssertEqual(dialign.arguments, ["-l", "2", "-o", "1"])
+        XCTAssertEqual(dialign.typeArguments(isNucleotide: true), ["-D"])
+        XCTAssertEqual(dialign.typeArguments(isNucleotide: false), [])
+        dialign.setOptionValue(true, for: "isFast")
+        dialign.setOptionValue(1, for: "proteinMatrix")
+        dialign.setOptionValue(1.5, for: "thresholdWeight")
+        XCTAssertEqual(dialign.arguments, ["-F", "-o", "1", "-r", "1.5"])
+        XCTAssertEqual(dialign.typeArguments(isNucleotide: false), ["-m", "BLOSUM75.scr", "-p", "BLOSUM75.diag_prob_t2"])
+        // a method there is no program for is aligned with Clustal
+        XCTAssertEqual(Align.runnable(.dca), .clustal)
+        XCTAssertEqual(Align.runnable(.dialign), .dialign)
+        let probcons = ProbconsOptions()
+        XCTAssertEqual(probcons.arguments, [])
+        probcons.consistency = 3
+        probcons.refinement = 0
+        probcons.preTraining = 1
+        probcons.order = ProbconsOptions.Order.aligned.rawValue
+        XCTAssertEqual(probcons.arguments, ["-c", "3", "-ir", "0", "-pre", "1", "-a"])
+        XCTAssertEqual(Align.runnable(.muscle), .muscle)
+
+        // sequences are put back in the order they were given in
+        let url = directory.appendingPathComponent("order.fasta")
+        try? ">c\nAC-GT\nAC\n>a\nACGGT\nAC\n>b\nA--GT\nAC\n".write(to: url, atomically: true, encoding: .utf8)
+        RunAlignment.reorder(fastaAt: url, like: ["a", "b", "c"])
+        XCTAssertEqual(try? String(contentsOf: url, encoding: .utf8), ">a\nACGGT\nAC\n>b\nA--GT\nAC\n>c\nAC-GT\nAC\n")
+    }
+
+    /// Protein sequences are aligned by PROBCONS (which aligns nothing else), and by the other methods.
+    func testProteinSequencesAreAligned() throws {
+        var seed: UInt64 = 1970
+        func next(_ bound: Int) -> Int {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            return Int((seed >> 33) % UInt64(bound))
+        }
+        let residues = Array("ACDEFGHIKLMNPQRSTVWY")
+        let ancestor = (0..<120).map { _ in residues[next(20)] }
+        var text = ""
+        var names: [String] = []
+        for taxon in 1...6 {
+            var sequence = ancestor
+            for _ in 0..<(4 * taxon) { sequence[next(sequence.count)] = residues[next(20)] }
+            let start = 12 * taxon
+            sequence.removeSubrange(start..<(start + 2 * taxon))
+            names.append("protein_\(taxon)")
+            text += ">protein_\(taxon)\n" + String(sequence) + "\n"
+        }
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let data = ReadData(frameOnCanvas: frame, analysis: analysis)
+        let align = Align(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [data, align]
+        let read = try data.readMatrixDataTask(try file("six_proteins.fasta", text))
+        let sequences = try XCTUnwrap(read.first)
+        XCTAssertEqual(sequences.dataType, .Protein)
+        XCTAssertFalse(sequences.homologyEstablished)
+        data.unalignedDataMatrices = read
+        analysis.arrows.append(try XCTUnwrap(Connection(to: align, from: data, type: .unalignedData)))
+        data.propagateData()
+        for method in Align.methods where RunAlignment.canRun(method) {
+            for aligned in [false, true] {
+                align.selectedAlignMethod = method.rawValue
+                align.probconsOptions.order = aligned ? ProbconsOptions.Order.aligned.rawValue : ProbconsOptions.Order.input.rawValue
+                align.alignedDataMatrices = []
+                XCTAssertNil(align.methodProblem)
+                let runner = AnalysisRunner(analysis: analysis)
+                let done = expectation(description: Align.title(of: method))
+                var outcome: AnalysisRunner.Outcome?
+                runner.start { outcome = $0; done.fulfill() }
+                wait(for: [done], timeout: 120)
+                XCTAssertEqual(outcome, .finished, Align.title(of: method))
+                guard let made = align.alignedDataMatrices.first else { XCTFail("\(Align.title(of: method)) made no alignment"); continue }
+                XCTAssertEqual(made.dataType, .Protein, Align.title(of: method))
+                XCTAssertEqual(made.matrixName, "six_proteins")
+                XCTAssertEqual(Set(made.getTaxaNames()), Set(names))
+                if method == .probcons && !aligned { XCTAssertEqual(made.getTaxaNames(), names) }
+                XCTAssertEqual(Set(names.map { made.getTaxonData(name: $0)?.characterDataString().count ?? 0 }).count, 1, Align.title(of: method))
+                for name in names {
+                    XCTAssertEqual(made.getTaxonData(name: name)?.characterDataString().replacingOccurrences(of: "-", with: ""),
+                                   sequences.getTaxonData(name: name)?.characterDataString(), "\(Align.title(of: method)): the sequence itself is unchanged")
+                }
+            }
+        }
+    }
+
+    /// What Clustal is told. A number of iterations of 0 is not given (a maximum of 0 would
+    /// allow none at all), and mBed clustering, which Clustal does by itself, is turned off
+    /// by the arguments for the full matrix of distances.
+    func testTheArgumentsGivenToClustal() {
+        let options = ClustalOmegaOptions()
+        options.addArgs(inFile: "/in", outFile: "/out")
+        XCTAssertEqual(options.args, ["--infile=/in", "--outfile=/out", "--output-order=tree-order", "--force"])
+        options.numberCombinedIter = 2
+        options.maxHMMIter = 1
+        options.order = .input
+        options.dealign = ClustalOmegaOptions.Dealign.yes.rawValue
+        options.mbedClusteringGuideTree = ClustalOmegaOptions.MBEDClusteringGuideTree.no.rawValue
+        options.addArgs(inFile: "/in", outFile: "/out")
+        XCTAssertEqual(options.args, ["--infile=/in", "--outfile=/out", "--output-order=input-order", "--iter=2", "--max-hmm-iterations=1", "--force", "--dealign", "--full"])
+        options.mbedClusteringIteration = ClustalOmegaOptions.MBEDClusteringIteration.no.rawValue
+        options.addArgs(inFile: "/in", outFile: "/out")
+        XCTAssertTrue(options.args.contains("--full-iter"))
+        let more = ClustalOmegaOptions()
+        more.sequenceType = 2
+        more.clusterSize = 50
+        more.usesKimura = true
+        more.threads = 2
+        more.extraArguments = "--pileup"
+        more.addArgs(inFile: "/in", outFile: "/out")
+        XCTAssertEqual(more.args, ["--infile=/in", "--outfile=/out", "--output-order=tree-order", "--force", "--seqtype=DNA", "--cluster-size=50",
+                                   "--use-kimura", "--threads=2", "--pileup"])
+        XCTAssertFalse(more.hasSameSettings(as: ClustalOmegaOptions()))
+        // the window of the tool works on a copy, which Cancel throws away
+        let copy = options.copyOfOptions()
+        XCTAssertTrue(copy.hasSameSettings(as: options))
+        copy.numberCombinedIter = 5
+        XCTAssertFalse(copy.hasSameSettings(as: options))
+        XCTAssertEqual(options.numberCombinedIter, 2)
+    }
+
+    /// A folder is read file by file. Each matrix has the name of its file; files that hold
+    /// no data the program can read (trees, the output of a program, a picture) are passed
+    /// over and named, and those in a folder inside are left alone.
+    func testAFolderOfDataFilesIsRead() throws {
+        let folder = directory.appendingPathComponent("Nexus")
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("inner"), withIntermediateDirectories: true)
+        func write(_ name: String, _ text: String) throws { try text.write(to: folder.appendingPathComponent(name), atomically: true, encoding: .utf8) }
+        let fasta = ">a\nACGTACGT\n>b\nACGTACGA\n>c\nACGAACGT\n"
+        try write("primates.nex", MCMCToolTests.alignment)
+        try write("primates.out", "PAUP* log of a search\nTree length = 12\n")
+        try write("apes.nex", MCMCToolTests.alignment)
+        try write("pair.nex", MCMCToolTests.alignment)
+        try write("pair.fasta", fasta)
+        try write("Holly Hanta Virus", fasta)
+        try write("noheader.nex", MCMCToolTests.alignment.replacingOccurrences(of: "#NEXUS", with: ""))
+        try write("apes.nex.t", "#NEXUS\nbegin trees;\n   tree one = ((Human,Chimp),Gorilla,(Orangutan,Gibbon));\nend;\n")
+        try write("commands.nex", "#NEXUS\nbegin paup;\n   set autoclose=yes;\nend;\n")
+        try write("broken.nex", "#NEXUS\nbegin data;\n   dimensions ntax=2 nchar=4;\n   format datatype=dna;\n   matrix\n   a ACGT\n   b AC\n   ;\nend;\n")
+        try write("notes.txt", "Things to do with these data.\n")
+        try Data([0x89, 0x50, 0x4E, 0x47, 0, 0, 0, 13, 0, 1, 2, 3]).write(to: folder.appendingPathComponent("picture.png"))
+        try write(".hidden.nex", MCMCToolTests.alignment)
+        try MCMCToolTests.alignment.write(to: folder.appendingPathComponent("inner/deep.nex"), atomically: true, encoding: .utf8)
+
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let data = ReadData(frameOnCanvas: frame, analysis: analysis)
+        let matrices = try data.readMatrixDataTask(folder)
+        XCTAssertEqual(matrices.map { $0.matrixName }, ["apes", "Holly Hanta Virus", "noheader", "pair.fasta", "pair.nex", "primates"],
+                       "each by the name of its file: its whole name where two files that were read share the rest")
+        XCTAssertEqual(data.skippedFiles, ["apes.nex.t", "broken.nex", "commands.nex", "notes.txt", "picture.png", "primates.out"])
+        XCTAssertEqual(Set(matrices.map { $0.getTaxaNames().count }), [3, 5])
+        XCTAssertEqual(ReadData.skippedFilesMessage(read: 6, skipped: data.skippedFiles),
+                       "6 data matrices were read. 6 files were passed over, as holding no data the program can read: apes.nex.t, broken.nex, commands.nex, notes.txt, picture.png, primates.out.")
+        XCTAssertTrue(ReadData.skippedFilesMessage(read: 1, skipped: (1...15).map { "f\($0)" }).hasSuffix("f12, and 3 more."))
+
+        // several files chosen at once, and a folder with them: each by the name of its file. A
+        // file that was chosen is tried even if it does not look like data, and named if it cannot be read.
+        let inner = folder.appendingPathComponent("inner")
+        let chosen = [folder.appendingPathComponent("pair.fasta"), folder.appendingPathComponent("primates.nex"),
+                      folder.appendingPathComponent("notes.txt"), inner, folder.appendingPathComponent("primates.nex")]
+        XCTAssertEqual(try data.readMatrixData(from: chosen).map { $0.matrixName }, ["pair", "primates", "deep"])
+        XCTAssertEqual(data.skippedFiles, ["notes.txt"])
+        XCTAssertEqual(try data.readMatrixData(from: [folder.appendingPathComponent("pair.fasta"), folder.appendingPathComponent("pair.nex")]).map { $0.matrixName },
+                       ["pair.fasta", "pair.nex"])
+        XCTAssertEqual(data.skippedFiles, [])
+        XCTAssertThrowsError(try data.readMatrixData(from: [folder.appendingPathComponent("notes.txt"), folder.appendingPathComponent("picture.png")]))
+        // the tool takes what was chosen, when it is read from the panel
+        let taken = expectation(description: "the files are read")
+        try data.readFromFileURLs([folder.appendingPathComponent("apes.nex"), folder.appendingPathComponent("pair.fasta")])
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak data] in
+            func wait() {
+                if data?.dataMatrices.count == 2 { taken.fulfill() } else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: wait) }
+            }
+            wait()
+        }
+        wait(for: [taken], timeout: 30)
+        XCTAssertEqual(data.dataMatrices.map { $0.matrixName }, ["apes", "pair"])
+
+        // a file by itself is read as before, and nothing is said to be passed over
+        XCTAssertEqual(try data.readMatrixDataTask(folder.appendingPathComponent("primates.nex")).map { $0.matrixName }, ["primates"])
+        XCTAssertEqual(data.skippedFiles, [])
+        // a folder with no data in it cannot be read
+        XCTAssertThrowsError(try data.readMatrixDataTask(folder.appendingPathComponent("inner").deletingLastPathComponent().appendingPathComponent("empty")))
+        let none = directory.appendingPathComponent("none")
+        try FileManager.default.createDirectory(at: none, withIntermediateDirectories: true)
+        try "nothing".write(to: none.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
+        XCTAssertThrowsError(try data.readMatrixDataTask(none))
+
+        // a name with a letter that is not UTF-8 (a file from an older Mac) does not stop the program
+        var old = Data(MCMCToolTests.alignment.replacingOccurrences(of: "Gibbon", with: "GibbXn").utf8)
+        if let place = old.firstRange(of: Data("GibbXn".utf8)) { old[place.lowerBound + 4] = 0x8E }       // é in Mac Roman
+        let oldFile = directory.appendingPathComponent("oldmac.nex")
+        try old.write(to: oldFile)
+        let fromOldMac = try data.readMatrixDataTask(oldFile)
+        XCTAssertEqual(fromOldMac.first?.getTaxaNames().count, 5)
+        XCTAssertTrue(fromOldMac.first?.getTaxaNames().contains("Gibb\u{E9}n") ?? false, "\(fromOldMac.first?.getTaxaNames() ?? [])")
+    }
+
+    /// The Concatenate tool joins the alignments of a Read Data tool end to end, those of each
+    /// kind of data apart: with every taxon (missing data where an alignment lacks one), or
+    /// only the taxa every alignment has.
+    func testAlignmentsAreConcatenated() throws {
+        let folder = directory.appendingPathComponent("genes")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        func nexus(_ rows: [(String, String)]) -> String {
+            return "#NEXUS\nbegin data;\n   dimensions ntax=\(rows.count) nchar=\(rows[0].1.count);\n   format datatype=dna missing=? gap=-;\n   matrix\n"
+                + rows.map { "   \($0.0) \($0.1)" }.joined(separator: "\n") + "\n   ;\nend;\n"
+        }
+        try nexus([("A", "ACGT"), ("B", "ACGA"), ("C", "AC-T")]).write(to: folder.appendingPathComponent("gene1.nex"), atomically: true, encoding: .utf8)
+        try nexus([("A", "GGGTTT"), ("B", "GGATTT"), ("D", "GGGTTA")]).write(to: folder.appendingPathComponent("gene2.nex"), atomically: true, encoding: .utf8)
+        try nexus([("B", "CC"), ("A", "CT")]).write(to: folder.appendingPathComponent("gene3.nex"), atomically: true, encoding: .utf8)
+        try ">A\nMKVLWDEFGH\n>B\nMKVLWDEFGY\n".write(to: folder.appendingPathComponent("protein1.fasta"), atomically: true, encoding: .utf8)
+        try ">A\nPQRSTNHIKL\n>C\nPQRSTNHIKM\n".write(to: folder.appendingPathComponent("protein2.fasta"), atomically: true, encoding: .utf8)
+
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let data = ReadData(frameOnCanvas: frame, analysis: analysis)
+        let join = Concatenate(frameOnCanvas: frame, analysis: analysis)
+        let after = Bootstrap(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [data, join, after]
+        let read = try data.readMatrixDataTask(folder)
+        XCTAssertEqual(read.map { $0.matrixName }, ["gene1", "gene2", "gene3", "protein1", "protein2"])
+        XCTAssertEqual(read.map { $0.dataType }, [.DNA, .DNA, .DNA, .Protein, .Protein])
+        data.alignedDataMatrices = read
+        XCTAssertEqual(join.summary, "No alignments have arrived at the tool yet.")
+        try join.connectAlignedData(from: data)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: join, from: data, type: .alignedData)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: after, from: join, type: .alignedData)))
+        data.propagateData()
+
+        func sequence(_ matrix: DataMatrix, _ taxon: String) -> String? { return matrix.getTaxonData(name: taxon)?.characterDataString() }
+        // every taxon: missing data where an alignment does not have it
+        XCTAssertEqual(join.taxaRule, .union)
+        XCTAssertEqual(join.dataMatrices.map { $0.matrixName }, ["concatenated_DNA", "concatenated_Protein"])
+        let dna = try XCTUnwrap(join.dataMatrices.first)
+        XCTAssertEqual(dna.dataType, .DNA)
+        XCTAssertTrue(dna.homologyEstablished)
+        XCTAssertEqual(dna.getTaxaNames(), ["A", "B", "C", "D"])
+        XCTAssertEqual(sequence(dna, "A"), "ACGTGGGTTTCT")
+        XCTAssertEqual(sequence(dna, "B"), "ACGAGGATTTCC", "by name, whatever the order of the taxa in an alignment")
+        // (missing data is ? where the program keeps it so, as for proteins; a nucleotide that is
+        // not known is kept as any of the four, which is shown as N)
+        XCTAssertEqual(sequence(dna, "C"), "AC-TNNNNNNNN")
+        XCTAssertEqual(sequence(dna, "D"), "NNNNGGGTTANN")
+        let protein = try XCTUnwrap(join.dataMatrices.last)
+        XCTAssertEqual(protein.dataType, .Protein)
+        XCTAssertEqual(protein.getTaxaNames(), ["A", "B", "C"])
+        XCTAssertEqual(sequence(protein, "A"), "MKVLWDEFGHPQRSTNHIKL")
+        XCTAssertEqual(sequence(protein, "C"), "??????????PQRSTNHIKM")
+        XCTAssertEqual(join.outcomes.first?.parts, [Concatenate.Part(name: "gene1", firstSite: 1, lastSite: 4, taxa: 3),
+                                                    Concatenate.Part(name: "gene2", firstSite: 5, lastSite: 10, taxa: 3),
+                                                    Concatenate.Part(name: "gene3", firstSite: 11, lastSite: 12, taxa: 2)])
+        XCTAssertEqual(join.summary, "concatenated_DNA: 3 alignments of DNA, 4 taxa, 12 sites. 3 alignments lack some of the taxa, which have missing data there.\nconcatenated_Protein: 2 alignments of Protein, 3 taxa, 20 sites. 2 alignments lack some of the taxa, which have missing data there.")
+        XCTAssertTrue(join.partsText.contains("concatenated_DNA\tgene2\t5-10"))
+        // the tool after takes what was joined
+        XCTAssertEqual(after.dataMatrices.map { $0.matrixName }, ["concatenated_DNA", "concatenated_Protein"])
+
+        // only the taxa every alignment has
+        join.taxaRule = .intersection
+        let common = try XCTUnwrap(join.dataMatrices.first)
+        XCTAssertEqual(common.getTaxaNames(), ["A", "B"])
+        XCTAssertEqual(sequence(common, "A"), "ACGTGGGTTTCT")
+        XCTAssertEqual(sequence(common, "B"), "ACGAGGATTTCC")
+        XCTAssertEqual(try XCTUnwrap(join.dataMatrices.last).getTaxaNames(), ["A"])
+        XCTAssertEqual(join.outcomes.first?.leftOut, ["C", "D"])
+        XCTAssertTrue(join.summary.hasPrefix("concatenated_DNA: 3 alignments of DNA, 2 taxa, 12 sites. 2 taxa were left out as not in every alignment."))
+        XCTAssertEqual(after.dataMatrices.first?.getTaxaNames(), ["A", "B"], "a change of the rule goes on to the tool after")
+
+        // the name; and one kind of data alone has the name as it is
+        join.matrixName = "supermatrix"
+        XCTAssertEqual(join.dataMatrices.map { $0.matrixName }, ["supermatrix_DNA", "supermatrix_Protein"])
+        let onlyDNA = Concatenate.concatenate(Array(read.prefix(3)), rule: .union, name: "supermatrix")
+        XCTAssertEqual(onlyDNA.matrices.map { $0.matrixName }, ["supermatrix"])
+        // an alignment that is the only one of its kind is passed on as it is; alignments with no taxon in common give nothing
+        let lone = Concatenate.concatenate([read[0], read[1], read[3]], rule: .union, name: "x")
+        XCTAssertEqual(lone.matrices.map { $0.matrixName }, ["x_DNA", "protein1"])
+        XCTAssertTrue(lone.passedOn.first === read[3])
+        let third = try data.readMatrixDataTask(try file("apart.nex", nexus([("X", "AC"), ("Y", "AG")])))
+        XCTAssertNil(Concatenate.join([read[0], third[0]], rule: .intersection, name: "x"))
+        XCTAssertEqual(Concatenate.join([read[0], third[0]], rule: .union, name: "x")?.matrix.getTaxaNames(), ["A", "B", "C", "X", "Y"])
+        // an outgroup that was chosen is kept, of the taxa that are left
+        read[1].outgroupTaxa = ["D", "B"]
+        XCTAssertEqual(Concatenate.join(Array(read.prefix(3)), rule: .union, name: "x")?.matrix.outgroup, ["D", "B"])
+        XCTAssertEqual(Concatenate.join(Array(read.prefix(3)), rule: .intersection, name: "x")?.matrix.outgroup, ["B"])
+        read[1].outgroupTaxa = []
+
+        // saved and read again, the tool has its settings and what it joined
+        let archived = try NSKeyedArchiver.archivedData(withRootObject: join, requiringSecureCoding: false)
+        let unarchiver = try NSKeyedUnarchiver(forReadingFrom: archived)
+        unarchiver.requiresSecureCoding = false
+        let copy = try XCTUnwrap(unarchiver.decodeObject(forKey: NSKeyedArchiveRootObjectKey) as? Concatenate)
+        XCTAssertEqual(copy.taxaRule, .intersection)
+        XCTAssertEqual(copy.matrixName, "supermatrix")
+        XCTAssertEqual(copy.dataMatrices.map { $0.matrixName }, ["supermatrix_DNA", "supermatrix_Protein"])
+        XCTAssertEqual(copy.outcomes.first?.parts.count, 3)
+
+        // the tool is on the strip of tools, with its picture, and is ready when data is connected
+        XCTAssertTrue(ToolType.allCases.contains(.concatenate))
+        XCTAssertNotNil(NSImage(named: ToolType.concatenate.rawValue))
+        XCTAssertEqual(join.descriptiveName, "Concatenate Tool")
+        // the tip of a tool on the strip of tools is its name as it is shown, for every tool
+        let onStrip = Tool()
+        onStrip.name = ToolType.concatenate.rawValue
+        XCTAssertEqual(onStrip.tip, "Concatenate Tool")
+        onStrip.name = ToolType.readdata.rawValue
+        XCTAssertEqual(onStrip.tip, "Read Data Tool")
+        for type in ToolType.allCases {
+            XCTAssertFalse(type.descriptiveName.isEmpty)
+            XCTAssertNotEqual(type.descriptiveName, type.rawValue)
+        }
+        XCTAssertTrue(AnalysisCheck(analysis: analysis).canRun, AnalysisCheck(analysis: analysis).report)
+        // a second Read Data tool connected to it: the alignments of both are joined
+        let more = ReadData(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools.append(more)
+        more.alignedDataMatrices = third
+        join.taxaRule = .union
+        try join.connectAlignedData(from: more)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: join, from: more, type: .alignedData)))
+        XCTAssertEqual(join.outcomes.first?.parts.map { $0.name }, ["gene1", "gene2", "gene3", "apart"])
+        XCTAssertEqual(try XCTUnwrap(join.dataMatrices.first).getTaxaNames(), ["A", "B", "C", "D", "X", "Y"])
+    }
+
     /// Stop ends PAUP*: a search that would take very long (branch and bound, of random
     /// sequences) is over a moment after the run is stopped, and gives no trees.
     func testStoppingARunEndsPaup() throws {

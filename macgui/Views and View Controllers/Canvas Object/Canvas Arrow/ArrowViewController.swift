@@ -104,7 +104,7 @@ class ArrowViewController: CanvasObjectViewController, ArrowViewDelegate {
         
         if let targetTool = targetTool as? DataTool, let sourceTool = sourceTool as? DataTool {
             // (a Model Tool keeps the data of the Read Data tools that are still connected to it)
-            targetTool.propagateAlignedData(data: targetTool is Model ? targetTool.alignedDataComingIn(without: sourceTool) : [])
+            targetTool.propagateAlignedData(data: targetTool.takesDataOfEveryConnectedTool ? targetTool.alignedDataComingIn(without: sourceTool) : [])
             targetTool.propagateUnalignedData()
             targetTool.propagateNumberData()
             targetTool.propagateTreeData(source: sourceTool, removeSource: true)

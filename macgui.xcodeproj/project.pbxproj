@@ -75,6 +75,7 @@
 		14710521225DA67E00E88657 /* Loop.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14710520225DA67D00E88657 /* Loop.swift */; };
 		14710523225DA69500E88657 /* Connectable.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14710522225DA69500E88657 /* Connectable.swift */; };
 		147105252265437600E88657 /* Bootstrap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 147105242265437600E88657 /* Bootstrap.swift */; };
+		A11CE00C2EC0000100A11CE0 /* Concatenate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11CE00B2EC0000100A11CE0 /* Concatenate.swift */; };
 		1471052A226CD75300E88657 /* ConnectorItemArrow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14710528226CD75300E88657 /* ConnectorItemArrow.swift */; };
 		1471052B226CD75300E88657 /* ConnectorItemArrow.xib in Resources */ = {isa = PBXBuildFile; fileRef = 14710529226CD75300E88657 /* ConnectorItemArrow.xib */; };
 		1471052D227B94E200E88657 /* ConnectorItemArrowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1471052C227B94E200E88657 /* ConnectorItemArrowView.swift */; };
@@ -101,6 +102,11 @@
 		149A500224995A80007E4D4B /* ClustalViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 149A500124995A80007E4D4B /* ClustalViewController.swift */; };
 		149A500624995B8C007E4D4B /* paup in Resources */ = {isa = PBXBuildFile; fileRef = 149A500424995B8C007E4D4B /* paup */; };
 		149A500724995B8C007E4D4B /* clustal in Resources */ = {isa = PBXBuildFile; fileRef = 149A500524995B8C007E4D4B /* clustal */; };
+		A11CE0022EC0000100A11CE0 /* Mafft in Resources */ = {isa = PBXBuildFile; fileRef = A11CE0012EC0000100A11CE0 /* Mafft */; };
+		A11CE0042EC0000100A11CE0 /* TCoffee in Resources */ = {isa = PBXBuildFile; fileRef = A11CE0032EC0000100A11CE0 /* TCoffee */; };
+		A11CE0062EC0000100A11CE0 /* Muscle in Resources */ = {isa = PBXBuildFile; fileRef = A11CE0052EC0000100A11CE0 /* Muscle */; };
+		A11CE0082EC0000100A11CE0 /* Dialign in Resources */ = {isa = PBXBuildFile; fileRef = A11CE0072EC0000100A11CE0 /* Dialign */; };
+		A11CE00A2EC0000100A11CE0 /* Probcons in Resources */ = {isa = PBXBuildFile; fileRef = A11CE0092EC0000100A11CE0 /* Probcons */; };
 		149A500B24995CA5007E4D4B /* BinaryController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 149A500A24995CA4007E4D4B /* BinaryController.swift */; };
 		149A500D24995D1A007E4D4B /* RunClustal.swift in Sources */ = {isa = PBXBuildFile; fileRef = 149A500C24995D1A007E4D4B /* RunClustal.swift */; };
 		149B15D624BD1010006673CB /* ExecutableTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = 149B15D524BD100F006673CB /* ExecutableTools.swift */; };
@@ -306,6 +312,7 @@
 		14710520225DA67D00E88657 /* Loop.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Loop.swift; sourceTree = "<group>"; };
 		14710522225DA69500E88657 /* Connectable.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Connectable.swift; sourceTree = "<group>"; };
 		147105242265437600E88657 /* Bootstrap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Bootstrap.swift; sourceTree = "<group>"; };
+		A11CE00B2EC0000100A11CE0 /* Concatenate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Concatenate.swift; sourceTree = "<group>"; };
 		14710528226CD75300E88657 /* ConnectorItemArrow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectorItemArrow.swift; sourceTree = "<group>"; };
 		14710529226CD75300E88657 /* ConnectorItemArrow.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = ConnectorItemArrow.xib; sourceTree = "<group>"; };
 		1471052C227B94E200E88657 /* ConnectorItemArrowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectorItemArrowView.swift; sourceTree = "<group>"; };
@@ -332,6 +339,11 @@
 		149A500124995A80007E4D4B /* ClustalViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClustalViewController.swift; sourceTree = "<group>"; };
 		149A500424995B8C007E4D4B /* paup */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.executable"; path = paup; sourceTree = "<group>"; };
 		149A500524995B8C007E4D4B /* clustal */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.executable"; name = clustal; path = Clustal/clustal; sourceTree = "<group>"; };
+		A11CE0012EC0000100A11CE0 /* Mafft */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Mafft; sourceTree = "<group>"; };
+		A11CE0032EC0000100A11CE0 /* TCoffee */ = {isa = PBXFileReference; lastKnownFileType = folder; path = TCoffee; sourceTree = "<group>"; };
+		A11CE0052EC0000100A11CE0 /* Muscle */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Muscle; sourceTree = "<group>"; };
+		A11CE0072EC0000100A11CE0 /* Dialign */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Dialign; sourceTree = "<group>"; };
+		A11CE0092EC0000100A11CE0 /* Probcons */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Probcons; sourceTree = "<group>"; };
 		149A500A24995CA4007E4D4B /* BinaryController.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = BinaryController.swift; sourceTree = "<group>"; };
 		149A500C24995D1A007E4D4B /* RunClustal.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = RunClustal.swift; sourceTree = "<group>"; };
 		149B15D524BD100F006673CB /* ExecutableTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExecutableTools.swift; sourceTree = "<group>"; };
@@ -742,6 +754,7 @@
 				149C5FCA232953A80060043E /* Model.swift */,
 				149C5FC82329538C0060043E /* TreeSet.swift */,
 				147105242265437600E88657 /* Bootstrap.swift */,
+				A11CE00B2EC0000100A11CE0 /* Concatenate.swift */,
 			);
 			path = "Connectable Tools";
 			sourceTree = "<group>";
@@ -861,6 +874,11 @@
 				149A500A24995CA4007E4D4B /* BinaryController.swift */,
 				149A500424995B8C007E4D4B /* paup */,
 				149A500524995B8C007E4D4B /* clustal */,
+				A11CE0012EC0000100A11CE0 /* Mafft */,
+				A11CE0032EC0000100A11CE0 /* TCoffee */,
+				A11CE0052EC0000100A11CE0 /* Muscle */,
+				A11CE0072EC0000100A11CE0 /* Dialign */,
+				A11CE0092EC0000100A11CE0 /* Probcons */,
 			);
 			path = Binaries;
 			sourceTree = "<group>";
@@ -1131,6 +1149,11 @@
 				144031CF261CCD86007D7BB7 /* FunctionController.storyboard in Resources */,
 				147429DE22D154D200FF1963 /* ModelTool.storyboard in Resources */,
 				149A500724995B8C007E4D4B /* clustal in Resources */,
+				A11CE0022EC0000100A11CE0 /* Mafft in Resources */,
+				A11CE0042EC0000100A11CE0 /* TCoffee in Resources */,
+				A11CE0062EC0000100A11CE0 /* Muscle in Resources */,
+				A11CE0082EC0000100A11CE0 /* Dialign in Resources */,
+				A11CE00A2EC0000100A11CE0 /* Probcons in Resources */,
 				1471052B226CD75300E88657 /* ConnectorItemArrow.xib in Resources */,
 				14EE87C6255B061C0064F290 /* PaupSearch.storyboard in Resources */,
 				14EE87BC2559FCCA0064F290 /* PaupOverview.storyboard in Resources */,
@@ -1224,6 +1247,7 @@
 				14A705CA2633956B006B7F6B /* ModelCanvasPlateViewController.swift in Sources */,
 				14E5857C22A6F16300802691 /* CanvasObjectView.swift in Sources */,
 				147105252265437600E88657 /* Bootstrap.swift in Sources */,
+				A11CE00C2EC0000100A11CE0 /* Concatenate.swift in Sources */,
 				14EE87DC255B2D280064F290 /* PaupEnum.swift in Sources */,
 				14ADDC8B2460A3D0000D49DB /* ModelVariableController.swift in Sources */,
 				141461692684DB17006CEE54 /* ModelDeterministicVariableController.swift in Sources */,

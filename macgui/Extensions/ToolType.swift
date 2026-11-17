@@ -16,6 +16,7 @@ enum ToolType: String, CaseIterable {
     case readtaxa
     case readnumbers
     case align
+    case concatenate
     case bootstrap
     case model
     case simulate
@@ -37,6 +38,8 @@ extension CanvasViewController {
             return Bootstrap(frameOnCanvas: frame, analysis: analysis)
         case .align:
             return Align(frameOnCanvas: frame, analysis: analysis)
+        case .concatenate:
+            return Concatenate(frameOnCanvas: frame, analysis: analysis)
         case .readdata:
             return ReadData(frameOnCanvas: frame, analysis: analysis)
         case .readtree:
@@ -67,15 +70,18 @@ extension CanvasViewController {
     }
 }
 
-extension ToolObject {
-    
-    func getDescriptiveNameString(name: String) -> String {
-        let toolType = ToolType(rawValue: name)!
-        switch toolType {
+extension ToolType {
+
+    /// The name of the tool as it is shown: on the canvas, in the check of the analysis, and
+    /// in the tip of the tool on the strip of tools.
+    var descriptiveName: String {
+        switch self {
         case  .bootstrap:
             return "Bootstrap Tool"
         case .align:
             return "Sequence Alignment Tool"
+        case .concatenate:
+            return "Concatenate Tool"
         case .readdata:
             return "Read Data Tool"
         case .readtree:
@@ -104,6 +110,13 @@ extension ToolObject {
             return "Tree Set Summary Tool"
             
         }
+    }
+}
+
+extension ToolObject {
+    
+    func getDescriptiveNameString(name: String) -> String {
+        return ToolType(rawValue: name)!.descriptiveName
     }
     
 }

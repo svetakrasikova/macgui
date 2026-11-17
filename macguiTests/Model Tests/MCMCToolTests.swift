@@ -1713,7 +1713,7 @@ class MCMCToolTests: XCTestCase {
         let treeSearch = Parsimony(frameOnCanvas: frame, analysis: analysis)     // something to receive the alignment
         analysis.tools += [simulate, treeSearch]
         XCTAssertEqual(simulate.inlets.map { $0.type }, [.purple])
-        XCTAssertEqual(simulate.outlets.map { $0.type }, [.alignedData])
+        XCTAssertEqual(simulate.outlets.map { $0.type }, [.alignedData, .treedata, .parameterSamples])
         analysis.arrows.append(try XCTUnwrap(Connection(to: simulate, from: model, type: .purple)))
         XCTAssertEqual(simulate.unresolvedReasons, [])
 
@@ -1743,6 +1743,111 @@ class MCMCToolTests: XCTestCase {
         wait(for: [finished], timeout: 60)
         XCTAssertEqual(treeSearch.alignedDataMatrices.first?.numTaxa, 5)
         XCTAssertEqual(treeSearch.alignedDataMatrices.first?.matrixName, "simulated")
+    }
+
+    /// A model that is connected to no data is simulated from: it has taxa of its own, and its
+    /// sequences, which are not observed, a number of sites. The tree and the values the data
+    /// were simulated with go to a Tree Set and a Number Set tool.
+    func testSimulatingFromAModelThatStandsByItself() throws {
+        try buildGTRGamma()
+        let seq = try XCTUnwrap(model.nodes.first { $0.parameterName == "seq" })
+        let simulate = Simulate(frameOnCanvas: frame, analysis: analysis)
+        let treeSet = TreeSet(frameOnCanvas: frame, analysis: analysis)
+        let numbers = NumberSet(frameOnCanvas: frame, analysis: analysis)
+        let search = Parsimony(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools += [simulate, treeSet, numbers, search]
+        analysis.arrows.append(try XCTUnwrap(Connection(to: simulate, from: model, type: .purple)))
+        XCTAssertEqual(simulate.outlets.map { $0.type }, [.alignedData, .treedata, .parameterSamples])
+
+        // the data are taken away from the model, and its sequences are no longer observed
+        analysis.arrows.removeAll { $0.from === readData }
+        model.propagateAlignedData(data: [])
+        seq.changeObservedValueTo(nil)
+        XCTAssertTrue(model.dataMatrices.isEmpty)
+        XCTAssertFalse(model.usesOwnTaxa)
+        XCTAssertThrowsError(try simulate.script(outputDirectory: directory), "nothing gives the model its taxa")
+        XCTAssertTrue(model.taxaSourceSummary.hasPrefix("Nothing gives the model its taxa"))
+
+        // taxa of its own: eight, named t1 to t8; and 200 sites
+        model.ownTaxaCount = 8
+        model.ownSites = 200
+        XCTAssertTrue(model.usesOwnTaxa)
+        XCTAssertEqual(model.ownTaxa, ["t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8"])
+        XCTAssertEqual(model.inputTaxa.map { $0.name }, model.ownTaxa)
+        // (the plate of the branch lengths: one for each branch of a tree of eight)
+        let branches = try XCTUnwrap(model.plates.first { $0.index == "k" })
+        branches.upperRange = Tree.numBranches(numLeaves: 8, rooted: false)
+        let script = try simulate.script(outputDirectory: directory)
+        XCTAssertTrue(script.text.contains("taxa_read <- readTaxonData("), script.text)
+        XCTAssertTrue(script.text.contains("topology ~ dnUniformTopology(taxa=taxa_read)"), script.text)
+        XCTAssertTrue(script.text.contains("seq ~ dnPhyloCTMC(tree=psi, Q=Q, siteRates=site_rates, nSites=200, type=\"DNA\")"), script.text)
+        XCTAssertFalse(script.text.contains("readDiscreteCharacterData"), "no data are read")
+        XCTAssertFalse(script.text.contains(".clamp("))
+        XCTAssertTrue(script.text.contains("write(psi, filename="), script.text)
+        XCTAssertTrue(script.text.contains("write(\"alpha\", alpha, \"\\n\", filename="), script.text)
+        XCTAssertEqual(simulate.unresolvedReasons, [])
+        XCTAssertEqual(model.unresolvedReasons, [])
+
+        let draw = try simulate.drawInCore()
+        let first = try XCTUnwrap(draw.matrices.first)
+        XCTAssertEqual(first.getActiveTaxaNames().sorted(), model.ownTaxa.sorted())
+        XCTAssertEqual(first.getNumCharacters().1, 200)
+        XCTAssertEqual(first.dataType, .DNA)
+        XCTAssertEqual(Set(try XCTUnwrap(draw.tree).taxonNames), Set(model.ownTaxa), "the tree the data evolved on")
+        let drawn = Dictionary(draw.values.map { ($0.name, $0.value) }, uniquingKeysWith: { first, _ in first })
+        XCTAssertGreaterThan(try XCTUnwrap(drawn["alpha"]), 0)
+        XCTAssertEqual((1...4).compactMap { drawn["pi[\($0)]"] }.reduce(0, +), 1, accuracy: 1e-4, "the base frequencies that were drawn")
+        XCTAssertEqual((1...13).compactMap { drawn["bl[\($0)]"] }.count, 13)
+
+        // names of the user's own, protein, and a length asked for by the Simulate tool
+        model.ownTaxaNames = Model.taxonNames(from: "Homo sapiens, Pan\nGorilla,, Pongo , Pan")
+        XCTAssertEqual(model.ownTaxa, ["Homo_sapiens", "Pan", "Gorilla", "Pongo"])
+        branches.upperRange = Tree.numBranches(numLeaves: 4, rooted: false)
+        simulate.sitesOverride = 30
+        let named = try XCTUnwrap(simulate.drawInCore().matrices.first)
+        XCTAssertEqual(named.getActiveTaxaNames().sorted(), ["Gorilla", "Homo_sapiens", "Pan", "Pongo"])
+        XCTAssertEqual(named.getNumCharacters().1, 30)
+
+        // run as part of an analysis: three data sets, passed on, with their trees and values
+        simulate.replicates = 3
+        analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: simulate, type: .alignedData)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: treeSet, from: simulate, type: .treedata)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: numbers, from: simulate, type: .parameterSamples)))
+        let finished = expectation(description: "the simulation finishes")
+        simulate.run { message in
+            XCTAssertNil(message)
+            finished.fulfill()
+        }
+        wait(for: [finished], timeout: 120)
+        XCTAssertEqual(simulate.dataMatrices.map { $0.matrixName }, ["simulated_1", "simulated_2", "simulated_3"])
+        XCTAssertEqual(search.alignedDataMatrices.count, 3)
+        XCTAssertEqual(simulate.trees.count, 3)
+        XCTAssertEqual(treeSet.trees.count, 3, "the trees the data sets evolved on")
+        XCTAssertEqual(Set(treeSet.trees.flatMap { $0.taxonNames }), ["Gorilla", "Homo_sapiens", "Pan", "Pongo"])
+        let alpha = try XCTUnwrap(numbers.traces.first { $0.name == "alpha" })
+        XCTAssertEqual(alpha.runs.first?.count, 3, "a value for each data set")
+        XCTAssertEqual(Set(alpha.runs.first ?? []).count, 3, "drawn anew each time")
+        XCTAssertTrue(simulate.summary.contains("The model has 4 taxa of its own."), simulate.summary)
+        XCTAssertTrue(simulate.summary.contains("The sequences have 30 sites."), simulate.summary)
+
+        // saved and read again
+        let archived = try NSKeyedArchiver.archivedData(withRootObject: [model!, simulate], requiringSecureCoding: false)
+        let unarchiver = try NSKeyedUnarchiver(forReadingFrom: archived)
+        unarchiver.requiresSecureCoding = false
+        let copies = try XCTUnwrap(unarchiver.decodeObject(forKey: NSKeyedArchiveRootObjectKey) as? [ToolObject])
+        let modelCopy = try XCTUnwrap(copies.first as? Model), simulateCopy = try XCTUnwrap(copies.last as? Simulate)
+        XCTAssertEqual(modelCopy.ownTaxaNames, ["Homo_sapiens", "Pan", "Gorilla", "Pongo"])
+        XCTAssertEqual(modelCopy.ownSites, 200)
+        XCTAssertEqual(simulateCopy.replicates, 3)
+        XCTAssertEqual(simulateCopy.sitesOverride, 30)
+        XCTAssertEqual(simulateCopy.trueValues.first { $0.name == "alpha" }?.runs.first?.count, 3)
+
+        // data connected again: the taxa and the sites are those of the data, as before
+        analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: readData, type: .alignedData)))
+        model.propagateAlignedData(data: readData.alignedDataMatrices)
+        XCTAssertFalse(model.usesOwnTaxa)
+        XCTAssertTrue(model.taxaSourceSummary.hasPrefix("The taxa are those of the data"))
+        XCTAssertEqual(Simulate.values(inFile: "alpha\t0.5\npi\t[ 0.1, 0.2, 0.3, 0.4 ]\n").map { $0.name }, ["alpha", "pi[1]", "pi[2]", "pi[3]", "pi[4]"])
     }
 
     func testSimulateNeedsAModelWithCharacterData() throws {
@@ -1775,6 +1880,29 @@ class MCMCToolTests: XCTestCase {
         XCTAssertFalse(bar.isHidden)
         XCTAssertEqual(bar.doubleValue, 0.6)
         XCTAssertFalse(spinner.isHidden)
+        XCTAssertTrue(spinner.isAnimating)
+        // the spinner is a blue arc on a white disc, which shows against any tool
+        let disc = try XCTUnwrap(spinner.bitmapImageRepForCachingDisplay(in: spinner.bounds))
+        spinner.cacheDisplay(in: spinner.bounds, to: disc)
+        let middle = try XCTUnwrap(disc.colorAt(x: disc.pixelsWide / 2, y: disc.pixelsHigh / 2)?.usingColorSpace(.sRGB))
+        XCTAssertGreaterThan(middle.brightnessComponent, 0.95, "white in the middle")
+        XCTAssertEqual(middle.alphaComponent, 1.0, accuracy: 0.01)
+        var blue = 0
+        for x in 0..<disc.pixelsWide {
+            for y in 0..<disc.pixelsHigh {
+                if let colour = disc.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), colour.alphaComponent > 0.9,
+                   colour.blueComponent > colour.redComponent + 0.25 { blue += 1 }
+            }
+        }
+        XCTAssertGreaterThan(Double(blue), 0.15 * Double(disc.pixelsWide * disc.pixelsHigh), "with a blue arc")
+        XCTAssertEqual(disc.colorAt(x: 0, y: 0)?.alphaComponent ?? 1, 0, accuracy: 0.01, "and nothing outside the disc")
+        let turned = spinner.angle
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertNotEqual(spinner.angle, turned, "the arc turns")
+        controller.endProgressIndicator()
+        XCTAssertTrue(spinner.isHidden)
+        XCTAssertFalse(spinner.isAnimating)
+        controller.startProgressIndicator()
 
         // what is drawn: a dark blue rectangle, to its very corners, on white
         let bitmap = try XCTUnwrap(bar.bitmapImageRepForCachingDisplay(in: bar.bounds))
@@ -1796,7 +1924,6 @@ class MCMCToolTests: XCTestCase {
         XCTAssertEqual(bar.frame.midY, controller.view.bounds.midY, accuracy: 1, "across the middle of the tool")
         let views = controller.view.subviews
         XCTAssertGreaterThan(try XCTUnwrap(views.firstIndex(of: bar)), try XCTUnwrap(views.firstIndex(of: spinner)), "in front of the spinner")
-        XCTAssertEqual(spinner.style, .spinning, "the spinner is the system's own")
         // a picture to look at
         RunLoop.current.run(until: Date().addingTimeInterval(0.5))
         if let view = window.contentView, let picture = view.bitmapImageRepForCachingDisplay(in: view.bounds) {

@@ -10,7 +10,10 @@ class BinaryController: NSObject {
 
      // MARK: -
 
-    func runBinary(binary:String, arguments:[String]) {
+    /// Run a program. `environment`, if given, is all the program is told of its surroundings;
+    /// `directory` is where it works; and with `outputFile` what it writes to its standard
+    /// output goes to that file (a program that writes its result there) and not to the log.
+    func runBinary(binary:String, arguments:[String], environment: [String: String]? = nil, directory: URL? = nil, outputFile: URL? = nil) {
         
         isRunning = true
         
@@ -40,9 +43,26 @@ class BinaryController: NSObject {
                     print(self.outputText)
                 })
             }
-            self.captureStandardOutput(currentTask:self.task!)
+            if let environment = environment { self.task!.environment = environment }
+            if let directory = directory { self.task!.currentDirectoryURL = directory }
+            if let outputFile = outputFile {
+                FileManager.default.createFile(atPath: outputFile.path, contents: nil)
+                if let handle = try? FileHandle(forWritingTo: outputFile) { self.task!.standardOutput = handle }
+            } else {
+                self.captureStandardOutput(currentTask:self.task!)
+            }
 
-            self.task!.launch()
+            do {
+                try self.task!.run()
+            } catch {
+                // the program could not be started: the run is over
+                print("Could not run \(binary): \(error)")
+                DispatchQueue.main.async {
+                    self.isRunning = false
+                    self.group?.leave()
+                }
+                return
+            }
 
             self.task!.waitUntilExit()
         }
@@ -102,9 +122,25 @@ class BinaryController: NSObject {
     func stopBinary() {
         stopRequested = true
         guard let task = task, task.isRunning else { return }
+        // the programs the program has started in its turn (a script and its helpers) are ended with it
+        let started = BinaryController.descendants(of: task.processIdentifier)
         task.terminate()
+        for pid in started { kill(pid, SIGTERM) }
         DispatchQueue.global().asyncAfter(deadline: .now() + 1.5) {
             if task.isRunning { kill(task.processIdentifier, SIGKILL) }
+            for pid in started + BinaryController.descendants(of: task.processIdentifier) { kill(pid, SIGKILL) }
         }
+    }
+
+    /// The processes a process has started, and those they have started.
+    static func descendants(of pid: pid_t) -> [pid_t] {
+        var found: [pid_t] = []
+        var buffer = [pid_t](repeating: 0, count: 1024)
+        let count = Int(proc_listchildpids(pid, &buffer, Int32(buffer.count * MemoryLayout<pid_t>.size)))
+        for child in buffer.prefix(max(count, 0)) where child > 0 {
+            found.append(child)
+            found.append(contentsOf: descendants(of: child))
+        }
+        return found
     }
 }

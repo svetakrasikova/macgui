@@ -163,7 +163,7 @@ class TreeSet: DataTool {
         traces = []
         sources = []
         for feeder in feeders {
-            let held = (feeder is MCMC || feeder is Parsimony) ? [] : feeder.trees
+            let held = (feeder is MCMC || feeder is Parsimony || feeder is Simulate) ? [] : feeder.trees
             trees.append(contentsOf: held)
             addTreeSource(tool: feeder, key: feeder.description, count: held.count)
         }

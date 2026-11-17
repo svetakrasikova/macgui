@@ -362,6 +362,30 @@ class ModelToolWindowController: InspectorWindowController {
                                                object: nil)
         
         ModelNotificationActionHandler.sharedNotificationActionHandler.delegate = self
+        addDimensionsButton()
+    }
+
+    /// A button in the bar of the window for the taxa and the sites the model has of its own
+    /// (see `Model.editOwnDimensions`): what a model that is connected to no data is simulated with.
+    private func addDimensionsButton() {
+        guard let window = window else { return }
+        let button = NSButton(title: "Taxa and Sites…", target: self, action: #selector(editOwnDimensions(_:)))
+        button.bezelStyle = .texturedRounded
+        button.controlSize = .small
+        button.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+        button.toolTip = "The taxa and the number of sites the model has when no data is connected to it: for simulating data"
+        button.sizeToFit()
+        let holder = NSView(frame: NSRect(x: 0, y: 0, width: button.frame.width + 12, height: max(button.frame.height, 22)))
+        button.frame.origin = NSPoint(x: 0, y: ((holder.frame.height - button.frame.height) / 2).rounded())
+        holder.addSubview(button)
+        let accessory = NSTitlebarAccessoryViewController()
+        accessory.view = holder
+        accessory.layoutAttribute = .trailing
+        window.addTitlebarAccessoryViewController(accessory)
+    }
+
+    @IBAction func editOwnDimensions(_ sender: Any?) {
+        (tool as? Model)?.editOwnDimensions(in: window)
     }
     
 }

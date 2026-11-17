@@ -103,6 +103,10 @@ class ModelRevGenerator {
     /// that RevBayes draws a value for them from the model.
     var ignoreObservations: Bool = false
 
+    /// For simulation: the number of sites of the data that are drawn, in place of what the
+    /// model says. Nil to simulate as many as the model says.
+    var simulatedSites: Int?
+
     /// The moves to use for a variable, by its Rev name, in place of the
     /// defaults. A variable that is missing here gets its default moves.
     var chosenMoves: [String: [MoveChoice]]?
@@ -691,7 +695,8 @@ class ModelRevGenerator {
         for case let pair as MatrixTaxaPair in node.distributionParameters {
             if let matrix = model.dataMatrices.first(where: { $0.matrixName == pair.matrixName }) {
                 list.append(matrix)
-            } else {
+            } else if !model.usesOwnTaxa {
+                // (a model with taxa of its own takes those in place of the alignment's)
                 problems.append("\(node.descriptiveName): the alignment \(pair.matrixName) is no longer connected to the model.")
             }
         }
@@ -971,6 +976,10 @@ class ModelRevGenerator {
             return max(plate.upperRange, 1)
         }
         guard let matrix = plate.assignedMatrix.map({ current($0) }) ?? onlyMatrix else {
+            // a model that stands by itself: the branches of a tree of its own taxa
+            if model.usesOwnTaxa {
+                return Tree.numBranches(numLeaves: model.ownTaxa.count, rooted: plate.numBranchesFunc == Plate.NumBrFunction.rooted.rawValue)
+            }
             let reason = "The plate with index \(plate.index) is over the branches of a tree: connect an alignment to the Model Tool so that their number is known."
             if !problems.contains(reason) { problems.append(reason) }
             return max(plate.upperRange, 1)
@@ -1100,6 +1109,9 @@ class ModelRevGenerator {
             } else if let pair = value as? MatrixTaxaPair {
                 if let matrix = model.dataMatrices.first(where: { $0.matrixName == pair.matrixName }), let dataName = dataNames[ObjectIdentifier(matrix)] {
                     text = "taxa_" + dataName.dropFirst("data_".count)
+                } else if model.usesOwnTaxa, usesTaxaTable {
+                    // the alignment the taxa were of is no longer connected, and the model has taxa of its own
+                    text = ModelRevGenerator.taxaTableName
                 }
             } else if value as? ModelNode == nil, value as? String == nil, ModelRevGenerator.isTaxa(parameter), usesTaxaTable {
                 // the taxa of the analysis are those of the table, which has the fossils too
@@ -1134,6 +1146,20 @@ class ModelRevGenerator {
                 // simulate as many sites as the alignment the variable was clamped to
                 let sites = current(matrix).getNumCharacters().1
                 if sites > 0 { text = String(sites) }
+            }
+            // A variable of character data that is not observed (it is drawn from the model)
+            // has the number of sites and the kind of data the model has for itself, where
+            // the variable does not say.
+            let isUnobservedData = ModelRevGenerator.isCharacterData(node) && ((node.observedValue as? TypeBundle)?.value as? DataMatrix) == nil
+            if text == nil, isUnobservedData, parameter.name == "nSites" {
+                text = String(max(model.ownSites, 1))
+            }
+            if text == nil, isUnobservedData, parameter.name == "type", parameter.type == "String" {
+                text = ModelRevGenerator.quoted(model.ownDataType)
+            }
+            if ignoreObservations, parameter.name == "nSites", ModelRevGenerator.isCharacterData(node), let sites = simulatedSites, sites > 0 {
+                // (the Simulate tool asks for another length)
+                text = String(sites)
             }
             if let text = text {
                 // (one of any number of values is written without a name)

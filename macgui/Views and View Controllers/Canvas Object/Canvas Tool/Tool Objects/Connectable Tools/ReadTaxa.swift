@@ -217,7 +217,13 @@ extension Model {
     }
 
     /// The taxa with ages given to the model by the Read Taxa tool connected to it.
+    /// When nothing gives the model its taxa and it has taxa of its own, they are these: of
+    /// the present, like the taxa of a table without ages.
     var inputTaxa: [TaxonAge] {
-        return taxaSources.flatMap { $0.taxa }
+        let read = taxaSources.flatMap { $0.taxa }
+        if read.isEmpty, usesOwnTaxa {
+            return ownTaxa.map { TaxonAge(name: $0, minAge: 0, maxAge: 0) }
+        }
+        return read
     }
 }

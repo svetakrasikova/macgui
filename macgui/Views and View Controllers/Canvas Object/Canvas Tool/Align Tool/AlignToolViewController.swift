@@ -14,33 +14,76 @@ class AlignToolViewController: InfoToolViewController {
         return tool as? Align
     }
     
-    var selectedTabIndex: Int {
-        self.alignTool?.selectedAlignMethod ?? 0
+    /// The form of each method, in the order of `Align.methods`: the tabs of the window.
+    private(set) var forms: [OptionsFormViewController] = []
+
+    func form(of method: Align.Method) -> OptionsFormViewController? {
+        return forms.first { $0.method == method }
+    }
+
+    /// The method whose tab is shown.
+    var shownMethod: Align.Method {
+        let index = tabViewController?.selectedTabViewItemIndex ?? 0
+        return index >= 0 && index < forms.count ? forms[index].method : .clustal
+    }
+
+    /// The names on the tabs.
+    var tabTitles: [String] {
+        return tabViewController?.tabViewItems.map { $0.label } ?? []
     }
     
-    var clustalVC: ClustalViewController? {
-        return getTabContentController(index: Align.Method.clustal.rawValue) as? ClustalViewController
-    }
-    
+    /// Cancel: the options stay as they were when the window was opened.
     @IBAction func cancelPushed(_ sender: NSButton) {
-        writeOptionsToTool()
         postDismissNotification()
     }
     
+    /// OK: the tool takes the options. The alignment is made when the analysis is run.
     @IBAction func okPushed(_ sender: NSButton) {
+        // (a number that is being typed is taken first)
+        view.window?.makeFirstResponder(nil)
         writeOptionsToTool()
-        
-        if let index = tabViewController?.selectedTabViewItemIndex {
-            switch index {
-            case Align.Method.clustal.rawValue:
-                alignWithClustal()
-            default:
-                print("This alignment method is not implemented yet.")
-            }
-        }
         postDismissNotification()
     }
     
+    /// The tabs are those of the tab view controller in the window, which the storyboard
+    /// hands over when it embeds it: after the view of this controller has loaded.
+    override func prepare(for segue: NSStoryboardSegue, sender: Any?) {
+        super.prepare(for: segue, sender: sender)
+        setUpTabs()
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        setUpTabs()
+    }
+
+    /// A tab for each method there is a program for, and no other. The tabs of the storyboard
+    /// (one of which is for a method, DCA, there is no program for) are taken away, and a
+    /// form of the options of each method is put in their place. Done once.
+    private func setUpTabs() {
+        guard forms.isEmpty, let tabs = tabViewController else { return }
+        for item in tabs.tabViewItems { tabs.removeTabViewItem(item) }
+        forms = Align.methods.map { OptionsFormViewController(method: $0) }
+        for form in forms {
+            let item = NSTabViewItem(viewController: form)
+            item.label = form.method == .clustal ? "Clustal" : Align.title(of: form.method)
+            tabs.addTabViewItem(item)
+        }
+    }
+
+    /// Make the window as tall as the longest form needs.
+    private func fitHeightToForms() {
+        guard let box = tabViewController?.view.superview else { return }
+        let needed = (forms.map { $0.neededHeight }.max() ?? 0) + 50
+        for constraint in box.constraints where constraint.firstAttribute == .height && constraint.secondItem == nil {
+            constraint.constant = max(constraint.constant, needed)
+        }
+    }
+
+    /// The height of the part of the window that holds the tabs.
+    var heightOfTabs: CGFloat? {
+        return tabViewController?.view.superview?.constraints.first { $0.firstAttribute == .height && $0.secondItem == nil }?.constant
+    }
     
      @IBAction func resetPushed(_ sender: NSButton) {
          runResetAlert()
@@ -55,39 +98,15 @@ class AlignToolViewController: InfoToolViewController {
         switch result {
         case NSApplication.ModalResponse.alertFirstButtonReturn:
             self.alignTool?.alignedDataMatrices.removeAll()
-            switch tabViewController?.selectedTabViewItemIndex {
-            case Align.Method.clustal.rawValue:
-                clustalVC?.options =  ClustalOmegaOptions()
-                view.needsDisplay = true
-            default: break
+            // the options of the method that is shown go back to what they are when nothing is chosen
+            if let form = form(of: shownMethod) {
+                form.options = Align.defaultOptionSet(of: form.method)
             }
+            view.needsDisplay = true
         default: break
         }
     }
      
-    
-    func alignWithClustal() {
-
-        if let options = self.clustalVC?.options, let alignTool = self.alignTool {
-            do {
-                try alignTool.alignMatricesWithClustal(alignTool.dataMatrices, options: options)
-            } catch RunBinaryError.noData {
-                let message = "There is no data to run alignment on"
-                runAlignmentAlert(tool: ExecutableTool.clustal.rawValue, informativeText: message)
-                alignTool.delegate?.endProgressIndicator()
-            } catch RunBinaryError.writeError {
-                print("ClustalError.writeError: error writing data in fasta format to temp directory")
-                alignTool.delegate?.endProgressIndicator()
-            } catch RunBinaryError.launchPathError {
-                print("ClustalError.launchPathError: wrong path to the binary")
-                alignTool.delegate?.endProgressIndicator()
-            } catch {
-                print("Clustal error: \(error)")
-                alignTool.delegate?.endProgressIndicator()
-            }
-        }
-        
-    }
     
     func runAlignmentAlert(tool: String, informativeText: String) {
         let alert = NSAlert()
@@ -96,28 +115,37 @@ class AlignToolViewController: InfoToolViewController {
         alert.runModal()
     }
    
+    /// Give the tool the options of the window, and the method whose tab is shown, where
+    /// they differ from those it has.
     func writeOptionsToTool(){
-        self.alignTool?.clustalOptions = self.clustalVC?.options
-        alignTool?.selectedAlignMethod = tabViewController?.selectedTabViewItemIndex ?? 0
+        guard let alignTool = alignTool else { return }
+        for form in forms {
+            guard let options = form.options else { continue }
+            form.changed(nil)
+            if !alignTool.optionSet(of: form.method).sameSettings(as: options) {
+                alignTool.setOptionSet(options.copiedOptions(), of: form.method)
+            }
+        }
+        if alignTool.selectedAlignMethod != shownMethod.rawValue {
+            alignTool.selectedAlignMethod = shownMethod.rawValue
+        }
     }
     
+    /// The window works on copies of the options of the tool, which OK gives back to it, and
+    /// opens on the tab of the method the tool aligns with.
     func readOptionsFromTool() {
-        self.clustalVC?.options = self.alignTool?.clustalOptions
-        tabViewController?.selectedTabViewItemIndex = selectedTabIndex
+        guard let alignTool = alignTool else { return }
+        for form in forms {
+            form.options = alignTool.optionSet(of: form.method).copiedOptions()
+        }
+        tabViewController?.selectedTabViewItemIndex = forms.firstIndex { $0.method == alignTool.method } ?? 0
     }
     
     override func viewWillAppear() {
         super.viewWillAppear()
+        setUpTabs()
+        fitHeightToForms()
         readOptionsFromTool()
-        tabViewController?.selectedTabViewItemIndex = selectedTabIndex
-    }
-    
-    override func viewWillDisappear() {
-        super.viewWillDisappear()
-        writeOptionsToTool()
-       
-        
     }
 
-    
 }

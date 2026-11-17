@@ -446,7 +446,19 @@ static NSRecursiveLock* coreLock(void) {
                 }
         
             jsonStr += cd->getJsonRepresentation();
-            [jsonStringArray addObject: [NSString stringWithUTF8String:jsonStr.c_str()] ];
+            // A file from an older Mac can have names with letters that are not UTF-8 (an
+            // accent, a curly quote, in Mac Roman): they are read as Mac Roman then. A
+            // matrix that cannot be made into text at all is not read. (A nil string put
+            // in the array would stop the program.)
+            NSString* json = [NSString stringWithUTF8String:jsonStr.c_str()];
+            if (json == nil)
+                json = [[NSString alloc] initWithBytes:jsonStr.data() length:jsonStr.size() encoding:NSMacOSRomanStringEncoding];
+            if (json == nil)
+                {
+                [self eraseVariableFromCore:nsVariableName];
+                return [NSMutableArray array];
+                }
+            [jsonStringArray addObject: json ];
             }
         }
     else

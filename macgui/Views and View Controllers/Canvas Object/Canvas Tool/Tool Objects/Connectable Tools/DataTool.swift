@@ -103,7 +103,7 @@ class DataTool: Connectable {
         if !self.connectedOutlets.isEmpty  {
             for connection in self.analysis.arrows {
                 if connection.type == .alignedData, connection.from === self, let neighbor = connection.to as? DataTool {
-                    neighbor.propagateAlignedData(data: data)
+                    neighbor.propagateAlignedData(data: neighbor.takesDataOfEveryConnectedTool ? neighbor.alignedDataComingIn() : data)
                 }
             }
             
@@ -165,7 +165,13 @@ class DataTool: Connectable {
     /// Whether the tool makes its data when the analysis is run, so that it
     /// may have none yet when it is connected to the tool after it.
     var producesDataWhenRun: Bool {
-        return self is Simulate || self is Align || self is Bootstrap
+        return self is Simulate || self is Align || self is Bootstrap || self is Concatenate
+    }
+
+    /// Whether the tool takes the data of every tool connected to its inlet, together (the
+    /// genes of a partitioned analysis, the alignments to be joined), and not that of one.
+    var takesDataOfEveryConnectedTool: Bool {
+        return self is Model || self is Concatenate
     }
     
     /// The aligned matrices that come in to this tool from every tool connected to it, in the order
@@ -184,7 +190,7 @@ class DataTool: Connectable {
 
     func connectAlignedData(from: DataTool) throws {
         let alignedMatrices =  from.dataMatrices.filter{$0.homologyEstablished == true}
-        if !alignedMatrices.isEmpty, self is Model {
+        if !alignedMatrices.isEmpty, takesDataOfEveryConnectedTool {
             // (with what the tools connected before it give)
             propagateAlignedData(data: alignedDataComingIn(adding: from))
         } else if !alignedMatrices.isEmpty {
@@ -218,7 +224,7 @@ class DataTool: Connectable {
         for connection in self.analysis.arrows {
             if connection.type == .alignedData, connection.from === self, let neighbor = connection.to as? DataTool {
                 // (a Model Tool keeps what its other Read Data tools give it)
-                neighbor.propagateAlignedData(data: neighbor is Model ? neighbor.alignedDataComingIn() : alignedData)
+                neighbor.propagateAlignedData(data: neighbor.takesDataOfEveryConnectedTool ? neighbor.alignedDataComingIn() : alignedData)
                 neighbor.propagateTreeData(source: self, removeSource: false)
             } else if connection.type == .unalignedData, connection.from === self, let neighbor = connection.to as? DataTool {
                 neighbor.propagateUnalignedData(data: unalignedData)
@@ -230,8 +236,94 @@ class DataTool: Connectable {
         }
     }
     
+    /// The files of a folder that were not read when the folder was: they hold no data the
+    /// program can read. Set by `readMatrixDataTask` when it is given a folder.
+    private(set) var skippedFiles: [String] = []
+
+    /// Whether a file looks as if it holds a matrix of data, from how it begins: a NEXUS file
+    /// with a block of data or characters (and not only trees, or the output of a program),
+    /// a FASTA or PHYLIP file, or a table. Little of the file is read, however long it is.
+    static func looksLikeMatrixData(_ fileURL: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: fileURL) else { return false }
+        defer { try? handle.close() }
+        let data = handle.readData(ofLength: 1 << 20)
+        guard !data.isEmpty, !data.prefix(4096).contains(0) else { return false }      // (empty, or not text)
+        let text = String(decoding: data, as: UTF8.self)
+        let start = text.drop { $0.isWhitespace }
+        // (a block of data, whether or not the file begins #NEXUS as it should: some do not)
+        if text.range(of: #"begin\s+(data|characters)\s*;"#, options: [.regularExpression, .caseInsensitive]) != nil { return true }
+        if start.lowercased().hasPrefix("#nexus") { return false }
+        if start.hasPrefix(">") { return true }
+        let firstLine = start.prefix { !$0.isNewline }.split(whereSeparator: { $0 == " " || $0 == "\t" })
+        if firstLine.count == 2, Int(firstLine[0]) != nil, Int(firstLine[1]) != nil { return true }      // PHYLIP
+        return ["tsv", "csv"].contains(fileURL.pathExtension.lowercased())
+    }
+
+    /// The files of a folder (not those in the folders inside it, nor hidden ones), by name.
+    static func files(inFolder folderURL: URL) throws -> [URL] {
+        let contents = try FileManager.default.contentsOfDirectory(at: folderURL, includingPropertiesForKeys: [.isRegularFileKey],
+                                                                   options: [.skipsHiddenFiles])
+        return contents.filter { (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true }
+            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+    }
+
+    /// Read every file of data in a folder (not those in the folders inside it). Each matrix
+    /// is known by the name of its file. A file that does not look like data, or cannot be
+    /// read, is passed over, and named in `skippedFiles`.
+    func readMatrixData(inFolder folderURL: URL) throws -> [DataMatrix] {
+        return try readMatrixData(from: [folderURL])
+    }
+
+    /// Read a number of files, and the files of folders among them. Each matrix is known by
+    /// the name of its file. A file that cannot be read is passed over and named in
+    /// `skippedFiles`, as is a file of a folder that does not look like data (a file that
+    /// was chosen by itself is always tried).
+    func readMatrixData(from urls: [URL]) throws -> [DataMatrix] {
+        var files: [(file: URL, chosen: Bool)] = []
+        for url in urls {
+            var isFolder: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder) else { continue }
+            if isFolder.boolValue {
+                files += try DataTool.files(inFolder: url).map { ($0, false) }
+            } else if !files.contains(where: { $0.file == url }) {
+                files.append((url, true))
+            }
+        }
+        var skipped: [String] = []
+        var readFiles: [(file: URL, matrices: [DataMatrix])] = []
+        for (file, chosen) in files {
+            guard chosen || DataTool.looksLikeMatrixData(file), let read = try? readMatrixDataTask(file), !read.isEmpty else {
+                skipped.append(file.lastPathComponent)
+                continue
+            }
+            readFiles.append((file, read))
+        }
+        // A matrix is known by the name of its file without the extension, unless two of
+        // the files that were read have that name: then by the whole name of its file.
+        var matrices: [DataMatrix] = []
+        var stems: [String: Int] = [:]
+        for entry in readFiles { stems[entry.file.deletingPathExtension().lastPathComponent, default: 0] += 1 }
+        for entry in readFiles {
+            let stem = entry.file.deletingPathExtension().lastPathComponent
+            let name = stems[stem] == 1 ? stem : entry.file.lastPathComponent
+            for (index, matrix) in entry.matrices.enumerated() {
+                matrix.matrixName = index == 0 ? name : "\(name)_\(index + 1)"
+            }
+            matrices.append(contentsOf: entry.matrices)
+        }
+        skippedFiles = skipped
+        if matrices.isEmpty { throw ReadDataError.fetchDataError(fileURL: urls.first ?? URL(fileURLWithPath: "/")) }
+        return matrices
+    }
+
     func readMatrixDataTask(_ fileURL: URL) throws -> [DataMatrix] {
         var readMatrices: [DataMatrix] = []
+        // a folder: each of its files is read by itself
+        var isFolder: ObjCBool = false
+        if FileManager.default.fileExists(atPath: fileURL.path, isDirectory: &isFolder), isFolder.boolValue {
+            return try readMatrixData(inFolder: fileURL)
+        }
+        skippedFiles = []
         // a table of counts (chromosome numbers, numbered areas), a taxon on each line
         if let counts = DataMatrix.countsTable(at: fileURL) { return [counts] }
         guard let jsonStringArray: [String] = revbayesBridge.readMatrix(from: fileURL.path) as? [String], jsonStringArray.count != 0 else {

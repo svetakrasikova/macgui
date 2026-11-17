@@ -18,7 +18,14 @@ class Tool: NSCollectionViewItem {
             } else {
                 textField?.stringValue = ""
             }
+            view.toolTip = tip
         }
+    }
+
+    /// What is shown when the pointer rests on the tool: its name as it is shown elsewhere
+    /// ("Read Data Tool"), not the name it is kept by ("readdata").
+    var tip: String? {
+        return name.map { ToolType(rawValue: $0)?.descriptiveName ?? $0 }
     }
     
     var image: NSImage? {
@@ -33,7 +40,7 @@ class Tool: NSCollectionViewItem {
     }
     
     override func viewWillAppear() {
-        self.view.toolTip = self.name
+        self.view.toolTip = tip
     }
     
     

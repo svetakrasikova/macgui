@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<document type="com.apple.InterfaceBuilder3.Cocoa.Storyboard.XIB" version="3.0" toolsVersion="18122" targetRuntime="MacOSX.Cocoa" propertyAccessControl="none" useAutolayout="YES" initialViewController="N1K-t0-MzO">
+<document type="com.apple.InterfaceBuilder3.Cocoa.Storyboard.XIB" version="3.0" toolsVersion="24765" targetRuntime="MacOSX.Cocoa" propertyAccessControl="none" useAutolayout="YES" initialViewController="N1K-t0-MzO">
     <dependencies>
-        <plugIn identifier="com.apple.InterfaceBuilder.CocoaPlugin" version="18122"/>
+        <deployment identifier="macosx"/>
+        <plugIn identifier="com.apple.InterfaceBuilder.CocoaPlugin" version="24765"/>
         <capability name="documents saved in the Xcode 8 format" minToolsVersion="8.0"/>
     </dependencies>
     <scenes>
@@ -18,7 +19,7 @@
                             <rect key="frame" x="0.0" y="0.0" width="480" height="270"/>
                             <autoresizingMask key="autoresizingMask"/>
                         </view>
-                        <toolbar key="toolbar" implicitIdentifier="13568975-4C2C-4FF7-856A-E0D206F2E078" autosavesConfiguration="NO" displayMode="iconAndLabel" sizeMode="regular" id="FHF-ec-LdG">
+                        <toolbar key="toolbar" implicitIdentifier="13568975-4C2C-4FF7-856A-E0D206F2E078" autosavesConfiguration="NO" showsBaselineSeparator="NO" displayMode="iconAndLabel" sizeMode="regular" id="FHF-ec-LdG">
                             <allowedToolbarItems>
                                 <toolbarItem implicitItemIdentifier="NSToolbarShowColorsItem" id="YuZ-36-eer"/>
                                 <toolbarItem implicitItemIdentifier="NSToolbarShowFontsItem" id="2cs-R8-IWB"/>
@@ -89,13 +90,13 @@
                         <rect key="frame" x="0.0" y="0.0" width="180" height="321"/>
                         <autoresizingMask key="autoresizingMask"/>
                         <subviews>
-                            <scrollView autohidesScrollers="YES" horizontalLineScroll="19" horizontalPageScroll="10" verticalLineScroll="19" verticalPageScroll="10" usesPredominantAxisScrolling="NO" translatesAutoresizingMaskIntoConstraints="NO" id="S5b-vD-cLA">
+                            <scrollView autohidesScrollers="YES" horizontalLineScroll="17" horizontalPageScroll="10" verticalLineScroll="17" verticalPageScroll="10" usesPredominantAxisScrolling="NO" translatesAutoresizingMaskIntoConstraints="NO" id="S5b-vD-cLA">
                                 <rect key="frame" x="0.0" y="0.0" width="180" height="321"/>
                                 <clipView key="contentView" drawsBackground="NO" id="D5s-xz-f7D">
                                     <rect key="frame" x="1" y="1" width="178" height="319"/>
                                     <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
                                     <subviews>
-                                        <outlineView verticalHuggingPriority="750" allowsExpansionToolTips="YES" columnAutoresizingStyle="lastColumnOnly" selectionHighlightStyle="sourceList" multipleSelection="NO" autosaveColumns="NO" rowHeight="19" rowSizeStyle="automatic" viewBased="YES" indentationPerLevel="13" outlineTableColumn="Vsn-nA-Ebl" id="bEg-Gh-6Dr">
+                                        <outlineView verticalHuggingPriority="750" allowsExpansionToolTips="YES" columnAutoresizingStyle="lastColumnOnly" selectionHighlightStyle="sourceList" multipleSelection="NO" autosaveColumns="NO" rowSizeStyle="automatic" viewBased="YES" indentationPerLevel="13" outlineTableColumn="Vsn-nA-Ebl" id="bEg-Gh-6Dr">
                                             <rect key="frame" x="0.0" y="0.0" width="178" height="319"/>
                                             <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
                                             <size key="intercellSpacing" width="3" height="0.0"/>
@@ -118,7 +119,7 @@
                                                             <rect key="frame" x="11" y="0.0" width="155" height="17"/>
                                                             <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
                                                             <subviews>
-                                                                <textField verticalHuggingPriority="750" fixedFrame="YES" translatesAutoresizingMaskIntoConstraints="NO" id="v13-nD-gyk">
+                                                                <textField focusRingType="none" verticalHuggingPriority="750" fixedFrame="YES" translatesAutoresizingMaskIntoConstraints="NO" id="v13-nD-gyk">
                                                                     <rect key="frame" x="0.0" y="1" width="155" height="14"/>
                                                                     <autoresizingMask key="autoresizingMask" widthSizable="YES" flexibleMinY="YES"/>
                                                                     <textFieldCell key="cell" lineBreakMode="truncatingTail" sendsActionOnEndEditing="YES" title="HEADER CELL" id="q0R-bs-Bbq">
@@ -139,9 +140,9 @@
                                                                 <imageView horizontalHuggingPriority="251" verticalHuggingPriority="251" fixedFrame="YES" translatesAutoresizingMaskIntoConstraints="NO" id="liR-ia-iwM">
                                                                     <rect key="frame" x="3" y="0.0" width="17" height="17"/>
                                                                     <autoresizingMask key="autoresizingMask" flexibleMaxX="YES" flexibleMinY="YES"/>
-                                                                    <imageCell key="cell" refusesFirstResponder="YES" alignment="left" imageScaling="proportionallyDown" image="NSActionTemplate" catalog="system" id="4F2-yc-gyo"/>
+                                                                    <imageCell key="cell" refusesFirstResponder="YES" alignment="left" imageScaling="proportionallyDown" image="NSActionTemplate" id="4F2-yc-gyo"/>
                                                                 </imageView>
-                                                                <textField verticalHuggingPriority="750" horizontalCompressionResistancePriority="250" fixedFrame="YES" allowsExpansionToolTips="YES" translatesAutoresizingMaskIntoConstraints="NO" id="SOa-bH-asx">
+                                                                <textField focusRingType="none" verticalHuggingPriority="750" horizontalCompressionResistancePriority="250" fixedFrame="YES" allowsExpansionToolTips="YES" translatesAutoresizingMaskIntoConstraints="NO" id="SOa-bH-asx">
                                                                     <rect key="frame" x="25" y="0.0" width="130" height="17"/>
                                                                     <autoresizingMask key="autoresizingMask" widthSizable="YES" flexibleMinY="YES"/>
                                                                     <textFieldCell key="cell" lineBreakMode="truncatingTail" sendsActionOnEndEditing="YES" title="Table View Cell" id="gI6-KK-f5V">
@@ -203,7 +204,7 @@
                             <stackView distribution="fill" orientation="vertical" alignment="leading" spacing="24" horizontalStackHuggingPriority="249.99998474121094" verticalStackHuggingPriority="249.99998474121094" detachesHiddenViews="YES" translatesAutoresizingMaskIntoConstraints="NO" id="zSv-QA-ULK">
                                 <rect key="frame" x="20" y="20" width="230" height="284"/>
                                 <subviews>
-                                    <textField horizontalHuggingPriority="251" verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="CAg-hh-WJs" userLabel="List Name">
+                                    <textField focusRingType="none" horizontalHuggingPriority="251" verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="CAg-hh-WJs" userLabel="List Name">
                                         <rect key="frame" x="-2" y="268" width="40" height="16"/>
                                         <textFieldCell key="cell" lineBreakMode="clipping" title="Label" id="WiQ-sQ-Duc">
                                             <font key="font" textStyle="headline" name=".SFNS-Bold"/>
@@ -215,9 +216,9 @@
                                         </connections>
                                     </textField>
                                     <scrollView borderType="line" autohidesScrollers="YES" horizontalLineScroll="30" horizontalPageScroll="10" verticalLineScroll="30" verticalPageScroll="10" usesPredominantAxisScrolling="NO" horizontalScrollElasticity="allowed" translatesAutoresizingMaskIntoConstraints="NO" id="FNY-NN-R5I">
-                                        <rect key="frame" x="0.0" y="84" width="219" height="160"/>
+                                        <rect key="frame" x="0.0" y="84" width="179" height="160"/>
                                         <clipView key="contentView" drawsBackground="NO" id="ziE-em-Gqk">
-                                            <rect key="frame" x="1" y="1" width="217" height="158"/>
+                                            <rect key="frame" x="1" y="1" width="177" height="158"/>
                                             <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
                                             <subviews>
                                                 <tableView verticalHuggingPriority="750" allowsExpansionToolTips="YES" columnAutoresizingStyle="firstColumnOnly" columnSelection="YES" columnResizing="NO" multipleSelection="NO" autosaveColumns="NO" rowHeight="30" rowSizeStyle="automatic" viewBased="YES" id="ZEw-im-qne">
@@ -243,7 +244,7 @@
                                                                     <rect key="frame" x="8" y="0.0" width="200" height="30"/>
                                                                     <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
                                                                     <subviews>
-                                                                        <textField verticalHuggingPriority="750" horizontalCompressionResistancePriority="250" translatesAutoresizingMaskIntoConstraints="NO" id="53i-Ym-NXr">
+                                                                        <textField focusRingType="none" verticalHuggingPriority="750" horizontalCompressionResistancePriority="250" translatesAutoresizingMaskIntoConstraints="NO" id="53i-Ym-NXr">
                                                                             <rect key="frame" x="-2" y="7" width="204" height="16"/>
                                                                             <textFieldCell key="cell" lineBreakMode="truncatingTail" sendsActionOnEndEditing="YES" title="Table View Cell" id="cI7-XA-Frp">
                                                                                 <font key="font" metaFont="system"/>
@@ -270,9 +271,10 @@
                                                     </connections>
                                                 </tableView>
                                             </subviews>
+                                            <nil key="backgroundColor"/>
                                         </clipView>
-                                        <scroller key="horizontalScroller" hidden="YES" wantsLayer="YES" verticalHuggingPriority="750" horizontal="YES" id="EWn-67-wDN">
-                                            <rect key="frame" x="1" y="143" width="217" height="16"/>
+                                        <scroller key="horizontalScroller" wantsLayer="YES" verticalHuggingPriority="750" horizontal="YES" id="EWn-67-wDN">
+                                            <rect key="frame" x="1" y="142" width="177" height="17"/>
                                             <autoresizingMask key="autoresizingMask"/>
                                         </scroller>
                                         <scroller key="verticalScroller" hidden="YES" wantsLayer="YES" verticalHuggingPriority="750" horizontal="NO" id="sGc-qY-Rnw">
@@ -281,9 +283,9 @@
                                         </scroller>
                                     </scrollView>
                                     <stackView distribution="fill" orientation="horizontal" alignment="top" spacing="5" horizontalStackHuggingPriority="249.99998474121094" verticalStackHuggingPriority="249.99998474121094" detachesHiddenViews="YES" translatesAutoresizingMaskIntoConstraints="NO" id="ZF4-A2-X1x">
-                                        <rect key="frame" x="0.0" y="0.0" width="175" height="60"/>
+                                        <rect key="frame" x="0.0" y="0.0" width="190" height="60"/>
                                         <subviews>
-                                            <textField horizontalHuggingPriority="251" verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="wbl-7C-SFk">
+                                            <textField focusRingType="none" horizontalHuggingPriority="251" verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="wbl-7C-SFk">
                                                 <rect key="frame" x="-2" y="44" width="38" height="16"/>
                                                 <textFieldCell key="cell" lineBreakMode="clipping" title="Type:" id="bTZ-nA-lSy">
                                                     <font key="font" usesAppearanceFont="YES"/>
@@ -292,10 +294,10 @@
                                                 </textFieldCell>
                                             </textField>
                                             <popUpButton verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="xM9-N0-20n">
-                                                <rect key="frame" x="36" y="36" width="88" height="25"/>
+                                                <rect key="frame" x="39" y="36" width="96" height="24"/>
                                                 <popUpButtonCell key="cell" type="push" title="Integer" bezelStyle="rounded" imagePosition="below" alignment="center" lineBreakMode="truncatingTail" state="on" borderStyle="borderAndBezel" imageScaling="proportionallyDown" inset="2" autoenablesItems="NO" selectedItem="NSh-Oy-pKp" id="gxa-KJ-CeM">
                                                     <behavior key="behavior" lightByBackground="YES" lightByGray="YES"/>
-                                                    <font key="font" metaFont="menu"/>
+                                                    <font key="font" metaFont="message"/>
                                                     <menu key="menu" autoenablesItems="NO" id="0mQ-uA-Mgh">
                                                         <items>
                                                             <menuItem title="Integer" state="on" id="NSh-Oy-pKp"/>
@@ -310,8 +312,8 @@
                                                     <action selector="typeSelected:" target="0Pj-hM-7BZ" id="Jpg-GG-pQO"/>
                                                 </connections>
                                             </popUpButton>
-                                            <textField horizontalHuggingPriority="251" verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="SuH-P1-Xrv" userLabel="Dimension">
-                                                <rect key="frame" x="123" y="44" width="54" height="16"/>
+                                            <textField focusRingType="none" horizontalHuggingPriority="251" verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="SuH-P1-Xrv" userLabel="Dimension">
+                                                <rect key="frame" x="138" y="44" width="54" height="16"/>
                                                 <textFieldCell key="cell" lineBreakMode="clipping" id="Od7-eX-EI7">
                                                     <font key="font" metaFont="system"/>
                                                     <color key="textColor" name="labelColor" catalog="System" colorSpace="catalog"/>
@@ -363,7 +365,7 @@
         </scene>
     </scenes>
     <resources>
-        <image name="NSActionTemplate" catalog="system" width="15" height="15"/>
-        <image name="NSTouchBarSidebarTemplate" width="18" height="14"/>
+        <image name="NSActionTemplate" width="20" height="20"/>
+        <image name="NSTouchBarSidebarTemplate" width="24" height="18"/>
     </resources>
 </document>

@@ -53,3 +53,71 @@ final class ToolProgressBar: NSView {
         filledRect.fill()
     }
 }
+
+/// The sign that a tool is working when it cannot say how far it has got: a blue arc that
+/// turns, on a white disc, so that it shows against any tool. (The spinner of the system is
+/// thin grey spokes, which are lost on a grey picture.)
+final class ToolSpinner: NSView {
+
+    var arcColor = NSColor.toolProgress
+    var discColor = NSColor.white
+    var rimColor = NSColor(white: 0.55, alpha: 1.0)
+
+    /// How far the arc has turned, in degrees.
+    private(set) var angle: CGFloat = 90
+    private var timer: Timer?
+
+    /// Whether the arc is turning.
+    var isAnimating: Bool { return timer != nil }
+
+    override var isOpaque: Bool { return false }
+
+    /// The spinner is not clicked: a click goes to the tool beneath it.
+    override func hitTest(_ point: NSPoint) -> NSView? { return nil }
+
+    /// Show the spinner, and turn the arc: once round in a second.
+    func start() {
+        isHidden = false
+        guard timer == nil else { return }
+        let turning = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+            guard let self = self else { return }
+            self.angle = (self.angle - 12).truncatingRemainder(dividingBy: 360)
+            self.needsDisplay = true
+        }
+        // (in every mode of the run loop: it turns while a menu is open or the canvas is scrolled)
+        RunLoop.main.add(turning, forMode: .common)
+        timer = turning
+    }
+
+    /// Hide the spinner.
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+        isHidden = true
+    }
+
+    deinit {
+        timer?.invalidate()
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let side = min(bounds.width, bounds.height)
+        let rim = max(side / 24, 0.25)
+        let disc = NSRect(x: bounds.midX - side / 2, y: bounds.midY - side / 2, width: side, height: side).insetBy(dx: rim / 2, dy: rim / 2)
+        let circle = NSBezierPath(ovalIn: disc)
+        discColor.setFill()
+        circle.fill()
+        rimColor.setStroke()
+        circle.lineWidth = rim
+        circle.stroke()
+        // three quarters of a ring, well inside the disc
+        let width = side * 0.16
+        let arc = NSBezierPath()
+        arc.appendArc(withCenter: NSPoint(x: bounds.midX, y: bounds.midY), radius: side / 2 - rim - width * 0.9,
+                      startAngle: angle, endAngle: angle - 270, clockwise: true)
+        arc.lineWidth = width
+        arc.lineCapStyle = .round
+        arcColor.setStroke()
+        arc.stroke()
+    }
+}
