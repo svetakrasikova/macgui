@@ -89,7 +89,88 @@ class TreeSet: DataTool {
         var flags = Array(repeating: false, count: trees.count)
         let fraction = min(max(burninFraction, 0.0), 1.0)
         guard fraction > 0, !trees.isEmpty else { return flags }
-        // the runs, as stretches of the list of trees
+        for run in runStretches {
+            let discarded = Int((Double(run.length) * fraction).rounded(.down))
+            for index in run.start..<(run.start + discarded) { flags[index] = true }
+        }
+        return flags
+    }
+
+    // MARK: - The run that is passed on
+
+    /// Which run of a chain is passed on to the tools after this one: 0 for all of them, or
+    /// the number of one run (1 for the first). A number beyond the runs there are stands for
+    /// all of them. The trees of the other runs are kept, and shown in the viewer.
+    @objc dynamic var passedRun: Int = 0 {
+        didSet { if passedRun != oldValue { NotificationCenter.default.post(name: .didUpdateDocument, object: self) } }
+    }
+
+    /// The run that is passed on, as its place among the runs; nil if all of them are.
+    var chosenRun: Int? {
+        return passedRun >= 1 && passedRun <= runStretches.count ? passedRun - 1 : nil
+    }
+
+    /// The runs that are passed on: all of them, or the one that was chosen.
+    var passedStretches: [(start: Int, length: Int)] {
+        let runs = runStretches
+        return passedRun >= 1 && passedRun <= runs.count ? [runs[passedRun - 1]] : runs
+    }
+
+    /// For each tree, whether it is of a run that is not passed on. (None is, if all runs are.)
+    var leftOutFlags: [Bool] {
+        var flags = Array(repeating: false, count: trees.count)
+        guard let chosen = chosenRun else { return flags }
+        for (index, run) in runStretches.enumerated() where index != chosen {
+            for tree in run.start..<(run.start + run.length) { flags[tree] = true }
+        }
+        return flags
+    }
+
+    /// Says of a tree, by its place in the list, which run it is of and where it is in that
+    /// run (both from 1), and how long the run is; nil for a tree of no run, or if there is
+    /// but one run. Worked out once, for a viewer that asks of every tree it comes to.
+    var runPlaces: (Int) -> (run: Int, place: Int, length: Int)? {
+        let runs = runStretches
+        guard runs.count > 1 else { return { _ in nil } }
+        return { index in
+            guard let run = runs.firstIndex(where: { index >= $0.start && index < $0.start + $0.length }) else { return nil }
+            return (run + 1, index - runs[run].start + 1, runs[run].length)
+        }
+    }
+
+    /// Gives the place in the list of the tree at a place (from 1) in a run (from 1); a place past
+    /// the end of the run is its last tree. Nil if there is no such run, or but one run.
+    var indexOfRunPlace: (Int, Int) -> Int? {
+        let runs = runStretches
+        guard runs.count > 1 else { return { _, _ in nil } }
+        return { run, place in
+            guard run >= 1, run <= runs.count, runs[run - 1].length > 0 else { return nil }
+            return runs[run - 1].start + min(max(place, 1), runs[run - 1].length) - 1
+        }
+    }
+
+    /// The runs there are, in words: "2 runs of 1001 trees each". Nil unless there are several.
+    var runsDescription: String? {
+        let lengths = runStretches.map { $0.length }
+        guard lengths.count > 1 else { return nil }
+        if Set(lengths).count == 1 { return "\(lengths.count) runs of \(lengths[0]) \(lengths[0] == 1 ? "tree" : "trees") each" }
+        let listed = lengths.count <= 6 ? lengths.dropLast().map { String($0) }.joined(separator: ", ") + " and \(lengths[lengths.count - 1])"
+                                        : "\(lengths.min() ?? 0) to \(lengths.max() ?? 0)"
+        return "\(lengths.count) runs of \(listed) trees"
+    }
+
+    /// The trees of each run that is passed on, without its burn-in: what a Diagnose tool compares.
+    var summarizedRuns: [[Tree]] {
+        let fraction = min(max(burninFraction, 0.0), 1.0)
+        return passedStretches.map { run in
+            let discarded = Int((Double(run.length) * fraction).rounded(.down))
+            return Array(trees[(run.start + discarded)..<(run.start + run.length)])
+        }
+    }
+
+    /// The runs of chains, as stretches of the list of trees. (The trees of a search are not among them.)
+    var runStretches: [(start: Int, length: Int)] {
+        guard !trees.isEmpty else { return [] }
         var runs: [(start: Int, length: Int)] = []
         let starts = treeSourcesMap.count == trees.count ? treeSourcesMap.indices.filter { treeSourcesMap[$0] != 0 } : []
         if starts.first == 0 {
@@ -111,17 +192,14 @@ class TreeSet: DataTool {
         } else {
             runs = [(0, trees.count)]
         }
-        for run in runs {
-            let discarded = Int((Double(run.length) * fraction).rounded(.down))
-            for index in run.start..<(run.start + discarded) { flags[index] = true }
-        }
-        return flags
+        return runs
     }
     
-    /// The trees without the burn-in of each run: those that are summarized.
+    /// The trees without the burn-in of each run, and without the runs that are not passed on:
+    /// those that are summarized.
     var summarizedTrees: [Tree] {
-        let flags = burninFlags
-        return zip(trees, flags).filter { !$0.1 }.map { $0.0 }
+        let burnin = burninFlags, leftOut = leftOutFlags
+        return trees.indices.filter { !burnin[$0] && !leftOut[$0] }.map { trees[$0] }
     }
     
     // MARK: - The trees of several variables
@@ -139,9 +217,10 @@ class TreeSet: DataTool {
         let lengths = trace.runLengths.reduce(0, +) == trace.trees.count && !trace.runLengths.isEmpty ? trace.runLengths : [trace.trees.count]
         var kept: [Tree] = []
         var start = 0
-        for length in lengths {
+        let chosen = passedRun >= 1 && passedRun <= lengths.count ? passedRun - 1 : nil
+        for (index, length) in lengths.enumerated() {
             let discarded = Int((Double(length) * fraction).rounded(.down))
-            kept.append(contentsOf: trace.trees[(start + discarded)..<(start + length)])
+            if chosen == nil || chosen == index { kept.append(contentsOf: trace.trees[(start + discarded)..<(start + length)]) }
             start += length
         }
         return kept
@@ -228,7 +307,7 @@ class TreeSet: DataTool {
         super.init(name: ToolType.treeset.rawValue, frameOnCanvas: frameOnCanvas, analysis: analysis)
         
         self.inlets = [Connector(type: .treedata)]
-        self.outlets = [Connector(type: .orange), Connector(type: .treedata)]
+        self.outlets = [Connector(type: .orange), Connector(type: .treedata), Connector(type: .diagnosis)]
     }
     
     required init?(coder aDecoder: NSCoder) {
@@ -241,9 +320,12 @@ class TreeSet: DataTool {
         if aDecoder.containsValue(forKey: "burninFraction") {
             burninFraction = aDecoder.decodeDouble(forKey: "burninFraction")
         }
+        passedRun = aDecoder.decodeInteger(forKey: "passedRun")
         renewSourceKeys()
         // (a Tree Set saved before its trees could be given to a Model Tool has no outlet for them)
         if !outlets.contains(where: { $0.type == .treedata }) { outlets.append(Connector(type: .treedata)) }
+        // (nor, saved before there were Diagnose tools, one for those)
+        if !outlets.contains(where: { $0.type == .diagnosis }) { outlets.append(Connector(type: .diagnosis)) }
     }
     
     /// Which trees came from which tool is kept by a key made from the tool as
@@ -295,6 +377,7 @@ class TreeSet: DataTool {
         aCoder.encode(treeSourcesMap, forKey: Key.treeSourceMap.rawValue)
         aCoder.encode(sources, forKey: Key.sources.rawValue)
         aCoder.encode(burninFraction, forKey: "burninFraction")
+        aCoder.encode(passedRun, forKey: "passedRun")
         if !traces.isEmpty { aCoder.encode(traces, forKey: "traces") }
         aCoder.encode(outgroupOverride, forKey: "outgroupOverride")
         aCoder.encode(ignoresRootOfTrees, forKey: "ignoresRootOfTrees")

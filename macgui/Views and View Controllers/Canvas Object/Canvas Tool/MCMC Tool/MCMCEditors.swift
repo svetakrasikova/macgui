@@ -23,7 +23,7 @@ class FormSheetController: NSWindowController {
         let heading = NSTextField(labelWithString: title)
         heading.font = NSFont.boldSystemFont(ofSize: 13)
         let detail = NSTextField(wrappingLabelWithString: explanation)
-        detail.textColor = .secondaryLabelColor
+        detail.textColor = .labelColor
         detail.preferredMaxLayoutWidth = width - 40
         rows.orientation = .vertical
         rows.alignment = .leading
@@ -185,7 +185,7 @@ class CustomMonitorEditor: FormSheetController {
         kindPopup.target = self
         kindPopup.action = #selector(kindChanged(_:))
         addRow("Monitor:", kindPopup)
-        descriptionLabel.textColor = .secondaryLabelColor
+        descriptionLabel.textColor = .labelColor
         descriptionLabel.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
         descriptionLabel.preferredMaxLayoutWidth = 330
         addRow("", descriptionLabel)

@@ -58,7 +58,12 @@ class Connection: NSObject, NSCoding {
             if let sampler = to as? MCMC, let model = from as? Model, let settings = model.scriptAnalysis, sampler.hasDefaultSettings {
                 sampler.adopt(settings)
             }
-        case .numberSummary, .treeSummary, .taxa:
+            // A Simulate tool stands for the data it will make of the model, for the tools after it.
+            // (After this turn of the run loop: the arrow is not among those of the analysis yet.)
+            if let simulate = to as? Simulate {
+                DispatchQueue.main.async { [weak simulate] in simulate?.showPlaceholderIfNeeded() }
+            }
+        case .numberSummary, .treeSummary, .taxa, .diagnosis:
             break   // the tool at the end reads from the tool at the start when it needs to
         case .modelParameter:
             break   // an arrow of a model's graph: the variable holds its parameter itself

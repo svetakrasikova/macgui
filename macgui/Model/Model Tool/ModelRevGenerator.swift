@@ -236,7 +236,8 @@ class ModelRevGenerator {
                     let name = "trees_\(treeSetNames.count + 1)"
                     treeSetNames[ObjectIdentifier(node)] = name
                     let url = dataDirectory.appendingPathComponent("\(name).trees")
-                    script.treeFiles.append((numbers.map { inputTrees[$0 - 1].newick }.joined(separator: "\n"), url))
+                    // (sampled trees without a root are written tip first: see Tree.newickTipFirst)
+                        script.treeFiles.append((numbers.map { inputTrees[$0 - 1].isRooted ? inputTrees[$0 - 1].newick : inputTrees[$0 - 1].newickTipFirst }.joined(separator: "\n"), url))
                     let reader = inputTrees[numbers[0] - 1].isRooted ? "readTrees" : "readBranchLengthTrees"
                     dataLines.append("\(name) <- \(reader)(\(ModelRevGenerator.quoted(url.path)))")
                     continue
@@ -252,7 +253,8 @@ class ModelRevGenerator {
                     treeSetNames[ObjectIdentifier(node)] = name
                     for (element, numbers) in sets.enumerated() {
                         let url = dataDirectory.appendingPathComponent("\(name)_\(element + 1).trees")
-                        script.treeFiles.append((numbers.map { inputTrees[$0 - 1].newick }.joined(separator: "\n"), url))
+                        // (sampled trees without a root are written tip first: see Tree.newickTipFirst)
+                        script.treeFiles.append((numbers.map { inputTrees[$0 - 1].isRooted ? inputTrees[$0 - 1].newick : inputTrees[$0 - 1].newickTipFirst }.joined(separator: "\n"), url))
                     }
                     let reader = inputTrees[sets[0][0] - 1].isRooted ? "readTrees" : "readBranchLengthTrees"
                     treeSetReaders[ObjectIdentifier(node)] = "\(reader)(\(ModelRevGenerator.quoted(dataDirectory.appendingPathComponent("\(name)_").path)) + @index@ + \".trees\")"
@@ -602,7 +604,7 @@ class ModelRevGenerator {
     /// replicate, or data that was read in again, takes the place of the
     /// alignment a variable was clamped to.
     private func current(_ matrix: DataMatrix) -> DataMatrix {
-        return model.dataMatrices.first { $0.matrixName == matrix.matrixName } ?? matrix
+        return model.matrix(named: matrix.matrixName) ?? matrix
     }
 
     /// The matrices the data a variable is observed to be is made from, in the
@@ -693,7 +695,7 @@ class ModelRevGenerator {
         for matrix in observedMatrices(of: node) where !list.contains(where: { $0 === matrix }) { list.append(matrix) }
         for matrix in characterMatrices(of: node) where !list.contains(where: { $0 === matrix }) { list.append(matrix) }
         for case let pair as MatrixTaxaPair in node.distributionParameters {
-            if let matrix = model.dataMatrices.first(where: { $0.matrixName == pair.matrixName }) {
+            if let matrix = model.matrix(named: pair.matrixName) {
                 list.append(matrix)
             } else if !model.usesOwnTaxa {
                 // (a model with taxa of its own takes those in place of the alignment's)
@@ -1001,7 +1003,7 @@ class ModelRevGenerator {
     /// were taken from, or the only one connected.
     private func matrixOfTaxa(of node: ModelNode) -> DataMatrix? {
         for case let pair as MatrixTaxaPair in node.distributionParameters {
-            if let matrix = model.dataMatrices.first(where: { $0.matrixName == pair.matrixName }) { return matrix }
+            if let matrix = model.matrix(named: pair.matrixName) { return matrix }
         }
         return onlyMatrix
     }
@@ -1107,7 +1109,7 @@ class ModelRevGenerator {
                     }
                 }
             } else if let pair = value as? MatrixTaxaPair {
-                if let matrix = model.dataMatrices.first(where: { $0.matrixName == pair.matrixName }), let dataName = dataNames[ObjectIdentifier(matrix)] {
+                if let matrix = model.matrix(named: pair.matrixName), let dataName = dataNames[ObjectIdentifier(matrix)] {
                     text = "taxa_" + dataName.dropFirst("data_".count)
                 } else if model.usesOwnTaxa, usesTaxaTable {
                     // the alignment the taxa were of is no longer connected, and the model has taxa of its own

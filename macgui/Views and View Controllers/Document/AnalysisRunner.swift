@@ -39,6 +39,8 @@ extension ToolObject {
             return tool.source == nil ? ["No Number Set tool is connected to its inlet."] : []
         case let tool as TreeSetSummary:
             return tool.source == nil ? ["No Tree Set tool is connected to its inlet."] : []
+        case let tool as Diagnose:
+            return tool.connectionProblems
         case is Align, is Parsimony, is Bootstrap, is Concatenate:
             // these produce their output when the analysis is run
             let connectable = self as! Connectable
@@ -141,7 +143,8 @@ struct AnalysisCheck {
             case let tool as Bootstrap:
                 if !tool.dataMatrices.isEmpty { add(tool, "a resampled alignment") }
             case let tool as Simulate:
-                if !tool.dataMatrices.isEmpty { add(tool, "simulated data") }
+                // (alignments that stand for data yet to be simulated are not results)
+                if !tool.dataMatrices.isEmpty && !tool.holdsPlaceholder { add(tool, "simulated data") }
             default:
                 break
             }
@@ -480,6 +483,10 @@ class AnalysisRunner {
                 case .failed(let message): completion(.failed(message))
                 }
             }
+        case let summary as TreeSetSummary:
+            // whether the tree that is looked for is in the credible set, for a Number Set tool
+            summary.recordCoverage()
+            completion(.finished)
         case let simulate as Simulate:
             simulate.run { message in
                 completion(message.map { .failed($0) } ?? .finished)

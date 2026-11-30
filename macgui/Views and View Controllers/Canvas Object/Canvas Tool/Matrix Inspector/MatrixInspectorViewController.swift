@@ -132,6 +132,9 @@ class MatrixInspectorViewController: NSSplitViewController, MatrixNavigatorViewC
         }
         outgroupButton.isHidden = false
         outgroupButton.title = "Outgroup: \(matrix.outgroupDescription)…"
+        // (a button in the title bar is drawn dimmed; this one is to be read, so it is drawn as other text is)
+        outgroupButton.attributedTitle = NSAttributedString(string: outgroupButton.title, attributes: [
+            .foregroundColor: NSColor.labelColor, .font: outgroupButton.font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)])
     }
     
     /// Take a choice of outgroup for the alignment that is shown.

@@ -44,12 +44,36 @@ class Analysis: NSObject, NSCoding, NSCopying {
     /// formatting were kept is read from its plain text.
     var notebookContents: NSAttributedString {
         if let data = notebook, let contents = NSAttributedString(rtfd: data, documentAttributes: nil) {
+            // each picture at the size it was given in the notebook
+            var index = 0
+            contents.enumerateAttribute(.attachment, in: NSRange(location: 0, length: contents.length)) { value, _, _ in
+                guard let attachment = value as? NSTextAttachment else { return }
+                if index < notebookPictureSizes.count, notebookPictureSizes[index].count >= 2, notebookPictureSizes[index][0] > 0, notebookPictureSizes[index][1] > 0 {
+                    let size = notebookPictureSizes[index]
+                    attachment.bounds = NSRect(x: 0, y: size.count > 2 ? size[2] : 0, width: size[0], height: size[1])
+                }
+                index += 1
+            }
             return contents
         }
         return NSAttributedString(string: notes ?? "", attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.textColor])
     }
     
+    /// The size each picture of the notebook is shown at (its width and height, and how far it
+    /// sits above the line of the text if it does not sit on it), in the order of the pictures;
+    /// nothing for a picture that is shown at its own size. They are kept
+    /// beside the notebook, whose RTFD data do not hold them.
+    var notebookPictureSizes: [[Double]] = [] {
+        didSet { if notebookPictureSizes != oldValue { NotificationCenter.default.post(name: .didUpdateDocument, object: self) } }
+    }
+
     func setNotebookContents(_ contents: NSAttributedString) {
+        var sizes: [[Double]] = []
+        contents.enumerateAttribute(.attachment, in: NSRange(location: 0, length: contents.length)) { value, _, _ in
+            guard let attachment = value as? NSTextAttachment else { return }
+            sizes.append(attachment.bounds.width > 0 && attachment.bounds.height > 0 ? [Double(attachment.bounds.width), Double(attachment.bounds.height)] + (attachment.bounds.origin.y != 0 ? [Double(attachment.bounds.origin.y)] : []) : [])
+        }
+        notebookPictureSizes = sizes
         let data = contents.rtfd(from: NSRange(location: 0, length: contents.length), documentAttributes: [.documentType: NSAttributedString.DocumentType.rtfd])
         if data != notebook {
             notebook = data
@@ -74,6 +98,7 @@ class Analysis: NSObject, NSCoding, NSCopying {
         arrows = aDecoder.decodeObject(forKey: Key.arrows.rawValue) as! [Connection]
         notes = aDecoder.decodeObject(forKey: Key.notes.rawValue) as? String
         notebook = aDecoder.decodeObject(forKey: Key.notebook.rawValue) as? Data
+        notebookPictureSizes = aDecoder.decodeObject(forKey: "notebookPictureSizes") as? [[Double]] ?? []
     }
     
     func encode(with aCoder: NSCoder) {
@@ -86,6 +111,7 @@ class Analysis: NSObject, NSCoding, NSCopying {
         if let notebook = notebook {
             aCoder.encode(notebook, forKey: Key.notebook.rawValue)
         }
+        if !notebookPictureSizes.isEmpty { aCoder.encode(notebookPictureSizes, forKey: "notebookPictureSizes") }
     }
     
     func isEmpty() -> Bool {
@@ -99,6 +125,7 @@ class Analysis: NSObject, NSCoding, NSCopying {
         copy.arrows = arrows
         copy.notes = notes
         copy.notebook = notebook
+        copy.notebookPictureSizes = notebookPictureSizes
         return copy
     }
 

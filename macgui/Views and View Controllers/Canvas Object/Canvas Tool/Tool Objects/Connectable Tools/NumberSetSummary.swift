@@ -61,11 +61,13 @@ class NumberSetSummary: Connectable {
     init(frameOnCanvas: NSRect, analysis: Analysis) {
         super.init(name: ToolType.numbersetsummary.rawValue, frameOnCanvas: frameOnCanvas, analysis: analysis)
         self.inlets = [Connector(type: .numberSummary)]
-        self.outlets = []
+        self.outlets = [Connector(type: .diagnosis)]
     }
 
     required init?(coder aDecoder: NSCoder) {
         super.init(coder: aDecoder)
+        // (a tool saved before there were Diagnose tools has no outlet for one)
+        if !outlets.contains(where: { $0.type == .diagnosis }) { outlets.append(Connector(type: .diagnosis)) }
         // (a document saved before the tool had settings has none of these)
         if aDecoder.containsValue(forKey: Key.intervalLevel.rawValue) {
             intervalLevel = aDecoder.decodeDouble(forKey: Key.intervalLevel.rawValue)
@@ -169,9 +171,9 @@ class NumberSetSummary: Connectable {
 
     func snapshot() -> Snapshot {
         let source = self.source
-        return Snapshot(isConnected: source != nil, samples: source?.traces ?? [], burninFraction: source?.burninFraction ?? 0,
+        return Snapshot(isConnected: source != nil, samples: source?.passedTraces ?? [], burninFraction: source?.burninFraction ?? 0,
                         excluded: Set(excludedParameters), runsSeparately: runsSeparately, intervalKind: intervalKind, intervalLevel: intervalLevel,
-                        hints: hints(for: (source?.traces ?? []).map { $0.name }))
+                        hints: hints(for: (source?.passedTraces ?? []).map { $0.name }))
     }
 
     /// Work out the summary of a snapshot. Nothing of the tool is touched: this can run on any thread.
@@ -220,7 +222,7 @@ class NumberSetSummary: Connectable {
     /// and all: leaving the burn-in out makes copies of them, and does not change how many runs there are.)
     var hasSeveralRuns: Bool {
         let excluded = Set(excludedParameters)
-        return (source?.traces ?? []).contains { !excluded.contains($0.name) && $0.runs.count > 1 }
+        return (source?.passedTraces ?? []).contains { !excluded.contains($0.name) && $0.runs.count > 1 }
     }
 
     /// How the credible interval is called in the heads of its columns: "95% HPD", "90% CI".
@@ -358,7 +360,7 @@ class NumberSetSummarySettingsController: FormSheetController {
         }
         if parameterCheckboxes.isEmpty {
             let none = NSTextField(labelWithString: tool.source == nil ? "No Number Set tool is connected." : "The Number Set tool has no samples yet.")
-            none.textColor = .secondaryLabelColor
+            none.textColor = .labelColor
             list.addArrangedSubview(none)
         }
         let document = TopDownView()
@@ -407,7 +409,7 @@ class NumberSetSummarySettingsController: FormSheetController {
 
         // what the summary is based on; it is set elsewhere
         burninLabel.stringValue = tool.burninDescription
-        burninLabel.textColor = .secondaryLabelColor
+        burninLabel.textColor = .labelColor
         burninLabel.lineBreakMode = .byTruncatingTail
         burninLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         rows.addArrangedSubview(burninLabel)
@@ -485,7 +487,7 @@ class NumberSetSummaryWindowController: NSWindowController, NSTableViewDataSourc
         scrollView.hasHorizontalScroller = true
         scrollView.borderType = .bezelBorder
 
-        statusLabel.textColor = .secondaryLabelColor
+        statusLabel.textColor = .labelColor
         statusLabel.lineBreakMode = .byTruncatingTail
         statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         copyButton.target = self

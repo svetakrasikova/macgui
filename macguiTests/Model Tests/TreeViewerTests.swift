@@ -166,6 +166,33 @@ class TreeViewerTests: XCTestCase {
         XCTAssertEqual(viewer.goToTree(number: 0), 1)
         letTheCarouselSettle()
 
+        // trees of two runs of three are named by run and by their number in it
+        XCTAssertEqual(viewer.treeLabel(at: 4), "5", "one run: the number alone")
+        windowController.runPlace = { index in (index / 3 + 1, index % 3 + 1, 3) }
+        windowController.indexOfRunPlace = { run, place in run >= 1 && run <= 2 ? (run - 1) * 3 + min(max(place, 1), 3) - 1 : nil }
+        XCTAssertEqual((0..<6).map { viewer.comboBox(selector, objectValueForItemAt: $0) as? String }, ["1:1", "1:2", "1:3", "2:1", "2:2", "2:3"])
+        XCTAssertEqual(viewer.comboBox(selector, indexOfItemWithStringValue: "2:2"), 4)
+        selector.stringValue = "2:2"
+        viewer.treeNumberEntered(selector)
+        letTheCarouselSettle()
+        XCTAssertEqual(carousel.currentItemIndex, 4)
+        XCTAssertEqual(selector.stringValue, "2:2")
+        selector.stringValue = "1:99"
+        viewer.treeNumberEntered(selector)
+        letTheCarouselSettle()
+        XCTAssertEqual(selector.stringValue, "1:3", "past the end of the run: its last tree")
+        selector.stringValue = "3:1"
+        viewer.treeNumberEntered(selector)
+        XCTAssertEqual(selector.stringValue, "1:3", "there is no such run")
+        selector.stringValue = "4"
+        viewer.treeNumberEntered(selector)
+        letTheCarouselSettle()
+        XCTAssertEqual(selector.stringValue, "2:1", "a number alone still counts through all the trees")
+        windowController.runPlace = nil
+        windowController.indexOfRunPlace = nil
+        XCTAssertEqual(viewer.goToTree(number: 0), 1)
+        letTheCarouselSettle()
+
         // scrolling shows in the selector too
         let notch = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: -1, wheel2: 0, wheel3: 0))
         carousel.scrollWheel(with: try XCTUnwrap(NSEvent(cgEvent: notch)))
@@ -529,5 +556,134 @@ class TreeViewerTests: XCTestCase {
         view.draw(view.bounds)
         image.unlockFocus()
         XCTAssertEqual(tree.tSequence.filter { $0.isLeaf }.map { $0.name }.sorted(), ["Gorilla_gorilla", "Homo_sapiens", "Pan_troglodytes"])
+    }
+
+    // MARK: - Printing a tree
+
+    /// The look of a printed tree is kept for the application, and can be put back as it was.
+    func testTheLookOfAPrintedTreeIsKeptAndReset() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "macgui-tree-print-tests"))
+        defaults.removePersistentDomain(forName: "macgui-tree-print-tests")
+        defer { defaults.removePersistentDomain(forName: "macgui-tree-print-tests") }
+        XCTAssertEqual(TreePrintStyle.load(from: defaults), TreePrintStyle())
+        XCTAssertTrue(TreePrintStyle().rotatesNames, "names are written along their branches to begin with")
+        let tree = try Tree(newickString: "((A_a:0.1,B_b:0.2):0.1,C:0.3,(D:0.1,E:0.1):0.2);")
+        // (a tree that sums up others has the support of each group as the name of its node)
+        tree.root.descendants.first?.name = "90"
+        tree.root.descendants.last?.name = "40"
+        let controller = TreePrintWindowController(tree: tree, title: "A tree", defaults: defaults)
+        defer { controller.window?.close() }
+        XCTAssertEqual(controller.layoutPopUp.itemTitles, ["Rectangular", "Slanted", "Circular", "Unrooted"])
+        XCTAssertTrue(controller.alignBox.isEnabled)
+        XCTAssertFalse(controller.rotateBox.isEnabled, "for the layouts with the tips around the tree")
+
+        // chosen in the controls
+        controller.layoutPopUp.selectItem(withTitle: "Unrooted")
+        controller.widthSlider.doubleValue = 2.5
+        controller.sizeField.stringValue = "14"
+        controller.italicBox.state = .on
+        controller.thresholdField.stringValue = "50"
+        controller.pagePopUp.selectItem(at: 1)
+        controller.controlChanged(nil)
+        XCTAssertEqual(controller.style.layout, .unrooted)
+        XCTAssertEqual(controller.style.lineWidth, 2.5)
+        XCTAssertEqual(controller.style.fontSize, 14)
+        XCTAssertTrue(controller.style.italic)
+        XCTAssertTrue(controller.style.landscape)
+        XCTAssertTrue(controller.rotateBox.isEnabled)
+        XCTAssertFalse(controller.rootPopUp.isEnabled)
+        XCTAssertEqual(controller.preview.style, controller.style, "and drawn so")
+        XCTAssertGreaterThan(controller.preview.pageSize.width, controller.preview.pageSize.height, "the page is turned")
+        XCTAssertNil(controller.preview.label(of: try XCTUnwrap(tree.root.descendants.last)), "a support of 40 is below 50")
+        XCTAssertEqual(controller.preview.label(of: try XCTUnwrap(tree.root.descendants.first)), "90")
+        XCTAssertEqual(controller.preview.name(of: try XCTUnwrap(tree.root.descendants.first?.descendants.first)), "A a")
+
+        // the root at the left, at the bottom (as trees are drawn elsewhere in the program) or at the top
+        XCTAssertEqual(controller.rootPopUp.itemTitles, ["Root at the left", "Root at the bottom", "Root at the top"])
+        controller.layoutPopUp.selectItem(withTitle: "Rectangular")
+        controller.rootPopUp.selectItem(withTitle: "Root at the bottom")
+        controller.controlChanged(nil)
+        XCTAssertEqual(controller.style.root, .bottom)
+        XCTAssertTrue(controller.rootRemark.isHidden)
+        controller.rootPopUp.selectItem(withTitle: "Root at the top")
+        controller.controlChanged(nil)
+        XCTAssertEqual(controller.style.root, .top)
+        XCTAssertFalse(controller.rootRemark.isHidden, "a word for those who put the root at the top")
+        XCTAssertTrue(controller.rootRemark.stringValue.contains("which way its branches point"))
+        controller.layoutPopUp.selectItem(withTitle: "Unrooted")
+        controller.controlChanged(nil)
+        XCTAssertTrue(controller.rootRemark.isHidden, "a tree without a root has none to put at the top")
+
+        // a style kept before the root could be at the bottom is read, with what it has
+        let old = try XCTUnwrap(#"{"layout":"slanted","rootAtTop":true,"lineWidth":3,"fontSize":15}"#.data(using: .utf8))
+        let read = try JSONDecoder().decode(TreePrintStyle.self, from: old)
+        XCTAssertEqual(read.layout, .slanted)
+        XCTAssertEqual(read.root, .top)
+        XCTAssertEqual(read.lineWidth, 3)
+        XCTAssertEqual(read.fontSize, 15)
+        XCTAssertEqual(read.margin, TreePrintStyle().margin, "what it lacks is as it is to begin with")
+
+        // the next tree is drawn the same way
+        XCTAssertEqual(TreePrintStyle.load(from: defaults), controller.style)
+        let next = TreePrintWindowController(tree: tree, title: "", defaults: defaults)
+        XCTAssertEqual(next.style.layout, .unrooted)
+        XCTAssertEqual(next.layoutPopUp.titleOfSelectedItem, "Unrooted")
+        next.window?.close()
+
+        // back to how it was to begin with
+        controller.resetToDefaults(nil)
+        XCTAssertEqual(controller.style, TreePrintStyle())
+        XCTAssertEqual(TreePrintStyle.load(from: defaults), TreePrintStyle())
+        XCTAssertEqual(controller.layoutPopUp.titleOfSelectedItem, "Rectangular")
+
+        // what is printed is the page; and a PDF of it can be made
+        let operation = controller.printOperation()
+        XCTAssertEqual(operation.view?.frame.size, controller.preview.pageSize)
+        XCTAssertTrue(controller.preview.pdfData().starts(with: Array("%PDF".utf8)))
+
+        // a tree without lengths has none to draw
+        let bare = TreePrintWindowController(tree: try Tree(newickString: "((A,B),C,(D,E));"), title: "", defaults: defaults)
+        XCTAssertFalse(bare.proportionalBox.isEnabled)
+        bare.window?.close()
+    }
+
+    /// Where the layouts put the nodes of a tree.
+    func testTheLayoutsOfAPrintedTree() throws {
+        let tree = try Tree(newickString: "((A:1,B:3):1,C:2,(D:1,E:1):2);")
+        let nodes = TreePrintGeometry.nodes(of: tree)
+        XCTAssertEqual(nodes.filter { $0.isLeaf }.map { $0.name }, ["A", "B", "C", "D", "E"])
+        func node(_ name: String) throws -> Node { return try XCTUnwrap(nodes.first { $0.name == name }) }
+
+        // by the lengths of the branches; or by steps, with the tips in a line
+        let long = TreePrintGeometry.depths(of: tree, proportional: true)
+        XCTAssertEqual(long.greatest, 4)
+        XCTAssertEqual(long.depth[ObjectIdentifier(try node("B"))], 4)
+        XCTAssertEqual(long.depth[ObjectIdentifier(try node("C"))], 2)
+        let level = TreePrintGeometry.depths(of: tree, proportional: false)
+        XCTAssertEqual(level.greatest, 2)
+        XCTAssertEqual(Set(try ["A", "B", "C", "D", "E"].map { level.depth[ObjectIdentifier(try node($0))] }), [2])
+
+        // across the tree: the tips in turn, a node between the first and last of its own
+        let places = TreePrintGeometry.tipPlaces(of: tree)
+        XCTAssertEqual(places.tips.map { $0.name }, ["A", "B", "C", "D", "E"])
+        XCTAssertEqual(places.place[ObjectIdentifier(try XCTUnwrap(try node("D").ancestor))], 3.5)
+        XCTAssertEqual(places.place[ObjectIdentifier(tree.root)], 2.0, "between the first group (0.5) and the last (3.5)")
+
+        // without a root: each group has a share of the circle as large as its share of the tips
+        let splayed = TreePrintGeometry.unrooted(tree, proportional: true)
+        let c = try XCTUnwrap(splayed[ObjectIdentifier(try node("C"))])
+        XCTAssertEqual(c.angle, 2 * .pi * 2.5 / 5, accuracy: 1e-9, "C has the third fifth of the circle, and points down its middle")
+        XCTAssertEqual(hypot(c.point.x, c.point.y), 2, accuracy: 1e-9, "as far from the root as its branch is long")
+        let b = try XCTUnwrap(splayed[ObjectIdentifier(try node("B"))])
+        let ab = try XCTUnwrap(splayed[ObjectIdentifier(try XCTUnwrap(try node("B").ancestor))])
+        XCTAssertEqual(hypot(b.point.x - ab.point.x, b.point.y - ab.point.y), 3, accuracy: 1e-9)
+        XCTAssertEqual(Set(splayed.values.map { "\(($0.point.x * 1000).rounded()),\(($0.point.y * 1000).rounded())" }).count, nodes.count, "no two nodes in one place")
+        let even = TreePrintGeometry.unrooted(tree, proportional: false)
+        XCTAssertEqual(hypot(try XCTUnwrap(even[ObjectIdentifier(try node("C"))]).point.x, try XCTUnwrap(even[ObjectIdentifier(try node("C"))]).point.y), 1, accuracy: 1e-9)
+
+        // the window that shows one tree has the Print button
+        let closeUp = TreeCloseUpWindowController(tree: tree, title: "A tree")
+        XCTAssertEqual(closeUp.printButton.title, "Print\u{2026}")
+        XCTAssertNotNil(closeUp.printButton.image)
     }
 }

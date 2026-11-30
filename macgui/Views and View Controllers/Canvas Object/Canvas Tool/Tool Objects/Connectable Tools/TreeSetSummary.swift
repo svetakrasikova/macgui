@@ -17,8 +17,8 @@ class TreeSetSummary: Connectable {
 
     init(frameOnCanvas: NSRect, analysis: Analysis) {
         super.init(name: ToolType.treesetsummary.rawValue, frameOnCanvas: frameOnCanvas, analysis: analysis)
-        self.inlets = [Connector(type: .treeSummary)]
-        self.outlets = [Connector(type: .treedata)]
+        self.inlets = [Connector(type: .treeSummary), Connector(type: .treedata)]
+        self.outlets = [Connector(type: .treedata), Connector(type: .parameterSamples), Connector(type: .diagnosis)]
     }
 
     required init?(coder aDecoder: NSCoder) {
@@ -32,6 +32,13 @@ class TreeSetSummary: Connectable {
         givenTree = aDecoder.decodeObject(forKey: "givenTree") as? Tree
         // (a tool saved before its tree could be given to a Model Tool has no outlet for it)
         if !outlets.contains(where: { $0.type == .treedata }) { outlets.append(Connector(type: .treedata)) }
+        // (nor an inlet for a tree to look for among the trees: the tree data were simulated on, say)
+        if !inlets.contains(where: { $0.type == .treedata }) { inlets.append(Connector(type: .treedata)) }
+        // (nor an outlet for whether the tree that is looked for is in the credible set)
+        if !outlets.contains(where: { $0.type == .parameterSamples }) { outlets.append(Connector(type: .parameterSamples)) }
+        if !outlets.contains(where: { $0.type == .diagnosis }) { outlets.append(Connector(type: .diagnosis)) }
+        runsSeparately = aDecoder.decodeBool(forKey: "runsSeparately")
+        if aDecoder.containsValue(forKey: "level") { level = TreeSetSummary.acceptableLevel(aDecoder.decodeDouble(forKey: "level")) }
     }
 
     /// The tree the tool gives to a Model Tool connected to its outlet: the summary tree as it was
@@ -62,6 +69,8 @@ class TreeSetSummary: Connectable {
         case ancestralStates
         /// The tree of the model with the sampled histories of the character summed up along its branches (RevBayes' characterMapTree).
         case characterMap
+        /// The trees that were sampled most often, which together hold a share (95%, say) of the probability: worked out here.
+        case credibleSet
 
         var title: String {
             switch self {
@@ -70,6 +79,7 @@ class TreeSetSummary: Connectable {
             case .mcc: return "Maximum clade credibility (MCC) tree"
             case .ancestralStates: return "Ancestral states on the tree"
             case .characterMap: return "Character histories on the tree"
+            case .credibleSet: return "Credible set of trees"
             }
         }
 
@@ -81,6 +91,7 @@ class TreeSetSummary: Connectable {
             case .mcc: return "mccTree"
             case .ancestralStates: return "ancestralStateTree"
             case .characterMap: return "characterMapTree"
+            case .credibleSet: return "credibleSet"      // (not a function of RevBayes)
             }
         }
 
@@ -124,6 +135,164 @@ class TreeSetSummary: Connectable {
         coder.encode(kind.rawValue, forKey: "kind")
         coder.encode(options, forKey: "options")
         coder.encode(givenTree, forKey: "givenTree")
+        coder.encode(level, forKey: "level")
+        coder.encode(runsSeparately, forKey: "runsSeparately")
+    }
+
+    // MARK: - Each run on its own
+
+    /// Whether each run of the chain is summed up on its own, as well as all of them together:
+    /// a tree for each run, to see whether the runs agree. (The tree given to a Model Tool is
+    /// always that of all the runs.)
+    var runsSeparately: Bool = false {
+        didSet { if runsSeparately != oldValue { NotificationCenter.default.post(name: .didUpdateDocument, object: self) } }
+    }
+
+    /// The trees of each run the Tree Set passes on, without its burn-in, if each run is summed
+    /// up on its own and there are several; nil otherwise.
+    var treesOfRuns: [[Tree]]? {
+        guard runsSeparately, !kind.isOfStates, let runs = source?.summarizedRuns.filter({ !$0.isEmpty }), runs.count > 1 else { return nil }
+        return runs
+    }
+
+    /// The summary tree of each run, in the order of the runs; nil if the runs are not summed
+    /// up on their own. For a credible set it is the most probable tree of each run, whose
+    /// weight is its probability in that run.
+    func summaryTreesOfRuns() throws -> [(tree: Tree, treeCount: Int, title: String)]? {
+        guard let runs = treesOfRuns, let source = source else { return nil }
+        let rooted = source.keepsRootOfTrees, outgroup = source.outgroup
+        var made: [(tree: Tree, treeCount: Int, title: String)] = []
+        for (index, trees) in runs.enumerated() {
+            let run = "Run \(index + 1)"
+            switch kind {
+            case .consensus:
+                guard let consensus = MajorityRuleConsensus(trees: trees, threshold: threshold, outgroup: outgroup, rooted: rooted) else { throw SummaryError.noTrees }
+                made.append((consensus.tree, consensus.treeCount, "\(run): consensus of \(consensus.treeCount) trees"))
+            case .credibleSet:
+                guard let set = CredibleSetOfTrees(trees: trees, level: level, outgroup: outgroup, rooted: rooted), let first = set.members.first else { throw SummaryError.noTrees }
+                made.append((first.tree, set.treeCount, String(format: "%@: most probable tree (probability %.3g) of %d trees", run, first.probability, set.treeCount)))
+            case .map, .mcc:
+                var tree: Tree?
+                var said = ""
+                for outgroup in (rooted ? [[]] : [outgroup, []]) where tree == nil {
+                    (tree, said) = TreeSetSummary.revSummary(of: trees, function: kind.revName, options: options, rooted: rooted, outgroup: outgroup)
+                }
+                guard let summed = tree else { throw SummaryError.failed(said) }
+                made.append((summed, trees.count, "\(run): \(kind == .map ? "MAP" : "MCC") tree of \(trees.count) trees"))
+            case .ancestralStates, .characterMap:
+                return nil
+            }
+        }
+        return made
+    }
+
+    /// What the credible set of each run is, and whether it holds the tree that is looked for: a line for each run.
+    var credibleSetReportOfRuns: [String] {
+        guard let runs = treesOfRuns, let source = source else { return [] }
+        let reference = referenceTree
+        return runs.enumerated().compactMap { index, trees in
+            guard let set = CredibleSetOfTrees(trees: trees, level: level, outgroup: source.outgroup, rooted: source.keepsRootOfTrees) else { return nil }
+            var line = "Run \(index + 1): \(set.members.count) of \(set.distinct) distinct \(set.distinct == 1 ? "tree" : "trees") (in \(set.treeCount))"
+            if let reference = reference, let place = set.place(of: reference.tree) {
+                line += String(format: "; the tree of the %@ is %@ the set (probability %.3g)", reference.from, place.inSet ? "in" : "not in", place.probability)
+            }
+            return line + "."
+        }
+    }
+
+    // MARK: - The credible set of trees
+
+    /// The share of the probability the credible set holds: 0.95 for the 95% credible set.
+    var level: Double = 0.95 {
+        didSet { if level != oldValue { NotificationCenter.default.post(name: .didUpdateDocument, object: self) } }
+    }
+
+    static func acceptableLevel(_ level: Double) -> Double {
+        return min(max(level, 0.01), 1.0)
+    }
+
+    /// The credible set of the trees of the Tree Set tool: compared with their roots if the
+    /// Tree Set keeps the roots the trees have of their own, and without them otherwise.
+    func credibleSet() -> CredibleSetOfTrees? {
+        guard let source = source else { return nil }
+        return CredibleSetOfTrees(trees: trees, level: level, outgroup: source.outgroup, rooted: source.keepsRootOfTrees)
+    }
+
+    /// A tree to look for among the trees: the first tree of a tool connected to the second
+    /// inlet (the tree data were simulated on, or a tree read from a file).
+    var referenceTree: (tree: Tree, from: String)? {
+        if inletsAreCrossed {
+            guard let tool = treeSet(byInlet: false), let tree = tool.trees.first else { return nil }
+            return (tree, tool.descriptiveName)
+        }
+        for connection in analysis.arrows where connection.to === self && connection.type == .treedata {
+            if let tool = connection.from as? DataTool, let tree = tool.trees.first {
+                return (tree, tool.descriptiveName)
+            }
+        }
+        return nil
+    }
+
+    static let coverageName = "true_tree_in_credible_set"
+    static let probabilityName = "true_tree_probability"
+    static let sizeName = "credible_set_size"
+
+    /// What is said of the tree that is looked for, as numbers: whether it is in the credible
+    /// set (1 or 0), its probability among the trees, and how many trees the set has. Nil
+    /// unless the tool makes a credible set, has trees, and has a tree of the same taxa to look for.
+    func coverageValues() -> [(name: String, value: Double)]? {
+        guard kind == .credibleSet, let set = credibleSet(), let reference = referenceTree,
+              let place = set.place(of: reference.tree) else { return nil }
+        return [(TreeSetSummary.coverageName, place.inSet ? 1 : 0), (TreeSetSummary.probabilityName, place.probability),
+                (TreeSetSummary.sizeName, Double(set.members.count))]
+    }
+
+    /// Give those numbers to the Number Set tools connected to the outlet, adding them to the
+    /// numbers given before: one of each for every time the analysis reaches the tool. In a
+    /// loop (data simulated, analysed, and the credible set made, on each pass) the Number Set
+    /// comes to hold a 1 or a 0 for each pass, whose mean is how often the tree was in the set.
+    func recordCoverage() {
+        guard let values = coverageValues() else { return }
+        for connection in analysis.arrows where connection.from === self && connection.type == .parameterSamples {
+            guard let numbers = connection.to as? NumberSet else { continue }
+            var traces = numbers.traces
+            for (name, value) in values {
+                if let index = traces.firstIndex(where: { $0.name == name }) {
+                    traces[index] = ParameterTrace(name: name, runs: [traces[index].values + [value]])
+                } else {
+                    traces.append(ParameterTrace(name: name, runs: [[value]]))
+                }
+            }
+            // (these are not the samples of a chain: none of them is burn-in)
+            let fedByChain = analysis.arrows.contains { $0.to === numbers && $0.from is MCMC }
+            if !fedByChain && numbers.burninFraction != 0 { numbers.burninFraction = 0 }
+            numbers.traces = traces
+        }
+    }
+
+    /// What the credible set is, and whether it holds the tree that is looked for, in words.
+    var credibleSetReport: String {
+        guard let set = credibleSet() else { return "There are no trees to make a credible set of." }
+        func count(_ number: Int, _ one: String, _ many: String) -> String { return number == 1 ? "1 \(one)" : "\(number) \(many)" }
+        func share(_ value: Double) -> String { return String(format: "%.3g", value) }
+        var lines = [String(format: "The %.4g%% credible set has %@ of the %@ sampled (in %@); the most probable has probability %@.",
+                            set.level * 100, count(set.members.count, "tree", "trees"), count(set.distinct, "distinct tree", "distinct trees"),
+                            count(set.treeCount, "tree", "trees"), share(set.members.first?.probability ?? 0))]
+        lines.append(set.isRooted ? "The trees are compared with their roots." : "The trees are compared without their roots.")
+        if let reference = referenceTree {
+            switch set.place(of: reference.tree) {
+            case .none:
+                lines.append("The tree of the \(reference.from) is of other taxa than these trees, and cannot be looked for among them.")
+            case .some(let place) where place.rank == nil:
+                lines.append("The tree of the \(reference.from) is not in the credible set: it was not sampled at all.")
+            case .some(let place):
+                let rank = place.rank ?? 0
+                let ordinal = rank == 1 ? "the most probable tree" : "tree \(rank) in order of probability"
+                lines.append("The tree of the \(reference.from) is \(place.inSet ? "in" : "not in") the credible set: it is \(ordinal) (probability \(share(place.probability))).")
+            }
+        }
+        lines.append(contentsOf: credibleSetReportOfRuns)
+        return lines.joined(separator: " ")
     }
 
     /// A group is in the consensus if it is in more than this share of the
@@ -148,7 +317,7 @@ class TreeSetSummary: Connectable {
         alert.messageText = "Tree Set Summary"
         let count = trees.count
         let about = source == nil ? "No Tree Set tool is connected." : (count == 1 ? "The Tree Set tool gives 1 tree, after its burn-in." : "The Tree Set tool gives \(count) trees, after its burn-in.")
-        alert.informativeText = "The consensus tree has the groups of taxa that are found in more than a given share of the trees: more than half for the majority-rule consensus, or more for a stricter one. The MAP tree is the tree that was sampled most often, and the MCC tree the sampled tree whose groups are the best supported; RevBayes makes those two. It also sums up, on the tree of the model, the states or the histories of a character that the MCMC Tool recorded in its last run (with the monitor mnJointConditionalAncestralState or mnStochasticCharacterMap). The share of the trees is for the consensus; the options are for the trees RevBayes makes. The tree itself is shown by the magnifying glass on the tool.\n\n\(about)"
+        alert.informativeText = "The consensus tree has the groups of taxa that are found in more than a given share of the trees: more than half for the majority-rule consensus, or more for a stricter one. The MAP tree is the tree that was sampled most often, and the MCC tree the sampled tree whose groups are the best supported; RevBayes makes those two. It also sums up, on the tree of the model, the states or the histories of a character that the MCMC Tool recorded in its last run (with the monitor mnJoint\u{00AD}Conditional\u{00AD}Ancestral\u{00AD}State or mnStochastic\u{00AD}Character\u{00AD}Map). The credible set is the trees that were sampled most often, which together hold a share of the probability; to see whether it holds a tree of your own (the tree data were simulated on, say), connect the tool that has that tree to the second inlet. The share of the trees is for the consensus; the options are for the trees RevBayes makes. Where a chain was run several times, each run can be summed up on its own as well, to see whether the runs agree: the magnifying glass then shows a tree for each run. The tree itself is shown by the magnifying glass on the tool.\n\n\(about)\(kind == .credibleSet && count > 0 ? "\n\n" + credibleSetReport : "")"
         let label = NSTextField(labelWithString: "Keep groups found in more than")
         label.frame = NSRect(x: 0, y: 3, width: 205, height: 17)
         label.alignment = .right
@@ -160,13 +329,27 @@ class TreeSetSummary: Connectable {
         let kinds = NSPopUpButton(frame: NSRect(x: 0, y: 58, width: 365, height: 26), pullsDown: false)
         kinds.addItems(withTitles: Kind.allCases.map { $0.title })
         kinds.selectItem(at: Kind.allCases.firstIndex(of: kind) ?? 0)
+        let levelLabel = NSTextField(labelWithString: "The credible set holds")
+        levelLabel.frame = NSRect(x: 0, y: 32, width: 205, height: 17)
+        levelLabel.alignment = .right
+        let levelField = NSTextField(string: String(format: "%.4g", level * 100))
+        levelField.alignment = .right
+        levelField.frame = NSRect(x: 210, y: 29, width: 46, height: 22)
+        let levelPercent = NSTextField(labelWithString: "% of the probability")
+        levelPercent.frame = NSRect(x: 261, y: 32, width: 130, height: 17)
         let optionsLabel = NSTextField(labelWithString: "Options for RevBayes:")
         optionsLabel.frame = NSRect(x: 0, y: 3, width: 140, height: 17)
         let optionsField = NSTextField(string: options)
         optionsField.placeholderString = "conditionalAges=TRUE"
         optionsField.frame = NSRect(x: 145, y: 0, width: 220, height: 22)
-        for view in [label, field, percent] { view.frame.origin.y += 29 }
-        let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 365, height: 86))
+        for view in [label, field, percent] { view.frame.origin.y += 58 }
+        kinds.frame.origin.y += 29
+        let separately = NSButton(checkboxWithTitle: "Sum up each run of the chain on its own", target: nil, action: nil)
+        separately.frame = NSRect(x: 0, y: 118, width: 395, height: 20)
+        separately.state = runsSeparately ? .on : .off
+        let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 395, height: 142))
+        accessory.addSubview(separately)
+        for view in [levelLabel, levelField, levelPercent] { accessory.addSubview(view) }
         accessory.addSubview(kinds)
         accessory.addSubview(label)
         accessory.addSubview(field)
@@ -182,6 +365,8 @@ class TreeSetSummary: Connectable {
             self?.threshold = TreeSetSummary.acceptable(field.doubleValue / 100.0)
             self?.kind = Kind.allCases[max(kinds.indexOfSelectedItem, 0)]
             self?.options = optionsField.stringValue.trimmingCharacters(in: .whitespaces)
+            self?.level = TreeSetSummary.acceptableLevel(levelField.doubleValue / 100.0)
+            self?.runsSeparately = separately.state == .on
             if response == .alertThirdButtonReturn { self?.saveTree() }
         }
         if let window = window {
@@ -196,9 +381,30 @@ class TreeSetSummary: Connectable {
     /// of the group, the range of its age, and the mean and range of any
     /// value the sampled trees carry on their branches (rates, say).
     func treeFileText() throws -> String {
+        if kind == .credibleSet {
+            // every tree of the set, most probable first, each with its probability
+            guard let set = credibleSet(), let first = set.members.first else { throw SummaryError.noTrees }
+            let taxa = first.tree.taxonNames
+            var text = "#NEXUS\n\n[\(credibleSetReport)]\n\nBegin taxa;\n\tDimensions ntax=\(taxa.count);\n\tTaxlabels\n"
+                + taxa.map { "\t\t\($0)\n" }.joined() + "\t\t;\nEnd;\n\nBegin trees;\n"
+            for (index, member) in set.members.enumerated() {
+                text += String(format: "\ttree tree_%d [p = %.6f, cumulative = %.6f] = [&%@]%@\n", index + 1, member.probability, member.cumulative,
+                               set.isRooted ? "R" : "U", member.tree.newick)
+            }
+            return text + "End;\n"
+        }
         let made = try summaryTree()
         let taxa = made.tree.taxonNames
         let newick = made.tree.annotatedNewick ?? made.tree.newick
+        if let runs = try summaryTreesOfRuns() {
+            // the tree of all the runs, and then that of each run
+            var text = "#NEXUS\n\nBegin taxa;\n\tDimensions ntax=\(taxa.count);\n\tTaxlabels\n"
+                + taxa.map { "\t\t\($0)\n" }.joined() + "\t\t;\nEnd;\n\nBegin trees;\n\ttree summary = [&\(made.tree.isRooted ? "R" : "U")]\(newick)\n"
+            for (index, run) in runs.enumerated() {
+                text += "\ttree run_\(index + 1) = [&\(run.tree.isRooted ? "R" : "U")]\(run.tree.annotatedNewick ?? run.tree.newick)\n"
+            }
+            return text + "End;\n"
+        }
         return "#NEXUS\n\nBegin taxa;\n\tDimensions ntax=\(taxa.count);\n\tTaxlabels\n"
             + taxa.map { "\t\t\($0)\n" }.joined() + "\t\t;\nEnd;\n\nBegin trees;\n\ttree summary = [&\(made.tree.isRooted ? "R" : "U")]\(newick)\nEnd;\n"
     }
@@ -221,7 +427,7 @@ class TreeSetSummary: Connectable {
             }
             let text = try treeFileText()
             let panel = NSSavePanel()
-            panel.nameFieldStringValue = ["consensus": "consensus.tre", "map": "map.tre", "mcc": "mcc.tre"][kind.rawValue] ?? "ancestral_states.tre"
+            panel.nameFieldStringValue = ["consensus": "consensus.tre", "map": "map.tre", "mcc": "mcc.tre"][kind.rawValue] ?? (kind == .credibleSet ? "credible_set.trees" : "ancestral_states.tre")
             guard panel.runModal() == .OK, let url = panel.url else { return }
             try text.write(to: url, atomically: true, encoding: .utf8)
         } catch {
@@ -234,12 +440,31 @@ class TreeSetSummary: Connectable {
 
     /// The Tree Set tool connected to the inlet.
     var source: TreeSet? {
-        for connection in analysis.arrows where connection.to === self {
-            if let treeSet = connection.from as? TreeSet {
-                return treeSet
-            }
+        // (by the inlet for the trees to sum up: a Tree Set connected to the other inlet gives a tree to look for)
+        if inletsAreCrossed, let sampled = treeSet(byInlet: true) { return sampled }
+        return treeSet(byInlet: false)
+    }
+
+    /// The Tree Set connected to the inlet for the trees to sum up, or to the inlet for a tree to look for.
+    private func treeSet(byInlet forTreeToLookFor: Bool) -> TreeSet? {
+        for connection in analysis.arrows where connection.to === self && (connection.type == .treedata) == forTreeToLookFor {
+            if let treeSet = connection.from as? TreeSet { return treeSet }
         }
         return nil
+    }
+
+    /// Whether a tool is given the trees of an analysis: those an MCMC, a parsimony search or a bootstrap makes.
+    private func holdsSampledTrees(_ treeSet: TreeSet) -> Bool {
+        return analysis.arrows.contains { $0.to === treeSet && ($0.from is MCMC || $0.from is Parsimony || $0.from is Bootstrap) }
+    }
+
+    /// Whether the two inlets were connected the other way about: the trees of an analysis to
+    /// the inlet for a tree to look for, and a Tree Set that is given no such trees (the tree
+    /// data were simulated on) to the inlet for the trees to sum up. The tool then takes each
+    /// for what it is, whichever inlet it came by: the two inlets are easily mistaken.
+    var inletsAreCrossed: Bool {
+        guard let summed = treeSet(byInlet: false), let lookedFor = treeSet(byInlet: true) else { return false }
+        return holdsSampledTrees(lookedFor) && !holdsSampledTrees(summed)
     }
 
     /// The trees that are summarized: those of the Tree Set tool, without their burn-in.
@@ -278,6 +503,11 @@ class TreeSetSummary: Connectable {
             return (consensus.tree, consensus.treeCount, title)
         }
         if kind.isOfStates { return try stateTree() }
+        if kind == .credibleSet {
+            // (the most probable tree stands for the set where one tree is asked for)
+            guard let set = credibleSet(), let first = set.members.first else { throw SummaryError.noTrees }
+            return (first.tree, set.treeCount, String(format: "Most probable tree (probability %.3g) of the %.4g%% credible set of %d trees", first.probability, set.level * 100, set.members.count))
+        }
         let trees = self.trees
         guard let source = source, let last = trees.last else { throw SummaryError.noTrees }
         let name = kind == .map ? "MAP tree" : "MCC tree"
@@ -643,3 +873,126 @@ struct MajorityRuleConsensus {
         tree = (rooted || outgroup.isEmpty) ? built : built.rooted(onOutgroup: outgroup)
     }
 }
+
+/// The credible set of a set of trees on the same taxa: the trees that were sampled most
+/// often, as few as together hold a given share of the probability.
+///
+/// Two trees are the same tree if they have the same groups of taxa, whatever the lengths of
+/// their branches. Without roots, a group is known by the side of its branch that does not
+/// hold the first taxon (as for the consensus), so that a tree is recognised however it is
+/// rooted. A tree counts by its weight.
+struct CredibleSetOfTrees {
+
+    struct Member {
+        /// The tree, with the mean lengths of its branches over the trees that are it. Its weight is its probability.
+        let tree: Tree
+        /// The share of the trees (by weight) that are this tree.
+        let probability: Double
+        /// That share, added to those of the more probable trees.
+        let cumulative: Double
+        /// How many of the trees are this tree.
+        let sampled: Int
+    }
+
+    /// The trees of the set, most probable first.
+    let members: [Member]
+    /// How many distinct trees there are among those that were sampled.
+    let distinct: Int
+    /// The number of trees that were summarized.
+    let treeCount: Int
+    let level: Double
+    let isRooted: Bool
+
+    /// Every distinct tree, by its groups, with its probability: most probable first.
+    private let ranking: [(groups: Set<Set<String>>, probability: Double)]
+    private let all: Set<String>
+    private let reference: String
+
+    /// The groups of a tree that tell it from other trees on the same taxa. Nil for a tree on other taxa.
+    static func groups(of tree: Tree, all: Set<String>, reference: String, rooted: Bool) -> Set<Set<String>>? {
+        let nodes = tree.tSequence          // descendants before ancestors
+        guard Set(nodes.filter { $0.isLeaf }.map { $0.name }) == all else { return nil }
+        var below: [ObjectIdentifier: Set<String>] = [:]
+        var groups = Set<Set<String>>()
+        for node in nodes {
+            if node.isLeaf {
+                below[ObjectIdentifier(node)] = [node.name]
+                continue
+            }
+            var group = Set<String>()
+            for descendant in node.descendants { group.formUnion(below[ObjectIdentifier(descendant)] ?? []) }
+            below[ObjectIdentifier(node)] = group
+            guard node.ancestor != nil else { continue }
+            if rooted {
+                if group.count >= 2 && group.count < all.count { groups.insert(group) }
+            } else {
+                let side = group.contains(reference) ? all.subtracting(group) : group
+                if side.count >= 2 && side.count <= all.count - 2 { groups.insert(side) }
+            }
+        }
+        return groups
+    }
+
+    init?(trees: [Tree], level: Double = 0.95, outgroup: [String] = [], rooted: Bool = false) {
+        guard let first = trees.first else { return nil }
+        let taxa = first.tSequence.filter { $0.isLeaf }.map { $0.name }.sorted()
+        guard taxa.count >= 2 else { return nil }
+        all = Set(taxa)
+        reference = taxa[0]
+        isRooted = rooted
+        self.level = min(max(level, 0), 1)
+
+        // the trees, gathered by their groups, in the order each was first met
+        var order: [Set<Set<String>>] = []
+        var weights: [Set<Set<String>>: Double] = [:]
+        var sampled: [Set<Set<String>>: [Tree]] = [:]
+        var used = 0
+        var total = 0.0
+        for tree in trees {
+            guard let groups = CredibleSetOfTrees.groups(of: tree, all: all, reference: reference, rooted: rooted) else { continue }
+            used += 1
+            let weight = max(tree.weight, 0)
+            total += weight
+            if weights[groups] == nil { order.append(groups) }
+            weights[groups, default: 0] += weight
+            sampled[groups, default: []].append(tree)
+        }
+        guard used > 0, total > 0 else { return nil }
+        treeCount = used
+        distinct = order.count
+
+        // most probable first; trees that are as probable, in the order they were met
+        let place = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($0.element, $0.offset) })
+        let ranked = order.sorted { one, other in
+            let a = weights[one] ?? 0, b = weights[other] ?? 0
+            return a == b ? (place[one] ?? 0) < (place[other] ?? 0) : a > b
+        }
+        ranking = ranked.map { ($0, (weights[$0] ?? 0) / total) }
+
+        // as few as hold the share that is asked for
+        var chosen: [Member] = []
+        var cumulative = 0.0
+        for (groups, probability) in ranking {
+            guard cumulative < self.level - 1e-12 || chosen.isEmpty else { break }
+            cumulative += probability
+            let those = sampled[groups] ?? []
+            // the tree, with the mean lengths of its branches: the consensus of the trees that are it
+            // (every group of which is in all of them)
+            // (a tree made here, so that giving it its probability does not touch the trees that were sampled)
+            let made = MajorityRuleConsensus(trees: those, threshold: 0.5, outgroup: outgroup, rooted: rooted)?.tree
+            made?.weight = probability
+            chosen.append(Member(tree: made ?? those[0], probability: probability, cumulative: min(cumulative, 1), sampled: those.count))
+        }
+        members = chosen
+    }
+
+    /// Where a tree is among the trees that were sampled: its place in order of probability
+    /// (nil if it was not sampled), its probability, and whether it is in the set. Nil for a
+    /// tree on other taxa.
+    func place(of tree: Tree) -> (rank: Int?, probability: Double, inSet: Bool)? {
+        guard let groups = CredibleSetOfTrees.groups(of: tree, all: all, reference: reference, rooted: isRooted) else { return nil }
+        guard let index = ranking.firstIndex(where: { $0.groups == groups }) else { return (nil, 0, false) }
+        return (index + 1, ranking[index].probability, index < members.count)
+    }
+}
+

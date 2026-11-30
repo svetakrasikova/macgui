@@ -152,7 +152,7 @@ class OptionsFormViewController: NSViewController {
         grid.rowAlignment = .firstBaseline
         let noteLabel = NSTextField(wrappingLabelWithString: note)
         noteLabel.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
-        noteLabel.textColor = NSColor.secondaryLabelColor
+        noteLabel.textColor = NSColor.labelColor
         noteLabel.preferredMaxLayoutWidth = 420
         let stack = NSStackView(views: [grid, noteLabel])
         stack.orientation = .vertical

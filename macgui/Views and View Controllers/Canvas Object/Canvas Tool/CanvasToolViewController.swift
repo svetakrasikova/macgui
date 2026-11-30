@@ -146,6 +146,16 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
         return _numberSetSummaryWindowController
     }
     
+    private var _diagnosisWindowController: DiagnosisWindowController? = nil
+
+    /// The window that shows what a Diagnose tool finds.
+    var diagnosisWindowController: DiagnosisWindowController? {
+        if _diagnosisWindowController == nil, let diagnose = self.tool as? Diagnose {
+            _diagnosisWindowController = DiagnosisWindowController(tool: diagnose)
+        }
+        return _diagnosisWindowController
+    }
+
     /// The window that shows the consensus tree of a Tree Set Summary tool.
     private(set) var consensusWindowController: TreeCloseUpWindowController?
     
@@ -192,6 +202,9 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
     }
 
     /// Work out the tree that sums up the trees (the consensus, or the MAP or MCC tree) and show it.
+    /// The window that shows the trees of a credible set.
+    private var credibleSetWindowController: TreeInspectorWindowController?
+
     func showConsensusTree() {
         guard let summary = self.tool as? TreeSetSummary else { return }
         func say(_ message: String, _ detail: String = "") {
@@ -203,10 +216,40 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
         if summary.source == nil { return say("Connect a Tree Set tool to this tool.") }
         if !summary.kind.isOfStates && summary.trees.isEmpty { return say("The Tree Set tool has no trees yet.") }
         // RevBayes makes the MAP and MCC trees, and does one thing at a time
-        if summary.kind != .consensus, summary.analysis.tools.contains(where: { ($0 as? MCMC)?.isRunning ?? false }) {
+        if summary.kind != .consensus, summary.kind != .credibleSet, summary.analysis.tools.contains(where: { ($0 as? MCMC)?.isRunning ?? false }) {
             return say("RevBayes is running an analysis.", "The \(summary.kind.title) can be made when the analysis is done.")
         }
+        if summary.kind == .credibleSet {
+            // the trees of the set, most probable first, in the viewer of trees (the weight of each is its probability)
+            guard let set = summary.credibleSet() else { return say("The tree could not be made.", "There are no trees to make a credible set of.") }
+            credibleSetWindowController?.close()
+            guard let viewer = NSStoryboard.loadWC(StoryBoardName.treeInspector) as? TreeInspectorWindowController else { return }
+            viewer.trees = set.members.map { $0.tree }
+            viewer.options = TreeViewOptions(drawsBranchLengths: summary.drawsBranchLengths) { [weak summary] options in
+                summary?.drawsBranchLengths = options.drawsBranchLengths
+            }
+            credibleSetWindowController = viewer
+            viewer.showWindow(self)
+            viewer.window?.title = String(format: "%.4g%% Credible Set: %d of %d Distinct Trees", set.level * 100, set.members.count, set.distinct)
+            return
+        }
         do {
+            if let runs = try summary.summaryTreesOfRuns() {
+                // the tree of all the runs first, and then that of each run, in the viewer of trees
+                let all = try summary.summaryTree()
+                credibleSetWindowController?.close()
+                consensusWindowController?.close()
+                guard let viewer = NSStoryboard.loadWC(StoryBoardName.treeInspector) as? TreeInspectorWindowController else { return }
+                viewer.trees = [all.tree] + runs.map { $0.tree }
+                viewer.options = TreeViewOptions(drawsBranchLengths: summary.drawsBranchLengths) { [weak summary] options in
+                    summary?.drawsBranchLengths = options.drawsBranchLengths
+                }
+                credibleSetWindowController = viewer
+                viewer.showWindow(self)
+                let name = ["consensus": "Consensus", "map": "MAP Tree", "mcc": "MCC Tree"][summary.kind.rawValue] ?? "Summary"
+                viewer.window?.title = "\(name) of All Runs (Tree 1), and of Each of \(runs.count) Runs (Trees 2 to \(runs.count + 1))"
+                return
+            }
             let made = try summary.summaryTree()
             consensusWindowController?.close()
             let options = TreeViewOptions(drawsBranchLengths: summary.drawsBranchLengths) { [weak summary] options in
@@ -248,6 +291,11 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
                 // worked out once for the viewer, which asks for every tree it comes to
                 let flags = treeSet.burninFlags
                 _treeInspectorWindowController!.isBurnin = { index in index >= 0 && index < flags.count && flags[index] }
+                // (as are which run each tree is of, and whether that run is passed on)
+                let leftOut = treeSet.leftOutFlags
+                _treeInspectorWindowController!.isLeftOut = { index in index >= 0 && index < leftOut.count && leftOut[index] }
+                _treeInspectorWindowController!.runPlace = treeSet.runPlaces
+                _treeInspectorWindowController!.indexOfRunPlace = treeSet.indexOfRunPlace
                 // each tree is shown rooted as the Tree Set says
                 _treeInspectorWindowController!.displayTree = { [weak treeSet] tree in treeSet?.displayTree(tree) ?? tree }
                 // the viewer follows the Tree Set while a chain is filling it
@@ -256,6 +304,10 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
                     viewer?.treesMayHaveChanged {
                         guard let treeSet = treeSet else { return ([], nil) }
                         let flags = treeSet.burninFlags
+                        let leftOut = treeSet.leftOutFlags
+                        viewer?.isLeftOut = { index in index >= 0 && index < leftOut.count && leftOut[index] }
+                        viewer?.runPlace = treeSet.runPlaces
+                        viewer?.indexOfRunPlace = treeSet.indexOfRunPlace
                         return (treeSet.trees, { index in index >= 0 && index < flags.count && flags[index] })
                     }
                 }
@@ -339,6 +391,8 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
             return !summary.traces.isEmpty
         case let summary as TreeSetSummary:
             return !summary.trees.isEmpty || summary.kind.isOfStates
+        case let diagnose as Diagnose:
+            return diagnose.hasSamples
         case let taxa as ReadTaxa:
             return !taxa.taxa.isEmpty
         case let tool as DataTool:
@@ -429,6 +483,11 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
         if tool!.isKind(of: Connectable.self){ unhideConnectors()}
         addProgressSpinner()
         updateStateBadge()
+        // A Simulate tool of a document from before, which has not simulated yet, stands for the
+        // data it will make (once every tool and arrow of the document is there).
+        if let simulate = tool as? Simulate {
+            DispatchQueue.main.async { [weak simulate] in simulate?.showPlaceholderIfNeeded() }
+        }
     }
    
     
@@ -500,7 +559,7 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
                 let toolType = ToolType(rawValue: toolName)
                 switch toolType {
                 case  .readdata?:
-                    (tool as! ReadData).openFileBrowser()
+                    (tool as! ReadData).readOrRemoveData()
                 case .readnumbers:
                     (tool as! ReadNumbers).openFileBrowser()
                 case .readtree?:
@@ -526,6 +585,8 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
                     (tool as? TreeSetSummary)?.editSettings(in: view.window)
                 case .concatenate?:
                     (tool as? Concatenate)?.editSettings(in: view.window)
+                case .numbersetdiagnose?, .treesetdiagnose?:
+                    (tool as? Diagnose)?.editSettings(in: view.window)
                 case .simulate?:
                     (tool as? Simulate)?.editSettings(in: view.window)
                 default:
@@ -555,6 +616,10 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
         }
         if self.tool is TreeSetSummary {
             showConsensusTree()
+            return
+        }
+        if self.tool is Diagnose {
+            diagnosisWindowController?.showWindow(self)
             return
         }
         if let taxa = self.tool as? ReadTaxa {

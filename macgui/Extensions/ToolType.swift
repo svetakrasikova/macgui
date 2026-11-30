@@ -27,6 +27,8 @@ enum ToolType: String, CaseIterable {
     case numberset
     case numbersetsummary
     case treesetsummary
+    case numbersetdiagnose
+    case treesetdiagnose
 }
 
 extension CanvasViewController {
@@ -66,6 +68,10 @@ extension CanvasViewController {
             return NumberSetSummary(frameOnCanvas: frame, analysis: analysis)
         case .treesetsummary:
             return TreeSetSummary(frameOnCanvas: frame, analysis: analysis)
+        case .numbersetdiagnose:
+            return NumberSetDiagnose(frameOnCanvas: frame, analysis: analysis)
+        case .treesetdiagnose:
+            return TreeSetDiagnose(frameOnCanvas: frame, analysis: analysis)
         }
     }
 }
@@ -93,7 +99,7 @@ extension ToolType {
         case .simulate:
             return "Data Simulation Tool"
         case .model:
-            return "Data Model Tool"
+            return "Statistical Model Tool"
         case .parsimony:
             return "PAUP* Tool"
         case .readnumbers:
@@ -108,6 +114,10 @@ extension ToolType {
             return "Number Set Summary Tool"
         case .treesetsummary:
             return "Tree Set Summary Tool"
+        case .numbersetdiagnose:
+            return "Number Set Diagnostic Tool"
+        case .treesetdiagnose:
+            return "Tree Set Diagnostic Tool"
             
         }
     }

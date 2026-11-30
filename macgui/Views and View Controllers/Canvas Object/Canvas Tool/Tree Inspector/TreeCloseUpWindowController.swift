@@ -28,6 +28,7 @@ class TreeCloseUpWindowController: NSWindowController {
     /// How the tree is drawn; shared with the viewer the close-up was opened from, if any.
     let options: TreeViewOptions
     private(set) var branchLengthBox: NSButton!
+    private(set) var printButton: NSButton!
 
     init(tree: Tree, title: String, options: TreeViewOptions = TreeViewOptions()) {
         self.tree = tree
@@ -44,6 +45,8 @@ class TreeCloseUpWindowController: NSWindowController {
         // The tree is drawn to fill the window, on white. Zooming in magnifies
         // that drawing, which can then be scrolled.
         window.backgroundColor = .white
+        // (and its controls are drawn for a white window, also when the system is in its dark appearance)
+        window.appearance = NSAppearance(named: .aqua)
         treeView = TreeSetView(closeUpOf: tree, frame: NSRect(x: 0, y: 0, width: 900, height: 650))
         scrollView.documentView = treeView
         scrollView.hasVerticalScroller = true
@@ -70,9 +73,9 @@ class TreeCloseUpWindowController: NSWindowController {
         zoomIn.keyEquivalent = "="
         zoomOut.keyEquivalentModifierMask = .command
         zoomIn.keyEquivalentModifierMask = .command
-        zoomLabel.textColor = .secondaryLabelColor
-        let hint = NSTextField(labelWithString: "\(title). Pinch to zoom, or use the buttons.")
-        hint.textColor = .secondaryLabelColor
+        zoomLabel.textColor = .labelColor
+        let hint = NSTextField(labelWithString: title)
+        hint.textColor = .labelColor
         hint.lineBreakMode = .byTruncatingTail
         let done = NSButton(title: "Done", target: self, action: #selector(dismiss(_:)))
         done.keyEquivalent = "\r"
@@ -83,7 +86,13 @@ class TreeCloseUpWindowController: NSWindowController {
             branchLengthBox.toolTip = "This tree has no branch lengths."
         }
         hint.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let controls = NSStackView(views: [zoomOut, zoomIn, fit, zoomLabel, branchLengthBox, hint, NSView(), done])
+        // the tree on a page, with its look to choose, to be printed
+        let print = NSButton(title: "Print\u{2026}", target: self, action: #selector(printTree(_:)))
+        print.image = NSImage(systemSymbolName: "printer", accessibilityDescription: "Print")
+        print.imagePosition = .imageLeading
+        print.toolTip = "Print this tree, or save it as a PDF: choose how it is laid out, its lines and the look of its names"
+        printButton = print
+        let controls = NSStackView(views: [zoomOut, zoomIn, fit, zoomLabel, branchLengthBox, hint, NSView(), print, done])
         controls.orientation = .horizontal
         controls.spacing = 8
         controls.edgeInsets = NSEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
@@ -147,6 +156,13 @@ class TreeCloseUpWindowController: NSWindowController {
     /// Escape dismisses the close-up, as it does any sheet.
     override func cancelOperation(_ sender: Any?) {
         dismiss(sender)
+    }
+
+    // MARK: - Printing
+
+    /// Open the window the tree is printed from. (It is a window of its own, which stays when this one is dismissed.)
+    @objc func printTree(_ sender: Any?) {
+        TreePrintWindowController.show(tree: tree, title: window?.title ?? "")
     }
 
     // MARK: - Options

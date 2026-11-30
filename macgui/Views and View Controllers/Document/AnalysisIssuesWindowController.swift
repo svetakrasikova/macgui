@@ -29,7 +29,7 @@ class AnalysisIssuesWindowController: NSWindowController, NSTableViewDataSource,
         let heading = NSTextField(labelWithString: title)
         heading.font = NSFont.boldSystemFont(ofSize: 13)
         let detail = NSTextField(wrappingLabelWithString: explanation)
-        detail.textColor = .secondaryLabelColor
+        detail.textColor = .labelColor
 
         for (id, columnTitle, width) in [("kind", "", CGFloat(24)), ("tool", "Tool", CGFloat(150)), ("message", "Issue", CGFloat(340))] {
             let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))

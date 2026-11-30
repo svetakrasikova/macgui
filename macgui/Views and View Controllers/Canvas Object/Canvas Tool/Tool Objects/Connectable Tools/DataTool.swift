@@ -168,6 +168,13 @@ class DataTool: Connectable {
         return self is Simulate || self is Align || self is Bootstrap || self is Concatenate
     }
 
+    /// Whether the tool may be connected to the tool after it while it has no data: it makes
+    /// its data when the analysis is run, or (a Read Data tool) is given it when files are
+    /// read. An analysis can so be passed on without data, for others to read theirs into.
+    var mayBeGivenDataLater: Bool {
+        return producesDataWhenRun || self is ReadData
+    }
+
     /// Whether the tool takes the data of every tool connected to its inlet, together (the
     /// genes of a partitioned analysis, the alignments to be joined), and not that of one.
     var takesDataOfEveryConnectedTool: Bool {
@@ -189,13 +196,15 @@ class DataTool: Connectable {
     }
 
     func connectAlignedData(from: DataTool) throws {
+        // a Simulate tool that has not simulated yet gives alignments that stand for the data it will make
+        (from as? Simulate)?.showPlaceholderIfNeeded()
         let alignedMatrices =  from.dataMatrices.filter{$0.homologyEstablished == true}
         if !alignedMatrices.isEmpty, takesDataOfEveryConnectedTool {
             // (with what the tools connected before it give)
             propagateAlignedData(data: alignedDataComingIn(adding: from))
         } else if !alignedMatrices.isEmpty {
             propagateAlignedData(data: alignedMatrices)
-        } else if !from.producesDataWhenRun {
+        } else if !from.mayBeGivenDataLater {
             throw Connection.ConnectionError.NoAlignedData
         }
     }
@@ -204,7 +213,7 @@ class DataTool: Connectable {
         let unalignedMatrices =  from.dataMatrices.filter{$0.homologyEstablished == false}
         if !unalignedMatrices.isEmpty {
             propagateUnalignedData(data: unalignedMatrices)
-        } else {
+        } else if !(from is ReadData) {
             throw Connection.ConnectionError.NoUnalignedData
         }
     }

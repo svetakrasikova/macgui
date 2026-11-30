@@ -126,6 +126,14 @@ class Model: DataTool {
         return "Nothing gives the model its taxa: no data, tree or Read Taxa tool is connected, and it has none of its own."
     }
 
+    /// The taxa or the sites of the model have changed: a Simulate tool connected to it, which
+    /// has not simulated yet, stands for other data than it did.
+    func dimensionsDidChange() {
+        for connection in analysis.arrows where connection.from === self {
+            (connection.to as? Simulate)?.showPlaceholderIfNeeded()
+        }
+    }
+
     /// Set the taxa and the sites the model has when it stands by itself.
     func editOwnDimensions(in window: NSWindow?) {
         let alert = NSAlert()
@@ -165,6 +173,7 @@ class Model: DataTool {
             self.ownTaxaCount = names.isEmpty ? min(max(taxaField.integerValue, 0), 100000) : names.count
             self.ownSites = min(max(sitesField.integerValue, 1), 100_000_000)
             self.ownDataType = Model.ownDataTypes[max(kinds.indexOfSelectedItem, 0)]
+            self.dimensionsDidChange()
         }
         if let window = window {
             alert.beginSheetModal(for: window, completionHandler: apply)
@@ -204,11 +213,33 @@ class Model: DataTool {
         }
     }
     
+    /// The names of the data matrices the variables of the model speak of, in the order they
+    /// were connected. They are kept when the data are taken away, and when data of other
+    /// names are connected in their place.
+    var namesOfModelData: [String] = []
+
+    /// The matrix connected to the model that a name stands for: the one of that name, or
+    /// failing that the one in the place of the matrix that had that name when the model was
+    /// made. So data read into an empty Read Data tool take the place of the data the model
+    /// was made with, whatever their file is called.
+    func matrix(named name: String) -> DataMatrix? {
+        let connected = dataMatrices
+        if let matrix = connected.first(where: { $0.matrixName == name }) { return matrix }
+        guard namesOfModelData.count == connected.count, let place = namesOfModelData.firstIndex(of: name) else { return nil }
+        return connected[place]
+    }
+
     /// Plates whose size comes from the data follow the data. A plate over
     /// the branches of a tree stays one when the data is taken away, and
     /// takes its size from the alignment that is connected next.
     private func dataDidChange() {
         let branches = Plate.IteratorRange.numberBranches.rawValue
+        // Data of other names, as many as before, stand in for the data the model was made
+        // with (see `matrix(named:)`); anything else is the data of the model from now on.
+        let names = dataMatrices.map { $0.matrixName }
+        if !names.isEmpty, namesOfModelData.count != names.count || namesOfModelData.contains(where: { names.contains($0) }) {
+            namesOfModelData = names
+        }
         if unalignedDataMatrices.count == 0 && alignedDataMatrices.count == 0 {
             for plate in plates {
                 if plate.rangeType == branches {
@@ -248,6 +279,7 @@ class Model: DataTool {
         plates = aDecoder.decodeObject(forKey: Key.plates.rawValue) as? [Plate] ?? []
         seed = (aDecoder.decodeObject(forKey: "seed") as? NSNumber)?.intValue
         unitesTaxa = aDecoder.decodeBool(forKey: "unitesTaxa")
+        namesOfModelData = aDecoder.decodeObject(forKey: "namesOfModelData") as? [String] ?? dataMatrices.map { $0.matrixName }
         matchesTaxaToTree = aDecoder.decodeInteger(forKey: "matchesTaxaToTree")
         ownTaxaCount = aDecoder.decodeInteger(forKey: "ownTaxaCount")
         ownTaxaNames = aDecoder.decodeObject(forKey: "ownTaxaNames") as? [String] ?? []
@@ -277,6 +309,7 @@ class Model: DataTool {
         coder.encode(plates, forKey: Key.plates.rawValue)
         coder.encode(seed.map { NSNumber(value: $0) }, forKey: "seed")
         coder.encode(unitesTaxa, forKey: "unitesTaxa")
+        coder.encode(namesOfModelData, forKey: "namesOfModelData")
         coder.encode(matchesTaxaToTree, forKey: "matchesTaxaToTree")
         coder.encode(ownTaxaCount, forKey: "ownTaxaCount")
         coder.encode(ownTaxaNames, forKey: "ownTaxaNames")

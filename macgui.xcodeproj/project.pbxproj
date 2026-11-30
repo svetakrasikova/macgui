@@ -76,6 +76,8 @@
 		14710523225DA69500E88657 /* Connectable.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14710522225DA69500E88657 /* Connectable.swift */; };
 		147105252265437600E88657 /* Bootstrap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 147105242265437600E88657 /* Bootstrap.swift */; };
 		A11CE00C2EC0000100A11CE0 /* Concatenate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11CE00B2EC0000100A11CE0 /* Concatenate.swift */; };
+		A11CE00E2EC0000100A11CE0 /* Diagnose.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11CE00D2EC0000100A11CE0 /* Diagnose.swift */; };
+		A11CE0122EC0000100A11CE0 /* SwiftMath in Frameworks */ = {isa = PBXBuildFile; productRef = A11CE0112EC0000100A11CE0 /* SwiftMath */; };
 		1471052A226CD75300E88657 /* ConnectorItemArrow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14710528226CD75300E88657 /* ConnectorItemArrow.swift */; };
 		1471052B226CD75300E88657 /* ConnectorItemArrow.xib in Resources */ = {isa = PBXBuildFile; fileRef = 14710529226CD75300E88657 /* ConnectorItemArrow.xib */; };
 		1471052D227B94E200E88657 /* ConnectorItemArrowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1471052C227B94E200E88657 /* ConnectorItemArrowView.swift */; };
@@ -225,6 +227,8 @@
 		C0FFEE000000000000000A16 /* macgui/Model/Model Tool/ModelInputTrees.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A15 /* macgui/Model/Model Tool/ModelInputTrees.swift */; };
 		C0FFEE000000000000000A18 /* macgui/Model/Model Tool/ModelExtras.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A17 /* macgui/Model/Model Tool/ModelExtras.swift */; };
 		C0FFEE000000000000000A1A /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreeViewOptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A19 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreeViewOptions.swift */; };
+		A11CE0142EC0000100A11CE0 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreePrint.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11CE0132EC0000100A11CE0 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreePrint.swift */; };
+		A11CE0162EC0000100A11CE0 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Model Tool/ModelPrint.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11CE0152EC0000100A11CE0 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Model Tool/ModelPrint.swift */; };
 		C0FFEE000000000000000A1C /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/ReadTaxa.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A1B /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/ReadTaxa.swift */; };
 /* End PBXBuildFile section */
 
@@ -313,6 +317,7 @@
 		14710522225DA69500E88657 /* Connectable.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Connectable.swift; sourceTree = "<group>"; };
 		147105242265437600E88657 /* Bootstrap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Bootstrap.swift; sourceTree = "<group>"; };
 		A11CE00B2EC0000100A11CE0 /* Concatenate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Concatenate.swift; sourceTree = "<group>"; };
+		A11CE00D2EC0000100A11CE0 /* Diagnose.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Diagnose.swift; sourceTree = "<group>"; };
 		14710528226CD75300E88657 /* ConnectorItemArrow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectorItemArrow.swift; sourceTree = "<group>"; };
 		14710529226CD75300E88657 /* ConnectorItemArrow.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = ConnectorItemArrow.xib; sourceTree = "<group>"; };
 		1471052C227B94E200E88657 /* ConnectorItemArrowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectorItemArrowView.swift; sourceTree = "<group>"; };
@@ -467,6 +472,8 @@
 		C0FFEE000000000000000A15 /* macgui/Model/Model Tool/ModelInputTrees.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Model/Model Tool/ModelInputTrees.swift"; sourceTree = SOURCE_ROOT; };
 		C0FFEE000000000000000A17 /* macgui/Model/Model Tool/ModelExtras.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Model/Model Tool/ModelExtras.swift"; sourceTree = SOURCE_ROOT; };
 		C0FFEE000000000000000A19 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreeViewOptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreeViewOptions.swift"; sourceTree = SOURCE_ROOT; };
+		A11CE0132EC0000100A11CE0 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreePrint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreePrint.swift"; sourceTree = SOURCE_ROOT; };
+		A11CE0152EC0000100A11CE0 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Model Tool/ModelPrint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/Model Tool/ModelPrint.swift"; sourceTree = SOURCE_ROOT; };
 		C0FFEE000000000000000A1B /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/ReadTaxa.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/ReadTaxa.swift"; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
@@ -476,6 +483,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				14F29F70252F7FFF001104A9 /* QuartzCore.framework in Frameworks */,
+				A11CE0122EC0000100A11CE0 /* SwiftMath in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -512,6 +520,8 @@
 				C0FFEE000000000000000A15 /* macgui/Model/Model Tool/ModelInputTrees.swift */,
 				C0FFEE000000000000000A17 /* macgui/Model/Model Tool/ModelExtras.swift */,
 				C0FFEE000000000000000A19 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreeViewOptions.swift */,
+				A11CE0132EC0000100A11CE0 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreePrint.swift */,
+				A11CE0152EC0000100A11CE0 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Model Tool/ModelPrint.swift */,
 				C0FFEE000000000000000A1B /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/ReadTaxa.swift */,
 				C0FFEE000000000000000A0D /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/MCMC Tool/OutgroupChooser.swift */,
 				C0FFEE000000000000000A0B /* macgui/Model/Tree/TreeRooting.swift */,
@@ -755,6 +765,7 @@
 				149C5FC82329538C0060043E /* TreeSet.swift */,
 				147105242265437600E88657 /* Bootstrap.swift */,
 				A11CE00B2EC0000100A11CE0 /* Concatenate.swift */,
+				A11CE00D2EC0000100A11CE0 /* Diagnose.swift */,
 			);
 			path = "Connectable Tools";
 			sourceTree = "<group>";
@@ -1069,6 +1080,9 @@
 			dependencies = (
 			);
 			name = macgui;
+			packageProductDependencies = (
+				A11CE0112EC0000100A11CE0 /* SwiftMath */,
+			);
 			productName = macgui;
 			productReference = 1411BE8C2203D8FB009BEE1D /* macgui.app */;
 			productType = "com.apple.product-type.application";
@@ -1121,6 +1135,9 @@
 				Base,
 			);
 			mainGroup = 1411BE832203D8FB009BEE1D;
+			packageReferences = (
+				A11CE0102EC0000100A11CE0 /* XCRemoteSwiftPackageReference "SwiftMath" */,
+			);
 			productRefGroup = 1411BE8D2203D8FB009BEE1D /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
@@ -1248,6 +1265,7 @@
 				14E5857C22A6F16300802691 /* CanvasObjectView.swift in Sources */,
 				147105252265437600E88657 /* Bootstrap.swift in Sources */,
 				A11CE00C2EC0000100A11CE0 /* Concatenate.swift in Sources */,
+				A11CE00E2EC0000100A11CE0 /* Diagnose.swift in Sources */,
 				14EE87DC255B2D280064F290 /* PaupEnum.swift in Sources */,
 				14ADDC8B2460A3D0000D49DB /* ModelVariableController.swift in Sources */,
 				141461692684DB17006CEE54 /* ModelDeterministicVariableController.swift in Sources */,
@@ -1262,6 +1280,8 @@
 				C0FFEE000000000000000A16 /* macgui/Model/Model Tool/ModelInputTrees.swift in Sources */,
 				C0FFEE000000000000000A18 /* macgui/Model/Model Tool/ModelExtras.swift in Sources */,
 				C0FFEE000000000000000A1A /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreeViewOptions.swift in Sources */,
+				A11CE0142EC0000100A11CE0 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreePrint.swift in Sources */,
+				A11CE0162EC0000100A11CE0 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Model Tool/ModelPrint.swift in Sources */,
 				C0FFEE000000000000000A1C /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/ReadTaxa.swift in Sources */,
 				C0FFEE000000000000000A0E /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/MCMC Tool/OutgroupChooser.swift in Sources */,
 				C0FFEE000000000000000A0C /* macgui/Model/Tree/TreeRooting.swift in Sources */,
@@ -1666,6 +1686,25 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		A11CE0102EC0000100A11CE0 /* XCRemoteSwiftPackageReference "SwiftMath" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/mgriebling/SwiftMath";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 1.7.3;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		A11CE0112EC0000100A11CE0 /* SwiftMath */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A11CE0102EC0000100A11CE0 /* XCRemoteSwiftPackageReference "SwiftMath" */;
+			productName = SwiftMath;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 1411BE842203D8FB009BEE1D /* Project object */;
 }

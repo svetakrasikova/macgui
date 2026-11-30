@@ -84,8 +84,10 @@ class MCMCWindowController: NSWindowController {
             field.alignment = .right
             field.target = self
             field.action = #selector(settingEdited(_:))
+            field.delegate = self
             field.widthAnchor.constraint(equalToConstant: 110).isActive = true
         }
+        tuningField.delegate = self
         generationsField.toolTip = "The length of the chain."
         burninField.toolTip = "Generations run before sampling starts, during which the moves are tuned."
         runsField.toolTip = "The number of independent chains."
@@ -116,7 +118,7 @@ class MCMCWindowController: NSWindowController {
         progressIndicator.isIndeterminate = false
         progressIndicator.minValue = 0
         progressIndicator.maxValue = 1
-        statusLabel.textColor = .secondaryLabelColor
+        statusLabel.textColor = .labelColor
         statusLabel.lineBreakMode = .byTruncatingTail
 
         logView.isEditable = false
@@ -206,7 +208,7 @@ class MCMCWindowController: NSWindowController {
         stoneBurninField.toolTip = "Generations run before the first stone, during which the moves are tuned."
         stoneSampleField.toolTip = "How often the likelihood is recorded on each stone, in generations."
         let about = NSTextField(wrappingLabelWithString: "The marginal likelihood of the model, for comparing models by their Bayes factors, is estimated by a power posterior analysis: a series of chains (stones) from the posterior to the prior. It is run after the chain has been sampled, with the moves of the Moves tab, and is summed up by stepping-stone sampling and by path sampling. It takes as long as the number of stones times their length, and cannot be stopped part of the way.")
-        about.textColor = .secondaryLabelColor
+        about.textColor = .labelColor
         let grid = NSGridView(views: [
             [label("Stones:"), stonesField],
             [label("Generations on each stone:"), stoneGenerationsField],
@@ -219,7 +221,7 @@ class MCMCWindowController: NSWindowController {
         marginalResultLabel.isSelectable = true
         // data simulated from the posterior
         let aboutSimulation = NSTextField(wrappingLabelWithString: "Posterior predictive simulation, for judging how well the model fits: once the chain has been sampled, the observed variables of the model are drawn anew for samples of the chain, and each draw is written as a data set into the folder \(MCMC.simulationFolderName) of the files of the run. Choose a folder for the files of a run in the Settings tab to keep them.")
-        aboutSimulation.textColor = .secondaryLabelColor
+        aboutSimulation.textColor = .labelColor
         simulateCheckbox.target = self
         simulateCheckbox.action = #selector(marginalEdited(_:))
         thinningField.formatter = formatter
@@ -395,7 +397,7 @@ class MCMCWindowController: NSWindowController {
         let scrollView = self.scrollView(around: movesTable)
 
         let explanation = NSTextField(wrappingLabelWithString: "Each random variable of the model is updated by the moves listed for it. The weight is how often a move is tried in each generation, relative to the others. A variable on a plate has one row for all its elements. Options are any other arguments a move is given, written as in Rev: tune=TRUE, lambda=0.5.")
-        explanation.textColor = .secondaryLabelColor
+        explanation.textColor = .labelColor
         explanation.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
 
         let add = NSButton(title: "Add Move", target: self, action: #selector(addMoveClicked(_:)))
@@ -423,7 +425,7 @@ class MCMCWindowController: NSWindowController {
         monitorsTable.addTableColumn(column(.every, "Every (generations)", width: 130))
         let scrollView = self.scrollView(around: monitorsTable)
         let explanation = NSTextField(wrappingLabelWithString: "What the analysis records while it runs. Parameters go to a Numbers tool and trees to a Tree Set tool, if one is connected to the matching outlet of the MCMC Tool.")
-        explanation.textColor = .secondaryLabelColor
+        explanation.textColor = .labelColor
         explanation.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
         let addMonitor = NSButton(title: "Add Monitor\u{2026}", target: self, action: #selector(addMonitorClicked(_:)))
         addMonitor.toolTip = "Add one of RevBayes' other monitors."
@@ -715,6 +717,15 @@ class MCMCWindowController: NSWindowController {
     /// Take the values in the fields; out-of-range values are corrected.
     func commitSettings() {
         window?.makeFirstResponder(nil)
+        takeSettings()
+        showSettings()
+    }
+
+    /// Give the tool the values that are in the fields, as they are typed: an analysis that is
+    /// started while a field is still being edited (from the menu, or the main window) is run
+    /// with what the field says. The fields themselves are left as they are.
+    func takeSettings() {
+        guard !tool.isRunning else { return }
         let generations = max(generationsField.integerValue, 1)
         let burnin = max(burninField.integerValue, 0)
         let runs = min(max(runsField.integerValue, 1), 16)
@@ -723,7 +734,6 @@ class MCMCWindowController: NSWindowController {
         if tool.runs != runs { tool.runs = runs }
         let tuning = tuningField.stringValue.trimmingCharacters(in: .whitespaces).isEmpty ? 0 : max(tuningField.integerValue, 0)
         if tool.tuningInterval != tuning { tool.tuningInterval = tuning }
-        showSettings()
     }
 
     @objc private func settingEdited(_ sender: NSTextField) {
@@ -777,6 +787,17 @@ class MCMCWindowController: NSWindowController {
 }
 
 // MARK: - Tables of moves and monitors
+
+extension MCMCWindowController: NSTextFieldDelegate {
+
+    func controlTextDidChange(_ notification: Notification) {
+        guard let field = notification.object as? NSTextField, [generationsField, burninField, runsField, tuningField].contains(field) else { return }
+        // (an empty field is being typed in: it is not yet a number to take)
+        let typed = (field.currentEditor()?.string ?? field.stringValue).trimmingCharacters(in: .whitespaces)
+        if typed.isEmpty && field !== tuningField { return }
+        takeSettings()
+    }
+}
 
 extension MCMCWindowController: NSTableViewDataSource, NSTableViewDelegate, NSTabViewDelegate {
 

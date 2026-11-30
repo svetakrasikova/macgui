@@ -158,6 +158,8 @@ class TreeSetToolViewController: InfoToolViewController, NSTableViewDelegate, NS
     
     let burninField = NSTextField(string: "")
     let burninCountLabel = NSTextField(labelWithString: "")
+    /// Which run of a chain is passed on to the tools after the Tree Set.
+    let runsPopUp = NSPopUpButton(frame: .zero, pullsDown: false)
     
     // MARK: - Outgroup and rooting
     
@@ -221,7 +223,7 @@ class TreeSetToolViewController: InfoToolViewController, NSTableViewDelegate, NS
         burninField.translatesAutoresizingMaskIntoConstraints = false
         burninField.widthAnchor.constraint(equalToConstant: 44).isActive = true
         let percent = NSTextField(labelWithString: "% of each run")
-        burninCountLabel.textColor = .secondaryLabelColor
+        burninCountLabel.textColor = .labelColor
         burninCountLabel.lineBreakMode = .byTruncatingTail
         let line = NSStackView(views: [label, burninField, percent])
         line.orientation = .horizontal
@@ -242,7 +244,13 @@ class TreeSetToolViewController: InfoToolViewController, NSTableViewDelegate, NS
         outgroupButtons.spacing = 6
         let divider = NSBox()
         divider.boxType = .separator
-        let row = NSStackView(views: [line, burninCountLabel, divider, outgroupLabel, outgroupButtons, ignoreRootCheckbox])
+        runsPopUp.target = self
+        runsPopUp.action = #selector(runChosen(_:))
+        runsPopUp.toolTip = "The tools after this one (a Tree Set Summary, a Tree Set Diagnostic Tool, a Model Tool) are given the trees of all the runs of the chain, or of one run only. The trees of the other runs are kept."
+        let runsLine = NSStackView(views: [NSTextField(labelWithString: "Pass on:"), runsPopUp])
+        runsLine.orientation = .horizontal
+        runsLine.spacing = 6
+        let row = NSStackView(views: [line, runsLine, burninCountLabel, divider, outgroupLabel, outgroupButtons, ignoreRootCheckbox])
         row.orientation = .vertical
         row.alignment = .leading
         row.spacing = 6
@@ -277,7 +285,29 @@ class TreeSetToolViewController: InfoToolViewController, NSTableViewDelegate, NS
         guard let treeset = self.treeset else { return }
         burninField.stringValue = String(format: "%.0f", treeset.burninFraction * 100)
         let total = treeset.trees.count, discarded = treeset.burninFlags.filter { $0 }.count
-        burninCountLabel.stringValue = total == 0 ? "No trees yet." : "\(discarded) of \(total) \(total == 1 ? "tree" : "trees") \(discarded == 1 ? "is" : "are") burn-in."
+        var said = total == 0 ? "No trees yet." : "\(discarded) of \(total) \(total == 1 ? "tree" : "trees") \(discarded == 1 ? "is" : "are") burn-in."
+        if let described = treeset.runsDescription { said = "\(described). " + said }
+        // the runs there are (and the one that was chosen, should there be fewer runs now)
+        let runs = treeset.runStretches.count
+        runsPopUp.removeAllItems()
+        runsPopUp.addItem(withTitle: runs > 1 ? "All \(runs) runs" : "All runs")
+        for run in 1...max(runs > 1 ? runs : 0, treeset.passedRun, 1) where runs > 1 || treeset.passedRun >= 1 {
+            runsPopUp.addItem(withTitle: run <= runs ? "Run \(run) only" : "Run \(run) only (there is no such run now: all are passed on)")
+        }
+        runsPopUp.selectItem(at: min(max(treeset.passedRun, 0), runsPopUp.numberOfItems - 1))
+        runsPopUp.isEnabled = runsPopUp.numberOfItems > 1
+        if treeset.chosenRun != nil {
+            let passed = treeset.summarizedTrees.count
+            said += " \(passed) \(passed == 1 ? "tree is" : "trees are") passed on."
+        }
+        burninCountLabel.stringValue = said
+    }
+
+    /// Take the run that was chosen.
+    @objc func runChosen(_ sender: Any?) {
+        guard let treeset = self.treeset else { return }
+        treeset.passedRun = max(runsPopUp.indexOfSelectedItem, 0)
+        showBurnin()
     }
     
     /// Take the burn-in that was typed.

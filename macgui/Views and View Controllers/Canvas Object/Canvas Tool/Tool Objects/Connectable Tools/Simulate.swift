@@ -21,12 +21,71 @@ class Simulate: DataTool {
 
     /// How many data sets are simulated, each from a new draw of the parameters.
     var replicates = 1 {
-        didSet { if replicates != oldValue { NotificationCenter.default.post(name: .didUpdateDocument, object: self) } }
+        didSet { if replicates != oldValue { NotificationCenter.default.post(name: .didUpdateDocument, object: self); showPlaceholderIfNeeded() } }
     }
 
     /// The number of sites to simulate, in place of what the model says. Zero for what the model says.
     var sitesOverride = 0 {
-        didSet { if sitesOverride != oldValue { NotificationCenter.default.post(name: .didUpdateDocument, object: self) } }
+        didSet { if sitesOverride != oldValue { NotificationCenter.default.post(name: .didUpdateDocument, object: self); showPlaceholderIfNeeded() } }
+    }
+
+    // MARK: - What the tool holds before it has simulated
+
+    /// Whether the alignments the tool holds stand for data that are yet to be simulated: they
+    /// have the taxa, the sites and the kind of the data that will be, and all of it unknown.
+    ///
+    /// A tool after this one (a Model Tool whose sequences are to be observed, say) is set up
+    /// with them before the analysis is run; when the data are simulated, the alignments of the
+    /// same names take their place.
+    private(set) var holdsPlaceholder = false
+
+    /// Alignments that stand for the data the tool will simulate, if the model says what they
+    /// will be: its taxa (those of its data, of a Read Taxa tool, of a tree, or its own).
+    func placeholderMatrices() -> [DataMatrix] {
+        guard let model = self.model else { return [] }
+        let source = model.dataMatrices.first
+        var taxa: [String] = source?.getActiveTaxaNames() ?? []
+        if taxa.isEmpty { taxa = model.inputTaxa.map { $0.name } }
+        if taxa.isEmpty { taxa = model.inputTrees.first?.taxonNames ?? [] }
+        guard taxa.count >= 2 else { return [] }
+        var sites = sitesOverride
+        if sites <= 0 { sites = source.map { $0.getNumCharacters().1 } ?? model.ownSites }
+        guard sites > 0 else { return [] }
+        let kind: DataType = source?.dataType ?? ["RNA": DataType.RNA, "AA": .Protein][model.ownDataType] ?? .DNA
+        let unknown = String(repeating: "?", count: sites)
+        var matrices: [DataMatrix] = []
+        let count = max(replicates, 1)
+        for replicate in 1...count {
+            let matrix = DataMatrix(name: count > 1 ? "simulated_\(replicate)" : "simulated")
+            for taxon in taxa {
+                let data: TaxonData?
+                switch kind {
+                case .RNA: data = try? TaxonDataRNA(taxonName: taxon, nucleotideString: unknown)
+                case .Protein: data = try? TaxonDataProtein(taxonName: taxon, aminoAcidString: unknown)
+                default: data = try? TaxonDataDNA(taxonName: taxon, nucleotideString: unknown)
+                }
+                guard let row = data, (try? matrix.addTaxonData(taxonData: row)) != nil else { return [] }
+            }
+            matrix.outgroupTaxa = source?.outgroupTaxa ?? []
+            matrices.append(matrix)
+        }
+        return matrices
+    }
+
+    /// Hold alignments that stand for the data to be simulated, and pass them on, unless the
+    /// tool holds data it has simulated. Called when the tool is connected, and when what
+    /// will be simulated changes (the model's taxa or sites, the number of data sets).
+    func showPlaceholderIfNeeded() {
+        guard dataMatrices.isEmpty || holdsPlaceholder else { return }
+        let matrices = placeholderMatrices()
+        guard !(matrices.isEmpty && dataMatrices.isEmpty) else { return }
+        // (the same as it holds already: nothing to pass on)
+        let same = matrices.count == dataMatrices.count && zip(matrices, dataMatrices).allSatisfy { new, old in
+            new.matrixName == old.matrixName && new.getTaxaNames() == old.getTaxaNames() && new.getNumCharacters().1 == old.getNumCharacters().1 && new.dataType == old.dataType
+        }
+        guard !same else { return }
+        holdsPlaceholder = !matrices.isEmpty
+        propagateAlignedData(data: matrices)
     }
 
     /// The values the parameters had in the last simulation: one for each data set.
@@ -69,6 +128,7 @@ class Simulate: DataTool {
         replicates = max(aDecoder.decodeInteger(forKey: "replicates"), 1)
         sitesOverride = max(aDecoder.decodeInteger(forKey: "sitesOverride"), 0)
         trueValues = aDecoder.decodeObject(forKey: "trueValues") as? [ParameterTrace] ?? []
+        holdsPlaceholder = aDecoder.decodeBool(forKey: "holdsPlaceholder")
     }
 
     override func encode(with coder: NSCoder) {
@@ -76,6 +136,7 @@ class Simulate: DataTool {
         coder.encode(replicates, forKey: "replicates")
         coder.encode(sitesOverride, forKey: "sitesOverride")
         coder.encode(trueValues, forKey: "trueValues")
+        coder.encode(holdsPlaceholder, forKey: "holdsPlaceholder")
     }
 
     /// The Model Tool connected to the inlet.
@@ -125,7 +186,16 @@ class Simulate: DataTool {
         let values = outputDirectory.appendingPathComponent(Simulate.valuesFileName)
         for sampled in modelScript.sampledVariables where !modelScript.dataVariables.contains(sampled.name)
             && !ModelRevGenerator.treeTypes.contains(sampled.type) && Simulate.numberTypes.contains(sampled.type) {
-            lines.append("write(\"\(sampled.name)\", \(sampled.name), \"\\n\", filename=\(ModelRevGenerator.quoted(values.path)), append=TRUE, separator=\"\\t\")")
+            let file = ModelRevGenerator.quoted(values.path)
+            // A vector (a simplex, or a variable on a plate) is written an element at a time:
+            // written whole, RevBayes gives its elements to three places only.
+            let isVector = sampled.dimension > 0 || sampled.type == "Simplex"
+                || modelScript.lines.contains { $0.contains("\(sampled.name)[") && $0.contains("~") }
+            if isVector {
+                lines.append("for (simulated_i in 1:\(sampled.name).size()) {\n    write(\"\(sampled.name)[\" + simulated_i + \"]\", \(sampled.name)[simulated_i], \"\\n\", filename=\(file), append=TRUE, separator=\"\\t\")\n}")
+            } else {
+                lines.append("write(\"\(sampled.name)\", \(sampled.name), \"\\n\", filename=\(file), append=TRUE, separator=\"\\t\")")
+            }
         }
         return (lines.joined(separator: "\n") + "\n", modelScript.dataFiles, output)
     }
@@ -238,6 +308,9 @@ class Simulate: DataTool {
             if connection.type == .treedata, let treeSet = connection.to as? TreeSet {
                 treeSet.replaceTrees(from: self, with: trees)
             } else if connection.type == .parameterSamples, let numbers = connection.to as? NumberSet {
+                // (these are not the samples of a chain: none of them is burn-in)
+                let fedByChain = analysis.arrows.contains { $0.to === numbers && $0.from is MCMC }
+                if !fedByChain && numbers.burninFraction != 0 { numbers.burninFraction = 0 }
                 numbers.traces = trueValues
             }
         }
@@ -318,6 +391,7 @@ class Simulate: DataTool {
                 if message == nil {
                     self.trees = trees
                     self.trueValues = values
+                    self.holdsPlaceholder = false
                     self.propagateAlignedData(data: matrices)
                     self.sendTrueValuesToConnectedTools()
                 }

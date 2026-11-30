@@ -138,6 +138,71 @@ class MCMCToolTests: XCTestCase {
 
     // MARK: - Tests
 
+    /// The graph of a model is printed from a window of its own, with its look to choose.
+    func testTheGraphOfAModelIsPrinted() throws {
+        try buildGTRGamma()
+        _ = model.applyTidyLayout(canvas: NSSize(width: 800, height: 800))
+        let graph = ModelPrintGraph(model: model)
+        XCTAssertEqual(graph.items.count, model.nodes.count)
+        XCTAssertEqual(graph.arrows.count, model.edges.count)
+        XCTAssertEqual(graph.plates.count, 3)
+        func item(_ name: String) throws -> ModelPrintGraph.Item { return try XCTUnwrap(graph.items.first { $0.name == name }, name) }
+        XCTAssertTrue(try item("seq").isObserved)
+        XCTAssertFalse(try item("alpha").isObserved)
+        XCTAssertEqual(try item("alpha").source.hasPrefix("~ "), true, "a random variable: its distribution")
+        XCTAssertEqual(try item("Q").source.hasPrefix(":= "), true, "a deterministic variable: its function")
+        XCTAssertEqual(try item("alpha_rate").source, "", "a constant has neither")
+        XCTAssertEqual(try item("bl").index, "k", "on the plate of the branches")
+        XCTAssertEqual(try item("alpha").index, "")
+        XCTAssertTrue(graph.plates.contains { $0.label == "i = 1,…,4" }, "\(graph.plates.map { $0.label })")
+        XCTAssertTrue(graph.bounds(withPlates: true).contains(graph.bounds(withPlates: false)))
+
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "macgui-model-print-tests"))
+        defaults.removePersistentDomain(forName: "macgui-model-print-tests")
+        defer { defaults.removePersistentDomain(forName: "macgui-model-print-tests") }
+        let controller = ModelPrintWindowController(graph: graph, title: "GTR+Gamma", defaults: defaults)
+        defer { controller.window?.close() }
+        XCTAssertEqual(controller.style, ModelPrintStyle())
+        XCTAssertEqual(controller.insidePopUp.itemTitles, ["The symbol of its type", "Its name", "Nothing"])
+        XCTAssertTrue(controller.platesBox.isEnabled)
+
+        // chosen in the controls, drawn so, and kept for the next model
+        controller.insidePopUp.selectItem(withTitle: "Its name")
+        controller.belowPopUp.selectItem(withTitle: "Its name, and its distribution or function")
+        controller.legendBox.state = .on
+        controller.platesBox.state = .off
+        controller.sizeField.stringValue = "12"
+        controller.pagePopUp.selectItem(at: 1)
+        controller.controlChanged(nil)
+        XCTAssertEqual(controller.style.inside, .name)
+        XCTAssertEqual(controller.style.below, .nameAndSource)
+        XCTAssertTrue(controller.style.showsLegend)
+        XCTAssertFalse(controller.style.showsPlates)
+        XCTAssertFalse(controller.plateLabelsBox.isEnabled)
+        XCTAssertEqual(controller.style.fontSize, 12)
+        XCTAssertEqual(controller.preview.style, controller.style)
+        XCTAssertGreaterThan(controller.preview.pageSize.width, controller.preview.pageSize.height)
+        XCTAssertEqual(ModelPrintStyle.load(from: defaults), controller.style)
+
+        // what is printed is the page; a PDF of it can be made; and the look can be put back
+        XCTAssertEqual(controller.printOperation().view?.frame.size, controller.preview.pageSize)
+        XCTAssertTrue(controller.preview.pdfData().starts(with: Array("%PDF".utf8)))
+        controller.resetToDefaults(nil)
+        XCTAssertEqual(controller.style, ModelPrintStyle())
+        XCTAssertEqual(ModelPrintStyle.load(from: defaults), ModelPrintStyle())
+
+        // a model with nothing in it is said to be so, and has no plates to show
+        let empty = ModelPrintWindowController(graph: ModelPrintGraph(), title: "", defaults: defaults)
+        XCTAssertFalse(empty.platesBox.isEnabled)
+        XCTAssertTrue(empty.preview.pdfData().starts(with: Array("%PDF".utf8)))
+        empty.window?.close()
+
+        // the Model Tool has the Print button in its toolbar
+        let toolWindow = try XCTUnwrap(NSStoryboard.loadWC(StoryBoardName.modelTool) as? ModelToolWindowController)
+        XCTAssertTrue(toolWindow.responds(to: #selector(ModelToolWindowController.printModel(_:))))
+        XCTAssertTrue(toolWindow.window?.toolbar?.items.contains { $0.view?.toolTip?.hasPrefix("Print the graph of the model") ?? false } ?? false)
+    }
+
     /// The Neaten button: the GTR+Gamma graph, with every node dropped in the
     /// same place, is arranged with parents above children, nothing
     /// overlapping, no crossing arrows, and each plate around its own node.
@@ -535,6 +600,17 @@ class MCMCToolTests: XCTestCase {
         XCTAssertEqual(windowController.window?.title, "MCMC Tool")
         windowController.commitSettings()
         XCTAssertEqual(mcmc.generations, 10000)
+
+        // what is typed in a field is the tool's at once: the analysis may be started (from the
+        // menu, say) while the field is still being edited
+        func fields(in view: NSView) -> [NSTextField] {
+            return view.subviews.flatMap { ($0 as? NSTextField).map { [$0] } ?? fields(in: $0) }
+        }
+        let runsField = try XCTUnwrap(fields(in: try XCTUnwrap(windowController.window?.contentView)).first { $0.toolTip == "The number of independent chains." })
+        XCTAssertEqual(mcmc.runs, 1)
+        runsField.stringValue = "3"
+        NotificationCenter.default.post(name: NSControl.textDidChangeNotification, object: runsField)
+        XCTAssertEqual(mcmc.runs, 3, "without leaving the field")
     }
 
     // MARK: - Moves
@@ -1043,7 +1119,7 @@ class MCMCToolTests: XCTestCase {
         let finished = expectation(description: "the run is refused")
         runner.start { outcome in
             guard case .notReady(let report) = outcome else { return XCTFail("\(outcome)") }
-            XCTAssertTrue(report.contains("Data Model Tool: The model is empty."), report)
+            XCTAssertTrue(report.contains("Statistical Model Tool: The model is empty."), report)
             finished.fulfill()
         }
         wait(for: [finished], timeout: 5)
@@ -1798,6 +1874,7 @@ class MCMCToolTests: XCTestCase {
         XCTAssertGreaterThan(try XCTUnwrap(drawn["alpha"]), 0)
         XCTAssertEqual((1...4).compactMap { drawn["pi[\($0)]"] }.reduce(0, +), 1, accuracy: 1e-4, "the base frequencies that were drawn")
         XCTAssertEqual((1...13).compactMap { drawn["bl[\($0)]"] }.count, 13)
+        XCTAssertTrue(script.text.contains("write(\"pi[\" + simulated_i + \"]\", pi[simulated_i]"), "the elements of a vector are written one at a time, in full")
 
         // names of the user's own, protein, and a length asked for by the Simulate tool
         model.ownTaxaNames = Model.taxonNames(from: "Homo sapiens, Pan\nGorilla,, Pongo , Pan")
@@ -1848,6 +1925,315 @@ class MCMCToolTests: XCTestCase {
         XCTAssertFalse(model.usesOwnTaxa)
         XCTAssertTrue(model.taxaSourceSummary.hasPrefix("The taxa are those of the data"))
         XCTAssertEqual(Simulate.values(inFile: "alpha\t0.5\npi\t[ 0.1, 0.2, 0.3, 0.4 ]\n").map { $0.name }, ["alpha", "pi[1]", "pi[2]", "pi[3]", "pi[4]"])
+    }
+
+    /// Model → Simulate → Model → MCMC: the second model is set up, and its sequences are
+    /// observed, before any data are simulated. Until then the Simulate tool holds an alignment
+    /// that stands for the data it will make: of the taxa, the sites and the kind they will
+    /// be, all unknown. The data that are simulated take its place.
+    func testAModelAfterTheSimulateToolIsSetUpBeforeDataAreSimulated() throws {
+        // the first model, which stands by itself: five taxa of its own, 60 sites
+        try buildGTRGamma()
+        let first: Model = model
+        analysis.arrows.removeAll { $0.from === readData || $0.to === mcmc }
+        analysis.tools.removeAll { $0 === readData }      // (no data are read in this analysis)
+        first.propagateAlignedData(data: [])
+        try XCTUnwrap(first.nodes.first { $0.parameterName == "seq" }).changeObservedValueTo(nil)
+        first.ownTaxaCount = 5
+        first.ownSites = 60
+        let simulate = Simulate(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools.append(simulate)
+        XCTAssertTrue(simulate.placeholderMatrices().isEmpty, "no model is connected yet")
+        analysis.arrows.append(try XCTUnwrap(Connection(to: simulate, from: first, type: .purple)))
+        simulate.showPlaceholderIfNeeded()
+        XCTAssertTrue(simulate.holdsPlaceholder)
+        let standIn = try XCTUnwrap(simulate.dataMatrices.first)
+        XCTAssertEqual(standIn.matrixName, "simulated")
+        XCTAssertEqual(standIn.getTaxaNames(), ["t1", "t2", "t3", "t4", "t5"])
+        XCTAssertEqual(standIn.getNumCharacters().1, 60)
+        XCTAssertEqual(standIn.dataType, .DNA)
+        XCTAssertTrue(standIn.homologyEstablished)
+        XCTAssertEqual(Set(standIn.getTaxonData(name: "t1")?.characterDataString() ?? ""), ["N"], "all of it unknown")
+
+        // the second model: connected to the Simulate tool, it has the alignment, and is built on it
+        model = Model(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools.append(model)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: simulate, type: .alignedData)))
+        XCTAssertTrue(model.dataMatrices.first === standIn)
+        try buildGTRGamma()
+        let seq = try XCTUnwrap(model.nodes.first { $0.parameterName == "seq" })
+        XCTAssertTrue(((seq.observedValue as? TypeBundle)?.value as? DataMatrix) === standIn, "its sequences are observed")
+        analysis.arrows.append(try XCTUnwrap(Connection(to: mcmc, from: model, type: .purple)))
+        XCTAssertEqual(model.unresolvedReasons, [])
+        XCTAssertTrue(try ModelRevGenerator(model: model, dataDirectory: directory).generate().text.contains("seq.clamp(data_1)"))
+        let check = AnalysisCheck(analysis: analysis)
+        XCTAssertTrue(check.canRun, check.report)
+        XCTAssertFalse(check.resultsToBeReplaced.contains { $0.tool === simulate }, "an alignment that stands for data to come is not a result")
+
+        // what will be simulated changes: the alignment that stands for it follows
+        first.ownSites = 40
+        first.dimensionsDidChange()
+        XCTAssertEqual(simulate.dataMatrices.first?.getNumCharacters().1, 40)
+        XCTAssertEqual(model.dataMatrices.first?.getNumCharacters().1, 40)
+        simulate.sitesOverride = 25
+        XCTAssertEqual(model.dataMatrices.first?.getNumCharacters().1, 25)
+        simulate.sitesOverride = 0
+
+        // the data are simulated: they take the place of the alignment that stood for them
+        let finished = expectation(description: "the simulation finishes")
+        simulate.run { message in
+            XCTAssertNil(message)
+            finished.fulfill()
+        }
+        wait(for: [finished], timeout: 120)
+        XCTAssertFalse(simulate.holdsPlaceholder)
+        let simulated = try XCTUnwrap(model.dataMatrices.first)
+        XCTAssertEqual(simulated.matrixName, "simulated")
+        XCTAssertEqual(simulated.getNumCharacters().1, 40)
+        XCTAssertNotEqual(Set(simulated.getTaxonData(name: "t1")?.characterDataString() ?? ""), ["N"])
+        // and the second model is of them: the data it is written with are those that were simulated
+        let script = try ModelRevGenerator(model: model, dataDirectory: directory).generate()
+        XCTAssertTrue(script.text.contains("seq.clamp(data_1)"), script.text)
+        XCTAssertTrue(script.dataFiles.first?.matrix === simulated)
+        XCTAssertTrue(AnalysisCheck(analysis: analysis).resultsToBeReplaced.contains { $0.tool === simulate })
+        // data that were simulated are not put aside for an alignment that stands for them
+        simulate.showPlaceholderIfNeeded()
+        XCTAssertTrue(simulate.dataMatrices.first === simulated)
+
+        // several data sets: an alignment for each
+        let more = Simulate(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools.append(more)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: more, from: first, type: .purple)))
+        more.replicates = 3
+        XCTAssertEqual(more.dataMatrices.map { $0.matrixName }, ["simulated_1", "simulated_2", "simulated_3"])
+        XCTAssertTrue(more.holdsPlaceholder)
+    }
+
+    /// How often the tree data were simulated on is in the credible set: Model → Simulate →
+    /// Model → MCMC → Tree Set → Tree Set Summary, in a loop. On each pass data are simulated
+    /// and analysed, the credible set is made of the trees of that pass, and the summary gives
+    /// a Number Set a 1 if the tree is in the set and a 0 if it is not.
+    func testWhetherTheTrueTreeIsInTheCredibleSetOnEachPassOfALoop() throws {
+        try buildGTRGamma()
+        let first: Model = model
+        analysis.arrows.removeAll { $0.from === readData || $0.to === mcmc }
+        analysis.tools.removeAll { $0 === readData }
+        first.propagateAlignedData(data: [])
+        try XCTUnwrap(first.nodes.first { $0.parameterName == "seq" }).changeObservedValueTo(nil)
+        first.ownTaxaCount = 5
+        first.ownSites = 60
+        let simulate = Simulate(frameOnCanvas: frame, analysis: analysis)
+        let treeSet = TreeSet(frameOnCanvas: frame, analysis: analysis)        // in the loop: the trees of a pass
+        let allTrees = TreeSet(frameOnCanvas: frame, analysis: analysis)       // outside it: those of every pass
+        let summary = TreeSetSummary(frameOnCanvas: frame, analysis: analysis)
+        let numbers = NumberSet(frameOnCanvas: frame, analysis: analysis)
+        let loop = Loop(frameOnCanvas: frame, analysis: analysis, index: "i")
+        loop.upperRange = 3
+        analysis.tools += [simulate, treeSet, allTrees, summary, numbers, loop]
+        analysis.arrows.append(try XCTUnwrap(Connection(to: simulate, from: first, type: .purple)))
+        simulate.showPlaceholderIfNeeded()
+        model = Model(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools.append(model)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: simulate, type: .alignedData)))
+        try buildGTRGamma()
+        analysis.arrows.append(try XCTUnwrap(Connection(to: mcmc, from: model, type: .purple)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: treeSet, from: mcmc, type: .treedata)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: allTrees, from: mcmc, type: .treedata)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: summary, from: treeSet, type: .treeSummary)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: summary, from: simulate, type: .treedata)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: numbers, from: summary, type: .parameterSamples)))
+        XCTAssertEqual(summary.outlets.map { $0.type }, [.treedata, .parameterSamples, .diagnosis])
+        for tool in [first, simulate, model!, mcmc!, treeSet, summary] as [Connectable] { loop.addEmbeddedNode(tool) }
+        summary.kind = .credibleSet
+        treeSet.burninFraction = 0
+        mcmc.generations = 20
+        mcmc.burnin = 0
+        mcmc.sampleEvery = 10
+        XCTAssertEqual(numbers.burninFraction, 0.1)
+        XCTAssertNil(summary.coverageValues(), "there are no trees yet")
+
+        let check = AnalysisCheck(analysis: analysis)
+        XCTAssertTrue(check.canRun, check.report)
+        XCTAssertEqual(check.schedule.filter { $0.tool === summary }.compactMap { $0.pass }, [1, 2, 3], "the summary is reached on every pass")
+
+        var trueTrees: [String] = []
+        let runner = AnalysisRunner(analysis: analysis)
+        let observer = NotificationCenter.default.addObserver(forName: .analysisRunDidChange, object: runner, queue: nil) { _ in
+            if runner.currentTool === summary, let pass = runner.currentPass, trueTrees.count < pass.pass {
+                trueTrees.append(simulate.trees.first?.newick ?? "")
+                XCTAssertEqual(treeSet.trees.count, 3, "the Tree Set in the loop has the trees of this pass, and no others")
+            }
+        }
+        let finished = expectation(description: "the analysis finishes")
+        runner.start { outcome in
+            XCTAssertEqual(outcome, .finished, self.mcmc.log)
+            finished.fulfill()
+        }
+        wait(for: [finished], timeout: 300)
+        NotificationCenter.default.removeObserver(observer)
+
+        XCTAssertEqual(Set(trueTrees).count, 3, "data were simulated on another tree on each pass")
+        XCTAssertEqual(treeSet.trees.count, 3)
+        XCTAssertEqual(allTrees.trees.count, 9, "a Tree Set outside the loop gathers the trees of every pass")
+        XCTAssertEqual(numbers.traces.map { $0.name }, ["true_tree_in_credible_set", "true_tree_probability", "credible_set_size"])
+        let inSet = try XCTUnwrap(numbers.traces.first).values
+        XCTAssertEqual(inSet.count, 3, "a 1 or a 0 for each pass")
+        XCTAssertTrue(inSet.allSatisfy { $0 == 0 || $0 == 1 }, "\(inSet)")
+        let probabilities = numbers.traces[1].values
+        for (flag, probability) in zip(inSet, probabilities) where flag == 1 { XCTAssertGreaterThan(probability, 0) }
+        XCTAssertEqual(numbers.burninFraction, 0, "none of these numbers is burn-in")
+        XCTAssertEqual(numbers.summarizedTraces.first?.values.count, 3)
+        // the mean of the 1s and 0s is how often the tree was in the set
+        XCTAssertEqual(try XCTUnwrap(numbers.summarizedTraces.first).mean, inSet.reduce(0, +) / 3, accuracy: 1e-12)
+
+        // outside a run, the summary still says where the tree is
+        XCTAssertEqual(summary.coverageValues()?.first?.value, inSet.last)
+    }
+
+    /// The two inlets of the Tree Set Summary tool are easily mistaken. Connected the other way
+    /// about (the trees of the chain to the inlet for a tree to look for, the tree the data were
+    /// simulated on to the inlet for the trees to sum up), the tool still makes the credible
+    /// set of the trees of the chain and looks for the true tree in it.
+    func testTheCredibleSetIsOfTheTreesOfTheChainHoweverTheInletsAreConnected() throws {
+        try buildGTRGamma()
+        let first: Model = model
+        analysis.arrows.removeAll { $0.from === readData || $0.to === mcmc }
+        analysis.tools.removeAll { $0 === readData }
+        first.propagateAlignedData(data: [])
+        try XCTUnwrap(first.nodes.first { $0.parameterName == "seq" }).changeObservedValueTo(nil)
+        first.ownTaxaCount = 5
+        first.ownSites = 100
+        let simulate = Simulate(frameOnCanvas: frame, analysis: analysis)
+        let sampled = TreeSet(frameOnCanvas: frame, analysis: analysis)
+        let trueTree = TreeSet(frameOnCanvas: frame, analysis: analysis)
+        let summary = TreeSetSummary(frameOnCanvas: frame, analysis: analysis)
+        let numbers = NumberSet(frameOnCanvas: frame, analysis: analysis)
+        let loop = Loop(frameOnCanvas: frame, analysis: analysis, index: "i")
+        loop.upperRange = 3
+        analysis.tools += [simulate, sampled, trueTree, summary, numbers, loop]
+        analysis.arrows.append(try XCTUnwrap(Connection(to: simulate, from: first, type: .purple)))
+        simulate.showPlaceholderIfNeeded()
+        model = Model(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools.append(model)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: simulate, type: .alignedData)))
+        try buildGTRGamma()
+        analysis.arrows.append(try XCTUnwrap(Connection(to: mcmc, from: model, type: .purple)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: sampled, from: mcmc, type: .treedata)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: trueTree, from: simulate, type: .treedata)))
+        // the wrong way about
+        analysis.arrows.append(try XCTUnwrap(Connection(to: summary, from: sampled, type: .treedata)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: summary, from: trueTree, type: .treeSummary)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: numbers, from: summary, type: .parameterSamples)))
+        for tool in [first, simulate, model!, mcmc!, sampled, trueTree, summary] as [Connectable] { loop.addEmbeddedNode(tool) }
+        summary.kind = .credibleSet
+        XCTAssertTrue(summary.inletsAreCrossed)
+        XCTAssertTrue(summary.source === sampled, "the trees that are summed up are those of the chain")
+        mcmc.generations = 200
+        mcmc.burnin = 20
+        mcmc.sampleEvery = 10
+
+        let check = AnalysisCheck(analysis: analysis)
+        XCTAssertTrue(check.canRun, check.report)
+        let runner = AnalysisRunner(analysis: analysis)
+        let finished = expectation(description: "the analysis finishes")
+        runner.start { outcome in
+            XCTAssertEqual(outcome, .finished, self.mcmc.log)
+            finished.fulfill()
+        }
+        wait(for: [finished], timeout: 540)
+
+        XCTAssertEqual(trueTree.trees.count, 1)
+        XCTAssertEqual(summary.trees.count, sampled.summarizedTrees.count)
+        XCTAssertGreaterThan(summary.trees.count, 1)
+        XCTAssertTrue(try XCTUnwrap(summary.referenceTree).tree === trueTree.trees[0], "the tree that is looked for is the true tree")
+        let inSet = try XCTUnwrap(numbers.traces.first { $0.name == TreeSetSummary.coverageName }).values
+        XCTAssertEqual(inSet.count, 3)
+        XCTAssertTrue(inSet.allSatisfy { $0 == 0 || $0 == 1 })
+    }
+
+    /// An analysis can be passed on without its data: the Read Data tool is emptied and stays
+    /// connected, and data read into it later (of another name, and of other taxa) take the
+    /// place of the data the model was made with.
+    func testAnAnalysisIsPassedOnWithAnEmptyReadDataToolAndGivenOtherData() throws {
+        try buildGTRGamma()
+        let branches = try XCTUnwrap(model.plates.last)
+        branches.rangeType = Plate.IteratorRange.numberBranches.rawValue
+        branches.numBranchesFunc = Plate.NumBrFunction.unrooted.rawValue
+        branches.assignedMatrix = model.alignedDataMatrices.first
+        branches.setNumBranchesUpperRange()
+        XCTAssertEqual(branches.upperRange, 7)
+        mcmc.generations = 20
+        mcmc.burnin = 0
+        mcmc.sampleEvery = 10
+        XCTAssertTrue(AnalysisCheck(analysis: analysis).canRun)
+        XCTAssertEqual(model.namesOfModelData, ["primates"])
+
+        // the data are taken away: the tools stay connected, and the analysis says what it waits for
+        readData.removeData()
+        XCTAssertTrue(readData.dataMatrices.isEmpty)
+        XCTAssertTrue(model.dataMatrices.isEmpty)
+        XCTAssertTrue(analysis.arrows.contains { $0.from === readData && $0.to === model })
+        let waiting = AnalysisCheck(analysis: analysis)
+        XCTAssertFalse(waiting.canRun)
+        XCTAssertTrue(waiting.report.contains("No data has been read in."), waiting.report)
+        XCTAssertEqual(model.namesOfModelData, ["primates"], "the model remembers what its variables speak of")
+
+        // saved so, and opened by someone else
+        let data = try NSKeyedArchiver.archivedData(withRootObject: analysis!, requiringSecureCoding: false)
+        let restored = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: data) as? Analysis)
+        let theirReadData = try XCTUnwrap(restored.tools[0] as? ReadData)
+        let theirModel = try XCTUnwrap(restored.tools[1] as? Model)
+        let theirMCMC = try XCTUnwrap(restored.tools[2] as? MCMC)
+        XCTAssertTrue(theirReadData.dataMatrices.isEmpty)
+
+        // who reads data of their own into the tool
+        let file = directory.appendingPathComponent("lemurs.nex")
+        try """
+        #NEXUS
+        begin data;
+           dimensions ntax=6 nchar=30;
+           format datatype=dna missing=? gap=-;
+           matrix
+           Indri     ACGTACGTAAGGCCTTACGTTGCAACGTAC
+           Sifaka    ACGTACGTAAGGCCTTACGTTGCAACGTAA
+           Aye_aye   ACGTACGAAAGGCCTTACGTTGCTACGTAC
+           Mouse     ACGAACGAAAGGCGTTACGTTGCTACGTAC
+           Ruffed    TCGAACGAAAGGCGTTACCTTGCTACGTTC
+           Ringtail  TCGAACGAATGGCGTTACCTTGCTACGTTC
+           ;
+        end;
+        """.write(to: file, atomically: true, encoding: .utf8)
+        theirReadData.unalignedDataMatrices = try theirReadData.readMatrixDataTask(file)
+        theirReadData.propagateData()
+        XCTAssertEqual(theirModel.dataMatrices.map { $0.matrixName }, ["lemurs"])
+        XCTAssertEqual(theirModel.namesOfModelData, ["primates"])
+        XCTAssertTrue(theirModel.matrix(named: "primates") === theirModel.dataMatrices[0], "the new data stand where the old were")
+        XCTAssertEqual(theirModel.plates.last?.upperRange, 9, "the plate over the branches is of the new tree")
+
+        let script = try ModelRevGenerator(model: theirModel, dataDirectory: directory, includeMoves: false).generate()
+        let text = script.lines.joined(separator: "\n")
+        XCTAssertTrue(text.contains("for (k in 1:9)"), text)
+        XCTAssertEqual(script.dataFiles.map { $0.matrix.numTaxa }, [6], "the data that are written out are the new data")
+        XCTAssertFalse(text.contains("Human"))
+
+        let check = AnalysisCheck(analysis: restored)
+        XCTAssertTrue(check.canRun, check.report)
+        let runner = AnalysisRunner(analysis: restored)
+        let finished = expectation(description: "the analysis finishes")
+        runner.start { outcome in
+            XCTAssertEqual(outcome, .finished, theirMCMC.log)
+            finished.fulfill()
+        }
+        wait(for: [finished], timeout: 300)
+        XCTAssertEqual(Set(try XCTUnwrap(theirMCMC.readSampledTrees().first).tSequence.filter { $0.isLeaf }.map { $0.name }),
+                       ["Indri", "Sifaka", "Aye_aye", "Mouse", "Ruffed", "Ringtail"])
+
+        // an empty Read Data tool can be connected in the first place, by either outlet
+        let empty = ReadData(frameOnCanvas: frame, analysis: analysis)
+        let another = Model(frameOnCanvas: frame, analysis: analysis)
+        let align = Align(frameOnCanvas: frame, analysis: analysis)
+        XCTAssertNotNil(Connection(to: another, from: empty, type: .alignedData))
+        XCTAssertNotNil(Connection(to: align, from: empty, type: .unalignedData))
     }
 
     func testSimulateNeedsAModelWithCharacterData() throws {

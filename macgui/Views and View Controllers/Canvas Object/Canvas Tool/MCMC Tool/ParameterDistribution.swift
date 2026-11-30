@@ -747,7 +747,7 @@ final class ParameterDistributionView: NSView {
 
     private let font = NSFont.systemFont(ofSize: 10)
     private var textAttributes: [NSAttributedString.Key: Any] {
-        return [.font: font, .foregroundColor: NSColor.secondaryLabelColor]
+        return [.font: font, .foregroundColor: NSColor.labelColor]
     }
 
     /// Round numbers to mark an axis with: about `wanted` of them between two values.
@@ -1174,7 +1174,7 @@ final class ParameterDistributionWindowController: NSWindowController {
         window.minSize = NSSize(width: 380, height: 300)
         super.init(window: window)
 
-        captionLabel.textColor = .secondaryLabelColor
+        captionLabel.textColor = .labelColor
         captionLabel.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
         captionLabel.isSelectable = true
         let copy = NSButton(title: "Copy Picture", target: self, action: #selector(copyPicture(_:)))
@@ -1239,7 +1239,7 @@ final class ParameterDistributionWindowController: NSWindowController {
 
     /// What the picture is made of, as it is now; nil if the parameter has no samples.
     private func snapshot() -> (samples: ParameterTrace, burnin: Double, kind: NumberSetSummary.IntervalKind, level: Double)? {
-        guard let source = tool.source, let samples = source.traces.first(where: { $0.name == parameter }) else { return nil }
+        guard let source = tool.source, let samples = source.passedTraces.first(where: { $0.name == parameter }) else { return nil }
         return (samples, source.burninFraction, tool.intervalKind, tool.intervalLevel)
     }
 
@@ -1442,7 +1442,7 @@ extension NumberSetSummary {
         }
         guard elements.loopEmbedLevel == 1, let plate = model.plates.first(where: { $0.embeddedNodes.contains { $0 === elements } }) else { return nil }
         guard plate.rangeType == Plate.IteratorRange.numberBranches.rawValue else { return plate.upperRange >= 1 ? plate.upperRange : nil }
-        let matrix = plate.assignedMatrix.flatMap { assigned in model.dataMatrices.first { $0.matrixName == assigned.matrixName } }
+        let matrix = plate.assignedMatrix.flatMap { assigned in model.matrix(named: assigned.matrixName) }
             ?? (model.dataMatrices.count == 1 ? model.dataMatrices[0] : nil)
         guard let taxa = matrix?.numTaxa, taxa >= 2 else { return nil }
         return Tree.numBranches(numLeaves: taxa, rooted: plate.numBranchesFunc == Plate.NumBrFunction.rooted.rawValue)
@@ -1453,7 +1453,7 @@ extension NumberSetSummary {
     private func numberOfBranches(of tree: ModelNode, in model: Model) -> Int? {
         var matrix: DataMatrix?
         for case let pair as MatrixTaxaPair in tree.distributionParameters {
-            matrix = model.dataMatrices.first { $0.matrixName == pair.matrixName }
+            matrix = model.matrix(named: pair.matrixName)
             if matrix != nil { break }
         }
         if matrix == nil, model.dataMatrices.count == 1 { matrix = model.dataMatrices[0] }

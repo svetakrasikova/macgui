@@ -72,7 +72,7 @@ class AnalysisViewController: NSViewController {
     private func addAnalysisBar() {
         guard let content = view.subviews.first else { return }
         
-        let bar = NSVisualEffectView()
+        let bar = WindowDragBar()
         bar.material = .headerView
         bar.blendingMode = .withinWindow
         bar.translatesAutoresizingMaskIntoConstraints = false
@@ -84,7 +84,7 @@ class AnalysisViewController: NSViewController {
         let run = barButton("Run", symbol: "play.fill", action: #selector(MainWindowController.runAnalysis(_:)), toolTip: "Run Analysis: run the tools in order")
         let stop = barButton("Stop", symbol: "stop.fill", action: #selector(MainWindowController.stopAnalysis(_:)), toolTip: "Stop Analysis")
         stop.isEnabled = false
-        runStatusLabel.textColor = .secondaryLabelColor
+        runStatusLabel.textColor = .labelColor
         runStatusLabel.lineBreakMode = .byTruncatingTail
         runStatusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         
@@ -252,7 +252,7 @@ class AnalysisViewController: NSViewController {
         stopButton?.isEnabled = runner.isRunning
         for button in [runButton, checkButton, stopButton] { (button as? BarButton)?.showEnabledState() }
         checkResultText = nil
-        runStatusLabel.textColor = .secondaryLabelColor
+        runStatusLabel.textColor = .labelColor
         if runner.isRunning, let tool = runner.currentTool {
             let pass = runner.currentPass.map { " (pass \($0.pass) of \($0.of) of the loop)" } ?? ""
             runStatusLabel.stringValue = "Running: \(tool.descriptiveName)\(pass)"
@@ -342,3 +342,24 @@ extension AnalysisViewController: NSCollectionViewDataSource {
 }
 
 
+
+
+/// The bar under the title bar of the window. It looks of a piece with the title bar, so the
+/// window is moved by it as it is by the title bar: by dragging any part of it that is not a control.
+final class WindowDragBar: NSVisualEffectView {
+
+    override var mouseDownCanMoveWindow: Bool { return true }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount == 2 {
+            // as in a title bar: what a double click does is set in System Settings
+            switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
+            case "Minimize": window?.performMiniaturize(nil)
+            case "None": break
+            default: window?.performZoom(nil)
+            }
+            return
+        }
+        window?.performDrag(with: event)
+    }
+}

@@ -865,6 +865,20 @@ class MCMC: DataTool {
     private var deliveredTrees: [Tree] = []
     private var deliveredTraces: [ParameterTrace] = []
     private var earlierRunLengths: [Int] = []
+    /// The samples of the pass of a loop that was last run, by themselves.
+    private var passTrees: [Tree] = []
+    private var passRunLengths: [Int] = []
+    private var passTraces: [ParameterTrace] = []
+
+    /// Whether a tool that collects the samples is in the loop this tool is in. Such a tool
+    /// holds the samples of the pass that is being run, and not those of the passes before
+    /// as well: each pass is an analysis by itself (of data that were simulated for it, say),
+    /// and what is made of its samples is made in the pass. A tool outside the loop gathers
+    /// the samples of every pass.
+    func isInLoopWithThisTool(_ collector: ToolObject) -> Bool {
+        guard let loop = AnalysisCheck.outermostLoop(of: self, in: analysis) else { return false }
+        return AnalysisCheck.outermostLoop(of: collector, in: analysis) === loop
+    }
     private var deliveredRunLengths: [Int] = []
     /// The trees of the elements of the trees on a plate, as the last run left them (they are
     /// not gathered over the passes of a loop).
@@ -888,6 +902,9 @@ class MCMC: DataTool {
         earlierRunLengths = []
         deliveredRunLengths = []
         deliveredTreeTraces = []
+        passTrees = []
+        passRunLengths = []
+        passTraces = []
     }
 
     /// Forget the samples of an earlier run, on the tools that collect them.
@@ -1241,6 +1258,10 @@ class MCMC: DataTool {
         }
         deliveredTrees = earlierTrees + treeRuns.flatMap { $0 }
         deliveredRunLengths = earlierRunLengths + treeRuns.map { $0.count }
+        // (those of this pass by themselves, for a tool that is in the loop with this one)
+        passTrees = treeRuns.flatMap { $0 }
+        passRunLengths = treeRuns.map { $0.count }
+        passTraces = traces.map { ParameterTrace(name: $0.name, runs: $0.runs) }
         // each pass of a loop adds its runs to those of the passes before
         var combined = earlierTraces.map { ParameterTrace(name: $0.name, runs: $0.runs) }
         for trace in traces {
@@ -1356,7 +1377,11 @@ class MCMC: DataTool {
     func sendTreesToConnectedTools() {
         for connection in analysis.arrows where connection.type == .treedata && connection.from === self {
             guard let treeSet = connection.to as? TreeSet else { continue }
-            treeSet.replaceTrees(from: self, with: deliveredTrees, runLengths: deliveredRunLengths)
+            if isInLoopWithThisTool(treeSet) {
+                treeSet.replaceTrees(from: self, with: passTrees, runLengths: passRunLengths)
+            } else {
+                treeSet.replaceTrees(from: self, with: deliveredTrees, runLengths: deliveredRunLengths)
+            }
             treeSet.traces = deliveredTreeTraces
         }
     }
@@ -1364,7 +1389,8 @@ class MCMC: DataTool {
     /// Give the sampled parameters to the Numbers tools connected to the outlet.
     func sendParametersToConnectedTools() {
         for connection in analysis.arrows where connection.type == .parameterSamples && connection.from === self {
-            (connection.to as? NumberSet)?.traces = deliveredTraces
+            guard let numbers = connection.to as? NumberSet else { continue }
+            numbers.traces = isInLoopWithThisTool(numbers) ? passTraces : deliveredTraces
         }
     }
 

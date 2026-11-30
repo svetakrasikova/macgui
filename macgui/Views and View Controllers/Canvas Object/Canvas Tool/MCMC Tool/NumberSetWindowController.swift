@@ -25,7 +25,7 @@ class TracePlotView: NSView {
         NSColor.separatorColor.setStroke()
         NSBezierPath(rect: bounds.insetBy(dx: 0.5, dy: 0.5)).stroke()
 
-        let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: NSColor.secondaryLabelColor]
+        let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: NSColor.labelColor]
         guard let trace = trace, let low = trace.values.min(), let high = trace.values.max() else { return }
 
         let plot = bounds.insetBy(dx: 12, dy: 20)
@@ -96,7 +96,7 @@ class NumberSetWindowController: NSWindowController, NSTableViewDataSource, NSTa
         scrollView.hasHorizontalScroller = true
         scrollView.borderType = .bezelBorder
 
-        statusLabel.textColor = .secondaryLabelColor
+        statusLabel.textColor = .labelColor
         statusLabel.lineBreakMode = .byTruncatingTail
         statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let stack = NSStackView(views: [statusLabel, scrollView])

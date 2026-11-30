@@ -659,6 +659,114 @@ class ReadTreeTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(join.dataMatrices.first).getTaxaNames(), ["A", "B", "C", "D", "X", "Y"])
     }
 
+    /// The credible set of trees: the trees sampled most often, as few as hold 95% (or another
+    /// share) of the probability; and whether a tree of the user's own is among them.
+    func testTheCredibleSetOfTrees() throws {
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let treeSet = TreeSet(frameOnCanvas: frame, analysis: analysis)
+        let summary = TreeSetSummary(frameOnCanvas: frame, analysis: analysis)
+        let truth = ReadTree(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [treeSet, summary, truth]
+        analysis.arrows.append(try XCTUnwrap(Connection(to: summary, from: treeSet, type: .treeSummary)))
+        treeSet.burninFraction = 0
+        // five taxa; the same tree written in other ways (other order, other root, other lengths) is one tree
+        let one = ["((A:1,B:1):1,(C:1,D:1):1,E:1);", "(E:2,(D:3,C:3):1,(B:1,A:1):3);", "(A:1,(B:1,((C:1,D:1):1,E:1):1):0);"]
+        let two = "((A:1,C:1):1,(B:1,D:1):1,E:1);"
+        let three = "((A:1,D:1):1,(B:1,C:1):1,E:1);"
+        let four = "((A:1,E:1):1,(B:1,C:1):1,D:1);"
+        var newicks: [String] = []
+        for index in 0..<60 { newicks.append(one[index % 3]) }      // 0.60
+        newicks += Array(repeating: two, count: 25)                 // 0.25
+        newicks += Array(repeating: three, count: 11)               // 0.11
+        newicks += Array(repeating: four, count: 4)                 // 0.04
+        var generator = SystemRandomNumberGenerator()
+        // (in any order, but for the first: a Tree Set takes its trees to have roots if the first is written with one)
+        var shuffled = newicks.shuffled(using: &generator)
+        shuffled.swapAt(0, try XCTUnwrap(shuffled.firstIndex { $0 != one[2] }))
+        treeSet.trees = try shuffled.map { try Tree(newickString: $0) }
+        XCTAssertFalse(treeSet.keepsRootOfTrees)
+
+        summary.kind = .credibleSet
+        XCTAssertEqual(summary.level, 0.95)
+        let set = try XCTUnwrap(summary.credibleSet())
+        XCTAssertEqual(set.treeCount, 100)
+        XCTAssertEqual(set.distinct, 4)
+        XCTAssertEqual(set.members.map { $0.sampled }, [60, 25, 11], "as few as hold 95%: 0.60 + 0.25 + 0.11")
+        XCTAssertEqual(set.members.map { $0.probability }, [0.60, 0.25, 0.11])
+        XCTAssertEqual(set.members.last?.cumulative ?? 0, 0.96, accuracy: 1e-9)
+        XCTAssertEqual(Set(try XCTUnwrap(set.members.first).tree.taxonNames), ["A", "B", "C", "D", "E"])
+        XCTAssertEqual(set.members.first?.tree.weight, 0.60, "the weight of a tree of the set is its probability")
+        XCTAssertTrue(treeSet.trees.allSatisfy { $0.weight == 1 }, "the trees that were sampled are as they were")
+        // the most probable tree stands for the set, and is the first tree, however it was written
+        let top = try summary.summaryTree()
+        XCTAssertEqual(set.place(of: top.tree)?.rank, 1)
+        XCTAssertTrue(top.title.hasPrefix("Most probable tree (probability 0.6) of the 95% credible set of 3 trees"), top.title)
+        for newick in one { XCTAssertEqual(set.place(of: try Tree(newickString: newick))?.rank, 1) }
+
+        // other shares
+        summary.level = 0.5
+        XCTAssertEqual(summary.credibleSet()?.members.count, 1)
+        summary.level = 0.85
+        XCTAssertEqual(summary.credibleSet()?.members.count, 2, "0.60 + 0.25 is 0.85")
+        summary.level = 1.0
+        XCTAssertEqual(summary.credibleSet()?.members.count, 4)
+        summary.level = 0.95
+
+        // a tree of the user's own: in the set or not, and where
+        XCTAssertFalse(summary.credibleSetReport.contains("Read Tree Tool"))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: summary, from: truth, type: .treedata)))
+        truth.trees = [try Tree(newickString: "(E:1,(D:1,B:1):2,(C:1,A:1):1);")]      // the second tree, written another way
+        XCTAssertEqual(summary.credibleSetReport, "The 95% credible set has 3 trees of the 4 distinct trees sampled (in 100 trees); the most probable has probability 0.6. The trees are compared without their roots. The tree of the Read Tree Tool is in the credible set: it is tree 2 in order of probability (probability 0.25).")
+        truth.trees = [try Tree(newickString: four)]
+        XCTAssertTrue(summary.credibleSetReport.hasSuffix("The tree of the Read Tree Tool is not in the credible set: it is tree 4 in order of probability (probability 0.04)."), summary.credibleSetReport)
+        truth.trees = [try Tree(newickString: "((A:1,B:1):1,(C:1,E:1):1,D:1);")]
+        XCTAssertTrue(summary.credibleSetReport.hasSuffix("it was not sampled at all."), summary.credibleSetReport)
+        truth.trees = [try Tree(newickString: "((A:1,B:1):1,(C:1,X:1):1,D:1);")]
+        XCTAssertTrue(summary.credibleSetReport.contains("is of other taxa than these trees"), summary.credibleSetReport)
+        truth.trees = [try Tree(newickString: one[1])]
+        XCTAssertTrue(summary.credibleSetReport.hasSuffix("is in the credible set: it is the most probable tree (probability 0.6)."), summary.credibleSetReport)
+
+        // the tree to look for can come from a Tree Set too (the one that holds the tree data were
+        // simulated on): it is not taken for the trees to sum up, whichever was connected first
+        let holder = TreeSet(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools.append(holder)
+        holder.trees = [try Tree(newickString: three)]
+        analysis.arrows.removeAll { $0.from === truth }
+        analysis.arrows.insert(try XCTUnwrap(Connection(to: summary, from: holder, type: .treedata)), at: 0)
+        XCTAssertTrue(summary.source === treeSet)
+        XCTAssertTrue(summary.credibleSetReport.hasSuffix("The tree of the Tree Set Tool is in the credible set: it is tree 3 in order of probability (probability 0.11)."), summary.credibleSetReport)
+
+        // trees count by their weights: the trees of one parsimony search share a weight of 1
+        let weighted = try [one[0], two, three].map { try Tree(newickString: $0) }
+        weighted[0].weight = 0.2; weighted[1].weight = 0.5; weighted[2].weight = 0.3
+        let byWeight = try XCTUnwrap(CredibleSetOfTrees(trees: weighted, level: 0.75))
+        XCTAssertEqual(byWeight.members.map { $0.probability }, [0.5, 0.3])
+        XCTAssertEqual(byWeight.place(of: weighted[0])?.inSet, false)
+
+        // with their roots, the same tree rooted elsewhere is another tree
+        let rootedTrees = try ["((A:1,B:1):1,(C:1,D:1):1);", "(((A:1,B:1):1,C:1):1,D:1);", "((A:1,B:1):1,(C:1,D:1):1);"].map { try Tree(newickString: $0) }
+        XCTAssertEqual(CredibleSetOfTrees(trees: rootedTrees, level: 1, rooted: true)?.distinct, 2)
+        XCTAssertEqual(CredibleSetOfTrees(trees: rootedTrees, level: 1, rooted: false)?.distinct, 1)
+
+        // the file of the set, and the setting saved with the tool
+        let text = try summary.treeFileText()
+        XCTAssertEqual(text.components(separatedBy: "\ttree tree_").count - 1, 3)
+        XCTAssertTrue(text.contains("tree tree_1 [p = 0.600000, cumulative = 0.600000] = [&U]"), text)
+        summary.level = 0.9
+        let archived = try NSKeyedArchiver.archivedData(withRootObject: summary, requiringSecureCoding: false)
+        let unarchiver = try NSKeyedUnarchiver(forReadingFrom: archived)
+        unarchiver.requiresSecureCoding = false
+        let copy = try XCTUnwrap(unarchiver.decodeObject(forKey: NSKeyedArchiveRootObjectKey) as? TreeSetSummary)
+        XCTAssertEqual(copy.kind, .credibleSet)
+        XCTAssertEqual(copy.level, 0.9)
+        XCTAssertEqual(copy.inlets.map { $0.type }, [.treeSummary, .treedata])
+        // no trees: nothing to make a set of
+        treeSet.trees = []
+        XCTAssertNil(summary.credibleSet())
+        XCTAssertThrowsError(try summary.summaryTree())
+    }
+
     /// Stop ends PAUP*: a search that would take very long (branch and bound, of random
     /// sequences) is over a moment after the run is stopped, and gives no trees.
     func testStoppingARunEndsPaup() throws {
@@ -1858,6 +1966,44 @@ class ReadTreeTests: XCTestCase {
         XCTAssertNoThrow(try ModelRevGenerator(model: reopenedModel, dataDirectory: URL(fileURLWithPath: "/tmp/model")).generate())
     }
 
+    /// Sampled trees without a root are given to RevBayes written tip first: dnBranchRateTree gives
+    /// a tree no probability if the first group written in it is the one it undoes at the root of
+    /// the time tree, although the trees are the same.
+    func testSampledTreesWithoutARootAreWrittenTipFirst() throws {
+        /// The branches of a tree without a root: the taxa on the side without A, with the length.
+        func branches(_ newick: String) throws -> [String: Double] {
+            let tree = try Tree(newickString: newick)
+            let all = Set(tree.taxonNames)
+            var found: [String: Double] = [:]
+            var below: [ObjectIdentifier: Set<String>] = [:]
+            for node in tree.tSequence {
+                let group = node.isLeaf ? [node.name] : node.descendants.reduce(into: Set<String>()) { $0.formUnion(below[ObjectIdentifier($1)] ?? []) }
+                below[ObjectIdentifier(node)] = group
+                guard node.ancestor != nil else { continue }
+                let side = group.contains("A") ? all.subtracting(group) : group
+                found[side.sorted().joined(separator: " "), default: 0] += node.branchLength
+            }
+            return found
+        }
+        // a tip at the root: it is written first, and nothing else is changed
+        let withTip = try Tree(newickString: "((C:1,(D:2,E:3):4):5,A:6,B:7);")
+        XCTAssertEqual(withTip.newickTipFirst, "(A:6.0,(C:1.0,(D:2.0,E:3.0):4.0):5.0,B:7.0);")
+        // no tip at the root: the same tree, set down from the first node that has one
+        let without = try Tree(newickString: "((A:1,B:2):3,(C:4,D:5):6,(E:7,F:8):9);")
+        let written = without.newickTipFirst
+        XCTAssertEqual(written, "(A:1.0,B:2.0,((C:4.0,D:5.0):6.0,(E:7.0,F:8.0):9.0):3.0);")
+        XCTAssertEqual(try branches(written), try branches(without.newick), "the same branches, of the same lengths")
+        XCTAssertEqual(try branches(written).count, 9)
+        // deeper: the tips are two nodes from the root
+        let deep = try Tree(newickString: "(((A:1,B:1):1,(C:1,D:1):1):2,((E:1,F:1):1,(G:1,H:1):1):3,((I:1,J:1):1,(K:1,L:1):1):4);")
+        XCTAssertTrue(deep.newickTipFirst.hasPrefix("(A:1.0,B:1.0,"), deep.newickTipFirst)
+        XCTAssertEqual(try branches(deep.newickTipFirst), try branches(deep.newick))
+        // without lengths; and a tree with a root of its own is written as it is
+        XCTAssertEqual(try Tree(newickString: "((C,D),(A,B),(E,F));").newickTipFirst, "(C,D,((A,B),(E,F)));")
+        let rooted = try Tree(newickString: "((A:1,B:1):1,(C:1,D:1):1);")
+        XCTAssertEqual(rooted.newickTipFirst, rooted.newick)
+    }
+
     /// A chain starts from the tree an earlier analysis found, once that tree is given a root and made ultrametric as the script does it.
     func testAChainStartsFromATreeThatIsMadeReadyFirst() throws {
         let firstScript = """
@@ -1982,6 +2128,10 @@ class ReadTreeTests: XCTestCase {
         XCTAssertTrue(text.contains("time_tree.setValue(ultrametric_MAP_tree)\nwrite(time_tree, filename=\"/tmp/model/start_time_tree.tre\")\ntime_tree.setValue(readTrees(\"/tmp/model/start_time_tree.tre\")[1])"), text)
         XCTAssertFalse(text.contains("unrooted_MAP_tree <-"), text)
         XCTAssertTrue(secondChain.log.contains("The analysis is complete"), String(secondChain.log.suffix(2000)))
+        // the sampled trees are given to RevBayes tip first, so that each of them is counted
+        let sampled = try XCTUnwrap(script.treeFiles.first { $0.url.lastPathComponent == "trees_1.trees" }).newick.split(separator: "\n")
+        XCTAssertEqual(sampled.count, 4)
+        XCTAssertTrue(sampled.allSatisfy { $0.range(of: #"^\([A-Za-z]+:"#, options: .regularExpression) != nil }, "\(sampled)")
 
         // saved and opened again, the steps are still with the tree
         let source = DataSource()

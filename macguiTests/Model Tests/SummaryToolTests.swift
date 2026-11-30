@@ -44,7 +44,7 @@ class SummaryToolTests: XCTestCase {
         numbers.burninFraction = 0.5
         XCTAssertEqual(viewer.rows.count, 20)
         XCTAssertEqual(viewer.rows.filter { $0.isBurnin }.count, 10)
-        XCTAssertEqual(numbers.outlets.map { $0.type }, [.numberSummary])
+        XCTAssertEqual(numbers.outlets.map { $0.type }, [.numberSummary, .diagnosis])
     }
 
     // MARK: - Tree Set
@@ -161,7 +161,7 @@ class SummaryToolTests: XCTestCase {
         let controller = try XCTUnwrap(sheet.tabViewController?.tabViewItems.compactMap { $0.viewController as? TreeSetToolViewController }.first)
         XCTAssertTrue(controller.isViewLoaded)
         XCTAssertEqual(controller.burninField.stringValue, "50")
-        XCTAssertEqual(controller.burninCountLabel.stringValue, "15 of 30 trees are burn-in.")
+        XCTAssertEqual(controller.burninCountLabel.stringValue, "3 runs of 10 trees each. 15 of 30 trees are burn-in.")
         XCTAssertTrue(controller.burninField.isDescendant(of: controller.view))
         XCTAssertEqual(controller.outgroupLabel.stringValue, "Outgroup: A (the first taxon)")
         XCTAssertFalse(controller.useDataOutgroupButton.isEnabled, "no outgroup has been chosen here")
@@ -181,7 +181,7 @@ class SummaryToolTests: XCTestCase {
         controller.burninField.stringValue = "10"
         controller.burninEntered(nil)
         XCTAssertEqual(treeSet.burninFraction, 0.1, accuracy: 1e-9)
-        XCTAssertEqual(controller.burninCountLabel.stringValue, "3 of 30 trees are burn-in.")
+        XCTAssertEqual(controller.burninCountLabel.stringValue, "3 runs of 10 trees each. 3 of 30 trees are burn-in.")
         controller.burninField.stringValue = "250"
         controller.burninEntered(nil)
         XCTAssertEqual(treeSet.burninFraction, 0.9, accuracy: 1e-9, "no more than nine tenths")
@@ -541,9 +541,9 @@ class SummaryToolTests: XCTestCase {
         let summary = TreeSetSummary(frameOnCanvas: frame, analysis: analysis)
         analysis.tools = [treeSet, summary]
         XCTAssertEqual(summary.unresolvedReasons, ["No Tree Set tool is connected to its inlet."])
-        XCTAssertEqual(treeSet.outlets.map { $0.type }, [.treeSummary, .treedata],
+        XCTAssertEqual(treeSet.outlets.map { $0.type }, [.treeSummary, .treedata, .diagnosis],
                        "one outlet of the Tree Set tool fits the summary tool's inlet; the other gives its trees to a Model Tool")
-        XCTAssertEqual(summary.outlets.map { $0.type }, [.treedata], "the summary tool gives its tree to a Model Tool")
+        XCTAssertEqual(summary.outlets.map { $0.type }, [.treedata, .parameterSamples, .diagnosis], "the summary tool gives its tree to a Model Tool")
         try connect(treeSet, to: summary, .treeSummary)
         XCTAssertEqual(summary.unresolvedReasons, [])
         XCTAssertNil(summary.consensusTree(), "no trees yet")
@@ -1486,5 +1486,295 @@ class SummaryToolTests: XCTestCase {
         let restored = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: data) as? Analysis)
         XCTAssertTrue((restored.tools[2] as? NumberSetSummary)?.source === restored.tools[1])
         XCTAssertTrue((restored.tools[4] as? TreeSetSummary)?.source === restored.tools[3])
+    }
+
+    // MARK: - Diagnose tools
+
+    /// Numbers that are the same each time the tests run.
+    struct Draws {
+        var state: UInt64 = 0x2545F4914F6CDD1D
+        mutating func uniform() -> Double {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return (Double(state >> 11) + 0.5) / Double(1 << 53)
+        }
+        mutating func normal() -> Double {
+            return (-2 * log(uniform())).squareRoot() * cos(2 * Double.pi * uniform())
+        }
+    }
+
+    func testTheNumberSetDiagnoseToolFindsTheParametersThatGiveCauseForDoubt() throws {
+        var draws = Draws()
+        let n = 1000
+        func noise() -> [Double] { return (0..<n).map { _ in draws.normal() } }
+        var sticky: [[Double]] = []
+        for _ in 0..<2 {
+            var value = 0.0
+            sticky.append((0..<n).map { _ in value = 0.995 * value + 0.1 * draws.normal(); return value })
+        }
+        let numbers = NumberSet(frameOnCanvas: frame, analysis: analysis)
+        numbers.traces = [
+            ParameterTrace(name: "good", runs: [noise(), noise()]),
+            ParameterTrace(name: "sticky", runs: sticky),
+            ParameterTrace(name: "drifting", runs: [noise().enumerated().map { $1 + 4 * Double($0) / Double(n) }, noise().enumerated().map { $1 + 4 * Double($0) / Double(n) }]),
+            ParameterTrace(name: "apart", runs: [noise(), noise().map { $0 + 5 }]),
+            ParameterTrace(name: "fixed", runs: [Array(repeating: 4, count: n), Array(repeating: 4, count: n)]),
+        ]
+        let summary = NumberSetSummary(frameOnCanvas: frame, analysis: analysis)
+        let diagnose = NumberSetDiagnose(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [numbers, summary, diagnose]
+        XCTAssertEqual(diagnose.inlets.map { $0.type }, [.diagnosis])
+        XCTAssertEqual(diagnose.unresolvedReasons, ["No Number Set tool (or Number Set Summary tool) is connected to its inlet."])
+        XCTAssertEqual(diagnose.diagnose().headline, "Connect a Number Set tool, or the tool that summarizes one, to this tool.")
+        XCTAssertFalse(diagnose.hasSamples)
+
+        // connected to the tool that summarizes the Number Set, it looks through it to the set
+        XCTAssertEqual(summary.outlets.map { $0.type }, [.diagnosis])
+        try connect(summary, to: diagnose, .diagnosis)
+        XCTAssertEqual(diagnose.unresolvedReasons, ["The Number Set Summary tool it is connected to has no Number Set tool."])
+        try connect(numbers, to: summary, .numberSummary)
+        XCTAssertTrue(diagnose.source === numbers)
+        XCTAssertEqual(diagnose.unresolvedReasons, [])
+        XCTAssertTrue(diagnose.hasSamples)
+
+        let report = diagnose.diagnose()
+        XCTAssertEqual(report.columns.map { $0.title }, ["Parameter", "ESS", "Least ESS of a run", "R̂ of runs", "Split R̂", "Geweke z", "Cause for doubt"])
+        XCTAssertEqual(report.rows.map { $0[0].text }, ["good", "sticky", "drifting", "apart", "fixed"])
+        func causes(_ name: String) -> String { return report.rows.first { $0[0].text == name }?.last?.text ?? "?" }
+        XCTAssertEqual(causes("good"), "", report.text)
+        XCTAssertTrue(causes("sticky").contains("few independent samples"), report.text)
+        XCTAssertTrue(causes("drifting").contains("the halves of a run disagree"), report.text)
+        XCTAssertTrue(causes("drifting").contains("the start of a run differs from its end"), report.text)
+        XCTAssertFalse(causes("drifting").contains("the runs disagree"), "both runs drift alike: \(report.text)")
+        XCTAssertTrue(causes("apart").contains("the runs disagree"), report.text)
+        XCTAssertEqual(causes("fixed"), "(does not vary)")
+        XCTAssertEqual(report.verdict, .doubtful)
+        XCTAssertEqual(report.headline, "3 of 4 parameters give cause for doubt.")
+        XCTAssertTrue(report.lines[0].hasPrefix("From 1800 of 2000 samples in 2 runs: the first 10% of each run"), report.lines[0])
+        XCTAssertTrue(report.rows[1][1].flagged, "the small ESS is shown in red")
+        XCTAssertFalse(report.rows[0].contains { $0.flagged })
+
+        // without the parameters that are in trouble, there is no sign of trouble
+        numbers.traces = [numbers.traces[0], numbers.traces[4]]
+        let sound = diagnose.diagnose()
+        XCTAssertEqual(sound.verdict, .sound, sound.text)
+        XCTAssertEqual(sound.headline, "No sign of trouble in the parameter.")
+
+        // a single run: the halves of the run are compared, and no agreement of runs is shown
+        numbers.traces = [ParameterTrace(name: "good", runs: [noise()])]
+        let single = diagnose.diagnose()
+        XCTAssertEqual(single.columns.map { $0.title }, ["Parameter", "ESS", "Split R̂", "Geweke z", "Cause for doubt"])
+        XCTAssertEqual(single.verdict, .sound, single.text)
+        XCTAssertTrue(single.lines.contains { $0.hasPrefix("With a single run") })
+
+        // the thresholds are the tool's, and are saved with it
+        diagnose.minimumESS = 5000
+        XCTAssertEqual(diagnose.diagnose().verdict, .doubtful)
+        let data = try NSKeyedArchiver.archivedData(withRootObject: analysis!, requiringSecureCoding: false)
+        let restored = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: data) as? Analysis)
+        let again = try XCTUnwrap(restored.tools[2] as? NumberSetDiagnose)
+        XCTAssertEqual(again.minimumESS, 5000)
+        XCTAssertEqual(again.maximumScaleReduction, 1.05)
+        XCTAssertTrue(again.source === restored.tools[0])
+
+        // the window shows the diagnosis
+        let window = DiagnosisWindowController(tool: diagnose)
+        XCTAssertEqual(window.numberOfRows(in: window.table), 1)
+        XCTAssertEqual(window.table.tableColumns.map { $0.title }, single.columns.map { $0.title })
+        XCTAssertEqual(window.headlineLabel.stringValue, "1 of 1 parameter gives cause for doubt.")
+    }
+
+    /// The sets keep the runs of a chain apart, and can pass on one run only; the Tree Set
+    /// Summary can sum up each run on its own.
+    func testOneRunOfAChainCanBePassedOnAndEachRunSummedUpOnItsOwn() throws {
+        let first = "((A:0.1,B:0.1):0.1,C:0.1,(D:0.1,E:0.1):0.1);", second = "((A:0.1,C:0.1):0.1,B:0.1,(D:0.1,E:0.1):0.1);"
+        func trees(_ count: Int, _ newick: String) throws -> [Tree] { return try (0..<count).map { _ in try Tree(newickString: newick) } }
+        let mcmc = MCMC(frameOnCanvas: frame, analysis: analysis)
+        let treeSet = TreeSet(frameOnCanvas: frame, analysis: analysis)
+        let summary = TreeSetSummary(frameOnCanvas: frame, analysis: analysis)
+        let diagnose = TreeSetDiagnose(frameOnCanvas: frame, analysis: analysis)
+        let numbers = NumberSet(frameOnCanvas: frame, analysis: analysis)
+        let numberSummary = NumberSetSummary(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [mcmc, treeSet, summary, diagnose, numbers, numberSummary]
+        try connect(mcmc, to: treeSet, .treedata)
+        try connect(treeSet, to: summary, .treeSummary)
+        try connect(treeSet, to: diagnose, .diagnosis)
+        try connect(numbers, to: numberSummary, .numberSummary)
+        treeSet.burninFraction = 0.2
+        treeSet.replaceTrees(from: mcmc, with: try trees(10, first) + trees(10, second), runLengths: [10, 10])
+        func groups() throws -> [[String]] { return try XCTUnwrap(summary.consensus()).groups.map { $0.taxa } }
+
+        // all the runs, as before
+        XCTAssertEqual(treeSet.passedRun, 0)
+        XCTAssertEqual(treeSet.summarizedRuns.map { $0.count }, [8, 8])
+        XCTAssertEqual(summary.trees.count, 16)
+        XCTAssertEqual(try groups(), [["D", "E"]], "the runs disagree on the rest")
+        XCTAssertEqual(diagnose.diagnose().columns.map { $0.title }, ["Group of taxa", "Frequency", "Run 1", "Run 2", "SD", "ESS"])
+
+        // the second run only
+        treeSet.passedRun = 2
+        XCTAssertEqual(treeSet.trees.count, 20, "the trees of the other run are kept")
+        XCTAssertEqual(treeSet.burninFlags.filter { $0 }.count, 4, "and the burn-in is still that of each run")
+        XCTAssertEqual(treeSet.summarizedRuns.map { $0.count }, [8])
+        XCTAssertEqual(summary.trees.count, 8)
+        XCTAssertTrue(summary.trees.allSatisfy { tree in treeSet.trees[10...].contains { $0 === tree } })
+        XCTAssertEqual(Set(try groups()), [["D", "E"], ["B", "D", "E"]])
+        XCTAssertEqual(diagnose.diagnose().columns.map { $0.title }, ["Group of taxa", "Frequency", "First half", "Second half", "SD", "ESS"])
+        treeSet.passedRun = 1
+        XCTAssertEqual(Set(try groups()), [["D", "E"], ["C", "D", "E"]])
+
+        // what the sheet and the viewer say of the runs
+        XCTAssertEqual(treeSet.runsDescription, "2 runs of 10 trees each")
+        XCTAssertEqual(treeSet.leftOutFlags, Array(repeating: false, count: 10) + Array(repeating: true, count: 10))
+        let place = try XCTUnwrap(treeSet.runPlaces(12))
+        XCTAssertEqual([place.run, place.place, place.length], [2, 3, 10])
+        XCTAssertEqual(treeSet.indexOfRunPlace(2, 3), 12)
+        XCTAssertEqual(treeSet.indexOfRunPlace(2, 99), 19)
+        XCTAssertNil(treeSet.indexOfRunPlace(3, 1))
+        let single = TreeSet(frameOnCanvas: frame, analysis: analysis)
+        single.trees = try trees(3, first)
+        XCTAssertNil(single.runsDescription)
+        XCTAssertNil(single.runPlaces(1), "one run: the trees are numbered as they were")
+
+        // saved with the document; a run there is not stands for all of them
+        var data = try NSKeyedArchiver.archivedData(withRootObject: analysis!, requiringSecureCoding: false)
+        var restored = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: data) as? Analysis)
+        XCTAssertEqual((restored.tools[1] as? TreeSet)?.passedRun, 1)
+        XCTAssertEqual((restored.tools[1] as? TreeSet)?.summarizedTrees.count, 8)
+        treeSet.passedRun = 5
+        XCTAssertNil(treeSet.chosenRun)
+        XCTAssertEqual(summary.trees.count, 16)
+
+        // each run summed up on its own
+        treeSet.passedRun = 0
+        XCTAssertNil(try summary.summaryTreesOfRuns(), "not unless it is asked for")
+        summary.runsSeparately = true
+        let runs = try XCTUnwrap(summary.summaryTreesOfRuns())
+        XCTAssertEqual(runs.map { $0.title }, ["Run 1: consensus of 8 trees", "Run 2: consensus of 8 trees"])
+        XCTAssertTrue(runs[0].tree.newick != runs[1].tree.newick)
+        XCTAssertEqual(try summary.summaryTree().treeCount, 16, "the tree of all the runs is as it was")
+        let file = try summary.treeFileText()
+        XCTAssertTrue(file.contains("tree summary = ") && file.contains("tree run_1 = ") && file.contains("tree run_2 = "), file)
+        summary.kind = .credibleSet
+        XCTAssertEqual(summary.credibleSetReportOfRuns, ["Run 1: 1 of 1 distinct tree (in 8).", "Run 2: 1 of 1 distinct tree (in 8)."])
+        XCTAssertTrue(summary.credibleSetReport.hasSuffix("Run 2: 1 of 1 distinct tree (in 8)."), summary.credibleSetReport)
+        summary.kind = .consensus
+        treeSet.passedRun = 2
+        XCTAssertNil(try summary.summaryTreesOfRuns(), "one run is passed on: there is nothing to tell apart")
+        data = try NSKeyedArchiver.archivedData(withRootObject: analysis!, requiringSecureCoding: false)
+        restored = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: data) as? Analysis)
+        XCTAssertEqual((restored.tools[2] as? TreeSetSummary)?.runsSeparately, true)
+
+        // the Number Set likewise
+        numbers.burninFraction = 0.2
+        numbers.traces = [ParameterTrace(name: "rate", runs: [(1...10).map { Double($0) }, (101...110).map { Double($0) }]),
+                          ParameterTrace(name: "once", runs: [[7, 8, 9, 10, 11]])]
+        XCTAssertEqual(numbers.runCount, 2)
+        XCTAssertEqual(numbers.runsDescription, "2 runs of 10 samples each")
+        XCTAssertEqual(numbers.summarizedTraces[0].values.count, 16)
+        numbers.passedRun = 2
+        XCTAssertEqual(numbers.traces[0].values.count, 20, "the samples of the other run are kept")
+        XCTAssertEqual(numbers.summarizedTraces[0].runs, [(103...110).map { Double($0) }])
+        XCTAssertEqual(numbers.summarizedTraces[1].values, [8, 9, 10, 11], "a parameter with no such run is passed on whole")
+        XCTAssertEqual(numberSummary.traces[0].values, (103...110).map { Double($0) })
+        XCTAssertEqual(numbers.passedTraces[0].runs, [(101...110).map { Double($0) }], "with its burn-in, for the tools that leave it out themselves")
+        data = try NSKeyedArchiver.archivedData(withRootObject: analysis!, requiringSecureCoding: false)
+        restored = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: data) as? Analysis)
+        XCTAssertEqual((restored.tools[4] as? NumberSet)?.passedRun, 2)
+        numbers.passedRun = 0
+        XCTAssertEqual(numberSummary.traces[0].values.count, 16)
+    }
+
+    func testTheTreeSetDiagnoseToolComparesTheRunsOfTheChain() throws {
+        var draws = Draws()
+        let first = "((A:%.4f,B:0.1):0.1,C:0.1,(D:0.1,E:0.1):0.1);", second = "((A:%.4f,C:0.1):0.1,B:0.1,(D:0.1,E:0.1):0.1);"
+        func tree(_ isFirst: Bool) throws -> Tree {
+            return try Tree(newickString: String(format: isFirst ? first : second, 0.1 + 0.05 * draws.uniform()))
+        }
+        /// A run in which the share of the trees that are the first tree is as given, in no order.
+        func run(_ count: Int, shareOfFirst: Double) throws -> [Tree] {
+            var which = (0..<count).map { Double($0) < shareOfFirst * Double(count) }
+            for i in stride(from: count - 1, to: 0, by: -1) { which.swapAt(i, Int(draws.uniform() * Double(i + 1))) }
+            return try which.map { try tree($0) }
+        }
+        let mcmc = MCMC(frameOnCanvas: frame, analysis: analysis)
+        let treeSet = TreeSet(frameOnCanvas: frame, analysis: analysis)
+        let summary = TreeSetSummary(frameOnCanvas: frame, analysis: analysis)
+        let diagnose = TreeSetDiagnose(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [mcmc, treeSet, summary, diagnose]
+        try connect(mcmc, to: treeSet, .treedata)
+        XCTAssertEqual(diagnose.unresolvedReasons, ["No Tree Set tool (or Tree Set Summary tool) is connected to its inlet."])
+        try connect(treeSet, to: diagnose, .diagnosis)
+        XCTAssertTrue(diagnose.source === treeSet)
+        XCTAssertEqual(diagnose.unresolvedReasons, [])
+        XCTAssertEqual(diagnose.diagnose().headline, "The Tree Set tool has no trees of a chain yet.")
+        treeSet.burninFraction = 0
+
+        // two runs that agree
+        treeSet.replaceTrees(from: mcmc, with: try run(600, shareOfFirst: 0.5) + run(600, shareOfFirst: 0.5), runLengths: [600, 600])
+        XCTAssertEqual(treeSet.summarizedRuns.map { $0.count }, [600, 600])
+        let sound = diagnose.diagnose()
+        XCTAssertEqual(sound.verdict, .sound, sound.text)
+        XCTAssertEqual(sound.headline, "No sign of trouble in the trees.")
+        XCTAssertEqual(sound.columns.map { $0.title }, ["Group of taxa", "Frequency", "Run 1", "Run 2", "SD", "ESS"])
+        XCTAssertEqual(sound.rows.map { $0[0].text }, ["D, E", "A, B", "A, C"], "the smaller side of each branch, the most frequent first")
+        XCTAssertEqual(sound.rows[0].map { $0.text }, ["D, E", "1", "1", "1", "0", "–"], "a group every tree has: no ESS")
+        XCTAssertEqual(sound.rows[1][1].text, "0.5")
+        XCTAssertEqual(try XCTUnwrap(sound.measures["averageDeviation"]), 0, accuracy: 1e-12)
+        XCTAssertEqual(sound.measures["distinct"], 2)
+        XCTAssertGreaterThan(try XCTUnwrap(sound.measures["topologicalESS"]), 600)
+        XCTAssertTrue(sound.lines[0].hasPrefix("From 1200 of 1200 trees in 2 runs"), sound.lines[0])
+
+        // two runs that do not
+        treeSet.replaceTrees(from: mcmc, with: try run(600, shareOfFirst: 0.9) + run(600, shareOfFirst: 0.1), runLengths: [600, 600])
+        let apart = diagnose.diagnose()
+        XCTAssertEqual(apart.verdict, .doubtful)
+        XCTAssertTrue(apart.headline.contains("the runs disagree on the groups"), apart.headline)
+        XCTAssertGreaterThan(try XCTUnwrap(apart.measures["averageDeviation"]), 0.3)
+        XCTAssertTrue(apart.rows[1][4].flagged, "the standard deviation of the group is shown in red")
+        XCTAssertTrue(apart.lines.contains { $0.hasPrefix(DiagnosisReport.mark + "Average standard deviation") })
+
+        // one run that went from one tree to the other half way: its halves are compared
+        treeSet.replaceTrees(from: mcmc, with: try run(400, shareOfFirst: 1) + run(400, shareOfFirst: 0))
+        let moved = diagnose.diagnose()
+        XCTAssertEqual(moved.columns.map { $0.title }, ["Group of taxa", "Frequency", "First half", "Second half", "SD", "ESS"])
+        XCTAssertEqual(moved.verdict, .doubtful)
+        XCTAssertTrue(moved.headline.contains("the halves of the run disagree on the groups"), moved.headline)
+        XCTAssertTrue(moved.headline.contains("few independent trees"), moved.headline)
+        XCTAssertLessThan(try XCTUnwrap(moved.measures["topologicalESS"]), 20)
+
+        // the burn-in of the Tree Set is left out
+        treeSet.burninFraction = 0.5
+        let late = diagnose.diagnose()
+        XCTAssertTrue(late.headline.hasPrefix("Every tree has the same topology"), late.headline)
+        XCTAssertTrue(late.lines[0].hasPrefix("From 400 of 800 trees in 1 run: the first 50%"), late.lines[0])
+
+        // connected to the tool that summarizes the Tree Set, it looks through it to the set
+        analysis.arrows.removeAll { $0.to === diagnose }
+        XCTAssertEqual(summary.outlets.map { $0.type }, [.treedata, .parameterSamples, .diagnosis])
+        try connect(treeSet, to: summary, .treeSummary)
+        try connect(summary, to: diagnose, .diagnosis)
+        XCTAssertTrue(diagnose.source === treeSet)
+
+        // the thresholds are saved with the tool
+        diagnose.maximumDeviation = 0.02
+        let data = try NSKeyedArchiver.archivedData(withRootObject: analysis!, requiringSecureCoding: false)
+        let restored = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: data) as? Analysis)
+        let again = try XCTUnwrap(restored.tools[3] as? TreeSetDiagnose)
+        XCTAssertEqual(again.maximumDeviation, 0.02)
+        XCTAssertEqual(again.minimumFrequency, 0.10)
+        XCTAssertTrue(again.source === restored.tools[1])
+
+        let window = DiagnosisWindowController(tool: diagnose)
+        XCTAssertEqual(window.headlineLabel.stringValue, late.headline)
+        XCTAssertEqual(window.numberOfRows(in: window.table), late.rows.count)
+    }
+
+    func testTheDiagnoseToolsAreOnThePaletteWithTheirIcons() {
+        for type in [ToolType.numbersetdiagnose, .treesetdiagnose] {
+            XCTAssertTrue(ToolType.allCases.contains(type))
+            XCTAssertNotNil(NSImage(named: type.rawValue), "\(type.rawValue) has no icon")
+        }
+        XCTAssertEqual(ToolType.numbersetdiagnose.descriptiveName, "Number Set Diagnostic Tool")
+        XCTAssertEqual(ToolType.treesetdiagnose.descriptiveName, "Tree Set Diagnostic Tool")
     }
 }

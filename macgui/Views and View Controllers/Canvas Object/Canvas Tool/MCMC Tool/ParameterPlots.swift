@@ -165,7 +165,7 @@ final class JointPlotView: NSView {
 
     private let font = NSFont.systemFont(ofSize: 10)
 
-    private func draw(_ text: String, at point: NSPoint, align: NSTextAlignment = .center, color: NSColor = .secondaryLabelColor, upright: Bool = false) {
+    private func draw(_ text: String, at point: NSPoint, align: NSTextAlignment = .center, color: NSColor = .labelColor, upright: Bool = false) {
         let string = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color])
         let size = string.size()
         if upright {
@@ -318,7 +318,7 @@ final class ComparisonView: NSView {
         return NSSize(width: NSView.noIntrinsicMetric, height: CGFloat(comparison.rows.count) * ComparisonView.rowHeight + 56)
     }
 
-    private func draw(_ text: String, at point: NSPoint, align: NSTextAlignment = .center, color: NSColor = .secondaryLabelColor, font: NSFont? = nil) {
+    private func draw(_ text: String, at point: NSPoint, align: NSTextAlignment = .center, color: NSColor = .labelColor, font: NSFont? = nil) {
         let string = NSAttributedString(string: text, attributes: [.font: font ?? small, .foregroundColor: color])
         let size = string.size()
         var origin = point
@@ -445,7 +445,7 @@ class SamplePlotWindowController: NSWindowController {
 
     /// Put the window together: called once the subclass has its picture.
     func build(scrolls: Bool = false) {
-        captionLabel.textColor = .secondaryLabelColor
+        captionLabel.textColor = .labelColor
         captionLabel.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
         captionLabel.isSelectable = true
         let copy = NSButton(title: "Copy Picture", target: self, action: #selector(copyPicture(_:)))

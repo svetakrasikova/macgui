@@ -39,7 +39,7 @@ class TreeInspectorViewController: NSViewController, iCarouselDelegate, iCarouse
         box.numberOfVisibleItems = 14
         box.alignment = .right
         box.font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
-        box.toolTip = "Go to a tree: type its number, or choose it from the list"
+        box.toolTip = "Go to a tree: type its number, or choose it from the list. Trees of several runs of a chain are numbered by run: 2:15 is tree 15 of run 2."
         box.translatesAutoresizingMaskIntoConstraints = false
         return box
     }()
@@ -115,7 +115,7 @@ class TreeInspectorViewController: NSViewController, iCarouselDelegate, iCarouse
         NSLayoutConstraint.activate([
             treeSelector.topAnchor.constraint(equalTo: view.topAnchor, constant: 12),
             treeSelector.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
-            treeSelector.widthAnchor.constraint(equalToConstant: 84),
+            treeSelector.widthAnchor.constraint(equalToConstant: 104),
             treeSelectorLabel.trailingAnchor.constraint(equalTo: treeSelector.leadingAnchor, constant: -8),
             treeSelectorLabel.centerYAnchor.constraint(equalTo: treeSelector.centerYAnchor),
         ])
@@ -128,8 +128,24 @@ class TreeInspectorViewController: NSViewController, iCarouselDelegate, iCarouse
         guard !trees.isEmpty, let carousel = Carousel else { return }
         // (not while the user is typing a number in it)
         if treeSelector.currentEditor() == nil || view.window?.firstResponder !== treeSelector.currentEditor() {
-            treeSelector.stringValue = "\(min(max(carousel.currentItemIndex, 0), trees.count - 1) + 1)"
+            treeSelector.stringValue = treeLabel(at: min(max(carousel.currentItemIndex, 0), trees.count - 1))
         }
+    }
+
+    /// How a tree is named in the selector: its number, or, among trees of several runs of a
+    /// chain, its run and its number in that run ("2:15").
+    func treeLabel(at index: Int) -> String {
+        if let place = runPlace(ofTreeAt: index) { return "\(place.run):\(place.place)" }
+        return "\(index + 1)"
+    }
+
+    /// The number (from 1) of the tree that is named so: "15", or "2:15" for tree 15 of run 2.
+    func treeNumber(named text: String) -> Int? {
+        let parts = text.split(separator: ":", omittingEmptySubsequences: false).map { Int($0.trimmingCharacters(in: .whitespaces)) }
+        if parts.count == 1, let number = parts[0] { return number }
+        guard parts.count == 2, let run = parts[0], let place = parts[1],
+              let index = (view.window?.windowController as? TreeInspectorWindowController)?.indexOfRunPlace?(run, place) else { return nil }
+        return index + 1
     }
     
     /// Bring a tree to the middle, by its number (counted from 1). A number
@@ -140,7 +156,7 @@ class TreeInspectorViewController: NSViewController, iCarouselDelegate, iCarouse
         let index = min(max(number, 1), trees.count) - 1
         // a short way is scrolled, so that the eye can follow; a long way is jumped
         carousel.scrollToItem(at: index, animated: abs(index - carousel.currentItemIndex) <= 12)
-        treeSelector.stringValue = "\(index + 1)"
+        treeSelector.stringValue = treeLabel(at: index)
         updatePositionLabel()
         return index + 1
     }
@@ -148,12 +164,12 @@ class TreeInspectorViewController: NSViewController, iCarouselDelegate, iCarouse
     /// A number was typed and Return pressed, or a number was chosen from the list.
     @objc func treeNumberEntered(_ sender: Any?) {
         let text = treeSelector.stringValue.trimmingCharacters(in: .whitespaces)
-        if let number = Int(text) {
+        if let number = treeNumber(named: text) {
             goToTree(number: number)
         } else {
             // not a number: put back the tree that is showing
             NSSound.beep()
-            treeSelector.stringValue = "\(min(max(Carousel.currentItemIndex, 0), max(trees.count - 1, 0)) + 1)"
+            treeSelector.stringValue = treeLabel(at: min(max(Carousel.currentItemIndex, 0), max(trees.count - 1, 0)))
         }
         view.window?.makeFirstResponder(Carousel)
     }
@@ -163,11 +179,11 @@ class TreeInspectorViewController: NSViewController, iCarouselDelegate, iCarouse
     }
     
     func comboBox(_ comboBox: NSComboBox, objectValueForItemAt index: Int) -> Any? {
-        return "\(index + 1)"
+        return treeLabel(at: index)
     }
     
     func comboBox(_ comboBox: NSComboBox, indexOfItemWithStringValue string: String) -> Int {
-        guard let number = Int(string), number >= 1, number <= trees.count else { return NSNotFound }
+        guard let number = treeNumber(named: string), number >= 1, number <= trees.count else { return NSNotFound }
         return number - 1
     }
     
@@ -204,10 +220,24 @@ class TreeInspectorViewController: NSViewController, iCarouselDelegate, iCarouse
         return isBurnin(min(max(carousel.currentItemIndex, 0), trees.count - 1))
     }
     
-    /// The text for the tree in the middle: its number and the number of trees.
+    /// Whether the tree in the middle is of a run that the Tree Set does not pass on.
+    var currentTreeIsLeftOut: Bool {
+        guard !trees.isEmpty, let carousel = Carousel,
+              let isLeftOut = (view.window?.windowController as? TreeInspectorWindowController)?.isLeftOut else { return false }
+        return isLeftOut(min(max(carousel.currentItemIndex, 0), trees.count - 1))
+    }
+
+    /// Which run of a chain a tree is of, and where in it, if the trees are of several runs.
+    func runPlace(ofTreeAt index: Int) -> (run: Int, place: Int, length: Int)? {
+        return (view.window?.windowController as? TreeInspectorWindowController)?.runPlace?(index)
+    }
+
+    /// The text for the tree in the middle: its number and the number of trees; with trees of
+    /// several runs, the run and its number in that run.
     var positionText: String {
         guard !trees.isEmpty else { return "" }
         let current = min(max(Carousel?.currentItemIndex ?? 0, 0), trees.count - 1)
+        if let place = runPlace(ofTreeAt: current) { return "Run \(place.run): \(place.place)/\(place.length)" }
         return "\(current + 1)/\(trees.count)"
     }
     
@@ -241,9 +271,11 @@ class TreeInspectorViewController: NSViewController, iCarouselDelegate, iCarouse
         positionLabel.stringValue = positionText
         positionLabel.isHidden = trees.isEmpty
         // the number of a tree of the burn-in is grey
-        let inBurnin = currentTreeIsBurnin
-        positionLabel.textColor = inBurnin ? TreeInspectorViewController.burninColor : .white
-        positionLabel.toolTip = inBurnin ? "This tree is in the burn-in set on the Tree Set tool: it is not passed on to a Tree Set Summary tool." : nil
+        // (and that of a tree of a run that is not passed on)
+        let inBurnin = currentTreeIsBurnin, leftOut = currentTreeIsLeftOut
+        positionLabel.textColor = inBurnin || leftOut ? TreeInspectorViewController.burninColor : .white
+        positionLabel.toolTip = leftOut ? "This tree is of a run that the Tree Set tool does not pass on: another run was chosen there."
+            : (inBurnin ? "This tree is in the burn-in set on the Tree Set tool: it is not passed on to a Tree Set Summary tool." : nil)
         positionLabel.sizeToFit()
         
         // the tree in the middle is centred in the carousel, at its own size;
@@ -299,6 +331,7 @@ class TreeInspectorViewController: NSViewController, iCarouselDelegate, iCarouse
         var title = "Tree"
         if let index = trees.firstIndex(where: { $0 === tree }) {
             title = "Tree \(index + 1) of \(trees.count)"
+            if let place = runPlace(ofTreeAt: index) { title = "Run \(place.run), tree \(place.place) of \(place.length)" }
             if abs(tree.weight - 1) > 1e-9 { title += String(format: " (weight %.3g)", tree.weight) }
         }
         let controller = TreeCloseUpWindowController(tree: shown, title: title, options: options)

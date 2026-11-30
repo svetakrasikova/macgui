@@ -221,6 +221,17 @@ class ModelToolWindowController: InspectorWindowController {
     }
     
     /// Write the model as a Rev script, in a folder with the alignments it reads.
+    /// Open the window the graph of the model is printed from (the Print button of the toolbar).
+    @IBAction func printModel(_ sender: Any?) {
+        guard let model = self.tool as? Model else { return }
+        ModelPrintWindowController.show(model: model, title: model.analysis.name)
+    }
+
+    /// Print in the File menu, while the Model Tool is in front.
+    @IBAction func printDocument(_ sender: Any?) {
+        printModel(sender)
+    }
+
     @IBAction func exportRev(_ sender: Any?) {
         guard let model = self.tool as? Model, let window = self.window else { return }
         do {

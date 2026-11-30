@@ -56,7 +56,7 @@ class OutgroupChooser: FormSheetController {
         let none = NSButton(title: "Clear", target: self, action: #selector(clear(_:)))
         none.controlSize = .small
         let hint = NSTextField(labelWithString: "With none ticked, the outgroup is \(fallback).")
-        hint.textColor = .secondaryLabelColor
+        hint.textColor = .labelColor
         hint.lineBreakMode = .byTruncatingTail
         hint.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let foot = NSStackView(views: [none, hint])

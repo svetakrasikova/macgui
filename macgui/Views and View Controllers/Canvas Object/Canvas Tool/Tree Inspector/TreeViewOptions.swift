@@ -27,9 +27,9 @@ final class TreeViewOptions {
     static func branchLengthCheckbox(target: AnyObject, action: Selector, onDark: Bool) -> NSButton {
         let box = NSButton(checkboxWithTitle: "Branch lengths to scale", target: target, action: action)
         box.toolTip = "Draw each branch as long as its length says. Without it, every tip is drawn at the same height."
-        if onDark {
-            box.attributedTitle = NSAttributedString(string: box.title, attributes: [.foregroundColor: NSColor.white, .font: NSFont.systemFont(ofSize: NSFont.systemFontSize)])
-        }
+        // drawn for the background it is on, whatever the appearance of the system: white on the
+        // dark of the viewer, black on the white of the close-up (and dimmed only when it cannot be used)
+        box.appearance = NSAppearance(named: onDark ? .darkAqua : .aqua)
         box.translatesAutoresizingMaskIntoConstraints = false
         return box
     }

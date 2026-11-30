@@ -101,7 +101,7 @@ class NumberTablesWindowController: NSWindowController, NSTableViewDataSource, N
         popup.addItems(withTitles: tables.map { $0.fileName })
         popup.target = self
         popup.action = #selector(tableChosen(_:))
-        summary.textColor = .secondaryLabelColor
+        summary.textColor = .labelColor
         tableView.dataSource = self
         tableView.delegate = self
         tableView.usesAlternatingRowBackgroundColors = true
@@ -192,7 +192,7 @@ class NumberTablesWindowController: NSWindowController, NSTableViewDataSource, N
         let field = NSTextField(labelWithString: text)
         field.alignment = .right
         field.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
-        if column.identifier.rawValue == "row" { field.textColor = .secondaryLabelColor }
+        if column.identifier.rawValue == "row" { field.textColor = .labelColor }
         return field
     }
 }

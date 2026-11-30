@@ -26,6 +26,37 @@ extension Tree {
         }
         return text(root) + ";"
     }
+
+    /// A tree without a root, written so that a tip is the first thing in it: the same tree
+    /// (the same branches, of the same lengths), set down from a node that has a tip beside it.
+    ///
+    /// RevBayes' dnBranchRateTree takes the first group written in a sampled tree as an
+    /// outgroup, and gives the tree no probability at all if that group is the one it has
+    /// just undone at the root of the time tree, although the two trees are the same. A single
+    /// tip is in every tree, so a sampled tree that is written tip first is always counted.
+    /// A tree with a root of its own (two branches at its root) is written as it is.
+    var newickTipFirst: String {
+        guard root.descendants.count >= 3 else { return newick }
+        let nodes = tSequence
+        // the node the tree is written from: the root if it has a tip, or else the first node that has one
+        guard let start = ([root] + nodes).first(where: { node in node.descendants.contains { $0.isLeaf } }) else { return newick }
+        let hasLengths = nodes.contains { $0.ancestor != nil && $0.branchLength != 0 }
+        /// What is beyond a node, coming to it from one of its neighbours, with the length of the branch between the two.
+        func text(_ node: Node, from previous: Node?) -> String {
+            var beyond = node.descendants.filter { $0 !== previous }
+            if let ancestor = node.ancestor, ancestor !== previous { beyond.append(ancestor) }
+            if previous == nil, let tip = beyond.firstIndex(where: { $0.isLeaf && $0.ancestor === node }) {
+                beyond.insert(beyond.remove(at: tip), at: 0)
+            }
+            var result = beyond.isEmpty ? TreeFileReader.plainName(node.name) : "(" + beyond.map { text($0, from: node) }.joined(separator: ",") + ")"
+            if hasLengths, let previous = previous {
+                // (the branch is that of whichever of the two is the descendant of the other)
+                result += ":\(node.ancestor === previous ? node.branchLength : previous.branchLength)"
+            }
+            return result
+        }
+        return text(start, from: nil) + ";"
+    }
 }
 
 extension TypeBundle {

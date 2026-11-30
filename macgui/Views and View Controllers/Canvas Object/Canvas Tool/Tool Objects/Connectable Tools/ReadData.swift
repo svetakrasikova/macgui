@@ -30,7 +30,33 @@ class ReadData: DataTool {
     }
     
     
-    func openFileBrowser() {
+    /// Take the data away, leaving the tool connected as it is: the tools after it are left
+    /// without data too, until files are read into the tool again.
+    func removeData() {
+        unalignedDataMatrices = []
+        alignedDataMatrices = []
+        propagateData()
+    }
+
+    /// The information button: read files into the tool. A tool that has data asks first
+    /// whether to read other files in their place, or to take the data away.
+    func readOrRemoveData() {
+        guard !dataMatrices.isEmpty else { openFileBrowser(); return }
+        let alert = NSAlert()
+        let count = dataMatrices.count
+        alert.messageText = "The tool has \(count == 1 ? "a data matrix" : "\(count) data matrices")."
+        alert.informativeText = "Reading files replaces the data on the tool. Removing the data leaves the tool empty but connected as it is: an analysis saved so can be given to others, who read their own data into the tool."
+        alert.addButton(withTitle: "Read Files…")
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Remove Data")
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: openFileBrowser(replacingWithoutAsking: true)
+        case .alertThirdButtonReturn: removeData()
+        default: break
+        }
+    }
+
+    func openFileBrowser(replacingWithoutAsking: Bool = false) {
         let panel = NSOpenPanel()
         let textType : UInt32 = UInt32(NSHFSTypeCodeFromFileType("TEXT"))
         panel.allowedFileTypes = ["nex", "phy", "fasta", "fas", "in", "tsv", "csv", "txt", NSFileTypeForHFSTypeCode(textType)]
@@ -44,7 +70,7 @@ class ReadData: DataTool {
             if result == .OK {
                 let chosen = panel.urls
                 guard !chosen.isEmpty else { return }
-                if !self.unalignedDataMatrices.isEmpty {
+                if !self.unalignedDataMatrices.isEmpty && !replacingWithoutAsking {
                     let alert = NSAlert()
                     alert.messageText = "Warning: Do you want to overwrite the data currently on this tool?"
                     alert.informativeText = "Reading in data will delete the information currently on this tool."

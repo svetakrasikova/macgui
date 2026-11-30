@@ -16,6 +16,12 @@ class TreeInspectorWindowController: NSWindowController {
     var trees: [Tree]?
     /// Says of a tree, by its place in the list, whether it is in the burn-in of its run.
     var isBurnin: ((Int) -> Bool)?
+    /// Says of a tree whether it is of a run the Tree Set does not pass on.
+    var isLeftOut: ((Int) -> Bool)?
+    /// Says of a tree which run of a chain it is of, where it is in that run, and how long the run is (if there are several runs).
+    var runPlace: ((Int) -> (run: Int, place: Int, length: Int)?)?
+    /// Gives the place in the list of the tree at a place in a run (both from 1).
+    var indexOfRunPlace: ((Int, Int) -> Int?)?
     /// Gives the tree to draw for a tree of the list: the tree rooted as it is to be shown.
     var displayTree: ((Tree) -> Tree)?
     /// How the trees are drawn.

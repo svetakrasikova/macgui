@@ -89,7 +89,7 @@ class ModelVariableController: ModelPaletteItemController {
             return
         }
         label.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
-        label.textColor = NSColor.secondaryLabelColor
+        label.textColor = NSColor.labelColor
         label.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(1), for: NSLayoutConstraint.Orientation.horizontal)
         distributionParametersStackView.addArrangedSubview(label)
         alternativeLabel = label
