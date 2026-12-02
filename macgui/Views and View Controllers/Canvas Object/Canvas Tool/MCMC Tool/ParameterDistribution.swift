@@ -621,6 +621,26 @@ struct ParameterDistribution {
 
     // MARK: Saying it
 
+    /// What is said of the density where the pointer is: the value of the parameter there, the
+    /// density of the samples and, in parentheses, that of the prior, if the model gives one that
+    /// can be drawn: "0.0123: density 4.56 (prior 1.00)". Both are on the scale of the picture: on
+    /// a logarithmic axis they are densities of the logarithm (to the base 10) of the parameter,
+    /// not of the parameter, and are called that.
+    /// - Parameter at: a place on the horizontal axis (the logarithm, on a logarithmic axis).
+    /// - Returns: the text, and the place on the axis of the point of the curve it is about.
+    func densityReadout(near at: Double) -> (text: String, x: Double)? {
+        guard let index = curve.indices.min(by: { abs(curve[$0].x - at) < abs(curve[$1].x - at) }) else { return nil }
+        let point = curve[index]
+        let value = isLog ? pow(10, point.x) : point.x
+        let what = isLog ? "density of log\u{2081}\u{2080}" : "density"
+        var text = "\(ParameterDistribution.format(value)): \(what) \(ParameterDistribution.format(point.y, digits: 3))"
+        // (the prior is on the grid of the curve)
+        if index < priorCurve.count, priorCurve[index].y.isFinite {
+            text += " (prior \(ParameterDistribution.format(priorCurve[index].y, digits: 3)))"
+        }
+        return (text, point.x)
+    }
+
     static func format(_ value: Double, digits: Int = 4) -> String {
         return value.isNaN ? "–" : String(format: "%.\(digits)g", value)
     }
@@ -1033,9 +1053,8 @@ final class ParameterDistributionView: NSView {
         drawCentre(d, in: plot, x: x)
         if let pointer = pointer, plot.contains(pointer), !d.curve.isEmpty {
             let at = d.low + Double((pointer.x - plot.minX) / plot.width) * (d.high - d.low)
-            if let nearest = d.curve.min(by: { abs($0.x - at) < abs($1.x - at) }) {
-                let value = d.isLog ? pow(10, nearest.x) : nearest.x
-                drawReadout("\(ParameterDistribution.format(value)): density \(ParameterDistribution.format(nearest.y, digits: 3))", at: x(nearest.x), in: plot)
+            if let readout = d.densityReadout(near: at) {
+                drawReadout(readout.text, at: x(readout.x), in: plot)
             }
         }
     }

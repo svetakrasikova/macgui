@@ -686,6 +686,75 @@ class SummaryToolTests: XCTestCase {
         try bitmap.representation(using: .png, properties: [:])?.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("distribution-\(name).png"))
     }
 
+    /// The curve drawn for a parameter is a density: the area under it is one (or, where some of
+    /// the samples are at a fixed value, the share of the samples that are not).
+    func testTheDensityOfAParameterIntegratesToOne() throws {
+        func area(_ curve: [(x: Double, y: Double)]) -> Double {
+            return zip(curve, curve.dropFirst()).reduce(0) { $0 + ($1.1.x - $1.0.x) * ($1.0.y + $1.1.y) / 2 }
+        }
+        // any real number
+        let real = bell(6000, mean: -1, sd: 2.5, seed: 11)
+        var d = ParameterDistribution.make(of: ParameterTrace(name: "mu", runs: [real]), burninFraction: 0)
+        XCTAssertEqual(d.kind, .real)
+        XCTAssertEqual(area(d.curve), 1, accuracy: 0.005)
+        // a positive number, with much of it against zero (what is smeared below zero is put back)
+        let positive = bell(6000, mean: 0, sd: 1, seed: 12).map { abs($0) * 0.3 + 1e-9 }
+        d = ParameterDistribution.make(of: ParameterTrace(name: "rate", runs: [positive]), burninFraction: 0)
+        XCTAssertEqual(d.kind, .positive)
+        XCTAssertGreaterThanOrEqual(d.low, 0)
+        XCTAssertEqual(area(d.curve), 1, accuracy: 0.005)
+        // the same by its logarithm: a density of the logarithm
+        d = ParameterDistribution.make(of: ParameterTrace(name: "rate", runs: [positive.map { $0 + 0.05 }]), burninFraction: 0, logScale: true)
+        XCTAssertTrue(d.isLog)
+        XCTAssertEqual(area(d.curve), 1, accuracy: 0.005)
+        // a probability, against both of its ends
+        let share = bell(6000, mean: 0, sd: 1, seed: 13).map { 1 / (1 + exp(-3 * $0)) }
+        d = ParameterDistribution.make(of: ParameterTrace(name: "pi", runs: [share]), burninFraction: 0, hint: ParameterHint(kind: .probability))
+        XCTAssertEqual(d.low, 0); XCTAssertEqual(d.high, 1)
+        XCTAssertEqual(area(d.curve), 1, accuracy: 0.005)
+        // several runs: each run's curve is a density too
+        d = ParameterDistribution.make(of: ParameterTrace(name: "mu", runs: [bell(3000, mean: 0, sd: 1, seed: 14), bell(3000, mean: 0.2, sd: 1, seed: 15)]), burninFraction: 0)
+        XCTAssertEqual(d.runCurves.count, 2)
+        for run in d.runCurves { XCTAssertEqual(area(run), 1, accuracy: 0.005) }
+        // a quarter of the samples at a fixed value: the curve holds the other three quarters
+        let jumping = bell(6000, mean: 3, sd: 0.5, seed: 16).enumerated().map { $0.offset % 4 == 0 ? 1.0 : $0.element }
+        d = ParameterDistribution.make(of: ParameterTrace(name: "kappa", runs: [jumping]), burninFraction: 0)
+        XCTAssertEqual(try XCTUnwrap(d.pointMass).probability, 0.25, accuracy: 1e-9)
+        XCTAssertEqual(area(d.curve), 0.75, accuracy: 0.005)
+        // and the histogram is a density as well
+        XCTAssertEqual(d.bins.reduce(0) { $0 + ($1.upper - $1.lower) * $1.density }, 0.75, accuracy: 1e-9)
+    }
+
+    /// Where the pointer is over the density, the density of the samples is given and, in
+    /// parentheses, that of the prior, if there is one to give.
+    func testTheReadoutGivesTheDensityAndThePrior() throws {
+        let samples = bell(6000, mean: 0, sd: 1, seed: 21).map { abs($0) * 0.2 + 0.01 }
+        let trace = ParameterTrace(name: "rate", runs: [samples])
+        // no prior that can be drawn: the density alone
+        var d = ParameterDistribution.make(of: trace, burninFraction: 0)
+        var readout = try XCTUnwrap(d.densityReadout(near: 0.1))
+        XCTAssertEqual(readout.x, 0.1, accuracy: (d.high - d.low) / 200)
+        let density = try XCTUnwrap(d.curve.first { $0.x == readout.x }).y
+        XCTAssertEqual(readout.text, "\(ParameterDistribution.format(readout.x)): density \(ParameterDistribution.format(density, digits: 3))")
+        XCTAssertFalse(readout.text.contains("prior"))
+        // an exponential prior: its density at the same place, in parentheses
+        d = ParameterDistribution.make(of: trace, burninFraction: 0, hint: ParameterHint(prior: .exponential(rate: 10, offset: 0)))
+        readout = try XCTUnwrap(d.densityReadout(near: 0.1))
+        let prior = 10 * exp(-10 * readout.x)
+        XCTAssertTrue(readout.text.hasSuffix(" (prior \(ParameterDistribution.format(prior, digits: 3)))"), readout.text)
+        XCTAssertTrue(readout.text.hasPrefix("\(ParameterDistribution.format(readout.x)): density "), readout.text)
+        // by its logarithm: the value is the parameter's, the densities are those of the logarithm, and are called that
+        d = ParameterDistribution.make(of: trace, burninFraction: 0, hint: ParameterHint(prior: .exponential(rate: 10, offset: 0)), logScale: true)
+        XCTAssertTrue(d.isLog)
+        readout = try XCTUnwrap(d.densityReadout(near: log10(0.1)))
+        let value = pow(10, readout.x)
+        let priorOfLog = 10 * exp(-10 * value) * value * log(10)
+        XCTAssertTrue(readout.text.hasPrefix("\(ParameterDistribution.format(value)): density of log\u{2081}\u{2080} "), readout.text)
+        XCTAssertTrue(readout.text.hasSuffix(" (prior \(ParameterDistribution.format(priorOfLog, digits: 3)))"), readout.text)
+        // nothing to say where there is no curve
+        XCTAssertNil(ParameterDistribution().densityReadout(near: 0))
+    }
+
     func testTheDistributionOfAParameterIsWorkedOutByTheKindOfNumberItIs() throws {
         // a real number, of two runs that agree: a density that is a density
         let real = ParameterTrace(name: "mu", runs: [bell(4000, mean: 2, sd: 1, seed: 1), bell(4000, mean: 2, sd: 1, seed: 2)])
