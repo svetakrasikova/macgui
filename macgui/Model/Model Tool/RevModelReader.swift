@@ -3005,6 +3005,8 @@ class RevModelReader {
             return true
         case "run":
             if let generations = count(arguments, named: ["generations"], place: 0), generations > 0 { result.analysis.generations = generations }
+            // (the state of the chain written as it runs: checkpointFile="output/x.state", checkpointInterval=100)
+            if let every = count(arguments, named: ["checkpointInterval"]), every >= 1 { result.analysis.checkpointEvery = every }
             // (how scripts for older versions of RevBayes left the data out)
             if let given = arguments.first(where: { $0.label == "underPrior" })?.value, case .bool(true)? = evaluate(given) { result.analysis.ignoresData = true }
             return generations(of: base)

@@ -768,6 +768,80 @@ class MCMCToolTests: XCTestCase {
         XCTAssertFalse(mcmc.ignoresData)
     }
 
+    func testARunIsTakenUpAgainFromItsCheckpoint() throws {
+        try buildGTRGamma()
+        mcmc.generations = 300
+        mcmc.burnin = 50
+        mcmc.sampleEvery = 10
+        func run(resuming: Bool = false) -> MCMC.RunOutcome {
+            let finished = expectation(description: "the analysis finishes")
+            var outcome = MCMC.RunOutcome.stopped
+            mcmc.run(resuming: resuming) { result in
+                outcome = result
+                finished.fulfill()
+            }
+            wait(for: [finished], timeout: 240)
+            return outcome
+        }
+        func iterations() throws -> [Int] {
+            let log = try String(contentsOf: try XCTUnwrap(mcmc.outputDirectory).appendingPathComponent("samples.log"), encoding: .utf8)
+            return log.components(separatedBy: "\n").compactMap { Int($0.components(separatedBy: "\t")[0]) }
+        }
+        // no checkpoint is written unless it is asked for
+        XCTAssertFalse(try mcmc.script(outputDirectory: directory).text.contains("checkpoint"))
+        XCTAssertNil(mcmc.checkpointGeneration)
+        XCTAssertFalse(mcmc.canResume)
+
+        // the state of the chain every hundred generations
+        mcmc.checkpointEvery = 100
+        let text = try mcmc.script(outputDirectory: directory).text
+        XCTAssertTrue(text.contains("mymcmc.run(generations=300, checkpointFile=\"\(directory.appendingPathComponent("samples.state").path)\", checkpointInterval=100)"), text)
+        XCTAssertEqual(run(), .finished, mcmc.log)
+        XCTAssertEqual(mcmc.checkpointGeneration, 300)
+        XCTAssertEqual(try iterations(), Array(stride(from: 0, through: 300, by: 10)))
+        XCTAssertFalse(mcmc.canResume, "the chain has run its length")
+        let folder = try XCTUnwrap(mcmc.outputDirectory)
+
+        // a longer chain is asked for: the run goes on from where its state was written, in the same files
+        mcmc.generations = 600
+        XCTAssertTrue(mcmc.canResume)
+        XCTAssertEqual(run(resuming: true), .finished, mcmc.log)
+        XCTAssertEqual(mcmc.outputDirectory, folder, "the files of the run are kept and added to")
+        XCTAssertTrue(mcmc.log.contains("Taken up again from the state written at generation 300 of 600"), mcmc.log)
+        XCTAssertFalse(mcmc.log.contains("mymcmc.burnin(") && mcmc.log.contains("Burn-in: generation"), "no burn-in a second time")
+        XCTAssertEqual(try iterations(), Array(stride(from: 0, through: 600, by: 10)), "every generation sampled once, in order")
+        XCTAssertEqual(mcmc.readSampledTreesByRun().first?.count, 61)
+        XCTAssertEqual(mcmc.checkpointGeneration, 600)
+
+        // a run of the whole analysis takes it up when that is asked for in the tool's window, once
+        mcmc.generations = 800
+        let windowController = MCMCWindowController(tool: mcmc)
+        windowController.showWindow(nil)
+        defer { windowController.close() }
+        func buttons(in view: NSView) -> [NSButton] {
+            return view.subviews.flatMap { ($0 as? NSButton).map { [$0] } ?? buttons(in: $0) }
+        }
+        let box = try XCTUnwrap(buttons(in: try XCTUnwrap(windowController.window?.contentView)).first { $0.title.hasPrefix("Continue the last run") })
+        XCTAssertTrue(box.isEnabled)
+        XCTAssertEqual(box.title, "Continue the last run from its checkpoint (generation 600)")
+        box.performClick(nil)
+        XCTAssertTrue(mcmc.resumesNextRun)
+        XCTAssertEqual(run(resuming: mcmc.resumesNextRun && mcmc.canResume), .finished, mcmc.log)
+        XCTAssertFalse(mcmc.resumesNextRun, "asked for one run at a time")
+        XCTAssertEqual(try iterations().last, 800)
+        XCTAssertEqual(try iterations().count, 81)
+
+        // a run that is not taken up starts afresh, in a folder of its own
+        XCTAssertEqual(run(), .finished, mcmc.log)
+        XCTAssertNotEqual(mcmc.outputDirectory, folder)
+        XCTAssertEqual(try iterations(), Array(stride(from: 0, through: 800, by: 10)))
+
+        // kept with the document
+        let data = try NSKeyedArchiver.archivedData(withRootObject: analysis!, requiringSecureCoding: false)
+        let restored = try XCTUnwrap((NSKeyedUnarchiver.unarchiveObject(with: data) as? Analysis)?.tools.compactMap { $0 as? MCMC }.first)
+        XCTAssertEqual(restored.checkpointEvery, 100)
+    }
+
     func testSettingsAreSavedWithTheDocument() throws {
         mcmc.generations = 5000
         mcmc.burnin = 250

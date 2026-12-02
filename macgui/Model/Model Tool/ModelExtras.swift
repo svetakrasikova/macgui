@@ -342,6 +342,8 @@ class RevAnalysisSettings: NSObject, NSCoding {
     var checkEvery: Int?
     /// Whether the script leaves the data out, to sample the priors alone (mymodel.ignoreAllData()).
     var ignoresData: Bool?
+    /// Every how many generations the script has the state of its chain written (checkpointInterval).
+    var checkpointEvery: Int?
     /// How often the parameters (mnModel), the tree (mnFile) and the progress line (mnScreen) are recorded.
     var parametersEvery: Int?
     var treesEvery: Int?
@@ -362,7 +364,7 @@ class RevAnalysisSettings: NSObject, NSCoding {
     var isEmpty: Bool {
         return generations == nil && burnin == nil && runs == nil && parametersEvery == nil && treesEvery == nil
             && screenEvery == nil && customMonitors.isEmpty && jointMoves.isEmpty && treeSummaries.isEmpty && marginal.isEmpty && predictiveThinning == nil
-            && (chains ?? 1) <= 1 && stopAtESS == nil && stopAtPSRF == nil && stopAfterMinutes == nil && ignoresData != true
+            && (chains ?? 1) <= 1 && stopAtESS == nil && stopAtPSRF == nil && stopAfterMinutes == nil && ignoresData != true && checkpointEvery == nil
     }
 
     override init() {
@@ -375,7 +377,7 @@ class RevAnalysisSettings: NSObject, NSCoding {
 
     func encode(with coder: NSCoder) {
         for (key, value) in [("generations", generations), ("burnin", burnin), ("tuningInterval", tuningInterval), ("runs", runs),
-                             ("chains", chains), ("swapEvery", swapEvery), ("checkEvery", checkEvery),
+                             ("chains", chains), ("swapEvery", swapEvery), ("checkEvery", checkEvery), ("checkpointEvery", checkpointEvery),
                              ("parametersEvery", parametersEvery), ("treesEvery", treesEvery), ("screenEvery", screenEvery), ("predictiveThinning", predictiveThinning)] {
             coder.encode(value.map { NSNumber(value: $0) }, forKey: key)
         }
@@ -403,6 +405,7 @@ class RevAnalysisSettings: NSObject, NSCoding {
         stopAfterMinutes = (coder.decodeObject(forKey: "stopAfterMinutes") as? NSNumber)?.doubleValue
         checkEvery = RevAnalysisSettings.number(coder, "checkEvery")
         ignoresData = (coder.decodeObject(forKey: "ignoresData") as? NSNumber)?.boolValue
+        checkpointEvery = RevAnalysisSettings.number(coder, "checkpointEvery")
         parametersEvery = RevAnalysisSettings.number(coder, "parametersEvery")
         treesEvery = RevAnalysisSettings.number(coder, "treesEvery")
         screenEvery = RevAnalysisSettings.number(coder, "screenEvery")

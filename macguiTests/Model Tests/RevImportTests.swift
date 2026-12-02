@@ -1337,6 +1337,8 @@ class RevImportTests: XCTestCase {
         """)
         XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
         XCTAssertEqual(imported.analysis.runs, 2)
+        XCTAssertNil(imported.analysis.checkpointEvery)
+        XCTAssertEqual(model.readRev("rate ~ dnExponential(10)\nmymodel = model(rate)\nmymcmc = mcmc(mymodel, monitors, moves)\nmymcmc.run(generations=1000, checkpointFile=\"output/x.state\", checkpointInterval=250)\n").analysis.checkpointEvery, 250)
         XCTAssertEqual(imported.analysis.chains, 6)
         XCTAssertEqual(imported.analysis.heatStep, 0.05)
         XCTAssertEqual(imported.analysis.swapEvery, 3)

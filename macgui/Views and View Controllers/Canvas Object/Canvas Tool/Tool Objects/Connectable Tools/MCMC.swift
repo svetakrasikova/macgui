@@ -94,6 +94,42 @@ class MCMC: DataTool {
         didSet { settingsDidChange() }
     }
 
+    // MARK: Checkpoints
+
+    /// Every how many generations the state of the chain is written to a file, from which the run
+    /// can be taken up again after it was stopped (or the application was); 0 for never.
+    dynamic var checkpointEvery: Int = 0 {
+        didSet { settingsDidChange() }
+    }
+
+    static let checkpointFileName = "\(MCMC.outputPrefix).state"
+
+    /// Asked for in the tool's window: the next time the analysis is run, the last run is taken up
+    /// again from its checkpoint, if it can be. It is asked for one run at a time.
+    dynamic var resumesNextRun = false
+
+    /// The generation the chain of the last run was at when its state was last written, if the
+    /// files of that run are still there: where the run can be taken up from. (RevBayes writes it
+    /// beside the state, in a file of its own for each run.)
+    var checkpointGeneration: Int? {
+        guard let directory = outputDirectory else { return nil }
+        for name in ["\(MCMC.outputPrefix)_mcmc.state", "\(MCMC.outputPrefix)_run_1_mcmc.state"] {
+            guard let text = try? String(contentsOf: directory.appendingPathComponent(name), encoding: .utf8) else { continue }
+            for line in text.components(separatedBy: "\n") {
+                let parts = line.components(separatedBy: " = ")
+                if parts.count == 2, parts[0] == "iter", let generation = Int(parts[1].trimmingCharacters(in: .whitespaces)), generation > 0 { return generation }
+            }
+        }
+        return nil
+    }
+
+    /// Whether the last run can be taken up from its checkpoint: it is not running, its state was
+    /// written, and there are generations left to run.
+    var canResume: Bool {
+        guard !isRunning, let generation = checkpointGeneration else { return false }
+        return generation < max(generations, 1)
+    }
+
     // MARK: Stopping rules
 
     /// The chain is stopped before its last generation once the smallest effective sample size among
@@ -430,7 +466,7 @@ class MCMC: DataTool {
 
     /// Whether the settings are still those a new MCMC Tool has: nothing the user chose would be lost by replacing them.
     var hasDefaultSettings: Bool {
-        return generations == 10000 && burnin == 1000 && runs == 1 && chains == 1 && !hasStoppingRules && !ignoresData && tuningInterval == 0 && jointMoves.isEmpty && customMonitors.isEmpty && !marginal.isEnabled && !simulatesFromPosterior
+        return generations == 10000 && burnin == 1000 && runs == 1 && chains == 1 && !hasStoppingRules && !ignoresData && checkpointEvery == 0 && tuningInterval == 0 && jointMoves.isEmpty && customMonitors.isEmpty && !marginal.isEnabled && !simulatesFromPosterior
     }
 
     /// Take up what a script says of the analysis: the length of the chain and its burn-in, the
@@ -449,6 +485,7 @@ class MCMC: DataTool {
         if let value = settings.stopAfterMinutes, value > 0 { stopAfterMinutes = value }
         if let value = settings.checkEvery, value >= 1 { checkEvery = value }
         if let value = settings.ignoresData { ignoresData = value }
+        if let value = settings.checkpointEvery, value >= 1 { checkpointEvery = value }
         if let value = settings.parametersEvery, value >= 1 { monitor(.parameters).every = value }
         if let value = settings.treesEvery, value >= 1 { monitor(.trees).every = value }
         if let value = settings.screenEvery, value >= 1 { monitor(.screen).every = value }
@@ -538,6 +575,7 @@ class MCMC: DataTool {
                 checkEvery = max(aDecoder.decodeInteger(forKey: "checkEvery"), 1)
             }
             ignoresData = aDecoder.decodeBool(forKey: "ignoresData")
+            checkpointEvery = max(aDecoder.decodeInteger(forKey: "checkpointEvery"), 0)
             if let monitors = aDecoder.decodeObject(forKey: Key.monitors.rawValue) as? [MonitorSetting], !monitors.isEmpty {
                 self.monitors = monitors
             } else {
@@ -587,6 +625,7 @@ class MCMC: DataTool {
         coder.encode(stopAfterMinutes, forKey: "stopAfterMinutes")
         coder.encode(checkEvery, forKey: "checkEvery")
         coder.encode(ignoresData, forKey: "ignoresData")
+        coder.encode(checkpointEvery, forKey: "checkpointEvery")
         coder.encode(sampleEvery, forKey: Key.sampleEvery.rawValue)
         coder.encode(monitors, forKey: Key.monitors.rawValue)
         coder.encode(moves, forKey: Key.moves.rawValue)
@@ -677,6 +716,9 @@ class MCMC: DataTool {
         /// If the chain may stop early because it has converged: every how many generations RevBayes
         /// looks, how often the parameters are recorded, and the file of the first run's parameters.
         var convergenceCheck: (every: Int, sampleEvery: Int, log: URL)?
+        /// If the state of the chain is written as it runs: what the run is told of that, as Rev (", checkpointFile=..., checkpointInterval=..."), and the file.
+        var checkpointArguments = ""
+        var checkpointFile: URL?
         /// The commands that simulate data from the posterior, if that is asked for.
         var simulationCommands: [String] = []
         /// The script that works out the statistics of the simulated and the observed data; empty if there is none.
@@ -855,6 +897,10 @@ class MCMC: DataTool {
         lines.append("")
         lines.append("# The analysis")
         lines.append("mymcmc = \(analysisCall)")
+        // the state of the chain, written as it runs
+        let checkpointFile = outputDirectory.appendingPathComponent(MCMC.checkpointFileName)
+        let checkpointArguments = checkpointEvery > 0
+            ? ", checkpointFile=\(ModelRevGenerator.quoted(checkpointFile.path)), checkpointInterval=\(checkpointEvery)" : ""
         // When the chain may stop before its last generation. The rules about convergence read the file of
         // the sampled parameters (RevBayes finds the file of each run from its name).
         var ruleCount = 0
@@ -886,7 +932,7 @@ class MCMC: DataTool {
             if burnin > 0 {
                 lines.append("mymcmc.burnin(generations=\(burnin), tuningInterval=\(tuningInterval))")
             }
-            lines.append("mymcmc.run(generations=\(length)\(ruleCount > 0 ? ", rules=stop_rules" : ""))")
+            lines.append("mymcmc.run(generations=\(length)\(ruleCount > 0 ? ", rules=stop_rules" : "")\(checkpointArguments))")
         }
 
         // Data simulated from the posterior: the samples of every random
@@ -946,6 +992,8 @@ class MCMC: DataTool {
                       tuningInterval: tuningInterval,
                       marginalCommands: marginalCommands,
                       convergenceCheck: samplesChain ? convergenceCheck : nil,
+                      checkpointArguments: samplesChain ? checkpointArguments : "",
+                      checkpointFile: samplesChain && checkpointEvery > 0 ? checkpointFile : nil,
                       simulationCommands: simulationCommands,
                       statisticsText: statisticsLines.isEmpty ? "" : statisticsLines.joined(separator: "\n") + "\n",
                       dataFiles: modelScript.dataFiles,
@@ -956,9 +1004,10 @@ class MCMC: DataTool {
     // MARK: - Running
 
     /// Writes the script and its data to a new directory. Returns the script file.
-    func prepareRun() throws -> (scriptFile: URL, script: Script) {
+    /// (`reusing`: the folder of the run that is taken up again from its checkpoint, whose files are kept.)
+    func prepareRun(reusing kept: URL? = nil) throws -> (scriptFile: URL, script: Script) {
 
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("RevBayesGUI-mcmc-\(UUID().uuidString)")
+        let directory = kept ?? FileManager.default.temporaryDirectory.appendingPathComponent("RevBayesGUI-mcmc-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let script = try self.script(outputDirectory: directory)
         for (matrix, url) in script.dataFiles {
@@ -1086,10 +1135,20 @@ class MCMC: DataTool {
     /// RevBayes rebuilds its random schedule of moves on each call. Between
     /// segments the progress and the samples so far are passed on, and a
     /// request to stop is honoured.
-    func run(completion: ((RunOutcome) -> Void)? = nil) {
+    ///
+    /// `resuming`: the last run is taken up again from where its state was last written (see
+    /// `canResume`). Its files are kept and added to; the burn-in is not run again.
+    func run(resuming: Bool = false, completion: ((RunOutcome) -> Void)? = nil) {
 
         guard !isRunning else {
             completion?(.failed(MCMCError.alreadyRunning.localizedDescription))
+            return
+        }
+        resumesNextRun = false
+        let resumeFrom = resuming ? checkpointGeneration : nil
+        if resuming, resumeFrom == nil || !canResume {
+            log = "There is no run to take up again: no state of a chain was written, or the chain has run its length.\n"
+            completion?(.failed("There is no run to take up again."))
             return
         }
 
@@ -1098,7 +1157,7 @@ class MCMC: DataTool {
         do {
             // the trees of an earlier analysis that the model is given, as that analysis left them
             model?.refreshSummaryTreesGiven()
-            let prepared = try prepareRun()
+            let prepared = try prepareRun(reusing: resumeFrom != nil ? outputDirectory : nil)
             script = prepared.script
             setupFile = prepared.scriptFile.deletingLastPathComponent().appendingPathComponent("setup.Rev")
             try script.setupText.write(to: setupFile, atomically: true, encoding: .utf8)
@@ -1124,7 +1183,8 @@ class MCMC: DataTool {
             self.log += self.revbayesBridge.takeOutput() ?? ""
         }
 
-        let burnin = max(self.burnin, 0)
+        // (a run that is taken up again has its burn-in behind it)
+        let burnin = resumeFrom != nil ? 0 : max(self.burnin, 0)
         let generations = max(self.generations, 1)
         let total = Double(burnin + generations)
 
@@ -1137,6 +1197,17 @@ class MCMC: DataTool {
                 outcome = .failed("RevBayes could not set up the analysis.\n\n" + MCMC.errorReport(in: setupOutput))
             }
 
+            // taken up again: the chain is put where its state was last written, and its files are added to
+            if outcome == .finished, let from = resumeFrom {
+                let state = self.outputDirectory?.appendingPathComponent(MCMC.checkpointFileName).path ?? ""
+                if !self.send("mymcmc.initializeFromCheckpoint(\(ModelRevGenerator.quoted(state)))") {
+                    let output = self.revbayesBridge.takeOutput() ?? ""
+                    setupOutput += output
+                    outcome = .failed("RevBayes could not take the run up again from its checkpoint.\n\n" + MCMC.errorReport(in: output))
+                } else {
+                    DispatchQueue.main.async { self.log += "\nTaken up again from the state written at generation \(from) of \(generations).\n" }
+                }
+            }
             // what is sampled is read as it is written, for the tools that show it while the chain runs
             let reader = SampleReader(directory: self.outputDirectory, prefix: MCMC.outputPrefix)
             self.setCurrentReader(reader)
@@ -1145,7 +1216,7 @@ class MCMC: DataTool {
             var lastResults = Date.distantPast
             let reportEvery = self.monitor(.screen).isEnabled ? max(self.monitor(.screen).every, 1) : 0
             var stoppedEarly: (generation: Int, reason: String)?
-            func runSegments(of length: Int, done alreadyDone: Int, multipleOf unit: Int, andOneMore: Bool = false, phase: String,
+            func runSegments(of length: Int, done alreadyDone: Int, from base: Int = 0, multipleOf unit: Int, andOneMore: Bool = false, phase: String,
                              check: (every: Int, sampleEvery: Int, log: URL)? = nil, minutes: Double = 0, command: (Int, Int) -> String) {
                 var done = 0
                 var reported = 0
@@ -1157,7 +1228,7 @@ class MCMC: DataTool {
                     }
                     // (the time allowed is kept here, between the pieces)
                     if minutes > 0, done > 0, Date().timeIntervalSince(began) >= minutes * 60 {
-                        stoppedEarly = (done, "the time allowed, \(ModelRevGenerator.number(minutes)) \(minutes == 1 ? "minute" : "minutes"), was up")
+                        stoppedEarly = (base + done, "the time allowed, \(ModelRevGenerator.number(minutes)) \(minutes == 1 ? "minute" : "minutes"), was up")
                         break
                     }
                     var n = min(max(segment / unit, 1) * unit + (andOneMore ? 1 : 0), length - done)
@@ -1166,12 +1237,13 @@ class MCMC: DataTool {
                     // next sample of the parameters at least: if the chain stops at m, its last sample is that of
                     // m, short of where the piece would have ended, and that is how it is known to have stopped.
                     var looked = false
+                    // (`base`: the generation the chain was at when this run of pieces began, if it was taken up again)
                     if let check = check {
-                        let end = done + n
+                        let end = base + done + n
                         let m = (end / check.every) * check.every
-                        if m > done {
+                        if m > base + done {
                             looked = true
-                            if end < m + check.sampleEvery { n = min(m + check.sampleEvery, length) - done }
+                            if end < m + check.sampleEvery { n = min(m + check.sampleEvery, base + length) - (base + done) }
                         }
                     }
                     let started = Date()
@@ -1183,9 +1255,9 @@ class MCMC: DataTool {
                         break
                     }
                     if looked, let check = check, let last = MCMC.lastIteration(inLog: check.log),
-                       last < ((done + n) / check.sampleEvery) * check.sampleEvery {
+                       last < ((base + done + n) / check.sampleEvery) * check.sampleEvery {
                         // RevBayes stopped the chain: its rules were met
-                        done = last
+                        done = max(last - base, 0)
                         stoppedEarly = (last, "it had converged by the rules given")
                     } else {
                         done += n
@@ -1203,7 +1275,7 @@ class MCMC: DataTool {
                     var report: String?
                     if reportEvery > 0, done / reportEvery > reported || done == length {
                         reported = done / reportEvery
-                        report = "   \(phase): generation \(done) of \(length)\n"
+                        report = "   \(phase): generation \(base + done) of \(base + length)\n"
                     }
                     DispatchQueue.main.async {
                         self.progress = fraction
@@ -1231,8 +1303,9 @@ class MCMC: DataTool {
             }
             if samplesChain, outcome == .finished {
                 let rules = script.convergenceCheck != nil ? ", rules=stop_rules" : ""
-                runSegments(of: generations, done: burnin, multipleOf: 1, phase: "Sampling", check: script.convergenceCheck, minutes: self.stopAfterMinutes) {
-                    "mymcmc.run(generations=\($0)\(rules), verbose=\($1))"
+                let from = resumeFrom ?? 0
+                runSegments(of: generations - from, done: burnin + from, from: from, multipleOf: 1, phase: "Sampling", check: script.convergenceCheck, minutes: self.stopAfterMinutes) {
+                    "mymcmc.run(generations=\($0)\(rules)\(script.checkpointArguments), verbose=\($1))"
                 }
             }
             // Data simulated from the posterior, from the samples of the chain.

@@ -20,6 +20,8 @@ class MCMCWindowController: NSWindowController {
     private let heatStepField = NSTextField()
     private let swapEveryField = NSTextField()
     private let stopESSField = NSTextField()
+    private let checkpointField = NSTextField()
+    private let resumeCheckbox = NSButton(checkboxWithTitle: "Continue the last run from its checkpoint", target: nil, action: nil)
     private let ignoreDataCheckbox = NSButton(checkboxWithTitle: "Sample the priors alone (leave the data out)", target: nil, action: nil)
     private let stopPSRFField = NSTextField()
     private let stopMinutesField = NSTextField()
@@ -88,7 +90,12 @@ class MCMCWindowController: NSWindowController {
         formatter.numberStyle = .none
         formatter.minimum = 0
         formatter.allowsFloats = false
-        for field in [generationsField, burninField, runsField, chainsField, swapEveryField] {
+        checkpointField.placeholderString = "never"
+        checkpointField.toolTip = "Every how many generations the state of the chain is written to a file among the files of the run. A run that was stopped, or was cut short when the application quit, can then be taken up again from where its state was last written. Leave it empty to write none."
+        resumeCheckbox.target = self
+        resumeCheckbox.action = #selector(resumeClicked(_:))
+        resumeCheckbox.toolTip = "The next time the analysis is run, the chain goes on from where its state was last written, adding to what the last run sampled, and without a new burn-in. It can be chosen when the last run wrote its state and has generations left to run."
+        for field in [generationsField, burninField, runsField, chainsField, swapEveryField, checkpointField] {
             field.formatter = formatter
             field.alignment = .right
             field.target = self
@@ -169,7 +176,14 @@ class MCMCWindowController: NSWindowController {
             [label("Burn-in generations:"), burninField],
             [label("Tune the moves every:"), tuningField],
             [label("Number of runs:"), runsField],
-        ], below: ignoreDataCheckbox)
+            [label("Write a checkpoint every:"), checkpointField],
+        ], below: { () -> NSView in
+            let boxes = NSStackView(views: [ignoreDataCheckbox, resumeCheckbox])
+            boxes.orientation = .vertical
+            boxes.alignment = .leading
+            boxes.spacing = 6
+            return boxes
+        }())
         let heatedGroup = group("Heated chains (Metropolis coupling)", [
             [label("Chains in each run:"), chainsField],
             [label("Heat step between chains:"), heatStepField],
@@ -802,6 +816,8 @@ class MCMCWindowController: NSWindowController {
         swapEveryField.integerValue = tool.swapEvery
         ignoreDataCheckbox.state = tool.ignoresData ? .on : .off
         ignoreDataCheckbox.isEnabled = !tool.isRunning
+        checkpointField.stringValue = tool.checkpointEvery > 0 ? String(tool.checkpointEvery) : ""
+        showResume()
         func amount(_ value: Double) -> String { return value > 0 ? ModelRevGenerator.number(value) : "" }
         stopESSField.stringValue = amount(tool.stopAtESS)
         stopPSRFField.stringValue = amount(tool.stopAtPSRF)
@@ -858,12 +874,29 @@ class MCMCWindowController: NSWindowController {
         let look = max(checkEveryField.integerValue, 1)
         if look != tool.effectiveCheckEvery { tool.checkEvery = look }
         checkEveryField.isEnabled = tool.hasConvergenceRules
+        let typedCheckpoint = (checkpointField.currentEditor()?.string ?? checkpointField.stringValue).trimmingCharacters(in: .whitespaces)
+        let checkpoint = typedCheckpoint.isEmpty ? 0 : max(Int(typedCheckpoint) ?? checkpointField.integerValue, 0)
+        if tool.checkpointEvery != checkpoint { tool.checkpointEvery = checkpoint }
         let tuning = tuningField.stringValue.trimmingCharacters(in: .whitespaces).isEmpty ? 0 : max(tuningField.integerValue, 0)
         if tool.tuningInterval != tuning { tool.tuningInterval = tuning }
     }
 
     @objc private func settingEdited(_ sender: NSTextField) {
         commitSettings()
+    }
+
+    /// Whether the last run can be taken up again, and from where.
+    private func showResume() {
+        let can = tool.canResume
+        if !can, tool.resumesNextRun { tool.resumesNextRun = false }
+        resumeCheckbox.isEnabled = can
+        resumeCheckbox.state = tool.resumesNextRun && can ? .on : .off
+        resumeCheckbox.title = can ? "Continue the last run from its checkpoint (generation \(tool.checkpointGeneration ?? 0))" : "Continue the last run from its checkpoint"
+    }
+
+    @objc private func resumeClicked(_ sender: NSButton) {
+        guard tool.canResume else { showResume(); return }
+        tool.resumesNextRun = sender.state == .on
     }
 
     @objc private func ignoreDataClicked(_ sender: NSButton) {
@@ -914,6 +947,8 @@ class MCMCWindowController: NSWindowController {
                 }
                 self.checkEveryField.isEnabled = tool.hasConvergenceRules && !tool.isRunning
                 self.ignoreDataCheckbox.isEnabled = !tool.isRunning
+                self.checkpointField.isEnabled = !tool.isRunning
+                self.showResume()
                 self.heatStepField.isEnabled = tool.isCoupled && !tool.isRunning
                 self.swapEveryField.isEnabled = tool.isCoupled && !tool.isRunning
                 self.showMarginal()
@@ -927,10 +962,10 @@ class MCMCWindowController: NSWindowController {
 extension MCMCWindowController: NSTextFieldDelegate {
 
     func controlTextDidChange(_ notification: Notification) {
-        guard let field = notification.object as? NSTextField, ([generationsField, burninField, runsField, tuningField, chainsField, heatStepField, swapEveryField] + stopFields).contains(field) else { return }
+        guard let field = notification.object as? NSTextField, ([generationsField, burninField, runsField, tuningField, chainsField, heatStepField, swapEveryField, checkpointField] + stopFields).contains(field) else { return }
         // (an empty field is being typed in: it is not yet a number to take)
         let typed = (field.currentEditor()?.string ?? field.stringValue).trimmingCharacters(in: .whitespaces)
-        if typed.isEmpty && field !== tuningField && ![stopESSField, stopPSRFField, stopMinutesField].contains(field) { return }
+        if typed.isEmpty && field !== tuningField && ![stopESSField, stopPSRFField, stopMinutesField, checkpointField].contains(field) { return }
         takeSettings()
     }
 }

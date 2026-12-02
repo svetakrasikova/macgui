@@ -476,7 +476,7 @@ class AnalysisRunner {
     private func execute(_ tool: ToolObject, completion: @escaping (Outcome) -> Void) {
         switch tool {
         case let mcmc as MCMC:
-            mcmc.run { outcome in
+            mcmc.run(resuming: mcmc.resumesNextRun && mcmc.canResume) { outcome in
                 switch outcome {
                 case .finished: completion(.finished)
                 case .stopped: completion(.stopped)
