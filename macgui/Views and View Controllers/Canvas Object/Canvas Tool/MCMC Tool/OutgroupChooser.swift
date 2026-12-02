@@ -11,6 +11,8 @@ import Cocoa
 /// A sheet with the taxa to tick as the outgroup.
 class OutgroupChooser: FormSheetController {
 
+    override class var helpAnchor: String? { return "tree-set" }
+
     private(set) var checkboxes: [NSButton] = []
 
     /// A view that lays its content out from the top, as a list is read.

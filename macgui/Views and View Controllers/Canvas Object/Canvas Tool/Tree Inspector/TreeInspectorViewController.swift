@@ -282,16 +282,19 @@ class TreeInspectorViewController: NSViewController, iCarouselDelegate, iCarouse
         // the page it is drawn on is smaller than that, with a clear margin around it
         let treeSize = carousel.currentItemView?.frame.size ?? carouselViewBackgroundImage?.size ?? NSSize(width: 300, height: 625)
         let margins = pageMargins
-        let centre = NSPoint(x: carousel.frame.midX, y: carousel.frame.midY)
+        // (worked out in the view the label is in, which is not always the one the carousel is in:
+        // the window's help button puts a holder around the carousel)
+        let host = positionLabel.superview ?? view
+        let centre = host.convert(NSPoint(x: carousel.bounds.midX, y: carousel.bounds.midY), from: carousel)
         let size = positionLabel.frame.size
         // one line of the label's own font between it and the top edge of the page
         let font = positionLabel.font ?? NSFont.systemFont(ofSize: 13)
         let gap = (font.ascender - font.descender + font.leading).rounded(.up)
         let x = centre.x + treeSize.width / 2 - margins.right * treeSize.width - size.width
         let pageTop = treeSize.height / 2 - margins.top * treeSize.height     // above the centre
-        var y = view.isFlipped ? centre.y - pageTop - gap - size.height : centre.y + pageTop + gap
+        var y = host.isFlipped ? centre.y - pageTop - gap - size.height : centre.y + pageTop + gap
         // if the window leaves no room above the tree, the label stays inside the window
-        y = min(max(y, view.bounds.minY + 2), view.bounds.maxY - size.height - 2)
+        y = min(max(y, host.bounds.minY + 2), host.bounds.maxY - size.height - 2)
         positionLabel.frame = NSRect(x: x.rounded(), y: y.rounded(), width: size.width, height: size.height)
     }
     

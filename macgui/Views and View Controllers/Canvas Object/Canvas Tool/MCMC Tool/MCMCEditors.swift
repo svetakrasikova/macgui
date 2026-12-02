@@ -14,6 +14,14 @@ class FormSheetController: NSWindowController {
     let rows = NSStackView()
     private var onOK: (() -> Bool)?
 
+    /// The place in the help book that is about the sheet; each kind of sheet says its own. The
+    /// sheet has its help button among its own buttons, at the left (a sheet is not given one as
+    /// other windows are, when it comes to the front).
+    class var helpAnchor: String? { return nil }
+    /// The help button of the sheet, if it has one. (A sheet shown from several places can be
+    /// pointed at the page about the place it is shown from.)
+    private(set) var helpButton: HelpButton?
+
     init(title: String, explanation: String, width: CGFloat = 460) {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 300),
                               styleMask: [.titled], backing: .buffered, defer: false)
@@ -33,7 +41,13 @@ class FormSheetController: NSWindowController {
         ok.keyEquivalent = "\r"
         let cancel = NSButton(title: "Cancel", target: self, action: #selector(cancelClicked(_:)))
         cancel.keyEquivalent = "\u{1b}"
-        let buttons = NSStackView(views: [NSView(), cancel, ok])
+        var inRow: [NSView] = [NSView(), cancel, ok]
+        if let anchor = type(of: self).helpAnchor {
+            let help = HelpButton(anchor: anchor)
+            helpButton = help
+            inRow.insert(help, at: 0)
+        }
+        let buttons = NSStackView(views: inRow)
         buttons.orientation = .horizontal
 
         let stack = NSStackView(views: [heading, detail, rows, buttons])
@@ -108,6 +122,8 @@ class FormSheetController: NSWindowController {
 /// Choosing a move on several variables: its kind, weight and variables.
 class JointMoveEditor: FormSheetController {
 
+    override class var helpAnchor: String? { return "mcmc-moves" }
+
     let kindPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     let weightField = NSTextField(string: "1")
     private(set) var variableBoxes: [NSButton] = []
@@ -164,6 +180,8 @@ class JointMoveEditor: FormSheetController {
 
 /// Choosing a monitor from RevBayes' list and giving its arguments.
 class CustomMonitorEditor: FormSheetController {
+
+    override class var helpAnchor: String? { return "mcmc-monitors" }
 
     /// The monitors that are always offered and so are not in this list.
     static let builtIn: Set<String> = ["mnModel", "mnFile", "mnScreen"]

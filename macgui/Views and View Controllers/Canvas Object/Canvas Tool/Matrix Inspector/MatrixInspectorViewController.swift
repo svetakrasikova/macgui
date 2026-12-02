@@ -152,6 +152,7 @@ class MatrixInspectorViewController: NSSplitViewController, MatrixNavigatorViewC
         let chooser = OutgroupChooser(taxa: taxa, outgroup: matrix.hasDefaultOutgroup ? [] : matrix.outgroup,
                                       explanation: "Tick the taxa of the outgroup of “\(matrix.matrixName)”. Trees of these data are rooted on it: in the model, where the tree can be told its outgroup, in the viewer of a Tree Set, and in a consensus. A Tree Set can be given another outgroup of its own.",
                                       fallback: "the first taxon, \(first)")
+        chooser.helpButton?.anchor = "matrix-inspector"    // (shown from here, its help is the page about this window)
         outgroupChooser = chooser
         chooser.begin(on: window) { [weak self] in
             self?.setOutgroup(chooser.chosen, of: matrix)

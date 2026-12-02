@@ -50,7 +50,8 @@ class AnalysisIssuesWindowController: NSWindowController, NSTableViewDataSource,
 
         let done = NSButton(title: "Done", target: self, action: #selector(dismiss(_:)))
         done.keyEquivalent = "\r"
-        let buttons = NSStackView(views: [NSView(), done])
+        // (the sheet has its help button among its own buttons: a sheet is not given one when it comes to the front)
+        let buttons = NSStackView(views: [HelpButton(anchor: "workspace-issues"), NSView(), done])
         buttons.orientation = .horizontal
 
         let stack = NSStackView(views: [heading, detail, scrollView, buttons])

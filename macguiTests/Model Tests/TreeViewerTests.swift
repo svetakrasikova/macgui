@@ -121,19 +121,31 @@ class TreeViewerTests: XCTestCase {
         XCTAssertEqual(label.stringValue, "1/6")
         XCTAssertFalse(label.isHidden)
         XCTAssertEqual(label.textColor, .white)
-        XCTAssertTrue(label.superview === viewer.view)
-
-        // its right edge is over the right edge of the tree in the middle, and it is above the tree
-        let tree = try XCTUnwrap(carousel.currentItemView)
+        // its right edge is over the right edge of the tree in the middle, and it is above the tree:
+        // in the window as it opens, and when the window has its help button, which puts a holder
+        // around the carousel (the label is then in another view than the carousel is)
         // (the page is smaller than the picture it is on: 148 of 625 points are clear or shadow above it, 25 of 300 beside it)
         XCTAssertEqual(viewer.pageMargins.top * 625, 148, accuracy: 1.5)
         XCTAssertEqual(viewer.pageMargins.right * 300, 25, accuracy: 1.5)
-        let pageRight = carousel.frame.midX + tree.frame.width / 2 - 25
-        let pageTop = carousel.frame.midY + tree.frame.height / 2 - 148
-        XCTAssertEqual(label.frame.maxX, pageRight, accuracy: 2)
-        XCTAssertEqual(label.frame.minY - pageTop, label.frame.height, accuracy: 2, "one line of the label's font above the page")
-        XCTAssertTrue(viewer.view.bounds.contains(label.frame), "\(label.frame) in \(viewer.view.bounds)")
-        print("POSITION label \(label.frame) tree \(tree.frame.size) carousel \(carousel.frame) view \(viewer.view.bounds) flipped \(viewer.view.isFlipped)")
+        func checkPlace(_ when: String) throws {
+            let tree = try XCTUnwrap(carousel.currentItemView)
+            let host = try XCTUnwrap(label.superview)
+            XCTAssertTrue(host === carousel || host === viewer.view, when)
+            let centre = host.convert(NSPoint(x: carousel.bounds.midX, y: carousel.bounds.midY), from: carousel)
+            let pageRight = centre.x + tree.frame.width / 2 - 25
+            let pageTop = centre.y + tree.frame.height / 2 - 148
+            XCTAssertEqual(label.frame.maxX, pageRight, accuracy: 2, when)
+            XCTAssertEqual(label.frame.minY - pageTop, label.frame.height, accuracy: 2, "one line of the label's font above the page, \(when)")
+            XCTAssertTrue(host.bounds.contains(label.frame), "\(label.frame) in \(host.bounds), \(when)")
+        }
+        let window = try XCTUnwrap(windowController.window)
+        try checkPlace(HelpButton.button(in: window) == nil ? "as the window opens" : "with the help button")
+        HelpButton.giveButton(to: window)
+        XCTAssertNotNil(HelpButton.button(in: window))
+        window.layoutIfNeeded()
+        letTheCarouselSettle()
+        viewer.updatePositionLabel()
+        try checkPlace("with the help button")
 
         // and it follows the carousel
         let notch = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: -1, wheel2: 0, wheel3: 0))

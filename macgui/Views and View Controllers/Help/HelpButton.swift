@@ -14,7 +14,7 @@ import Cocoa
 final class HelpButton: NSButton {
 
     /// The place in the help book the button opens: the name of an anchor in one of its pages.
-    private(set) var anchor: String = ""
+    var anchor: String = ""
 
     /// The name the help book is registered under (the identifier in its Info.plist), as the
     /// application's own Info.plist gives it.

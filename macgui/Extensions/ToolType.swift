@@ -11,24 +11,25 @@ import Cocoa
 /// The tools, in the order they are shown on the strip of tools. The four that read files come
 /// first, together. (A tool is saved by its name, not its place, so the order can change freely.)
 enum ToolType: String, CaseIterable {
+    // (in the order of the tool palette, left to right)
     case readdata
     case readtree
     case readtaxa
     case readnumbers
     case align
     case concatenate
-    case bootstrap
     case model
+    case mcmc
     case simulate
     case treeset
-    case parsimony
-    case loop
-    case mcmc
+    case treesetsummary
+    case treesetdiagnose
     case numberset
     case numbersetsummary
-    case treesetsummary
     case numbersetdiagnose
-    case treesetdiagnose
+    case parsimony
+    case bootstrap
+    case loop
 }
 
 extension CanvasViewController {

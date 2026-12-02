@@ -33,6 +33,32 @@ class DocumentTests: XCTestCase {
         try? FileManager.default.removeItem(at: directory)
     }
 
+    /// A sheet has its help button among its own buttons, opening a page that is in the book.
+    func testTheSheetsHaveHelpButtonsOfTheirOwn() throws {
+        let inBook = HelpButton.anchorsInBook
+        func anchor(_ controller: NSWindowController) throws -> String {
+            let window = try XCTUnwrap(controller.window)
+            let content = window.contentView
+            let button = try XCTUnwrap(HelpButton.button(in: window), "\(type(of: controller)) has no help button")
+            XCTAssertTrue(inBook.contains(button.anchor), "\(button.anchor) is not in the book")
+            window.layoutIfNeeded()
+            XCTAssertGreaterThan(button.frame.width, 0)
+            // coming to the front changes nothing about it
+            HelpButton.giveButton(to: window)
+            XCTAssertTrue(window.contentView === content)
+            return button.anchor
+        }
+        XCTAssertEqual(try anchor(JointMoveEditor(variables: [])), "mcmc-moves")
+        XCTAssertEqual(try anchor(CustomMonitorEditor(modelVariables: [], every: 10)), "mcmc-monitors")
+        XCTAssertEqual(try anchor(AnalysisIssuesWindowController(title: "The check failed", explanation: "", issues: [])), "workspace-issues")
+        let chooser = OutgroupChooser(taxa: ["A", "B"], outgroup: [], explanation: "", fallback: "A")
+        XCTAssertEqual(try anchor(chooser), "tree-set")
+        let analysis = Analysis(name: "sheets")
+        let summary = NumberSetSummary(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)
+        XCTAssertEqual(try anchor(NumberSetSummarySettingsController(tool: summary)), "number-set-summary")
+        withExtendedLifetime(analysis) {}
+    }
+
     func testEveryWindowHasAHelpButtonThatOpensAPageOfTheHelpBook() throws {
         // every page a window can open is in the help book
         let inBook = HelpButton.anchorsInBook

@@ -308,6 +308,8 @@ class NumberSetSummary: Connectable {
 /// The settings of the Number Set Summary tool, shown by its information button.
 class NumberSetSummarySettingsController: FormSheetController {
 
+    override class var helpAnchor: String? { return "number-set-summary" }
+
     let tool: NumberSetSummary
     let levelPopUp = NSPopUpButton()
     let kindPopUp = NSPopUpButton()
