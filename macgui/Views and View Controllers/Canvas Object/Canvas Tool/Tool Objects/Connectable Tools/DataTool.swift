@@ -334,6 +334,28 @@ class DataTool: Connectable {
         }
         skippedFiles = []
         // a table of counts (chromosome numbers, numbered areas), a taxon on each line
+        // A file of variants (VCF): RevBayes reads it (readVCF) and writes what it makes of it as an
+        // alignment, which is then read as any other. Each sample gives two sequences, one for each
+        // of its chromosomes, of 0 for the reference allele and 1 for the other.
+        if DataMatrix.isVariantFile(fileURL) {
+            let made = FileManager.default.temporaryDirectory.appendingPathComponent("vcf-\(UUID().uuidString).nex")
+            defer { try? FileManager.default.removeItem(at: made) }
+            _ = revbayesBridge.takeOutput()
+            revbayesBridge.sendParser("gui_variants_read <- readVCF(\(ModelRevGenerator.quoted(fileURL.path)), type=\"binary\")")
+            revbayesBridge.sendParser("writeNexus(filename=\(ModelRevGenerator.quoted(made.path)), gui_variants_read)")
+            revbayesBridge.sendParser("clear(gui_variants_read)")
+            _ = revbayesBridge.takeOutput()
+            guard FileManager.default.fileExists(atPath: made.path) else { throw ReadDataError.fetchDataError(fileURL: fileURL) }
+            let matrices = try readMatrixDataTask(made)
+            let stem = fileURL.deletingPathExtension().lastPathComponent
+            for (index, matrix) in matrices.enumerated() {
+                matrix.matrixName = index == 0 ? stem : "\(stem)_\(index + 1)"
+                matrix.dataFileName = fileURL.path
+            }
+            return matrices
+        }
+        // (or the counts of alleles in populations, which RevBayes reads itself when a model is run)
+        if let alleles = DataMatrix.alleleCounts(at: fileURL) { return [alleles] }
         if let counts = DataMatrix.countsTable(at: fileURL) { return [counts] }
         guard let jsonStringArray: [String] = revbayesBridge.readMatrix(from: fileURL.path) as? [String], jsonStringArray.count != 0 else {
             throw ReadDataError.fetchDataError(fileURL: fileURL)

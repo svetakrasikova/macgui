@@ -2469,6 +2469,150 @@ class ReadTreeTests: XCTestCase {
     mymodel = model(q)
     """
 
+    func testAMatrixOfDistancesIsReadFromItsFileAndObserved() throws {
+        let analysis = Analysis(name: "distances")
+        keptAnalyses.append(analysis)
+        let model = Model(frameOnCanvas: frame, analysis: analysis)
+        let reader = ReadTree(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [reader, model]
+        // (six taxa: the RevBayes this is built with reads the fourth taxon's distance to the sixth while it
+        // works out the probability, a leftover of its authors' looking for a fault, and stops with fewer)
+        try reader.read(try file("six.tree", "(((A:0.1,B:0.1):0.2,(C:0.15,D:0.15):0.15):0.1,(E:0.2,F:0.2):0.2);"))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: reader, type: .treedata)))
+
+        // the Read Numbers tool keeps both matrices as they are, and shows them with the taxa as titles
+        let names = ["A", "B", "C", "D", "E", "F"]
+        func matrix(_ value: (Int, Int) -> Double) -> String {
+            return "6\n" + names.indices.map { i in names[i] + "\t" + names.indices.map { j in i == j ? "0.0" : String(value(i, j)) }.joined(separator: "\t") }.joined(separator: "\n") + "\n"
+        }
+        let distances = matrix { i, j in i / 2 == j / 2 ? 0.2 : (max(i, j) < 4 ? 0.5 : 0.8) }
+        let variances = matrix { _, _ in 0.01 }
+        XCTAssertEqual(KeptFile.kind(of: distances), .distanceMatrix)
+        XCTAssertNil(KeptFile.kind(of: "4\nA\t0.0\t0.2\nB\t0.2\t0.0\n"), "not as many lines as it says")
+        let numbers = ReadNumbers(frameOnCanvas: frame, analysis: analysis)
+        numbers.numberData.append(data: try numbers.readNumberDataTask(try file("distances.txt", distances)))
+        numbers.numberData.append(data: try numbers.readNumberDataTask(try file("variances.txt", variances)))
+        XCTAssertEqual(numbers.numberData.keptFiles.map { $0.kind }, [.distanceMatrix, .distanceMatrix])
+        let shown = try XCTUnwrap(numbers.numberData.keptFiles.first).tableToShow
+        XCTAssertEqual(shown.header, ["Taxon", "A", "B", "C", "D", "E", "F"])
+        XCTAssertEqual(shown.cellTexts?.count, 6)
+        XCTAssertEqual(shown.cellTexts?[2], ["C", "0.5", "0.5", "0.0", "0.2", "0.8", "0.8"])
+        analysis.tools.append(numbers)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: numbers, type: .readnumbers)))
+
+        // a tree whose distances between tips are observed, with their variances
+        let imported = model.readRev("""
+        tree <- readTrees("data/six.tree")[1]
+        taxa <- tree.taxa()
+        D <- readDistanceMatrix("data/distances.txt")
+        V <- readDistanceMatrix("data/variances.txt")
+        psi ~ dnUniformTopologyBranchLength(taxa, branchLengthDistribution=dnExponential(10.0))
+        x ~ dnPhyloDistanceGamma(tree=psi, distanceMatrix=D, varianceMatrix=V, names=D.names())
+        x.clamp(D)
+        """)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        XCTAssertEqual(model.fileInputs.map { "\($0.name) \($0.fileName)" }.sorted(), ["D distances.txt", "V variances.txt"])
+        let observed = try XCTUnwrap(model.nodes.first { $0.parameterName == "x" })
+        XCTAssertEqual(observed.distribution?.revName, "dnPhyloDistanceGamma")
+        XCTAssertEqual((observed.observedValue as? TypeBundle)?.valueString, "D")
+        XCTAssertTrue(observed.distributionParameters.contains { ($0 as? RevLiteral)?.text == "D.names()" })
+
+        let written = try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate()
+        XCTAssertTrue(written.text.contains("D <- readDistanceMatrix(\"\(directory.appendingPathComponent("distances.txt").path)\")"), written.text)
+        XCTAssertTrue(written.text.contains("x.clamp(D)"), written.text)
+        for (matrix, url) in written.dataFiles { try matrix.writeDataFile(dataFileURL: url) }
+        try written.writeTreeFiles()
+        let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
+        _ = bridge.takeOutput()
+        let scriptFile = directory.appendingPathComponent("distances.Rev")
+        try ("clear()\n" + written.text + "\nmymodel = model(psi)\ncheck <- x.lnProbability()\n").write(to: scriptFile, atomically: true, encoding: .utf8)
+        bridge.sendParser("source(\"\(scriptFile.path)\")")
+        bridge.sendParser("check2 <- check + 0")
+        let result = bridge.takeOutput() ?? ""
+        XCTAssertFalse(result.lowercased().contains("error") || result.contains("Missing"), result + written.text)
+    }
+
+    func testConstraintsOnTheOrderOfNodeAgesAreReadFromTheirFile() throws {
+        let analysis = Analysis(name: "node order")
+        keptAnalyses.append(analysis)
+        let model = Model(frameOnCanvas: frame, analysis: analysis)
+        let reader = ReadTree(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [reader, model]
+        try reader.read(try file("time.tree", ReadTreeTests.clockTree))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: reader, type: .treedata)))
+        let script = """
+        tree <- readTrees("data/time.tree")[1]
+        taxa <- tree.taxa()
+        constraints <- readRelativeNodeAgeConstraints(file="data/constraints.txt")
+        birth_rate ~ dnExp(1)
+        root_time ~ dnUniform(1.0, 20.0)
+        psi ~ dnConstrainedNodeOrder(dnBDP(lambda=birth_rate, mu=0.0, rho=1.0, rootAge=root_time, samplingStrategy="uniform", condition="survival", taxa=taxa), constraints)
+        psi.setValue(tree)
+        """
+        // without the file, the script waits for it
+        let waiting = model.readRev(script)
+        XCTAssertTrue(waiting.notes.contains { $0.needsData && $0.reason.contains("constraints.txt") }, waiting.notesText)
+
+        // the Read Numbers tool keeps the file as it is: four names to a line
+        let text = "Human\tGorilla\tHuman\tChimp\nOrangutan\tGibbon\tHuman\tChimp\n"
+        XCTAssertEqual(KeptFile.kind(of: text), .nodeAgeConstraints)
+        XCTAssertEqual(KeptFile.kind(of: "A\tB\tC\tD\t0.5\n"), .weightedNodeAgeConstraints)
+        XCTAssertNil(KeptFile.kind(of: "1\t2\t3\t4\n"), "a table of numbers is a table")
+        XCTAssertNil(KeptFile.kind(of: "A\tB\tC\n"))
+        let numbers = ReadNumbers(frameOnCanvas: frame, analysis: analysis)
+        let read = try numbers.readNumberDataTask(try file("constraints.txt", text))
+        XCTAssertEqual(read.keptFiles.map { $0.fileName }, ["constraints.txt"])
+        XCTAssertEqual(read.keptFiles.first?.rows.count, 2)
+        XCTAssertTrue(read.tables.isEmpty)
+        // it can be looked at, as a table of names
+        let shown = try XCTUnwrap(read.keptFiles.first).tableToShow
+        XCTAssertEqual(shown.header, ["Older: taxon", "and taxon", "Younger: taxon", "and taxon"])
+        XCTAssertEqual(shown.cellTexts?.first, ["Human", "Gorilla", "Human", "Chimp"])
+        let viewer = NumberTablesWindowController(tables: [shown], toolName: "Read Numbers")
+        XCTAssertEqual(viewer.numberOfRows(in: viewer.tableView), 2)
+        let cell = viewer.tableView(viewer.tableView, viewFor: viewer.tableView.tableColumns[2], row: 1) as? NSTextField
+        XCTAssertEqual(cell?.stringValue, "Gibbon")
+        numbers.numberData.append(data: read)
+        analysis.tools.append(numbers)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: numbers, type: .readnumbers)))
+
+        let imported = model.readRev(script)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        XCTAssertEqual(model.fileInputs.map { "\($0.name) \($0.reader) \($0.fileName)" }, ["constraints readRelativeNodeAgeConstraints constraints.txt"])
+        let tree = try XCTUnwrap(model.nodes.first { $0.parameterName == "psi" })
+        XCTAssertEqual(tree.distribution?.revName, "dnConstrainedNodeOrder")
+        XCTAssertTrue(tree.distributionParameters.contains { ($0 as? RevLiteral)?.text == "constraints" })
+
+        // the model reads the file where the tool has written it, and RevBayes makes the tree
+        let written = try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate()
+        let place = directory.appendingPathComponent("constraints.txt").path
+        XCTAssertTrue(written.text.contains("constraints <- readRelativeNodeAgeConstraints(\"\(place)\")"), written.text)
+        XCTAssertTrue(written.text.contains("dnConstrainedNodeOrder("), written.text)
+        for (matrix, url) in written.dataFiles { try matrix.writeDataFile(dataFileURL: url) }
+        try written.writeTreeFiles()
+        XCTAssertEqual(try String(contentsOfFile: place, encoding: .utf8), text)
+        let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
+        _ = bridge.takeOutput()
+        let scriptFile = directory.appendingPathComponent("node-order.Rev")
+        try ("clear()\n" + written.text + "\n").write(to: scriptFile, atomically: true, encoding: .utf8)
+        bridge.sendParser("source(\"\(scriptFile.path)\")")
+        bridge.sendParser("check <- psi.rootAge()")
+        let result = bridge.takeOutput() ?? ""
+        XCTAssertFalse(result.lowercased().contains("error") || result.contains("Missing"), result + written.text)
+
+        // kept with the document: the file in the tool, and what the model takes of it
+        let data = try NSKeyedArchiver.archivedData(withRootObject: analysis, requiringSecureCoding: false)
+        let restored = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: data) as? Analysis)
+        XCTAssertEqual(restored.tools.compactMap { $0 as? ReadNumbers }.first?.numberData.keptFiles.first?.text, text)
+        XCTAssertEqual(restored.tools.compactMap { $0 as? Model }.first?.fileInputs.first?.fileName, "constraints.txt")
+
+        // with the file no longer connected, the model says what it lacks
+        analysis.arrows.removeAll { $0.from === numbers }
+        XCTAssertThrowsError(try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate()) { error in
+            XCTAssertTrue("\(error)".contains("constraints.txt"), "\(error)")
+        }
+    }
+
     func testANumberWorkedOutFromTheTreeIsNoTreeToStartFrom() throws {
         let analysis = Analysis(name: "length of the tree")
         keptAnalyses.append(analysis)

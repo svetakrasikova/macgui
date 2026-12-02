@@ -153,6 +153,9 @@ class Simulate: DataTool {
     func settingsProblems() -> [String] {
         guard let model = self.model else { return [SimulateError.noModel.localizedDescription] }
         guard model.isResolved else { return [] }      // the Model Tool reports that itself
+        if !DataMatrix.revBayesReadsAlleleCounts, model.dataMatrices.contains(where: { $0.isAlleleCounts }) {
+            return ["The model takes a file of allele counts. The RevBayes this application is built with stops when it reads one (readPoMoCountFile), so data cannot be simulated here."]
+        }
         if (try? script(outputDirectory: FileManager.default.temporaryDirectory)) == nil {
             return [SimulateError.noDataVariable.localizedDescription]
         }

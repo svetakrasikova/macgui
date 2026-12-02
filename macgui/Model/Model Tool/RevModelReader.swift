@@ -38,6 +38,9 @@ struct RevModelImport {
     /// How the script reads regional features, as Rev lines for the model to keep; empty if it reads none.
     var featureLines: [String] = []
 
+    /// What the model takes that RevBayes reads from files with readers of its own.
+    var fileInputs: [ModelFileInput] = []
+
     /// The statements that could not be placed for a reason other than missing data.
     var problems: [Note] {
         return notes.filter { !$0.needsData }
@@ -221,7 +224,8 @@ class RevModelReader {
     ///   data the script reads is taken to be these.
     init(analysis: Analysis, matrices: [DataMatrix], trees: [Tree] = [], treeFileName: String? = nil, taxa: [TaxonAge] = [],
          treeFiles: [(name: String?, count: Int)] = [], treesWithoutBurnin: Set<Int> = [], tables: [NumberTable] = [],
-         features: RegionalFeatures? = nil) {
+         features: RegionalFeatures? = nil, keptFiles: [KeptFile] = []) {
+        self.keptFiles = keptFiles
         self.features = features
         self.tables = tables
         self.taxaTable = taxa
@@ -259,6 +263,43 @@ class RevModelReader {
     }
 
     private var tablesMissing: [String] = []
+    /// The names RevBayes has for the function that reads a table: one function, three names.
+    private static let tableReaders: Set<String> = ["readDataDelimitedFile", "readDelimitedDataFile", "readTable"]
+
+    // MARK: - Files RevBayes reads with readers of its own
+
+    /// The files the Read Numbers tools connected to the Model Tool keep for RevBayes to read.
+    private let keptFiles: [KeptFile]
+    /// The functions that read them.
+    private static let fileReaders: Set<String> = [KeptFile.Kind.nodeAgeConstraints.rawValue, KeptFile.Kind.weightedNodeAgeConstraints.rawValue,
+                                                   KeptFile.Kind.distanceMatrix.rawValue]
+    /// What the script has read with them, by the names it gave: taken by the model where a
+    /// distribution or function is given the name.
+    private var fileInputs: [String: ModelFileInput] = [:]
+    private var fileInputsUsed: [String] = []
+
+    /// Takes a statement that reads such a file (constraints <- readRelativeNodeAgeConstraints(file="data/constraints.txt")); false if it is not one.
+    private func fileInputStatement(_ statement: RevStatement) -> Bool {
+        guard case .assignment(.name(let name), let op, .call(.name(let reader), let arguments)) = statement.kind, op == "<-" || op == "=",
+              RevModelReader.fileReaders.contains(reader) else { return false }
+        let given = arguments.first(where: { $0.label == "file" || $0.label == "filename" })?.value ?? arguments.first(where: { $0.label == nil })?.value
+        guard let file = given, case .string(let path)? = evaluate(file) else {
+            note("The name of the file that is read could not be worked out.")
+            return true
+        }
+        var options: [String] = []
+        for argument in arguments {
+            guard let label = argument.label, label != "file", label != "filename", let text = literalText(argument.value) else { continue }
+            options.append("\(label)=\(text)")
+        }
+        let fileName = URL(fileURLWithPath: path).lastPathComponent
+        fileInputs[name] = ModelFileInput(name: name, reader: reader, options: options.joined(separator: ", "), fileName: fileName)
+        if !keptFiles.contains(where: { $0.fileName == fileName && $0.kind.rawValue == reader }) {
+            dataDependent.insert(name)
+            note("Connect a Read Numbers tool that has read \(fileName) to the Model Tool, and read the script again: the script reads that file.", needsData: true)
+        }
+        return true
+    }
 
     // MARK: - Regional features
 
@@ -683,6 +724,7 @@ class RevModelReader {
         result.plates = allPlates.filter { plate in !plate.embeddedNodes.isEmpty || allPlates.contains { $0.outerLoop === plate } }
         result.notes.sort { $0.line < $1.line }
         result.featureLines = featureLines
+        result.fileInputs = fileInputsUsed.compactMap { fileInputs[$0] }
         return result
     }
 
@@ -975,6 +1017,7 @@ class RevModelReader {
             currentText = statement.text
             // (regional features are read, and taken apart, by RevBayes when the model is run)
             if featureStatement(statement) { continue }
+            if fileInputStatement(statement) { continue }
             switch statement.kind {
             case .other(let reason):
                 note(reason)
@@ -1270,7 +1313,7 @@ class RevModelReader {
                 var found = false
                 func look(_ expression: RevExpr) {
                     switch expression {
-                    case .call(.name("readDataDelimitedFile"), _): found = true
+                    case .call(.name(let reader), _) where RevModelReader.tableReaders.contains(reader): found = true
                     case .call(let callee, let arguments): look(callee); arguments.forEach { look($0.value) }
                     case .index(let a, let b), .binary(_, let a, let b): look(a); look(b)
                     case .member(let a, _), .unary(_, let a): look(a)
@@ -1555,7 +1598,7 @@ class RevModelReader {
             }
             return needsData(a) || needsData(b)
         case .unary(_, let a): return needsData(a)
-        case .call(.name("readDataDelimitedFile"), let arguments):
+        case .call(.name(let reader), let arguments) where RevModelReader.tableReaders.contains(reader):
             // a table of numbers that no Read Numbers tool connected to the Model Tool has read
             let file = arguments.first(where: { $0.label == "file" })?.value ?? arguments.first(where: { $0.label == nil })?.value
             guard !chainHasRun, let given = file, case .string(let path)? = evaluate(given) else { return false }
@@ -1635,7 +1678,7 @@ class RevModelReader {
 
     // MARK: - Values
 
-    private static let dataReaders: Set<String> = ["readDiscreteCharacterData", "readCharacterData", "readContinuousCharacterData", "readCharacterDataDelimited"]
+    private static let dataReaders: Set<String> = ["readDiscreteCharacterData", "readCharacterData", "readContinuousCharacterData", "readCharacterDataDelimited", "readPoMoCountFile", "readVCF"]
 
     /// The value of an expression, if it can be worked out while reading.
     private func evaluate(_ expression: RevExpr) -> Value? {
@@ -1815,7 +1858,7 @@ class RevModelReader {
                 default: return .number(value.rounded(), isInteger: true)
                 }
             default:
-                if function == "readDataDelimitedFile" { return tableRead(arguments) }
+                if RevModelReader.tableReaders.contains(function) { return tableRead(arguments) }
                 if RevModelReader.dataReaders.contains(function) {
                     // a folder of alignments, read all at once: all the alignments connected to the Model Tool, in order
                     if function != "readCharacterDataDelimited", let file = plain.first, case .string(let path)? = evaluate(file),
@@ -1824,6 +1867,17 @@ class RevModelReader {
                         return .dataVector(matrices.map { Optional($0) })
                     }
                     let matrix = matrixRead(file: plain.first)
+                    // counts of alleles: the script says the size of the virtual population they are read with
+                    if function == "readPoMoCountFile", let matrix = matrix, matrix.isAlleleCounts,
+                       let asked = arguments.first(where: { $0.label == "virtualPopulationSize" })?.value ?? (plain.count > 1 ? plain[1] : nil),
+                       case .number(let size, _)? = evaluate(asked), size == size.rounded(), size >= 2, size < 100000 {
+                        matrix.virtualPopulationSize = Int(size)
+                    }
+                    // variants: the Read Data tool holds them as RevBayes reads them by itself, 0 and 1
+                    if function == "readVCF", let asked = arguments.first(where: { $0.label == "type" })?.value ?? (plain.count > 1 ? plain[1] : nil),
+                       case .string(let type)? = evaluate(asked), type != "binary" {
+                        note("The script reads its variants as \(type). The Read Data tool reads a file of variants as RevBayes does unless told otherwise: 0 for the reference allele and 1 for the other.")
+                    }
                     // counts: the script says how many states the model allows for
                     if function == "readCharacterDataDelimited", let matrix = matrix, matrix.dataType == .NaturalNumbers,
                        let asked = arguments.first(where: { $0.label == "stateLabels" })?.value {
@@ -3462,6 +3516,17 @@ class RevModelReader {
         }
         switch method {
         case "clamp":
+            // observed to be something RevBayes reads from a file with a reader of its own (a matrix of distances)
+            if arguments.count == 1, case .name(let read) = arguments[0].value, let input = fileInputs[read] {
+                guard keptFiles.contains(where: { $0.fileName == input.fileName }) else {
+                    result.unclampedVariables.append(name)
+                    note("The variable is observed to be \(read), which is read from \(input.fileName). Connect a Read Numbers tool that has read that file to the Model Tool, then read the script again.", needsData: true)
+                    return
+                }
+                if !fileInputsUsed.contains(read) { fileInputsUsed.append(read) }
+                node.observedValue = TypeBundle(value: read as NSString, type: node.node.type, dimension: 0, valueString: read)
+                return
+            }
             guard arguments.count == 1, let value = evaluate(arguments[0].value) else {
                 note("The observed value could not be worked out.")
                 return
@@ -4159,6 +4224,23 @@ class RevModelReader {
             return RevLiteral(text: level == ownerFrames.count - 1 ? RevLiteral.platePlaceholder : "@index\(level + 1)@")
         }
 
+        // something RevBayes reads from a file with a reader of its own, by the name the script gives it
+        if case .name(let name) = argument, let input = fileInputs[name] {
+            guard keptFiles.contains(where: { $0.fileName == input.fileName }) else {
+                note("\(name) is read from \(input.fileName). Connect a Read Numbers tool that has read that file to the Model Tool, then read the script again.", needsData: true)
+                return nil
+            }
+            if !fileInputsUsed.contains(name) { fileInputsUsed.append(name) }
+            return RevLiteral(text: name)
+        }
+        // ... or something asked of it (the names of the taxa of a matrix of distances: D.names())
+        if case .call(.member(.name(let name), let method), let asked) = argument, let input = fileInputs[name],
+           keptFiles.contains(where: { $0.fileName == input.fileName }), asked.allSatisfy({ literalText($0.value) != nil }) {
+            if !fileInputsUsed.contains(name) { fileInputsUsed.append(name) }
+            let texts = asked.map { argument in (argument.label.map { $0 + "=" } ?? "") + (literalText(argument.value) ?? "") }
+            return RevLiteral(text: "\(name).\(method)(\(texts.joined(separator: ", ")))")
+        }
+
         // the values of regional features, by the name the script gives them
         if let text = featureLayerText(argument, frames: ownerFrames) {
             if features == nil {
@@ -4632,9 +4714,10 @@ extension Model {
                                       treeFileName: treeSources.count == 1 ? treeSources[0].fileName : nil, taxa: inputTaxa,
                                       treeFiles: treeSources.map { ($0.fileName, $0.trees.count) },
                                       treesWithoutBurnin: Set(treeSources.indices.filter { treeSources[$0].tool is TreeSet }), tables: inputTables,
-                                      features: inputFeatures).read(text)
+                                      features: inputFeatures, keptFiles: inputKeptFiles).read(text)
         guard !imported.nodes.isEmpty else { return imported }
         featureLines = imported.featureLines
+        fileInputs = imported.fileInputs
         treeLayout = treeSources.map { $0.trees.count }
         seed = imported.seed
         unitesTaxa = imported.unitesTaxa

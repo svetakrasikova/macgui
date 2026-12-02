@@ -71,7 +71,7 @@ class ReadNumbers: DataTool {
         DispatchQueue.global(qos: .background).async {
             do {
                 let readData = try self.readNumberDataTask(fileURL)
-                if !readData.isEmpty || !readData.tables.isEmpty || !readData.regionalFeatures.isEmpty {
+                if !readData.isEmpty || !readData.tables.isEmpty || !readData.regionalFeatures.isEmpty || !readData.keptFiles.isEmpty {
                     DispatchQueue.main.async {
                         self.numberData.append(data: readData)
                         self.propagateNumberData(data: self.numberData)
@@ -106,6 +106,12 @@ class ReadNumbers: DataTool {
                 let features = try RegionalFeatures(summary: file)
                 numberData.regionalFeatures.append(features)
                 for table in features.tables where !numberData.tables.contains(where: { $0.fileName == table.fileName }) { numberData.tables.append(table) }
+                return
+            }
+            // a file RevBayes has a reader of its own for (constraints on the order of node ages): kept as it is
+            if let data = try? Data(contentsOf: file), let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1),
+               let kind = KeptFile.kind(of: text) {
+                numberData.keptFiles.append(KeptFile(fileName: file.lastPathComponent, kind: kind, text: text))
                 return
             }
             if let data = try? Data(contentsOf: file), let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1),

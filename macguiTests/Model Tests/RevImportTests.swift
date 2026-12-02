@@ -1394,6 +1394,125 @@ class RevImportTests: XCTestCase {
         XCTAssertFalse(model.readRev(script + "mymodel.ignoreAllData()\n").analysis.isEmpty)
     }
 
+    func testAFileOfVariantsIsReadAsAnAlignment() throws {
+        let file = directory.appendingPathComponent("small.vcf")
+        let vcf = "##fileformat=VCFv4.2\n##contig=<ID=chr1>\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tind1\tind2\tind3\n"
+            + "chr1\t101\t.\tA\tG\t.\tPASS\t.\tGT\t0|0\t0|1\t1|1\n"
+            + "chr1\t202\t.\tC\tT\t.\tPASS\t.\tGT\t0|1\t0|0\t1|1\n"
+            + "chr1\t303\t.\tG\tA\t.\tPASS\t.\tGT\t1|1\t0|0\t0|0\n"
+        try vcf.write(to: file, atomically: true, encoding: .utf8)
+        XCTAssertTrue(DataMatrix.isVariantFile(file))
+        XCTAssertFalse(DataMatrix.isVariantFile(directory.appendingPathComponent("primates.nex")))
+        // two sequences for each sample, one for each chromosome: 0 the reference allele, 1 the other
+        let reader = ReadData(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)
+        let read = try XCTUnwrap(try reader.readMatrixDataTask(file).first)
+        XCTAssertEqual(read.matrixName, "small")
+        XCTAssertEqual(read.dataType, .Standard)
+        XCTAssertEqual(read.taxonNames, ["ind1_A", "ind1_B", "ind2_A", "ind2_B", "ind3_A", "ind3_B"])
+        XCTAssertEqual(read.getNumCharacters().1, 3)
+        XCTAssertEqual((read.getTaxonData(name: "ind2_B") as? TaxonDataStandard)?.characterDataString(), "100")
+        XCTAssertEqual((read.getTaxonData(name: "ind3_A") as? TaxonDataStandard)?.characterDataString(), "110")
+
+        // a script that reads the variants takes the alignment, and RevBayes works out the likelihood of the model
+        model.alignedDataMatrices = [read]
+        let imported = model.readRev("""
+        variants <- readVCF("data/small.vcf")
+        taxa <- variants.taxa()
+        psi ~ dnUniformTopologyBranchLength(taxa, branchLengthDistribution=dnExponential(10.0))
+        Q <- fnJC(2)
+        seq ~ dnPhyloCTMC(tree=psi, Q=Q, type="Standard")
+        seq.clamp(variants)
+        """)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        let written = try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate()
+        for (matrix, url) in written.dataFiles { try matrix.writeDataFile(dataFileURL: url) }
+        let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
+        _ = bridge.takeOutput()
+        let scriptFile = directory.appendingPathComponent("variants.Rev")
+        try ("clear()\n" + written.text + "\nmymodel = model(psi)\ncheck <- seq.lnProbability()\n").write(to: scriptFile, atomically: true, encoding: .utf8)
+        bridge.sendParser("source(\"\(scriptFile.path)\")")
+        bridge.sendParser("check2 <- check + 0")
+        let result = bridge.takeOutput() ?? ""
+        XCTAssertFalse(result.lowercased().contains("error") || result.contains("Missing"), result + written.text)
+
+        // a script that asks for the bases is told how the tool holds the variants
+        let asDNA = model.readRev("variants <- readVCF(\"data/small.vcf\", type=\"DNA\")\ntaxa <- variants.taxa()\npsi ~ dnUniformTopologyBranchLength(taxa, branchLengthDistribution=dnExponential(10.0))\n")
+        XCTAssertTrue(asDNA.notes.contains { $0.reason.contains("reads its variants as DNA") }, asDNA.notesText)
+    }
+
+    func testAFileOfAlleleCountsIsReadAndTakenByAModel() throws {
+        // four populations, six sites: the counts of A, C, G and T in each
+        let counts = """
+        COUNTSFILE NPOP 4 NSITES 6
+        CHROM POS Gorilla Human Chimp Orang
+        chr1 101 6,0,0,0 4,2,0,0 6,0,0,0 6,0,0,0
+        chr1 102 0,6,0,0 0,6,0,0 0,5,1,0 0,6,0,0
+        chr1 103 0,0,6,0 0,0,6,0 0,0,6,0 3,0,3,0
+        chr1 104 0,0,0,6 0,0,0,6 0,0,0,6 0,0,0,6
+        chr2 201 6,0,0,0 6,0,0,0 2,0,0,4 6,0,0,0
+        chr2 202 0,6,0,0 0,6,0,0 0,6,0,0 0,6,0,0
+
+        """
+        let file = directory.appendingPathComponent("apes.cf")
+        try counts.write(to: file, atomically: true, encoding: .utf8)
+        let reader = ReadData(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)
+        let read = try XCTUnwrap(try reader.readMatrixDataTask(file).first)
+        // the populations are its taxa; for each site it shows how many chromosomes were sampled
+        XCTAssertTrue(read.isAlleleCounts)
+        XCTAssertEqual(read.taxonNames, ["Gorilla", "Human", "Chimp", "Orang"])
+        XCTAssertEqual(read.getNumCharacters().1, 6)
+        XCTAssertEqual((read.getTaxonData(name: "Human") as? TaxonDataContinuous)?.variables, [6, 6, 6, 6, 6, 6])
+        XCTAssertEqual(read.alleleCountsText, counts)
+        XCTAssertEqual(read.virtualPopulationSize, 10)
+        // a table of counts of another kind is still that
+        XCTAssertNil(DataMatrix.alleleCounts(at: try { () -> URL in
+            let other = directory.appendingPathComponent("chromosomes.tsv")
+            try "A\t12\nB\t14\n".write(to: other, atomically: true, encoding: .utf8)
+            return other
+        }()))
+
+        model.alignedDataMatrices = [read]
+        let script = """
+        N <- 4
+        allele_counts <- readPoMoCountFile("data/apes.cf", virtualPopulationSize=N)
+        taxa <- allele_counts.taxa()
+        psi ~ dnUniformTopologyBranchLength(taxa, branchLengthDistribution=dnExponential(10.0))
+        for (i in 1:12) {
+            mu[i] ~ dnExponential(10.0)
+        }
+        for (i in 1:4) {
+            phi[i] ~ dnExponential(1.0)
+        }
+        Q := fnPoMoKN(K=4, N=N, mu=mu, phi=phi)
+        seq ~ dnPhyloCTMC(tree=psi, Q=Q, type="PoMo")
+        seq.clamp(allele_counts)
+        """
+        let imported = model.readRev(script)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        XCTAssertEqual(read.virtualPopulationSize, 4, "the size of the virtual population the script reads the counts with")
+
+        let written = try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate()
+        XCTAssertTrue(written.text.contains("data_1 <- readPoMoCountFile(\"\(directory.appendingPathComponent("data_1.cf").path)\", virtualPopulationSize=4)"), written.text)
+        XCTAssertTrue(written.text.contains("type=\"PoMo\""), written.text)
+        for (matrix, url) in written.dataFiles { try matrix.writeDataFile(dataFileURL: url) }
+        XCTAssertEqual(try String(contentsOf: directory.appendingPathComponent("data_1.cf"), encoding: .utf8), counts, "the file goes to RevBayes as it was read")
+
+        // (The script is not run here: the RevBayes this is built with stops, taking the tests with it, when
+        // readPoMoCountFile reads any counts file. See DataMatrix.revBayesReadsAlleleCounts.) An MCMC Tool
+        // says so and does not start.
+        XCTAssertFalse(DataMatrix.revBayesReadsAlleleCounts)
+        let chain = MCMC(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)
+        analysis.tools.append(chain)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: chain, from: model, type: .purple)))
+        XCTAssertTrue(chain.settingsProblems().contains { $0.contains("allele counts") }, "\(chain.settingsProblems())")
+        XCTAssertNoThrow(try chain.script(outputDirectory: directory), "the script can still be written")
+
+        // kept with the document: the file, and the size it is read with
+        let copy = try JSONDecoder().decode(DataMatrix.self, from: try JSONEncoder().encode(read))
+        XCTAssertEqual(copy.alleleCountsText, counts)
+        XCTAssertEqual(copy.virtualPopulationSize, 4)
+    }
+
     func testAFolderOfAlignmentsIsAllTheAlignmentsConnected() throws {
         // a second alignment of the same taxa
         let secondFile = directory.appendingPathComponent("locus2.nex")
@@ -1849,6 +1968,12 @@ class RevImportTests: XCTestCase {
         analysis.tools.append(reader)
         analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: reader, type: .readnumbers)))
         XCTAssertEqual(model.inputTables.map { $0.fileName }, ["x.csv", "y.csv"])
+        // (the function goes by three names in RevBayes: each reads the table)
+        for name in ["readTable", "readDelimitedDataFile"] {
+            let other = model.readRev(script.replacingOccurrences(of: "readDataDelimitedFile", with: name))
+            XCTAssertTrue(other.notes.isEmpty, name + ": " + other.notesText)
+            XCTAssertEqual(model.plates.first?.upperRange, 4, name)
+        }
         let imported = model.readRev(script)
         XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
         let written = try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate()

@@ -55,6 +55,9 @@ struct ModelRevScript {
     /// The trees the script reads, in Newick format, with the file each has to be written to.
     var treeFiles: [(newick: String, url: URL)] = []
 
+    /// The files the script reads with readers of RevBayes' own, as they are, with where each has to be written.
+    var keptFiles: [(text: String, url: URL)] = []
+
     /// The regional features the script reads, with the folder their files have to be written to.
     var featureFiles: (features: RegionalFeatures, folder: URL)?
 
@@ -64,6 +67,7 @@ struct ModelRevScript {
             try (newick + "\n").write(to: url, atomically: true, encoding: .utf8)
         }
         if let (features, folder) = featureFiles { try features.write(into: folder) }
+        for (text, url) in keptFiles { try text.write(to: url, atomically: true, encoding: .utf8) }
     }
 
     /// The random variables that are not observed, and so are sampled.
@@ -170,7 +174,10 @@ class ModelRevGenerator {
                 dataNames[ObjectIdentifier(matrix)] = dataName
                 let url = dataDirectory.appendingPathComponent("\(dataName).\(matrix.revFileExtension)")
                 script.dataFiles.append((matrix, url))
-                if matrix.dataType == .NaturalNumbers {
+                if matrix.isAlleleCounts {
+                    // counts of alleles in populations: read with the size of the virtual population of the models
+                    dataLines.append("\(dataName) <- readPoMoCountFile(\(ModelRevGenerator.quoted(url.path)), virtualPopulationSize=\(max(matrix.virtualPopulationSize, 2)))")
+                } else if matrix.dataType == .NaturalNumbers {
                     // counts, from a table
                     dataLines.append("\(dataName) <- readCharacterDataDelimited(\(ModelRevGenerator.quoted(url.path)), stateLabels=\(matrix.numberOfCountStates), type=\"NaturalNumbers\", delimiter=\"\\t\", header=FALSE)")
                 } else {
@@ -331,6 +338,15 @@ class ModelRevGenerator {
             throw ModelRevError.problems(problems)
         }
 
+        // what the model takes that RevBayes reads from files with readers of its own
+        for input in model.fileInputs {
+            guard let kept = model.inputKeptFiles.first(where: { $0.fileName == input.fileName }) else {
+                throw ModelRevError.problems(["The model takes \(input.name), which is read from \(input.fileName), but that file is not connected. Connect a Read Numbers tool that has read it to the Model Tool."])
+            }
+            let url = dataDirectory.appendingPathComponent(input.fileName)
+            script.keptFiles.append((kept.text, url))
+            dataLines.append("\(input.name) <- \(input.reader)(\(ModelRevGenerator.quoted(url.path))\(input.options.isEmpty ? "" : ", " + input.options))")
+        }
         // the regional features the model takes: read as the script it came from reads them
         if !model.featureLines.isEmpty {
             if let features = model.inputFeatures {
@@ -1209,6 +1225,7 @@ class ModelRevGenerator {
     }
 
     class func revDataType(of matrix: DataMatrix) -> String {
+        if matrix.isAlleleCounts { return "PoMo" }
         switch matrix.dataType {
         case .Protein: return "AA"
         case .RNA: return "RNA"

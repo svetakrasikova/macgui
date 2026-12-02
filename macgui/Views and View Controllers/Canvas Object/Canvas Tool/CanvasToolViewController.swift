@@ -415,7 +415,7 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
             switch tool.dataToolType {
             case .matrixData: return isDisplayDataTool() && !tool.dataMatrices.isEmpty
             case .treeData: return !tool.trees.isEmpty
-            case .numberData: return !tool.numberData.isEmpty || !tool.numberData.tables.isEmpty
+            case .numberData: return !tool.numberData.isEmpty || !tool.numberData.tables.isEmpty || !tool.numberData.keptFiles.isEmpty
             default: return false
             }
         default:
@@ -655,9 +655,10 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
         case .numberData:
             guard let numbers = (self.tool as? DataTool)?.numberData else { break }
             // tables of numbers, read by the names of their files, have a viewer of their own
-            if !numbers.tables.isEmpty {
+            // (and so have the files kept as they are for RevBayes to read)
+            if !numbers.tables.isEmpty || !numbers.keptFiles.isEmpty {
                 numberTablesWindowController?.close()
-                numberTablesWindowController = NumberTablesWindowController(tables: numbers.tables, toolName: self.tool?.descriptiveName ?? "Read Numbers")
+                numberTablesWindowController = NumberTablesWindowController(tables: numbers.tables + numbers.keptFiles.map { $0.tableToShow }, toolName: self.tool?.descriptiveName ?? "Read Numbers")
                 numberTablesWindowController?.showWindow(self)
             }
             if !numbers.isEmpty {

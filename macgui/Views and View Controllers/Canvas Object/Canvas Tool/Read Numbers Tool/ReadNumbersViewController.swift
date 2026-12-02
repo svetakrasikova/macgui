@@ -173,7 +173,9 @@ class NumberTablesWindowController: NSWindowController, NSTableViewDataSource, N
             tableView.addTableColumn(column)
         }
         let columns = table.rows.map { $0.count }.max() ?? 0
-        summary.stringValue = "\(table.rows.count) \(table.rows.count == 1 ? "row" : "rows") of \(columns) \(columns == 1 ? "number" : "numbers")"
+        summary.stringValue = table.cellTexts != nil
+            ? "\(table.rows.count) \(table.rows.count == 1 ? "line" : "lines"), kept as written for RevBayes to read"
+            : "\(table.rows.count) \(table.rows.count == 1 ? "row" : "rows") of \(columns) \(columns == 1 ? "number" : "numbers")"
         tableView.reloadData()
     }
 
@@ -187,10 +189,14 @@ class NumberTablesWindowController: NSWindowController, NSTableViewDataSource, N
         if column.identifier.rawValue == "row" {
             text = String(row + 1)
         } else if let index = Int(column.identifier.rawValue), index < table.rows[row].count {
-            text = NumberTablesWindowController.text(table.rows[row][index])
+            if let words = table.cellTexts, row < words.count, index < words[row].count {
+                text = words[row][index]
+            } else {
+                text = NumberTablesWindowController.text(table.rows[row][index])
+            }
         }
         let field = NSTextField(labelWithString: text)
-        field.alignment = .right
+        field.alignment = table.cellTexts == nil || column.identifier.rawValue == "row" ? .right : .left
         field.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         if column.identifier.rawValue == "row" { field.textColor = .labelColor }
         return field

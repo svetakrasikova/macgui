@@ -1537,6 +1537,9 @@ class MCMC: DataTool {
         var problems: [String] = []
         if generations < 1 { problems.append("The number of generations must be at least 1.") }
         if runs < 1 { problems.append("The number of runs must be at least 1.") }
+        if !DataMatrix.revBayesReadsAlleleCounts, model.dataMatrices.contains(where: { $0.isAlleleCounts }) {
+            problems.append("The model takes a file of allele counts. The RevBayes this application is built with stops when it reads one (readPoMoCountFile), so the analysis cannot be run here. The script can still be shown and saved.")
+        }
         if chains < 1 || chains > MCMC.mostChains { problems.append("The number of chains in a run must be from 1 to \(MCMC.mostChains).") }
         if hasConvergenceRules, !monitors.contains(where: { $0.isEnabled && $0.kind == .parameters }) {
             problems.append("To stop the chain when it has converged, RevBayes reads the parameters it has sampled: switch the monitor of the parameters on.")

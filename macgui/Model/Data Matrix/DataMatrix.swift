@@ -65,6 +65,8 @@ class DataMatrix : NSObject,Codable, NSCoding {
         case dataType
         case stateLabels
         case outgroupTaxa
+        case alleleCountsText
+        case virtualPopulationSize
     }
     
     // MARK: - Outgroup
@@ -156,6 +158,8 @@ class DataMatrix : NSObject,Codable, NSCoding {
             self.dataType            = try values.decode(DataType.self,    forKey: .dataType)
             self.stateLabels         = try values.decode(String.self,      forKey: .stateLabels)
             self.outgroupTaxa        = (try? values.decodeIfPresent([String].self, forKey: .outgroupTaxa)) ?? []
+            self.alleleCountsText    = (try? values.decodeIfPresent(String.self, forKey: .alleleCountsText)) ?? nil
+            self.virtualPopulationSize = (try? values.decodeIfPresent(Int.self, forKey: .virtualPopulationSize)) ?? DataMatrix.defaultVirtualPopulationSize
             
             switch self.dataType {
             case .DNA:
@@ -192,6 +196,8 @@ class DataMatrix : NSObject,Codable, NSCoding {
             try container.encode(dataType,            forKey: .dataType)
             try container.encode(stateLabels,         forKey: .stateLabels)
             try container.encode(outgroupTaxa,        forKey: .outgroupTaxa)
+            try container.encodeIfPresent(alleleCountsText, forKey: .alleleCountsText)
+            if alleleCountsText != nil { try container.encode(virtualPopulationSize, forKey: .virtualPopulationSize) }
         }
         catch {
             throw DataMatrixError.encodingError
@@ -558,10 +564,82 @@ class DataMatrix : NSObject,Codable, NSCoding {
       }
       
     
+    // MARK: - Counts of alleles in populations
+
+    /// For a matrix read from a file of allele counts (a "counts file", for the polymorphism-aware
+    /// models): the file as it was written. RevBayes reads it itself when a model is run
+    /// (readPoMoCountFile), since what its counts become depends on the size of the virtual
+    /// population the model is given. The matrix then holds, for each population and site, how
+    /// many chromosomes were sampled: something to look at, and the names of the populations.
+    var alleleCountsText: String?
+
+    /// The size of the virtual population the counts are read with (the N of the PoMo models).
+    var virtualPopulationSize: Int = DataMatrix.defaultVirtualPopulationSize
+    static let defaultVirtualPopulationSize = 10
+
+    var isAlleleCounts: Bool { return alleleCountsText != nil }
+
+    /// Whether the RevBayes this application is built with can read a file of allele counts. It
+    /// cannot: readPoMoCountFile ends the whole program on any counts file (in
+    /// PoMoCountFileReader, a PoMoState4 is put where a PoMoState is kept; with other than four
+    /// alleles PoMoState::populateWeightedStatesForMonoallelicState reads what is not there). Seen
+    /// with RevBayes at fd807d10b (10 November 2026). Until that is mended in RevBayes, a model
+    /// with allele counts is written as a script but not run here: running it would take the
+    /// application down with it. Set this to true when the reader works again.
+    static let revBayesReadsAlleleCounts = false
+
+    /// A matrix from a file of allele counts: a first line "COUNTSFILE NPOP n NSITES m", a line of
+    /// titles (CHROM POS and the names of the populations), then for each site its chromosome, its
+    /// position and, for each population, the counts of the alleles with commas between them
+    /// ("6,0,0,0"). Nil if the file is not one.
+    class func alleleCounts(at url: URL) -> DataMatrix? {
+        guard let text = (try? String(contentsOf: url, encoding: .utf8)) ?? (try? String(contentsOf: url, encoding: .isoLatin1)) else { return nil }
+        let lines = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+            .components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty && !$0.hasPrefix("#") }
+        guard lines.count >= 3, lines[0].uppercased().hasPrefix("COUNTSFILE") else { return nil }
+        func fields(_ line: String) -> [String] {
+            return line.components(separatedBy: CharacterSet(charactersIn: " \t")).filter { !$0.isEmpty }
+        }
+        let titles = fields(lines[1])
+        guard titles.count >= 3, titles[0].uppercased() == "CHROM", titles[1].uppercased() == "POS" else { return nil }
+        let populations = Array(titles.dropFirst(2))
+        guard Set(populations).count == populations.count else { return nil }
+        var sampled: [[Double]] = Array(repeating: [], count: populations.count)
+        for line in lines.dropFirst(2) {
+            let parts = fields(line)
+            guard parts.count == populations.count + 2 else { return nil }
+            for (index, counts) in parts.dropFirst(2).enumerated() {
+                let numbers = counts.components(separatedBy: ",").map { Int($0) }
+                guard numbers.count >= 2, !numbers.contains(where: { $0 == nil || $0! < 0 }) else { return nil }
+                sampled[index].append(Double(numbers.compactMap { $0 }.reduce(0, +)))
+            }
+        }
+        let matrix = DataMatrix(name: url.deletingPathExtension().lastPathComponent)
+        for (index, population) in populations.enumerated() {
+            guard let data = try? TaxonDataContinuous(name: population, characterDataVector: sampled[index]) else { return nil }
+            data.dataType = .NaturalNumbers
+            guard (try? matrix.addTaxonData(taxonData: data)) != nil else { return nil }
+        }
+        matrix.dataFileName = url.path
+        matrix.alleleCountsText = text
+        return matrix
+    }
+
+    // MARK: - Variants
+
+    /// Whether a file is one of variants (VCF): by its name, or by its first line.
+    class func isVariantFile(_ url: URL) -> Bool {
+        if url.pathExtension.lowercased() == "vcf" { return true }
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? handle.close() }
+        let start = String(data: handle.readData(ofLength: 64), encoding: .utf8) ?? ""
+        return start.hasPrefix("##fileformat=VCF")
+    }
+
     // MARK: - Counts read from a table
 
     /// The extension of the file the matrix is written to for RevBayes.
-    var revFileExtension: String { return dataType == .NaturalNumbers ? "tsv" : "nex" }
+    var revFileExtension: String { return isAlleleCounts ? "cf" : (dataType == .NaturalNumbers ? "tsv" : "nex") }
 
     /// How many states a character of counts can take: 0 up to the greatest count the model allows for.
     /// It is at least one more than the greatest count in the data.
@@ -630,7 +708,10 @@ class DataMatrix : NSObject,Codable, NSCoding {
 
     /// Write the matrix where RevBayes will read it: counts as a table, anything else as a Nexus file.
     func writeDataFile(dataFileURL: URL) throws {
-        if dataType == .NaturalNumbers {
+        if let counts = alleleCountsText {
+            // (the file of allele counts as it was read)
+            do { try counts.write(to: dataFileURL, atomically: true, encoding: .utf8) } catch { throw DataMatrixError.writeError }
+        } else if dataType == .NaturalNumbers {
             try writeCountsTable(dataFileURL: dataFileURL)
         } else {
             try writeNexusFile(dataFileURL: dataFileURL)

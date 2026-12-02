@@ -20,6 +20,8 @@ class NumberTable: NSObject, NSCoding {
     /// The titles of the columns, if the file has a first line of them.
     let header: [String]
     let rows: [[Double]]
+    /// For a table that is shown only (a file of words kept as it is): what each cell says. Not saved.
+    var cellTexts: [[String]]?
 
     init(fileName: String, header: [String] = [], rows: [[Double]]) {
         self.fileName = fileName
@@ -211,7 +213,97 @@ class RegionalFeatures: NSObject, NSCoding {
     }
 }
 
+/// A file a Read Numbers tool keeps as it is, for RevBayes to read when a model that takes it is
+/// run: one that is neither a table of numbers nor lists of them, but that a reader of RevBayes
+/// knows (the constraints on the order of the ages of nodes, say).
+@objc(KeptFile)
+class KeptFile: NSObject, NSCoding {
+
+    /// What a kept file holds, by the function of RevBayes that reads it.
+    enum Kind: String {
+        /// Lines of four names of taxa: the common ancestor of the first two is older than that of the last two.
+        case nodeAgeConstraints = "readRelativeNodeAgeConstraints"
+        /// The same with a weight for each line.
+        case weightedNodeAgeConstraints = "readRelativeNodeAgeWeightedConstraints"
+        /// A first line with the number of taxa, then for each taxon its name and its distance to every taxon.
+        case distanceMatrix = "readDistanceMatrix"
+
+        var description: String {
+            switch self {
+            case .nodeAgeConstraints: return "constraints on the order of node ages"
+            case .weightedNodeAgeConstraints: return "weighted constraints on the order of node ages"
+            case .distanceMatrix: return "a matrix of distances between taxa"
+            }
+        }
+    }
+
+    let fileName: String
+    let kind: Kind
+    let text: String
+
+    init(fileName: String, kind: Kind, text: String) {
+        self.fileName = fileName
+        self.kind = kind
+        self.text = text
+    }
+
+    /// The lines of the file, each in its parts.
+    var rows: [[String]] { return KeptFile.rows(of: text) }
+
+    /// The file as a table to look at, with titles that say what its columns are.
+    var tableToShow: NumberTable {
+        var rows = self.rows
+        var header = ["Older: taxon", "and taxon", "Younger: taxon", "and taxon"]
+        if kind == .weightedNodeAgeConstraints { header.append("Weight") }
+        if kind == .distanceMatrix {
+            // (the line that says how many taxa there are is not a row of the matrix)
+            rows.removeFirst()
+            header = ["Taxon"] + rows.map { $0.first ?? "" }
+        }
+        let table = NumberTable(fileName: fileName, header: header, rows: rows.map { $0.map { Double($0) ?? .nan } })
+        table.cellTexts = rows
+        return table
+    }
+
+    private static func rows(of text: String) -> [[String]] {
+        return text.split(whereSeparator: { $0 == "\n" || $0 == "\r" }).map { String($0) }
+            .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+            .map { line in line.split(whereSeparator: { $0 == "\t" || $0 == " " }).map { String($0) } }
+    }
+
+    /// What kind of file a text is, if it is one that is kept: told by its shape.
+    static func kind(of text: String) -> Kind? {
+        let rows = self.rows(of: text)
+        guard !rows.isEmpty else { return nil }
+        func isName(_ word: String) -> Bool { return Double(word) == nil }
+        // (a matrix of distances: the number of taxa, then a line for each with as many distances)
+        if rows.count >= 3, rows[0].count == 1, Int(rows[0][0]) == rows.count - 1,
+           rows.dropFirst().allSatisfy({ $0.count == rows.count && isName($0[0]) && $0.dropFirst().allSatisfy { Double($0) != nil } }) {
+            return .distanceMatrix
+        }
+        if rows.allSatisfy({ $0.count == 4 && $0.allSatisfy(isName) }) { return .nodeAgeConstraints }
+        if rows.allSatisfy({ $0.count == 5 && $0.prefix(4).allSatisfy(isName) && Double($0[4]) != nil }) { return .weightedNodeAgeConstraints }
+        return nil
+    }
+
+    func encode(with coder: NSCoder) {
+        coder.encode(fileName, forKey: "fileName")
+        coder.encode(kind.rawValue, forKey: "kind")
+        coder.encode(text, forKey: "text")
+    }
+
+    required init?(coder: NSCoder) {
+        guard let kind = Kind(rawValue: coder.decodeObject(forKey: "kind") as? String ?? "") else { return nil }
+        self.kind = kind
+        fileName = coder.decodeObject(forKey: "fileName") as? String ?? ""
+        text = coder.decodeObject(forKey: "text") as? String ?? ""
+    }
+}
+
 class NumberData: NSObject, NSCoding {
+
+    /// The files that are kept as they are, for RevBayes to read: each by the name of its file.
+    @objc dynamic var keptFiles: [KeptFile] = []
 
     /// The tables of numbers that were read, each by the name of its file.
     @objc dynamic var tables: [NumberTable] = []
@@ -237,6 +329,7 @@ class NumberData: NSObject, NSCoding {
         coder.encode(numberLists, forKey: CodingKeys.numberLists.rawValue)
         coder.encode(tables, forKey: "tables")
         coder.encode(regionalFeatures, forKey: "regionalFeatures")
+        coder.encode(keptFiles, forKey: "keptFiles")
     }
     
     var descriptionString: String {
@@ -252,6 +345,7 @@ class NumberData: NSObject, NSCoding {
         numberLists = coder.decodeObject(forKey: CodingKeys.numberLists.rawValue) as? [NumberList] ?? []
         tables = coder.decodeObject(forKey: "tables") as? [NumberTable] ?? []
         regionalFeatures = coder.decodeObject(forKey: "regionalFeatures") as? [RegionalFeatures] ?? []
+        keptFiles = coder.decodeObject(forKey: "keptFiles") as? [KeptFile] ?? []
     }
     
     override init() {
@@ -322,6 +416,7 @@ class NumberData: NSObject, NSCoding {
     func emptyList() {
         self.tables = []
         self.regionalFeatures = []
+        self.keptFiles = []
         self.numberLists = []
     }
 
@@ -330,6 +425,10 @@ class NumberData: NSObject, NSCoding {
         for table in data.tables {
             tables.removeAll { $0.fileName == table.fileName }
             tables.append(table)
+        }
+        for file in data.keptFiles {
+            keptFiles.removeAll { $0.fileName == file.fileName }
+            keptFiles.append(file)
         }
         // (and so do regional features read again)
         for features in data.regionalFeatures {

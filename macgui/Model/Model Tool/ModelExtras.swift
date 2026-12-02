@@ -285,6 +285,39 @@ extension Distribution {
 }
 
 
+/// Something a model takes that RevBayes reads from a file with a reader of its own (the
+/// constraints on the order of node ages): the name the model calls it by, the function that
+/// reads it with what else that function is told, and the name of the file, which a Read Numbers
+/// tool connected to the Model Tool keeps.
+@objc(ModelFileInput)
+class ModelFileInput: NSObject, NSCoding {
+    let name: String
+    let reader: String
+    let options: String
+    let fileName: String
+
+    init(name: String, reader: String, options: String, fileName: String) {
+        self.name = name
+        self.reader = reader
+        self.options = options
+        self.fileName = fileName
+    }
+
+    func encode(with coder: NSCoder) {
+        coder.encode(name, forKey: "name")
+        coder.encode(reader, forKey: "reader")
+        coder.encode(options, forKey: "options")
+        coder.encode(fileName, forKey: "fileName")
+    }
+
+    required init?(coder: NSCoder) {
+        name = coder.decodeObject(forKey: "name") as? String ?? ""
+        reader = coder.decodeObject(forKey: "reader") as? String ?? ""
+        options = coder.decodeObject(forKey: "options") as? String ?? ""
+        fileName = coder.decodeObject(forKey: "fileName") as? String ?? ""
+    }
+}
+
 /// What a Rev script says of the analysis, besides its model: how long the chain is, how many
 /// chains, what is recorded and how often, and the moves that act on several variables together.
 /// Read with the model and kept with the Model Tool; an MCMC Tool connected to it takes them up.

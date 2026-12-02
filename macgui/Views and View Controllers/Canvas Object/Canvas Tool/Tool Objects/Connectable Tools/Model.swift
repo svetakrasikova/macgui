@@ -187,6 +187,9 @@ class Model: DataTool {
     /// names what they give ("layer_CW") where a function takes it. Empty if it takes none.
     var featureLines: [String] = []
 
+    /// What the model takes that RevBayes reads from files with readers of its own (see `ModelFileInput`).
+    var fileInputs: [ModelFileInput] = []
+
     var unitesTaxa = false {
         didSet { if unitesTaxa != oldValue { NotificationCenter.default.post(name: .didUpdateDocument, object: self) } }
     }
@@ -285,6 +288,7 @@ class Model: DataTool {
         seed = (aDecoder.decodeObject(forKey: "seed") as? NSNumber)?.intValue
         unitesTaxa = aDecoder.decodeBool(forKey: "unitesTaxa")
         featureLines = aDecoder.decodeObject(forKey: "featureLines") as? [String] ?? []
+        fileInputs = aDecoder.decodeObject(forKey: "fileInputs") as? [ModelFileInput] ?? []
         namesOfModelData = aDecoder.decodeObject(forKey: "namesOfModelData") as? [String] ?? dataMatrices.map { $0.matrixName }
         matchesTaxaToTree = aDecoder.decodeInteger(forKey: "matchesTaxaToTree")
         ownTaxaCount = aDecoder.decodeInteger(forKey: "ownTaxaCount")
@@ -316,6 +320,7 @@ class Model: DataTool {
         coder.encode(seed.map { NSNumber(value: $0) }, forKey: "seed")
         coder.encode(unitesTaxa, forKey: "unitesTaxa")
         coder.encode(featureLines, forKey: "featureLines")
+        coder.encode(fileInputs, forKey: "fileInputs")
         coder.encode(namesOfModelData, forKey: "namesOfModelData")
         coder.encode(matchesTaxaToTree, forKey: "matchesTaxaToTree")
         coder.encode(ownTaxaCount, forKey: "ownTaxaCount")

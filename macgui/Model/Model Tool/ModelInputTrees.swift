@@ -341,6 +341,16 @@ extension Model {
         return nil
     }
 
+    /// The files the Read Numbers tools connected to the model keep for RevBayes to read, each by the name of its file.
+    var inputKeptFiles: [KeptFile] {
+        var found: [KeptFile] = []
+        for arrow in analysis.arrows where arrow.to === self {
+            guard let reader = arrow.from as? ReadNumbers else { continue }
+            for file in reader.numberData.keptFiles where !found.contains(where: { $0.fileName == file.fileName }) { found.append(file) }
+        }
+        return found
+    }
+
     /// The trees given to the model by the tools connected to it.
     var inputTrees: [Tree] {
         return treeSources.flatMap { $0.trees }
