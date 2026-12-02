@@ -333,6 +333,14 @@ extension Model {
         return found
     }
 
+    /// The regional features of the Read Numbers tools connected to the model: the first that were read.
+    var inputFeatures: RegionalFeatures? {
+        for arrow in analysis.arrows where arrow.to === self {
+            if let features = (arrow.from as? ReadNumbers)?.numberData.regionalFeatures.first { return features }
+        }
+        return nil
+    }
+
     /// The trees given to the model by the tools connected to it.
     var inputTrees: [Tree] {
         return treeSources.flatMap { $0.trees }

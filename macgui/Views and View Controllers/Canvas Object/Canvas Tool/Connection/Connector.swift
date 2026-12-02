@@ -32,6 +32,33 @@ class Connector: NSObject, NSCoding {
         isConnected = aDecoder.decodeBool(forKey: Key.isConnected.rawValue)
     }
 
+    /// What goes through a connector of a type, in a few words, and the name of its colour.
+    static func describe(type: ConnectorType) -> (carries: String, colour: String) {
+        switch type {
+        case .alignedData: return ("aligned data", "green")
+        case .unalignedData: return ("unaligned sequences", "blue")
+        case .treedata: return ("trees", "red")
+        case .purple: return ("the model", "purple")
+        case .magenta: return ("sampled parameters", "magenta")
+        case .orange: return ("sampled trees, to sum up", "orange")
+        case .readnumbers: return ("tables of numbers", "cyan")
+        case .numberSummary: return ("sampled parameters, to sum up", "brown")
+        case .taxa: return ("taxa and their ages", "teal")
+        case .diagnosis: return ("samples, to check for convergence", "gray")
+        case .modelParameter: return ("a variable of the model", "black")
+        case .generic: return ("anything", "clear")
+        }
+    }
+
+    /// What is shown when the mouse rests on an inlet or outlet of a tool: which it is, what it
+    /// carries, and what it goes with (an arrow joins an outlet to an inlet of the same colour).
+    static func toolTip(type: ConnectorType, isOutlet: Bool) -> String {
+        let (carries, colour) = describe(type: type)
+        return isOutlet
+            ? "Outlet: \(carries)\nDrag from here to a \(colour) inlet of another tool."
+            : "Inlet: \(carries)\nDrag an arrow here from a \(colour) outlet of another tool."
+    }
+
     static func getColor(type: ConnectorType) -> NSColor {
         switch type {
         case .alignedData: return NSColor.green

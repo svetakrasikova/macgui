@@ -93,6 +93,34 @@ class ArrowViewController: CanvasObjectViewController, ArrowViewDelegate {
         coder.encode(frame, forKey: CodingKeys.frame.rawValue)
     }
     
+    /// The part of a line from `a` to `b` that lies in a rectangle, as the fractions of the way along
+    /// it where it comes in and goes out; nil if it misses the rectangle.
+    static func part(ofLineFrom a: NSPoint, to b: NSPoint, in rect: NSRect) -> (from: CGFloat, to: CGFloat)? {
+        var from: CGFloat = 0, to: CGFloat = 1
+        let dx = b.x - a.x, dy = b.y - a.y
+        for (p, q) in [(-dx, a.x - rect.minX), (dx, rect.maxX - a.x), (-dy, a.y - rect.minY), (dy, rect.maxY - a.y)] {
+            if p == 0 {
+                if q < 0 { return nil }
+            } else {
+                let r = q / p
+                if p < 0 { from = max(from, r) } else { to = min(to, r) }
+            }
+        }
+        return from <= to ? (from, to) : nil
+    }
+
+    /// An arrow's view covers the whole canvas, so that it can be drawn anywhere on it: what a box
+    /// dragged on the canvas has to touch is the arrow itself, the line between its two tools where
+    /// it shows (not where it runs under them: a box around a tool does not take the arrows of the tool).
+    override func isTouched(by box: NSRect) -> Bool {
+        let a = beginPoint, b = endPoint
+        guard let crossed = ArrowViewController.part(ofLineFrom: a, to: b, in: box) else { return false }
+        let leaves = ArrowViewController.part(ofLineFrom: a, to: b, in: sourceTool.frameOnCanvas)?.to ?? 0
+        let arrives = ArrowViewController.part(ofLineFrom: a, to: b, in: targetTool.frameOnCanvas)?.from ?? 1
+        guard leaves < arrives else { return false }
+        return crossed.from < arrives && crossed.to > leaves
+    }
+
     func ownedBy(tool: ToolObject) -> Bool{
         if self.targetTool  === tool || self.sourceTool === tool {
             return true

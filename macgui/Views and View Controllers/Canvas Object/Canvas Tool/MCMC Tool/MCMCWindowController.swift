@@ -16,6 +16,15 @@ class MCMCWindowController: NSWindowController {
     private let burninField = NSTextField()
     private let runsField = NSTextField()
     private let tuningField = NSTextField()
+    private let chainsField = NSTextField()
+    private let heatStepField = NSTextField()
+    private let swapEveryField = NSTextField()
+    private let stopESSField = NSTextField()
+    private let ignoreDataCheckbox = NSButton(checkboxWithTitle: "Sample the priors alone (leave the data out)", target: nil, action: nil)
+    private let stopPSRFField = NSTextField()
+    private let stopMinutesField = NSTextField()
+    private let checkEveryField = NSTextField()
+    private var stopFields: [NSTextField] { return [stopESSField, stopPSRFField, stopMinutesField, checkEveryField] }
     // the marginal likelihood
     private let marginalCheckbox = NSButton(checkboxWithTitle: "Estimate the marginal likelihood", target: nil, action: nil)
     private let marginalOnlyCheckbox = NSButton(checkboxWithTitle: "Do this in place of sampling the chain", target: nil, action: nil)
@@ -79,7 +88,7 @@ class MCMCWindowController: NSWindowController {
         formatter.numberStyle = .none
         formatter.minimum = 0
         formatter.allowsFloats = false
-        for field in [generationsField, burninField, runsField] {
+        for field in [generationsField, burninField, runsField, chainsField, swapEveryField] {
             field.formatter = formatter
             field.alignment = .right
             field.target = self
@@ -88,6 +97,40 @@ class MCMCWindowController: NSWindowController {
             field.widthAnchor.constraint(equalToConstant: 110).isActive = true
         }
         tuningField.delegate = self
+        let heatFormatter = NumberFormatter()
+        heatFormatter.numberStyle = .decimal
+        heatFormatter.minimum = 0
+        heatFormatter.maximumFractionDigits = 4
+        heatStepField.formatter = heatFormatter
+        heatStepField.alignment = .right
+        heatStepField.target = self
+        heatStepField.action = #selector(settingEdited(_:))
+        heatStepField.delegate = self
+        heatStepField.widthAnchor.constraint(equalToConstant: 110).isActive = true
+        // rules to stop by: an empty field is a rule that is not asked for
+        for field in [stopESSField, stopPSRFField, stopMinutesField] {
+            let amount = NumberFormatter()
+            amount.numberStyle = .decimal
+            amount.minimum = 0
+            amount.maximumFractionDigits = 4
+            field.formatter = amount
+            field.placeholderString = "not asked for"
+        }
+        checkEveryField.formatter = formatter
+        for field in stopFields {
+            field.alignment = .right
+            field.target = self
+            field.action = #selector(settingEdited(_:))
+            field.delegate = self
+            field.widthAnchor.constraint(equalToConstant: 110).isActive = true
+        }
+        stopESSField.toolTip = "Stop the chain before its last generation once the smallest effective sample size among the parameters reaches this (RevBayes' srMinESS). Leave it empty to run every generation. With several rules about convergence, the chain stops when all of them are met."
+        stopPSRFField.toolTip = "Stop the chain once the potential scale reduction factor of every parameter, between the runs, has fallen to this: 1.01, say (RevBayes' srGelmanRubin). It takes two runs or more. Leave it empty for no such rule."
+        stopMinutesField.toolTip = "Stop the chain after this many minutes of sampling, whether or not it has converged (RevBayes' srMaxTime). Leave it empty for no limit."
+        checkEveryField.toolTip = "Every how many generations RevBayes looks whether the chain has converged, which means reading all it has sampled so far. It is rounded up to a whole number of samples."
+        chainsField.toolTip = "The chains in each run. With more than one, the run is Metropolis-coupled (mcmcmc): the first chain samples the posterior and is the one recorded; the others sample a flattened (heated) copy of it and swap places with it now and then, which helps it across valleys. Each chain is as much work as a run."
+        heatStepField.toolTip = "How much hotter each chain is than the one before it (deltaHeat): chain i has heat 1 / (1 + step \u{00D7} (i \u{2212} 1)). Used with more than one chain in a run."
+        swapEveryField.toolTip = "Every how many generations two chains are asked to swap places. Used with more than one chain in a run."
         generationsField.toolTip = "The length of the chain."
         burninField.toolTip = "Generations run before sampling starts, during which the moves are tuned."
         runsField.toolTip = "The number of independent chains."
@@ -98,15 +141,61 @@ class MCMCWindowController: NSWindowController {
         tuningField.widthAnchor.constraint(equalToConstant: 110).isActive = true
         tuningField.toolTip = "How often, in generations of burn-in, the moves are tuned. Leave it empty to tune them ten times in the burn-in. What is tuned in burn-in is held fixed while the chain is sampled."
 
-        let grid = NSGridView(views: [
+        // The settings in groups, each under its heading: the chain itself on the left; on the right
+        // what only some analyses use (several chains in a run, and stopping early).
+        func group(_ title: String, _ rows: [[NSView]], labelWidth: CGFloat? = nil, below: NSView? = nil) -> NSView {
+            let heading = NSTextField(labelWithString: title)
+            heading.font = NSFont.boldSystemFont(ofSize: NSFont.systemFontSize)
+            heading.textColor = .labelColor
+            let grid = NSGridView(views: rows)
+            grid.rowSpacing = 8
+            grid.columnSpacing = 8
+            grid.column(at: 0).xPlacement = .trailing
+            // (groups one above the other have their fields in one line)
+            if let width = labelWidth { grid.column(at: 0).width = width }
+            let stack = NSStackView(views: [heading, grid] + (below.map { [$0] } ?? []))
+            stack.orientation = .vertical
+            stack.alignment = .leading
+            stack.spacing = 8
+            // (as tall as what is in it, and no taller: a shorter group beside a longer one is not pulled apart)
+            stack.setHuggingPriority(.required, for: .vertical)
+            return stack
+        }
+        ignoreDataCheckbox.target = self
+        ignoreDataCheckbox.action = #selector(ignoreDataClicked(_:))
+        ignoreDataCheckbox.toolTip = "Run the chain with what the model is observed to be left out of the reckoning (RevBayes' mymodel.ignoreAllData()), so that it samples the priors by themselves. What comes out is then not the posterior: use it to see what the priors say before the data are taken in."
+        let chainGroup = group("The chain", [
             [label("Generations:"), generationsField],
             [label("Burn-in generations:"), burninField],
             [label("Tune the moves every:"), tuningField],
             [label("Number of runs:"), runsField],
-        ])
-        grid.rowSpacing = 8
-        grid.columnSpacing = 8
-        grid.column(at: 0).xPlacement = .trailing
+        ], below: ignoreDataCheckbox)
+        let heatedGroup = group("Heated chains (Metropolis coupling)", [
+            [label("Chains in each run:"), chainsField],
+            [label("Heat step between chains:"), heatStepField],
+            [label("Swap chains every:"), swapEveryField],
+        ], labelWidth: 200)
+        let stopGroup = group("Stop before the last generation when", [
+            [label("the smallest ESS reaches:"), stopESSField],
+            [label("the PSRF between runs falls to:"), stopPSRFField],
+            [label("this many minutes have passed:"), stopMinutesField],
+            [label("Look every (generations):"), checkEveryField],
+        ], labelWidth: 200)
+        let extras = NSStackView(views: [heatedGroup, stopGroup])
+        extras.orientation = .vertical
+        extras.alignment = .leading
+        extras.spacing = 16
+        // (the shorter side keeps its things together at the top: what is left over is below them)
+        let slack = NSView()
+        slack.setContentHuggingPriority(.defaultLow, for: .vertical)
+        let basics = NSStackView(views: [chainGroup, slack])
+        basics.orientation = .vertical
+        basics.alignment = .leading
+        basics.spacing = 0
+        let grid = NSStackView(views: [basics, extras])
+        grid.orientation = .horizontal
+        grid.alignment = .top
+        grid.spacing = 28
 
         scriptButton.target = self
         scriptButton.action = #selector(showScriptClicked(_:))
@@ -708,6 +797,20 @@ class MCMCWindowController: NSWindowController {
         generationsField.integerValue = tool.generations
         burninField.integerValue = tool.burnin
         runsField.integerValue = tool.runs
+        chainsField.integerValue = tool.chains
+        heatStepField.doubleValue = tool.heatStep
+        swapEveryField.integerValue = tool.swapEvery
+        ignoreDataCheckbox.state = tool.ignoresData ? .on : .off
+        ignoreDataCheckbox.isEnabled = !tool.isRunning
+        func amount(_ value: Double) -> String { return value > 0 ? ModelRevGenerator.number(value) : "" }
+        stopESSField.stringValue = amount(tool.stopAtESS)
+        stopPSRFField.stringValue = amount(tool.stopAtPSRF)
+        stopMinutesField.stringValue = amount(tool.stopAfterMinutes)
+        checkEveryField.integerValue = tool.effectiveCheckEvery
+        checkEveryField.isEnabled = tool.hasConvergenceRules && !tool.isRunning
+        // (the heat and the swaps are of a run with several chains)
+        heatStepField.isEnabled = tool.isCoupled && !tool.isRunning
+        swapEveryField.isEnabled = tool.isCoupled && !tool.isRunning
         // empty means the tool chooses; what it chooses is shown in grey
         tuningField.stringValue = tool.tuningInterval > 0 ? String(tool.effectiveTuningInterval) : ""
         tuningField.placeholderString = tool.burnin > 0 ? "\(tool.effectiveTuningInterval) (automatic)" : "no burn-in"
@@ -732,12 +835,40 @@ class MCMCWindowController: NSWindowController {
         if tool.generations != generations { tool.generations = generations }
         if tool.burnin != burnin { tool.burnin = burnin }
         if tool.runs != runs { tool.runs = runs }
+        let chains = min(max(chainsField.integerValue, 1), MCMC.mostChains)
+        if tool.chains != chains { tool.chains = chains }
+        let step = heatStepField.doubleValue > 0 ? heatStepField.doubleValue : MCMC.defaultHeatStep
+        if tool.heatStep != step { tool.heatStep = step }
+        let swap = max(swapEveryField.integerValue, 1)
+        if tool.swapEvery != swap { tool.swapEvery = swap }
+        // (the heat and the swaps are of a run with several chains)
+        heatStepField.isEnabled = tool.isCoupled
+        swapEveryField.isEnabled = tool.isCoupled
+        func typed(_ field: NSTextField) -> Double {
+            let text = (field.currentEditor()?.string ?? field.stringValue).trimmingCharacters(in: .whitespaces)
+            return max(Double(text.replacingOccurrences(of: ",", with: ".")) ?? field.doubleValue, 0)
+        }
+        func isEmpty(_ field: NSTextField) -> Bool { return (field.currentEditor()?.string ?? field.stringValue).trimmingCharacters(in: .whitespaces).isEmpty }
+        let ess = isEmpty(stopESSField) ? 0 : typed(stopESSField)
+        let psrf = isEmpty(stopPSRFField) ? 0 : typed(stopPSRFField)
+        let minutes = isEmpty(stopMinutesField) ? 0 : typed(stopMinutesField)
+        if tool.stopAtESS != ess { tool.stopAtESS = ess }
+        if tool.stopAtPSRF != psrf { tool.stopAtPSRF = psrf }
+        if tool.stopAfterMinutes != minutes { tool.stopAfterMinutes = minutes }
+        let look = max(checkEveryField.integerValue, 1)
+        if look != tool.effectiveCheckEvery { tool.checkEvery = look }
+        checkEveryField.isEnabled = tool.hasConvergenceRules
         let tuning = tuningField.stringValue.trimmingCharacters(in: .whitespaces).isEmpty ? 0 : max(tuningField.integerValue, 0)
         if tool.tuningInterval != tuning { tool.tuningInterval = tuning }
     }
 
     @objc private func settingEdited(_ sender: NSTextField) {
         commitSettings()
+    }
+
+    @objc private func ignoreDataClicked(_ sender: NSButton) {
+        guard !tool.isRunning else { return }
+        tool.ignoresData = sender.state == .on
     }
 
     // MARK: - Actions
@@ -777,9 +908,14 @@ class MCMCWindowController: NSWindowController {
                     self.statusLabel.stringValue = "The chain is run when the analysis is run (Run Analysis in the main window)."
                 }
                 self.scriptButton.isEnabled = !tool.isRunning
-                for field in [self.generationsField, self.burninField, self.runsField, self.tuningField] {
+                for field in [self.generationsField, self.burninField, self.runsField, self.tuningField, self.chainsField,
+                              self.stopESSField, self.stopPSRFField, self.stopMinutesField] {
                     field.isEnabled = !tool.isRunning
                 }
+                self.checkEveryField.isEnabled = tool.hasConvergenceRules && !tool.isRunning
+                self.ignoreDataCheckbox.isEnabled = !tool.isRunning
+                self.heatStepField.isEnabled = tool.isCoupled && !tool.isRunning
+                self.swapEveryField.isEnabled = tool.isCoupled && !tool.isRunning
                 self.showMarginal()
             },
         ]
@@ -791,10 +927,10 @@ class MCMCWindowController: NSWindowController {
 extension MCMCWindowController: NSTextFieldDelegate {
 
     func controlTextDidChange(_ notification: Notification) {
-        guard let field = notification.object as? NSTextField, [generationsField, burninField, runsField, tuningField].contains(field) else { return }
+        guard let field = notification.object as? NSTextField, ([generationsField, burninField, runsField, tuningField, chainsField, heatStepField, swapEveryField] + stopFields).contains(field) else { return }
         // (an empty field is being typed in: it is not yet a number to take)
         let typed = (field.currentEditor()?.string ?? field.stringValue).trimmingCharacters(in: .whitespaces)
-        if typed.isEmpty && field !== tuningField { return }
+        if typed.isEmpty && field !== tuningField && ![stopESSField, stopPSRFField, stopMinutesField].contains(field) { return }
         takeSettings()
     }
 }

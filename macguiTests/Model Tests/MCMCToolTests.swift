@@ -556,6 +556,218 @@ class MCMCToolTests: XCTestCase {
         }
     }
 
+    func testARunOfSeveralHeatedChains() throws {
+        try buildGTRGamma()
+        let treeSet = TreeSet(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools.append(treeSet)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: treeSet, from: mcmc, type: .treedata)))
+        mcmc.generations = 40
+        mcmc.burnin = 20
+        mcmc.sampleEvery = 10
+        // one chain in a run is a plain chain
+        XCTAssertFalse(mcmc.isCoupled)
+        XCTAssertTrue(try mcmc.script(outputDirectory: directory).text.contains("mymcmc = mcmc(mymodel, monitors, moves, nruns=1, combine=\"none\")"))
+
+        // three chains in each of two runs: a Metropolis-coupled analysis
+        mcmc.runs = 2
+        mcmc.chains = 3
+        mcmc.heatStep = 0.1
+        mcmc.swapEvery = 5
+        XCTAssertTrue(mcmc.settingsProblems().isEmpty, "\(mcmc.settingsProblems())")
+        let text = try mcmc.script(outputDirectory: directory).text
+        XCTAssertTrue(text.contains("mymcmc = mcmcmc(mymodel, monitors, moves, nruns=2, combine=\"none\", nchains=3, deltaHeat=0.1, swapInterval=5)"), text)
+
+        // RevBayes runs it, and what the first chain of each run sampled is read as for plain chains
+        let finished = expectation(description: "the analysis finishes")
+        var succeeded = false
+        mcmc.run { result in
+            succeeded = result == .finished
+            finished.fulfill()
+        }
+        wait(for: [finished], timeout: 240)
+        XCTAssertTrue(succeeded, mcmc.log)
+        let byRun = mcmc.readSampledTreesByRun()
+        XCTAssertEqual(byRun.count, 2, "the trees of each run are kept apart")
+        XCTAssertEqual(byRun.map { $0.count }, [5, 5], mcmc.log)
+        XCTAssertEqual(treeSet.trees.count, 10)
+        XCTAssertFalse(mcmc.log.lowercased().contains("error"), mcmc.log)
+
+        // a heat step of nothing would make all the chains the same
+        mcmc.heatStep = 0
+        XCTAssertTrue(mcmc.settingsProblems().contains { $0.contains("heat step") })
+        mcmc.heatStep = 0.1
+
+        // kept with the document
+        let data = try NSKeyedArchiver.archivedData(withRootObject: analysis!, requiringSecureCoding: false)
+        let restored = try XCTUnwrap((NSKeyedUnarchiver.unarchiveObject(with: data) as? Analysis)?.tools.compactMap { $0 as? MCMC }.first)
+        XCTAssertEqual([restored.chains, restored.swapEvery], [3, 5])
+        XCTAssertEqual(restored.heatStep, 0.1)
+
+        // in the window: the heat and the swaps are of a run with several chains
+        let windowController = MCMCWindowController(tool: mcmc)
+        windowController.showWindow(nil)
+        defer { windowController.close() }
+        func fields(in view: NSView) -> [NSTextField] {
+            return view.subviews.flatMap { ($0 as? NSTextField).map { [$0] } ?? fields(in: $0) }
+        }
+        let all = fields(in: try XCTUnwrap(windowController.window?.contentView))
+        let chainsField = try XCTUnwrap(all.first { $0.toolTip?.hasPrefix("The chains in each run.") ?? false })
+        let heatField = try XCTUnwrap(all.first { $0.toolTip?.hasPrefix("How much hotter each chain is") ?? false })
+        XCTAssertEqual(chainsField.integerValue, 3)
+        XCTAssertTrue(heatField.isEnabled)
+        chainsField.stringValue = "1"
+        NotificationCenter.default.post(name: NSControl.textDidChangeNotification, object: chainsField)
+        XCTAssertEqual(mcmc.chains, 1, "what is typed reaches the tool at once")
+        XCTAssertFalse(heatField.isEnabled)
+
+        // and a script that asks for heated chains is taken up
+        let settings = RevAnalysisSettings()
+        settings.chains = 4
+        settings.heatStep = 0.25
+        settings.swapEvery = 20
+        mcmc.adopt(settings)
+        XCTAssertEqual(mcmc.analysisCall, "mcmcmc(mymodel, monitors, moves, nruns=2, combine=\"none\", nchains=4, deltaHeat=0.25, swapInterval=20)")
+    }
+
+    func testTheChainStopsByTheRulesItIsGiven() throws {
+        try buildGTRGamma()
+        mcmc.generations = 400_000
+        mcmc.burnin = 200
+        mcmc.sampleEvery = 10
+        func run() throws -> String {
+            let finished = expectation(description: "the analysis finishes")
+            var succeeded = false
+            mcmc.run { result in
+                succeeded = result == .finished
+                finished.fulfill()
+            }
+            wait(for: [finished], timeout: 300)
+            XCTAssertTrue(succeeded, mcmc.log)
+            return mcmc.log
+        }
+        // no rule: the script runs its length
+        XCTAssertFalse(try mcmc.script(outputDirectory: directory).text.contains("stop_rules"))
+
+        // an effective sample size to reach: RevBayes looks every 250 generations (rounded up to whole samples)
+        mcmc.stopAtESS = 20
+        mcmc.checkEvery = 245
+        XCTAssertEqual(mcmc.effectiveCheckEvery, 250)
+        var text = try mcmc.script(outputDirectory: directory).text
+        XCTAssertTrue(text.contains("stop_rules[1] = srMinESS(20.0, filename=") || text.contains("stop_rules[1] = srMinESS(20, filename="), text)
+        XCTAssertTrue(text.contains("frequency=250)"), text)
+        XCTAssertTrue(text.contains("mymcmc.run(generations=400000, rules=stop_rules)"), text)
+        var log = try run()
+        var early = try XCTUnwrap(mcmc.stoppedEarly, log)
+        XCTAssertLessThan(early.generation, 400_000)
+        XCTAssertEqual(early.generation % 250, 0, "it stopped where RevBayes looked")
+        XCTAssertTrue(log.contains("The chain was stopped at generation \(early.generation) of 400000: it had converged"), log)
+        // what was sampled goes as far as the chain went, and no further
+        let last = try XCTUnwrap(MCMC.lastIteration(inLog: try XCTUnwrap(mcmc.outputDirectory).appendingPathComponent("samples.log")))
+        XCTAssertEqual(last, early.generation)
+        XCTAssertEqual(mcmc.readSampledTreesByRun().first?.count, early.generation / 10 + 1)
+
+        // between two runs: the potential scale reduction factor, as well
+        mcmc.runs = 2
+        mcmc.stopAtPSRF = 1.5
+        XCTAssertTrue(mcmc.settingsProblems().isEmpty, "\(mcmc.settingsProblems())")
+        text = try mcmc.script(outputDirectory: directory).text
+        XCTAssertTrue(text.contains("stop_rules[2] = srGelmanRubin(1.5, filename="), text)
+        log = try run()
+        early = try XCTUnwrap(mcmc.stoppedEarly, log)
+        XCTAssertLessThan(early.generation, 400_000)
+        XCTAssertEqual(mcmc.readSampledTreesByRun().map { $0.count }, [early.generation / 10 + 1, early.generation / 10 + 1])
+        mcmc.runs = 1
+        XCTAssertTrue(mcmc.settingsProblems().contains { $0.contains("two runs") })
+        mcmc.stopAtPSRF = 0
+
+        // a time allowed, with a rule that is never met: the tool keeps the time
+        mcmc.stopAtESS = 1e9
+        mcmc.stopAfterMinutes = 0.02
+        text = try mcmc.script(outputDirectory: directory).text
+        XCTAssertTrue(text.contains("stop_rules[2] = srMaxTime(0.02, unit=\"minutes\")"), text)
+        XCTAssertFalse(try mcmc.script(outputDirectory: directory).setupText.contains("srMaxTime"), "in the GUI the tool keeps the time itself")
+        let began = Date()
+        log = try run()
+        early = try XCTUnwrap(mcmc.stoppedEarly, log)
+        XCTAssertTrue(early.reason.contains("time allowed"), early.reason)
+        XCTAssertLessThan(Date().timeIntervalSince(began), 60)
+
+        // the parameters have to be recorded for RevBayes to read
+        mcmc.monitor(.parameters).isEnabled = false
+        XCTAssertTrue(mcmc.settingsProblems().contains { $0.contains("monitor of the parameters") })
+        mcmc.monitor(.parameters).isEnabled = true
+
+        // kept with the document
+        let data = try NSKeyedArchiver.archivedData(withRootObject: analysis!, requiringSecureCoding: false)
+        let restored = try XCTUnwrap((NSKeyedUnarchiver.unarchiveObject(with: data) as? Analysis)?.tools.compactMap { $0 as? MCMC }.first)
+        XCTAssertEqual([restored.stopAtESS, restored.stopAfterMinutes], [1e9, 0.02])
+        XCTAssertEqual(restored.checkEvery, 245)
+
+        // in the window: an empty field is a rule that is not asked for
+        mcmc.stopAtESS = 200
+        let windowController = MCMCWindowController(tool: mcmc)
+        windowController.showWindow(nil)
+        defer { windowController.close() }
+        func fields(in view: NSView) -> [NSTextField] {
+            return view.subviews.flatMap { ($0 as? NSTextField).map { [$0] } ?? fields(in: $0) }
+        }
+        let essField = try XCTUnwrap(fields(in: try XCTUnwrap(windowController.window?.contentView)).first { $0.toolTip?.contains("srMinESS") ?? false })
+        XCTAssertEqual(essField.stringValue, "200")
+        essField.stringValue = ""
+        NotificationCenter.default.post(name: NSControl.textDidChangeNotification, object: essField)
+        XCTAssertEqual(mcmc.stopAtESS, 0)
+    }
+
+    func testAChainThatSamplesThePriorsAlone() throws {
+        try buildGTRGamma()
+        mcmc.generations = 200
+        mcmc.burnin = 50
+        mcmc.sampleEvery = 10
+        func likelihoods() throws -> [Double] {
+            let finished = expectation(description: "the analysis finishes")
+            var succeeded = false
+            mcmc.run { result in
+                succeeded = result == .finished
+                finished.fulfill()
+            }
+            wait(for: [finished], timeout: 240)
+            XCTAssertTrue(succeeded, mcmc.log)
+            let trace = try XCTUnwrap(mcmc.readSampledParameters().first { $0.name == "Likelihood" }, "\(mcmc.readSampledParameters().map { $0.name })")
+            return trace.runs.flatMap { $0 }
+        }
+        // with its data, the model has a likelihood
+        XCTAssertFalse(try mcmc.script(outputDirectory: directory).text.contains("ignoreAllData"))
+        let withData = try likelihoods()
+        XCTAssertTrue(withData.allSatisfy { $0 < -1 }, "\(withData.prefix(5))")
+        XCTAssertFalse(mcmc.log.contains("priors alone"))
+
+        // with the data left out, the likelihood takes no part: the chain samples the priors
+        mcmc.ignoresData = true
+        let text = try mcmc.script(outputDirectory: directory).text
+        let lines = text.components(separatedBy: "\n")
+        let made = try XCTUnwrap(lines.firstIndex { $0.hasPrefix("mymodel = model(") })
+        XCTAssertEqual(lines[made + 1], "mymodel.ignoreAllData()")
+        let withoutData = try likelihoods()
+        XCTAssertEqual(withoutData.count, withData.count)
+        XCTAssertTrue(withoutData.allSatisfy { $0 == 0 }, "\(withoutData.prefix(5))")
+        XCTAssertTrue(mcmc.log.contains("these are samples from the priors alone"), mcmc.log)
+
+        // kept with the document, and shown in the window
+        let data = try NSKeyedArchiver.archivedData(withRootObject: analysis!, requiringSecureCoding: false)
+        let restored = try XCTUnwrap((NSKeyedUnarchiver.unarchiveObject(with: data) as? Analysis)?.tools.compactMap { $0 as? MCMC }.first)
+        XCTAssertTrue(restored.ignoresData)
+        let windowController = MCMCWindowController(tool: mcmc)
+        windowController.showWindow(nil)
+        defer { windowController.close() }
+        func buttons(in view: NSView) -> [NSButton] {
+            return view.subviews.flatMap { ($0 as? NSButton).map { [$0] } ?? buttons(in: $0) }
+        }
+        let box = try XCTUnwrap(buttons(in: try XCTUnwrap(windowController.window?.contentView)).first { $0.title.hasPrefix("Sample the priors alone") })
+        XCTAssertEqual(box.state, .on)
+        box.performClick(nil)
+        XCTAssertFalse(mcmc.ignoresData)
+    }
+
     func testSettingsAreSavedWithTheDocument() throws {
         mcmc.generations = 5000
         mcmc.burnin = 250

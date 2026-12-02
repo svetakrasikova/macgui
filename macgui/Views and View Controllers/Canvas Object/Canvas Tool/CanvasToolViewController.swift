@@ -335,6 +335,22 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
         return _modelToolWindowController!
     }
 
+    /// The inlets and outlets the tool shows, as views.
+    var connectorViews: [NSView] {
+        return (inlets?.visibleItems() ?? []).map { $0.view } + (outlets?.visibleItems() ?? []).map { $0.view }
+    }
+
+    /// Whether a point of the window is on an inlet or outlet of the tool.
+    func isOnConnector(_ pointInWindow: NSPoint) -> Bool {
+        return connectorViews.contains { $0.convert($0.bounds, to: nil).contains(pointInWindow) }
+    }
+
+    /// Over an inlet or outlet, its own tip says what it is: the tool's tip stays away.
+    override var isMouseOverPartWithOwnTip: Bool {
+        guard let window = view.window else { return false }
+        return isOnConnector(window.mouseLocationOutsideOfEventStream)
+    }
+
     // MARK: - Mouse Events
     
     // The information and inspector buttons track the pointer themselves, so
@@ -719,6 +735,10 @@ extension CanvasToolViewController: NSCollectionViewDataSource {
             item.connector = (self.tool as! Connectable).unconnectedInlets[indexPath.item]
         } else {
             item.connector = (self.tool as! Connectable).unconnectedOutlets[indexPath.item]
+        }
+        // what it is, when the mouse rests on it
+        if let type = item.connector?.type {
+            item.view.toolTip = Connector.toolTip(type: type, isOutlet: collectionView != self.inlets)
         }
         return item
     }

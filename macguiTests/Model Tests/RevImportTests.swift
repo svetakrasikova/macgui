@@ -884,6 +884,516 @@ class RevImportTests: XCTestCase {
         XCTAssertFalse(try model.revScript().text.contains("seed("))
     }
 
+    func testAPartOfTheDataCanBeSeveralAlignmentsPutTogether() throws {
+        // three alignments of the same taxa; the second and third make one part
+        var all = [matrix!]
+        for name in ["locus2", "locus3"] {
+            let file = directory.appendingPathComponent(name + ".nex")
+            try MCMCToolTests.alignment.write(to: file, atomically: true, encoding: .utf8)
+            all.append(try XCTUnwrap(try ReadData(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis).readMatrixDataTask(file).first))
+        }
+        model.alignedDataMatrices = all
+        let script = """
+        filenames <- v("data/a.nex", "data/locus2.nex", "data/locus3.nex")
+        for (i in 1:3){
+           data[i] = readDiscreteCharacterData(filenames[i])
+        }
+        n_data_subsets <- 2
+        data_partition[1] = data[1]
+        data_partition[2] = concatenate(data[2],data[3])
+        taxa <- data[1].taxa()
+        psi ~ dnUniformTopologyBranchLength(taxa, branchLengthDistribution=dnExponential(10.0))
+        for (i in 1:n_data_subsets) {
+            kappa[i] ~ dnExponential(1.0)
+            Q[i] := fnK80(kappa[i])
+        }
+        for (i in 1:n_data_subsets) {
+            phyloSeq[i] ~ dnPhyloCTMC(tree=psi, Q=Q[i], type="DNA")
+            phyloSeq[i].clamp(data_partition[i])
+        }
+        """
+        let imported = model.readRev(script)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        let expression = try XCTUnwrap(try node("phyloSeq").observedDataExpression)
+        XCTAssertTrue(expression.isEachPart)
+        XCTAssertEqual(expression.matrices.count, 3)
+        XCTAssertEqual(expression.partTemplates, ["", "concatenate(@1@, @2@)"])
+
+        // kept with the document
+        let kept = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: NSKeyedArchiver.archivedData(withRootObject: expression)) as? DataExpression)
+        XCTAssertEqual(kept.partTemplates, expression.partTemplates)
+
+        let written = try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate()
+        XCTAssertTrue(written.text.contains("data_parts[1] <- data_1"), written.text)
+        XCTAssertTrue(written.text.contains("data_parts[2] <- concatenate(data_2, data_3)"), written.text)
+        XCTAssertTrue(written.text.contains(".clamp(data_parts["), written.text)
+        XCTAssertEqual(written.dataFiles.count, 3, "every alignment is written, those of the part put together too")
+    }
+
+    /// A summary of regional features with the files it names, in a folder; the summary names them from where a script would be run.
+    private func writeRegionalFeatures(times: Int = 1) throws -> URL {
+        let folder = directory.appendingPathComponent("hawaii")
+        var summary = "time_index,feature_index,feature_relationship,feature_type,feature_path\n"
+        for time in 1...times {
+            let sub = times == 1 ? "" : "time\(time)/"
+            try FileManager.default.createDirectory(at: folder.appendingPathComponent(sub), withIntermediateDirectories: true)
+            for (kind, relationship, type, count) in [("cw", "within", "categorical", 2), ("qw", "within", "quantitative", 1),
+                                                      ("cb", "between", "categorical", 1), ("qb", "between", "quantitative", 1)] {
+                for number in 1...count {
+                    let name = "\(sub)\(kind)_feature\(number).csv"
+                    let text = relationship == "within" ? "A,B,C\n1,0,\(time)\n" : "A,B,C\n0,1,2\n1,0,nan\n2,\(time),0\n"
+                    try text.write(to: folder.appendingPathComponent(name), atomically: true, encoding: .utf8)
+                    summary += "\(time),\(number),\(relationship),\(type),./data/hawaii/\(name)\n"
+                }
+            }
+        }
+        try "index,mean_age,start_age,end_age,feature_dir\n1,1.2,1.3,1.1,time1\n".write(to: folder.appendingPathComponent("age_summary.csv"), atomically: true, encoding: .utf8)
+        try "Not a table at all.\n".write(to: folder.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
+        try summary.write(to: folder.appendingPathComponent("feature_summary.csv"), atomically: true, encoding: .utf8)
+        return folder
+    }
+
+    func testRegionalFeaturesAreReadWithTheFilesTheirSummaryNames() throws {
+        let folder = try writeRegionalFeatures(times: 2)
+        let reader = ReadNumbers(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)
+        // the folder that holds them: the summary, its files, and the other tables beside it
+        let read = try reader.readNumberDataTask(folder)
+        let features = try XCTUnwrap(read.regionalFeatures.first)
+        XCTAssertEqual(features.features.count, 10)
+        XCTAssertEqual(features.times, 2)
+        XCTAssertEqual(features.count(relationship: "within", type: "categorical", time: 2), 2)
+        XCTAssertEqual(features.count(relationship: "between", type: "quantitative", time: 1), 1)
+        // each file is found under the folder of the summary, by the end of the path the summary gives
+        XCTAssertEqual(features.features.first?.name, "time1/cw_feature1.csv")
+        // the files are tables to look at, and so is the table of ages, whose last column is words
+        XCTAssertTrue(read.tables.contains { $0.fileName == "time2/cb_feature1.csv" })
+        let ages = try XCTUnwrap(read.tables.first { $0.fileName == "age_summary.csv" })
+        XCTAssertEqual(ages.rows.first?[1], 1.2)
+        XCTAssertTrue(ages.rows.first?.last?.isNaN ?? false)
+
+        // the summary alone brings its files too
+        XCTAssertEqual(try reader.readNumberDataTask(folder.appendingPathComponent("feature_summary.csv")).regionalFeatures.first?.features.count, 10)
+        // a summary whose files are not there says which
+        try FileManager.default.removeItem(at: folder.appendingPathComponent("time2/qw_feature1.csv"))
+        XCTAssertThrowsError(try RegionalFeatures(summary: folder.appendingPathComponent("feature_summary.csv"))) { error in
+            XCTAssertTrue(error.localizedDescription.contains("time2/qw_feature1.csv"), error.localizedDescription)
+        }
+
+        // kept with the document, and written out for RevBayes with a summary that names the files where they are
+        let data = NumberData()
+        data.append(data: read)
+        let kept = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: NSKeyedArchiver.archivedData(withRootObject: data)) as? NumberData)
+        XCTAssertEqual(kept.regionalFeatures.first?.features.count, 10)
+        let out = directory.appendingPathComponent("written")
+        let summary = try XCTUnwrap(kept.regionalFeatures.first).write(into: out)
+        let lines = try String(contentsOf: summary, encoding: .utf8).components(separatedBy: "\n")
+        XCTAssertEqual(lines[1], "1,1,within,categorical,\(out.path)/feature_1.csv")
+        XCTAssertEqual(try String(contentsOf: out.appendingPathComponent("feature_1.csv"), encoding: .utf8), "A,B,C\n1,0,1\n")
+    }
+
+    func testAModelTakesRegionalFeaturesAsRevBayesReadsThem() throws {
+        let script = """
+        geo_features <- readRegionalFeatures("./data/hawaii/feature_summary.csv", delimiter=",", nonexistent_region_token="nan")
+        geo_features.normalize("within")
+        geo_features.normalize("between")
+        feature_CW <- geo_features.get("within","categorical",1)
+        feature_QW <- geo_features.get("within","quantitative",1)
+        for (i in 1:feature_CW.size()) {layer_CW[i] <- feature_CW[i].get()}
+        for (i in 1:feature_QW.size()) {layer_QW[i] <- feature_QW[i].get()}
+        sigma_dist = dnNormal(0,1)
+        for (i in 1:feature_CW.size()) sigma_w[i] ~ sigma_dist
+        for (i in 1:feature_QW.size()) phi_w[i] ~ sigma_dist
+        m_w := fnFeatureInformedRates(layer_CW, layer_QW, sigma_w, phi_w, null_rate=0)
+        """
+        // with no features connected, the script waits for them
+        let waiting = model.readRev(script)
+        XCTAssertTrue(waiting.notes.contains { $0.needsData && $0.reason.contains("regional features") }, waiting.notesText)
+        XCTAssertTrue(waiting.notes.allSatisfy { $0.needsData }, waiting.notesText)
+
+        let reader = ReadNumbers(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)
+        reader.numberData.append(data: try reader.readNumberDataTask(try writeRegionalFeatures()))
+        analysis.tools.append(reader)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: reader, type: .readnumbers)))
+        XCTAssertNotNil(model.inputFeatures)
+
+        let imported = model.readRev(script)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        // as many of each parameter as there are features of its kind
+        XCTAssertEqual(model.plates.first { $0.contains(node: try! node("sigma_w")) }?.upperRange, 2)
+        XCTAssertEqual(model.plates.first { $0.contains(node: try! node("phi_w")) }?.upperRange, 1)
+        // the function takes the features by the names the script gave them
+        let rates = try node("m_w")
+        XCTAssertEqual(rates.distributionParameters.compactMap { ($0 as? RevLiteral)?.text }, ["layer_CW", "layer_QW"])
+        XCTAssertEqual(model.featureLines.first, "geo_features <- readRegionalFeatures(\"@features@\", delimiter=\",\", nonexistent_region_token=\"nan\")")
+        XCTAssertTrue(model.featureLines.contains("geo_features.normalize(\"between\")"))
+
+        let written = try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate()
+        let summary = directory.appendingPathComponent("features/feature_summary.csv").path
+        XCTAssertTrue(written.text.contains("geo_features <- readRegionalFeatures(\"\(summary)\", delimiter"), written.text)
+        XCTAssertTrue(written.text.contains("for (i in 1:feature_CW.size()) { layer_CW[i] <- feature_CW[i].get() }"), written.text)
+        XCTAssertTrue(written.text.contains("m_w := fnFeatureInformedRates(") && written.text.contains("=layer_CW,") && written.text.contains("=layer_QW,"), written.text)
+        try written.writeTreeFiles()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: summary))
+
+        // RevBayes reads the features and makes the rates
+        let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
+        _ = bridge.takeOutput()
+        let file = directory.appendingPathComponent("features.Rev")
+        try ("clear()\n" + written.text + "\nprint(m_w)\n").write(to: file, atomically: true, encoding: .utf8)
+        bridge.sendParser("source(\"\(file.path)\")")
+        // (the rates are there to be worked with: a variable that is not there is an error)
+        bridge.sendParser("rates_check <- m_w[1]")
+        let result = bridge.takeOutput() ?? ""
+        XCTAssertFalse(result.lowercased().contains("error") || result.contains("Missing"), result)
+
+        // kept with the document; and without the features the model says what it lacks
+        let copy = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: NSKeyedArchiver.archivedData(withRootObject: model)) as? Model)
+        XCTAssertEqual(copy.featureLines, model.featureLines)
+        analysis.arrows.removeAll()
+        XCTAssertThrowsError(try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate())
+    }
+
+    func testFeaturesOfEachTimeSliceAreTakenOnAPlateOverTheTimeSlices() throws {
+        let reader = ReadNumbers(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)
+        reader.numberData.append(data: try reader.readNumberDataTask(try writeRegionalFeatures(times: 2)))
+        analysis.tools.append(reader)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: reader, type: .readnumbers)))
+        let script = """
+        num_times <- 2
+        geo_features <- readRegionalFeatures("./data/hawaii/feature_summary.csv", delimiter=",", nonexistent_region_token="nan")
+        geo_features.normalize("within")
+        for (i in 1:num_times) {
+            feature_CW[i] <- geo_features.get("within","categorical",i)
+            feature_QW[i] <- geo_features.get("within","quantitative",i)
+            for (j in 1:feature_CW[i].size()) {
+                layer_CW[i][j] <- feature_CW[i][j].get()
+            }
+            for (j in 1:feature_QW[i].size()) {
+                layer_QW[i][j] <- feature_QW[i][j].get()
+            }
+        }
+        for (i in 1:feature_CW[1].size()) sigma_w[i] ~ dnNormal(0,1)
+        for (i in 1:feature_QW[1].size()) phi_w[i] ~ dnNormal(0,1)
+        for (t in 1:num_times) {
+            m_w[t] := fnFeatureInformedRates(layer_CW[t], layer_QW[t], sigma_w, phi_w, null_rate=0)
+        }
+        """
+        let imported = model.readRev(script)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        XCTAssertEqual(model.plates.first { $0.contains(node: try! node("sigma_w")) }?.upperRange, 2)
+        XCTAssertEqual(model.plates.first { $0.contains(node: try! node("m_w")) }?.upperRange, 2)
+        XCTAssertEqual(try node("m_w").distributionParameters.compactMap { ($0 as? RevLiteral)?.text }, ["layer_CW[@plate@]", "layer_QW[@plate@]"])
+
+        let written = try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate()
+        XCTAssertTrue(written.text.contains("for (i in 1:2) {\n    feature_CW[i] <- geo_features.get(\"within\", \"categorical\", i)"), written.text)
+        XCTAssertTrue(written.text.contains("for (j in 1:feature_CW[i].size()) { layer_CW[i][j] <- feature_CW[i][j].get() }"), written.text)
+        try written.writeTreeFiles()
+        let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
+        _ = bridge.takeOutput()
+        let file = directory.appendingPathComponent("features.Rev")
+        try ("clear()\n" + written.text + "\nprint(m_w)\n").write(to: file, atomically: true, encoding: .utf8)
+        bridge.sendParser("source(\"\(file.path)\")")
+        // (the rates are there to be worked with: a variable that is not there is an error)
+        bridge.sendParser("rates_check <- m_w[1]")
+        let result = bridge.takeOutput() ?? ""
+        XCTAssertFalse(result.lowercased().contains("error") || result.contains("Missing"), result)
+    }
+
+    func testPartOfTheValueAVariableHasInEachPassOfAPlate() throws {
+        let script = """
+        rate ~ dnExponential(1.0)
+        for (t in 1:2) {
+            m[t] ~ dnDirichlet(v(1,1,1))
+        }
+        for (k in 1:2) {
+            x[k] := rate * m[k][1]
+        }
+        for (k in 1:2) {
+            for (i in 1:3) {
+                y[k][i] := rate * m[k][i]
+            }
+        }
+        """
+        let imported = model.readRev(script)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        // the first number of the vector of each pass, taken in another loop over the same passes
+        XCTAssertTrue(try node("x").distributionParameters.contains { ($0 as? RevLiteral)?.text == "m[@plate@][1]" })
+        // each number in turn, in a loop further in
+        XCTAssertTrue(try node("y").distributionParameters.contains { ($0 as? RevLiteral)?.text == "m[@index1@][@plate@]" })
+        // and they are drawn as depending on the variable
+        XCTAssertTrue(model.edges.contains { $0.from === (try? node("m")) && $0.to === (try? node("x")) })
+
+        let written = try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate()
+        XCTAssertTrue(written.text.contains("m[i][1]") || written.text.contains("m[j][1]") || written.text.contains("m[k][1]"), written.text)
+        let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
+        _ = bridge.takeOutput()
+        let file = directory.appendingPathComponent("parts.Rev")
+        try ("clear()\n" + written.text + "\n").write(to: file, atomically: true, encoding: .utf8)
+        bridge.sendParser("source(\"\(file.path)\")")
+        bridge.sendParser("check <- y[2][3] + x[1]")
+        let result = bridge.takeOutput() ?? ""
+        XCTAssertFalse(result.lowercased().contains("error") || result.contains("Missing"), result + written.text)
+    }
+
+    func testAnElementThatIsAFunctionUnderAConditionOnTheIndexAndAConstantOtherwise() throws {
+        let script = """
+        for (j in 1:3) {
+            r[j] ~ dnExponential(1.0)
+        }
+        for (i in 1:20) {
+            if (i <= 3) {
+                mu[i] := r[i]
+            } else {
+                mu[i] <- abs(0)
+            }
+        }
+        for (i in 1:20) {
+            nu[i] <- abs(0)
+            if (i <= 3) nu[i] := r[i]
+        }
+        for (k in 1:2) {
+            for (i in 1:20) {
+                if (i <= 3) {
+                    w[k][i] := r[i]
+                } else {
+                    w[k][i] <- abs(0)
+                }
+            }
+        }
+        """
+        let imported = model.readRev(script)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        // each is one variable on a plate over all twenty, with its condition and what it is otherwise
+        for name in ["mu", "nu"] {
+            let found = try node(name)
+            XCTAssertEqual(model.plates.first { $0.contains(node: found) }?.upperRange, 20, name)
+            XCTAssertEqual(found.alternative?.otherwise, "abs(0)", name)
+            XCTAssertTrue(found.alternative?.condition.contains("<= 3") ?? false, name)
+        }
+        // a short loop around the long one is a plate too, not read pass by pass
+        XCTAssertNotNil(model.nodes.first { $0.parameterName == "w" })
+        XCTAssertNil(model.nodes.first { $0.parameterName?.hasPrefix("w[1]") ?? false })
+        XCTAssertEqual(try node("w").alternative?.otherwise, "abs(0)")
+
+        let written = try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate()
+        XCTAssertTrue(written.text.contains("} else {"), written.text)
+        let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
+        _ = bridge.takeOutput()
+        let file = directory.appendingPathComponent("condition.Rev")
+        try ("clear()\n" + written.text + "\n").write(to: file, atomically: true, encoding: .utf8)
+        bridge.sendParser("source(\"\(file.path)\")")
+        bridge.sendParser("check <- mu[2] + mu[20] + nu[1] + nu[19] + w[2][3] + w[1][20]")
+        let result = bridge.takeOutput() ?? ""
+        XCTAssertFalse(result.lowercased().contains("error") || result.contains("Missing"), result + written.text)
+    }
+
+    func testNumbersPutIntoChosenPlacesOfVectors() throws {
+        let script = """
+        n <- 6
+        base <- rep(0, n)
+        allowed <- [ 2, 5 ]
+        for (i in 1:allowed.size()) {
+            j = allowed[i]
+            base[j] <- 1
+        }
+        freqs <- simplex(base)
+        p_in <- Probability(3/4)
+        p_out <- Probability(1/8)
+        poorly <- [ 6 ]
+        for (i in 1:n) {
+            rho[1][i] <- p_in
+        }
+        for (i in poorly) {
+            rho[1][i] <- p_out
+        }
+        x ~ dnCategorical(freqs)
+        y ~ dnDirichlet(rho[1])
+        """
+        let imported = model.readRev(script)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        // the two places the loop chose hold all the weight
+        let freqs = try XCTUnwrap((try node("freqs").constantValue as? TypeBundle)?.value as? [NSNumber]).map { $0.doubleValue }
+        XCTAssertEqual(freqs, [0, 0.5, 0, 0, 0.5, 0])
+        // the row was filled number by number, and one number given again
+        let row = try XCTUnwrap((try node("rho[1]").constantValue as? TypeBundle)?.value as? [NSNumber]).map { $0.doubleValue }
+        XCTAssertEqual(row, [0.75, 0.75, 0.75, 0.75, 0.75, 0.125])
+
+        let written = try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate()
+        let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
+        _ = bridge.takeOutput()
+        let file = directory.appendingPathComponent("places.Rev")
+        try ("clear()\n" + written.text + "\n").write(to: file, atomically: true, encoding: .utf8)
+        bridge.sendParser("source(\"\(file.path)\")")
+        bridge.sendParser("check <- y[6] + x")
+        let result = bridge.takeOutput() ?? ""
+        XCTAssertFalse(result.lowercased().contains("error") || result.contains("Missing"), result + written.text)
+    }
+
+    /// What the RevBayes core offers, set against what the Model Tool can make of it: written to a
+    /// file (core-audit.txt, with what the core says of its workspace in core-workspace.txt) to be read.
+    /// It asserts little; it is a list to work from.
+    func testAuditOfWhatTheCoreOffers() throws {
+        let catalog = RevBayesCatalog.shared
+        try XCTSkipUnless(catalog.isFromCore, "The catalog is not from the core.")
+        func spelled(_ type: String, _ dimension: Int) -> String { return type + String(repeating: "[]", count: dimension) }
+        func hasVariable(_ type: String, _ dimension: Int) -> Bool { return catalog.variables.contains { $0.type == type && $0.dimension == dimension } }
+        // what a parameter can be given: a variable of the graph of a type it accepts, or one of the things the Model Tool gives by hand
+        func variableFits(_ parameter: Parameter) -> Bool {
+            return catalog.variables.contains { parameter.accepts(type: $0.type, superclasses: catalog.superclasses(of: $0.type), dimension: $0.dimension) }
+        }
+        func givenByHand(_ parameter: Parameter) -> Bool {
+            return ["String", "Bool"].contains(parameter.type) || ModelRevGenerator.isTaxa(parameter) || parameter.type.hasPrefix("Distribution")
+        }
+        // what makes each type: a distribution or a function that gives it
+        var makers: [String: Int] = [:]
+        for made in catalog.distributions + catalog.functions { makers[spelled(made.domain, made.domainDimension ?? 0), default: 0] += 1 }
+        func canBeMade(_ parameter: Parameter) -> Bool {
+            let accepted = [parameter.type] + parameter.acceptedTypes
+            return makers.keys.contains { key in
+                let dimension = key.components(separatedBy: "[]").count - 1
+                let type = key.replacingOccurrences(of: "[]", with: "")
+                return accepted.contains(type) && false || parameter.accepts(type: type, superclasses: catalog.superclasses(of: type), dimension: dimension)
+            }
+        }
+
+        var report = "WHAT THE CORE OFFERS\n"
+        report += "\(catalog.variables.count) variable types, \(catalog.distributions.count) distributions, \(catalog.functions.count - catalog.methods.count) functions, "
+            + "\(catalog.methods.count) methods, \(catalog.moves.count) moves, \(catalog.monitors.count) monitors\n"
+
+        for (title, list) in [("DISTRIBUTIONS", catalog.distributions), ("FUNCTIONS", catalog.functions.filter { $0.methodName == nil }), ("METHODS", catalog.methods)] {
+            var noVariable: [String] = []
+            var noValue: [String: [String]] = [:]      // by the type of the parameter: who asks for it
+            for made in list {
+                if !hasVariable(made.domain, made.domainDimension ?? 0) {
+                    noVariable.append("\(made.revName) gives \(spelled(made.domain, made.domainDimension ?? 0))")
+                }
+                for parameter in made.parameters where !parameter.isOptional && !parameter.isEllipsis {
+                    if !variableFits(parameter) && !givenByHand(parameter) {
+                        noValue[spelled(parameter.type, parameter.dimension), default: []].append("\(made.revName)(\(parameter.name))")
+                    }
+                }
+            }
+            report += "\n\(title): \(list.count)\n"
+            report += "  give a type the Model Tool has no variable for: \(noVariable.count)\n" + noVariable.sorted().map { "    " + $0 + "\n" }.joined()
+            report += "  need a value of a type no variable of the graph has, and that is not given by hand: \(Set(noValue.values.flatMap { $0 }.map { $0.components(separatedBy: "(")[0] }).count)\n"
+            for (type, askers) in noValue.sorted(by: { $0.value.count > $1.value.count }) {
+                report += "    \(type): \(askers.count)  \(Array(Set(askers)).sorted().prefix(12).joined(separator: ", "))\(Set(askers).count > 12 ? ", ..." : "")\n"
+            }
+        }
+
+        // types that only a parameter asks for and nothing makes
+        var askedOnly: [String: Int] = [:]
+        for made in catalog.distributions + catalog.functions {
+            for parameter in made.parameters where !parameter.isOptional && !canBeMade(parameter) && !givenByHand(parameter) {
+                askedOnly[spelled(parameter.type, parameter.dimension), default: 0] += 1
+            }
+        }
+        report += "\nTYPES A PARAMETER ASKS FOR THAT NO DISTRIBUTION OR FUNCTION GIVES (they come from data, files or the analysis)\n"
+        report += askedOnly.sorted { $0.value > $1.value }.map { "    \($0.key): \($0.value)\n" }.joined()
+
+        // moves: the types that are drawn from distributions and have no move that takes them alone
+        var noMove: [String: [String]] = [:]
+        for distribution in catalog.distributions {
+            let dimension = distribution.domainDimension ?? 0
+            if catalog.moveNames(forType: distribution.domain, dimension: dimension).isEmpty {
+                noMove[spelled(distribution.domain, dimension), default: []].append(distribution.revName)
+            }
+        }
+        report += "\nMOVES: \(catalog.moves.count)\n"
+        report += "  types drawn from distributions that no move takes on its own: \(noMove.count)\n"
+        for (type, from) in noMove.sorted(by: { $0.key < $1.key }) {
+            report += "    \(type): \(Array(Set(from)).sorted().prefix(10).joined(separator: ", "))\n"
+        }
+        let joint = catalog.moves.filter { $0.parameters.filter { !$0.isOptional }.count != 1 }
+        report += "  moves that need more than one thing (or none), so are not offered for a single variable: \(Set(joint.map { $0.revName }).count)\n"
+        report += "    " + Array(Set(joint.map { $0.revName })).sorted().joined(separator: ", ") + "\n"
+
+        report += "\nMONITORS: \(catalog.monitors.count)\n    " + Array(Set(catalog.monitors.map { $0.revName })).sorted().joined(separator: ", ") + "\n"
+
+        report += "\nALL NAMES\n"
+        report += "distributions: " + Array(Set(catalog.distributions.map { $0.revName })).sorted().joined(separator: " ") + "\n"
+        report += "functions: " + Array(Set(catalog.functions.filter { $0.methodName == nil }.map { $0.revName })).sorted().joined(separator: " ") + "\n"
+        report += "moves: " + Array(Set(catalog.moves.map { $0.revName })).sorted().joined(separator: " ") + "\n"
+        try report.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("core-audit.txt"), atomically: true, encoding: .utf8)
+
+        // what the core says is in its workspace: everything, the procedures that are no part of a model too
+        let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
+        _ = bridge.takeOutput()
+        bridge.sendParser("clear()")
+        bridge.sendParser("ls(all=TRUE)")
+        try (bridge.takeOutput() ?? "").write(to: FileManager.default.temporaryDirectory.appendingPathComponent("core-workspace.txt"), atomically: true, encoding: .utf8)
+        XCTAssertGreaterThan(catalog.distributions.count, 50)
+    }
+
+    func testAScriptThatAsksForHeatedChains() throws {
+        let imported = model.readRev("""
+        rate ~ dnExponential(10)
+        moves = VectorMoves()
+        moves.append( mvScale(rate, weight=1.0) )
+        monitors = VectorMonitors()
+        mymodel = model(rate)
+        mymcmc = mcmcmc(mymodel, monitors, moves, nruns=2, nchains=6, deltaHeat=0.05, swapInterval=3)
+        mymcmc.run(generations=1000)
+        """)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        XCTAssertEqual(imported.analysis.runs, 2)
+        XCTAssertEqual(imported.analysis.chains, 6)
+        XCTAssertEqual(imported.analysis.heatStep, 0.05)
+        XCTAssertEqual(imported.analysis.swapEvery, 3)
+        // without a number of chains RevBayes makes four; a plain chain is one
+        XCTAssertEqual(model.readRev("rate ~ dnExponential(10)\nmymodel = model(rate)\nmymcmc = mcmcmc(mymodel, monitors, moves)\n").analysis.chains, 4)
+        XCTAssertEqual(model.readRev("rate ~ dnExponential(10)\nmymodel = model(rate)\nmymcmc = mcmc(mymodel, monitors, moves)\n").analysis.chains, 1)
+        // kept with the Model Tool
+        let kept = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: NSKeyedArchiver.archivedData(withRootObject: imported.analysis)) as? RevAnalysisSettings)
+        XCTAssertEqual(kept.chains, 6)
+        XCTAssertEqual(kept.heatStep, 0.05)
+    }
+
+    func testAScriptThatGivesItsChainRulesToStopBy() throws {
+        let imported = model.readRev("""
+        rate ~ dnExponential(10)
+        moves = VectorMoves()
+        moves.append( mvScale(rate, weight=1.0) )
+        monitors = VectorMonitors()
+        monitors.append( mnModel(filename="output/x.log", printgen=10) )
+        mymodel = model(rate)
+        mymcmc = mcmc(mymodel, monitors, moves, nruns=2)
+        stopping_rules[1] = srMinESS(250, file = "output/x.log", freq = 5000)
+        stopping_rules[2] = srGelmanRubin(1.01, file = "output/x.log", freq = 5000)
+        stopping_rules[3] = srMaxTime(2, unit="hours")
+        stopping_rules[4] = srMaxIteration(80000)
+        mymcmc.run(rules = stopping_rules)
+        """)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        XCTAssertEqual(imported.analysis.stopAtESS, 250)
+        XCTAssertEqual(imported.analysis.stopAtPSRF, 1.01)
+        XCTAssertEqual(imported.analysis.stopAfterMinutes, 120)
+        XCTAssertEqual(imported.analysis.checkEvery, 5000)
+        XCTAssertEqual(imported.analysis.generations, 80000, "the most generations is the length of the chain")
+        let kept = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: NSKeyedArchiver.archivedData(withRootObject: imported.analysis)) as? RevAnalysisSettings)
+        XCTAssertEqual(kept.stopAtPSRF, 1.01)
+        XCTAssertEqual(kept.checkEvery, 5000)
+        // a rule the MCMC Tool has no setting for is said to be left out
+        let other = model.readRev("rate ~ dnExponential(10)\nmymodel = model(rate)\nrules[1] = srGeweke(prob=0.05, file=\"x.log\", freq=100)\n")
+        XCTAssertTrue(other.notes.contains { $0.reason.contains("srGeweke") }, other.notesText)
+    }
+
+    func testAScriptThatLeavesItsDataOut() throws {
+        let script = "rate ~ dnExponential(10)\nx ~ dnExponential(rate)\nx.clamp(0.3)\nmymodel = model(rate)\n"
+        XCTAssertNil(model.readRev(script + "mymcmc = mcmc(mymodel, monitors, moves)\nmymcmc.run(generations=100)\n").analysis.ignoresData)
+        let prior = model.readRev(script + "mymodel.ignoreAllData()\nmymcmc = mcmc(mymodel, monitors, moves)\nmymcmc.run(generations=100)\n")
+        XCTAssertTrue(prior.notes.isEmpty, prior.notesText)
+        XCTAssertEqual(prior.analysis.ignoresData, true)
+        XCTAssertEqual((try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: NSKeyedArchiver.archivedData(withRootObject: prior.analysis)) as? RevAnalysisSettings)).ignoresData, true)
+        // as scripts for older versions of RevBayes said it
+        XCTAssertEqual(model.readRev(script + "mymcmc = mcmc(mymodel, monitors, moves)\nmymcmc.run(generations=100, underPrior=TRUE)\n").analysis.ignoresData, true)
+        // part of the data left out is said not to be taken
+        let part = model.readRev(script + "mymodel.ignoreData(x)\n")
+        XCTAssertTrue(part.notes.contains { $0.reason.contains("ignoreData") }, part.notesText)
+        // a script that says nothing else of its analysis is still heard
+        XCTAssertFalse(model.readRev(script + "mymodel.ignoreAllData()\n").analysis.isEmpty)
+    }
+
     func testAFolderOfAlignmentsIsAllTheAlignmentsConnected() throws {
         // a second alignment of the same taxa
         let secondFile = directory.appendingPathComponent("locus2.nex")

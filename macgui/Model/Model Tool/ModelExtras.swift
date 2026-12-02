@@ -156,7 +156,22 @@ class DataExpression: NSObject, NSCoding {
     let partIndices: [Int]
     let partModifiers: [[String]]
 
-    init(template: String, matrices: [DataMatrix], partIndices: [Int] = [], partModifiers: [[String]] = []) {
+    /// For one matrix for each part, where a part is several matrices put
+    /// together: how the part is made, with the matrices by their numbers
+    /// ("concatenate(@2@, @3@)"), and "" for a part that is simply a matrix.
+    /// Empty if no part is put together.
+    let partTemplates: [String]
+
+    /// How part `index` is written, given the name of each matrix; nil if the part is simply a matrix.
+    func joinedPart(_ index: Int, names: [String]) -> String? {
+        guard index < partTemplates.count, !partTemplates[index].isEmpty else { return nil }
+        var text = partTemplates[index]
+        for number in names.indices.reversed() { text = text.replacingOccurrences(of: "@\(number)@", with: names[number]) }
+        return text
+    }
+
+    init(template: String, matrices: [DataMatrix], partIndices: [Int] = [], partModifiers: [[String]] = [], partTemplates: [String] = []) {
+        self.partTemplates = partTemplates
         self.template = template
         self.matrices = matrices
         self.partIndices = partIndices
@@ -172,6 +187,10 @@ class DataExpression: NSObject, NSCoding {
 
     /// What is done to the data, for a person to read.
     var summary: String {
+        if isEachPart, !partTemplates.isEmpty, !matrices.isEmpty {
+            let names = matrices.map { $0.matrixName }
+            return partTemplates.indices.map { joinedPart($0, names: names) ?? names[$0 < partIndices.count ? partIndices[$0] : min($0, names.count - 1)] }.joined(separator: ", ")
+        }
         if isEachPart { return matrices.isEmpty ? "one matrix for each part" : matrices.map { $0.matrixName }.joined(separator: ", ") }
         var text = template
         for index in 0..<matrixCount {
@@ -185,6 +204,7 @@ class DataExpression: NSObject, NSCoding {
         coder.encode(matrices, forKey: "matrices")
         coder.encode(partIndices, forKey: "partIndices")
         coder.encode(partModifiers, forKey: "partModifiers")
+        coder.encode(partTemplates, forKey: "partTemplates")
     }
 
     required init?(coder: NSCoder) {
@@ -192,6 +212,7 @@ class DataExpression: NSObject, NSCoding {
         matrices = coder.decodeObject(forKey: "matrices") as? [DataMatrix] ?? []
         partIndices = coder.decodeObject(forKey: "partIndices") as? [Int] ?? []
         partModifiers = coder.decodeObject(forKey: "partModifiers") as? [[String]] ?? []
+        partTemplates = coder.decodeObject(forKey: "partTemplates") as? [String] ?? []
     }
 }
 
@@ -274,6 +295,20 @@ class RevAnalysisSettings: NSObject, NSCoding {
     var burnin: Int?
     var tuningInterval: Int?
     var runs: Int?
+    /// For a Metropolis-coupled analysis (mcmcmc): the chains in each run, every how many generations
+    /// two of them are asked to swap, and how much hotter each is than the one before (deltaHeat).
+    var chains: Int?
+    var swapEvery: Int?
+    var heatStep: Double?
+    /// The rules the script gives its chain to stop by: the effective sample size to reach (srMinESS),
+    /// the potential scale reduction factor to fall to (srGelmanRubin), the minutes allowed (srMaxTime),
+    /// and every how many generations RevBayes is to look.
+    var stopAtESS: Double?
+    var stopAtPSRF: Double?
+    var stopAfterMinutes: Double?
+    var checkEvery: Int?
+    /// Whether the script leaves the data out, to sample the priors alone (mymodel.ignoreAllData()).
+    var ignoresData: Bool?
     /// How often the parameters (mnModel), the tree (mnFile) and the progress line (mnScreen) are recorded.
     var parametersEvery: Int?
     var treesEvery: Int?
@@ -294,6 +329,7 @@ class RevAnalysisSettings: NSObject, NSCoding {
     var isEmpty: Bool {
         return generations == nil && burnin == nil && runs == nil && parametersEvery == nil && treesEvery == nil
             && screenEvery == nil && customMonitors.isEmpty && jointMoves.isEmpty && treeSummaries.isEmpty && marginal.isEmpty && predictiveThinning == nil
+            && (chains ?? 1) <= 1 && stopAtESS == nil && stopAtPSRF == nil && stopAfterMinutes == nil && ignoresData != true
     }
 
     override init() {
@@ -306,7 +342,13 @@ class RevAnalysisSettings: NSObject, NSCoding {
 
     func encode(with coder: NSCoder) {
         for (key, value) in [("generations", generations), ("burnin", burnin), ("tuningInterval", tuningInterval), ("runs", runs),
+                             ("chains", chains), ("swapEvery", swapEvery), ("checkEvery", checkEvery),
                              ("parametersEvery", parametersEvery), ("treesEvery", treesEvery), ("screenEvery", screenEvery), ("predictiveThinning", predictiveThinning)] {
+            coder.encode(value.map { NSNumber(value: $0) }, forKey: key)
+        }
+        coder.encode(heatStep.map { NSNumber(value: $0) }, forKey: "heatStep")
+        coder.encode(ignoresData.map { NSNumber(value: $0) }, forKey: "ignoresData")
+        for (key, value) in [("stopAtESS", stopAtESS), ("stopAtPSRF", stopAtPSRF), ("stopAfterMinutes", stopAfterMinutes)] {
             coder.encode(value.map { NSNumber(value: $0) }, forKey: key)
         }
         coder.encode(customMonitors, forKey: "customMonitors")
@@ -320,6 +362,14 @@ class RevAnalysisSettings: NSObject, NSCoding {
         burnin = RevAnalysisSettings.number(coder, "burnin")
         tuningInterval = RevAnalysisSettings.number(coder, "tuningInterval")
         runs = RevAnalysisSettings.number(coder, "runs")
+        chains = RevAnalysisSettings.number(coder, "chains")
+        swapEvery = RevAnalysisSettings.number(coder, "swapEvery")
+        heatStep = (coder.decodeObject(forKey: "heatStep") as? NSNumber)?.doubleValue
+        stopAtESS = (coder.decodeObject(forKey: "stopAtESS") as? NSNumber)?.doubleValue
+        stopAtPSRF = (coder.decodeObject(forKey: "stopAtPSRF") as? NSNumber)?.doubleValue
+        stopAfterMinutes = (coder.decodeObject(forKey: "stopAfterMinutes") as? NSNumber)?.doubleValue
+        checkEvery = RevAnalysisSettings.number(coder, "checkEvery")
+        ignoresData = (coder.decodeObject(forKey: "ignoresData") as? NSNumber)?.boolValue
         parametersEvery = RevAnalysisSettings.number(coder, "parametersEvery")
         treesEvery = RevAnalysisSettings.number(coder, "treesEvery")
         screenEvery = RevAnalysisSettings.number(coder, "screenEvery")

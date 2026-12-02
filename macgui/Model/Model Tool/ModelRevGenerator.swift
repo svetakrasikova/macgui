@@ -55,11 +55,15 @@ struct ModelRevScript {
     /// The trees the script reads, in Newick format, with the file each has to be written to.
     var treeFiles: [(newick: String, url: URL)] = []
 
-    /// Write the trees the script reads to their files.
+    /// The regional features the script reads, with the folder their files have to be written to.
+    var featureFiles: (features: RegionalFeatures, folder: URL)?
+
+    /// Write the trees the script reads to their files (and the regional features it reads to theirs).
     func writeTreeFiles() throws {
         for (newick, url) in treeFiles {
             try (newick + "\n").write(to: url, atomically: true, encoding: .utf8)
         }
+        if let (features, folder) = featureFiles { try features.write(into: folder) }
     }
 
     /// The random variables that are not observed, and so are sampled.
@@ -327,6 +331,20 @@ class ModelRevGenerator {
             throw ModelRevError.problems(problems)
         }
 
+        // the regional features the model takes: read as the script it came from reads them
+        if !model.featureLines.isEmpty {
+            if let features = model.inputFeatures {
+                let folder = dataDirectory.appendingPathComponent(RegionalFeatures.folderName)
+                script.featureFiles = (features, folder)
+                let summary = folder.appendingPathComponent(RegionalFeatures.summaryName).path
+                dataLines.append(contentsOf: model.featureLines.map {
+                    $0.replacingOccurrences(of: RegionalFeatures.pathPlaceholder, with: summary)
+                        .replacingOccurrences(of: RegionalFeatures.timesPlaceholder, with: String(features.times))
+                })
+            } else {
+                throw ModelRevError.problems(["The model takes regional features, but none are connected. Connect a Read Numbers tool that has read the summary of the features and the files it names to the Model Tool."])
+            }
+        }
         script.lines = dataLines + partsLines
         if !dataLines.isEmpty { script.lines.append("") }
         if includeMoves || body.contains(where: { $0.contains("moves.append(") }) {
@@ -657,8 +675,13 @@ class ModelRevGenerator {
     private var partsVectors: [String: String] = [:]
     private var partsLines: [String] = []
 
-    private func partsVector(for parts: [DataMatrix], modifiers: [[String]] = []) -> String {
-        let members = parts.map { dataNames[ObjectIdentifier($0)] ?? "?" }
+    private func partsVector(for parts: [DataMatrix], modifiers: [[String]] = [], joinedBy expression: DataExpression? = nil) -> String {
+        var members = parts.map { dataNames[ObjectIdentifier($0)] ?? "?" }
+        // a part that is several matrices put together: concatenate(data_3, data_4)
+        if let expression = expression, !expression.partTemplates.isEmpty {
+            let names = expression.matrices.map { dataNames[ObjectIdentifier(current($0))] ?? "?" }
+            for index in members.indices { if let joined = expression.joinedPart(index, names: names) { members[index] = joined } }
+        }
         let key = members.joined(separator: ",") + "|" + modifiers.map { $0.joined() }.joined(separator: ",")
         if let known = partsVectors[key] { return known }
         let name = partsVectors.isEmpty ? "data_parts" : "data_parts_\(partsVectors.count + 1)"
@@ -693,6 +716,10 @@ class ModelRevGenerator {
         if let matrix = (node.constantValue as? TypeBundle)?.value as? DataMatrix { list.append(current(matrix)) }
         if let matrix = node.startingValue?.value as? DataMatrix, !list.contains(where: { $0 === current(matrix) }) { list.append(current(matrix)) }
         for matrix in observedMatrices(of: node) where !list.contains(where: { $0 === matrix }) { list.append(matrix) }
+        // (and every matrix of a part that is several put together)
+        if let expression = node.observedDataExpression, !expression.partTemplates.isEmpty {
+            for matrix in expression.matrices.map({ current($0) }) where !list.contains(where: { $0 === matrix }) { list.append(matrix) }
+        }
         for matrix in characterMatrices(of: node) where !list.contains(where: { $0 === matrix }) { list.append(matrix) }
         for case let pair as MatrixTaxaPair in node.distributionParameters {
             if let matrix = model.matrix(named: pair.matrixName) {
@@ -839,7 +866,7 @@ class ModelRevGenerator {
                         // each element of the variable is observed to be the matrix of its part
                         let parts = observedMatrices(of: node)
                         if let plate = plates.last, parts.count == size(of: plate), !parts.isEmpty {
-                            let vector = partsVector(for: parts, modifiers: expression.partModifiers)
+                            let vector = partsVector(for: parts, modifiers: expression.partModifiers, joinedBy: expression)
                             statements.append("\(target).clamp(\(vector)[\(plate.index)])")
                         } else {
                             let wanted = plates.last.map { size(of: $0) } ?? 0

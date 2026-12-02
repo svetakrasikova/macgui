@@ -2469,6 +2469,42 @@ class ReadTreeTests: XCTestCase {
     mymodel = model(q)
     """
 
+    func testANumberWorkedOutFromTheTreeIsNoTreeToStartFrom() throws {
+        let analysis = Analysis(name: "length of the tree")
+        keptAnalyses.append(analysis)
+        let model = Model(frameOnCanvas: frame, analysis: analysis)
+        let reader = ReadTree(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [reader, model]
+        try reader.read(try file("primates.tre", ReadTreeTests.clockTree))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: reader, type: .treedata)))
+        // a rate that starts from a number worked out from the length of the tree, which is used again further on
+        let imported = model.readRev("""
+        observed_phylogeny <- readTrees("data/primates.tre")[1]
+        taxa <- observed_phylogeny.taxa()
+        root <- observed_phylogeny.rootAge()
+        tree_length <- observed_phylogeny.treeLength()
+        rate_mean <- (367-2) / tree_length
+        speciation_mean ~ dnLoguniform( 1E-6, 1E2)
+        speciation_mean.setValue( rate_mean )
+        extinction_mean ~ dnLoguniform( 1E-6, 1E2)
+        extinction_mean.setValue( rate_mean / 2.0 )
+        event_rate ~ dnUniform(0.0, 100.0/tree_length)
+        """)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        func node(_ name: String) throws -> ModelNode {
+            return try XCTUnwrap(model.nodes.first { $0.parameterName == name }, "no variable called \(name)")
+        }
+        // the length of the tree stays in the graph, and the rate does not start from a tree
+        XCTAssertNoThrow(try node("tree_length"))
+        XCTAssertNil(try node("speciation_mean").startingValue?.inputTreeNumber)
+        XCTAssertTrue(try node("speciation_mean").startingTreeSteps.isEmpty)
+        XCTAssertNotNil(try node("extinction_mean").startingValue)
+
+        let text = try build(model, named: "tree-length")
+        XCTAssertTrue(text.contains("speciation_mean.setValue("), text)
+        XCTAssertTrue(text.contains("tree_length"), text)
+    }
+
     func testAStartingValueIsWorkedOutFromTheTree() throws {
         let analysis = Analysis(name: "starting values")
         keptAnalyses.append(analysis)
@@ -4088,7 +4124,9 @@ class ReadTreeTests: XCTestCase {
                 }
                 // the tables of numbers it reads: one Read Numbers tool holds them all. (A script may read
                 // further tables by names it makes in a loop, x.1.txt, x.2.txt: the tables beside those found are taken too.)
-                let tableFiles = filesRead(by: ["readDataDelimitedFile"], in: text, root: folder)
+                // (and the regional features it reads: the summary, which brings the files it names)
+                let featureFiles = filesRead(by: ["readRegionalFeatures"], in: text, root: folder)
+                let tableFiles = filesRead(by: ["readDataDelimitedFile"], in: text, root: folder) + featureFiles
                 if !tableFiles.isEmpty {
                     var files = tableFiles
                     for found in tableFiles {
@@ -4100,10 +4138,12 @@ class ReadTreeTests: XCTestCase {
                     for file in files {
                         guard let read = try? reader.readNumberDataTask(file) else { continue }
                         for table in read.tables where !reader.numberData.tables.contains(where: { $0.fileName == table.fileName }) { reader.numberData.tables.append(table) }
+                        for features in read.regionalFeatures where reader.numberData.regionalFeatures.isEmpty { reader.numberData.regionalFeatures.append(features) }
                     }
                     if !reader.numberData.tables.isEmpty, let connection = Connection(to: model, from: reader, type: .readnumbers) {
                         analysis.tools.append(reader)
                         analysis.arrows.append(connection)
+                        if !reader.numberData.regionalFeatures.isEmpty { connected.append("regional features \(reader.numberData.regionalFeatures[0].fileName) (\(reader.numberData.regionalFeatures[0].features.count) files)") }
                         connected.append("tables " + tableFiles.map { $0.lastPathComponent }.joined(separator: " + ")
                                          + (reader.numberData.tables.count > tableFiles.count ? " and \(reader.numberData.tables.count - tableFiles.count) beside" : ""))
                     }

@@ -63,6 +63,96 @@ class MCMC: DataTool {
         didSet { settingsDidChange() }
     }
 
+    /// The number of chains in each run. With more than one the run is Metropolis-coupled (mcmcmc):
+    /// one chain samples the posterior as it is and the others a flattened ("heated") copy of it,
+    /// and chains swap places now and then, which helps the first across valleys. Only the first
+    /// is recorded.
+    dynamic var chains: Int = 1 {
+        didSet { settingsDidChange() }
+    }
+
+    /// How much hotter each chain is than the one before it (RevBayes' deltaHeat): chain i has heat 1 / (1 + delta (i - 1)).
+    dynamic var heatStep: Double = MCMC.defaultHeatStep {
+        didSet { settingsDidChange() }
+    }
+    static let defaultHeatStep = 0.2
+    /// (each chain is as much work as a run)
+    static let mostChains = 16
+
+    /// Every how many generations two chains are asked to swap places.
+    dynamic var swapEvery: Int = MCMC.defaultSwapEvery {
+        didSet { settingsDidChange() }
+    }
+    static let defaultSwapEvery = 10
+
+    var isCoupled: Bool { return chains > 1 }
+
+    /// The chain samples the priors alone: what the model is observed to be (its data) is left out
+    /// of the reckoning (RevBayes' mymodel.ignoreAllData()). For looking at what the priors say by
+    /// themselves, to set against what the data add.
+    dynamic var ignoresData: Bool = false {
+        didSet { settingsDidChange() }
+    }
+
+    // MARK: Stopping rules
+
+    /// The chain is stopped before its last generation once the smallest effective sample size among
+    /// the parameters reaches this (RevBayes' srMinESS); 0 if it is not asked for.
+    dynamic var stopAtESS: Double = 0 {
+        didSet { settingsDidChange() }
+    }
+
+    /// ... and once the potential scale reduction factor of every parameter, between the runs, is
+    /// down to this (srGelmanRubin: it takes two runs or more); 0 if it is not asked for.
+    dynamic var stopAtPSRF: Double = 0 {
+        didSet { settingsDidChange() }
+    }
+
+    /// The chain is stopped after this many minutes of sampling, whatever else (srMaxTime); 0 for no limit.
+    dynamic var stopAfterMinutes: Double = 0 {
+        didSet { settingsDidChange() }
+    }
+
+    /// Every how many generations RevBayes looks whether the chain can stop.
+    dynamic var checkEvery: Int = MCMC.defaultCheckEvery {
+        didSet { settingsDidChange() }
+    }
+    static let defaultCheckEvery = 1000
+
+    /// Whether the chain may stop early because it has converged (RevBayes then reads the parameters it has sampled).
+    var hasConvergenceRules: Bool { return stopAtESS > 0 || stopAtPSRF > 0 }
+    var hasStoppingRules: Bool { return hasConvergenceRules || stopAfterMinutes > 0 }
+
+    /// How often the rules are looked at: a whole number of samples of the parameters, so that the
+    /// generation a chain stops at is one that was recorded.
+    var effectiveCheckEvery: Int {
+        let every = max(monitor(.parameters).every, 1)
+        return max((max(checkEvery, 1) + every - 1) / every, 1) * every
+    }
+
+    /// Why the last run ended before its last generation, with the generation it ended at; nil if it ran its length.
+    private(set) var stoppedEarly: (generation: Int, reason: String)?
+
+    /// The last generation recorded in a file of sampled parameters (the first number of its last line); nil if there is none.
+    static func lastIteration(inLog file: URL) -> Int? {
+        guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
+        defer { try? handle.close() }
+        let size = handle.seekToEndOfFile()
+        handle.seek(toFileOffset: size > 65536 ? size - 65536 : 0)
+        guard let text = String(data: handle.readDataToEndOfFile(), encoding: .utf8) else { return nil }
+        for line in text.split(separator: "\n").reversed() {
+            if let first = line.split(separator: "\t").first, let number = Int(first.trimmingCharacters(in: .whitespaces)) { return number }
+        }
+        return nil
+    }
+
+    /// The call that makes the analysis, as it is written in Rev.
+    var analysisCall: String {
+        let common = "mymodel, monitors, moves, nruns=\(max(runs, 1)), combine=\"none\""
+        guard isCoupled else { return "mcmc(\(common))" }
+        return "mcmcmc(\(common), nchains=\(chains), deltaHeat=\(ModelRevGenerator.number(max(heatStep, 0))), swapInterval=\(max(swapEvery, 1)))"
+    }
+
     /// How often the parameters and the trees are sampled. Each monitor can
     /// also be given its own interval.
     var sampleEvery: Int {
@@ -340,7 +430,7 @@ class MCMC: DataTool {
 
     /// Whether the settings are still those a new MCMC Tool has: nothing the user chose would be lost by replacing them.
     var hasDefaultSettings: Bool {
-        return generations == 10000 && burnin == 1000 && runs == 1 && tuningInterval == 0 && jointMoves.isEmpty && customMonitors.isEmpty && !marginal.isEnabled && !simulatesFromPosterior
+        return generations == 10000 && burnin == 1000 && runs == 1 && chains == 1 && !hasStoppingRules && !ignoresData && tuningInterval == 0 && jointMoves.isEmpty && customMonitors.isEmpty && !marginal.isEnabled && !simulatesFromPosterior
     }
 
     /// Take up what a script says of the analysis: the length of the chain and its burn-in, the
@@ -351,6 +441,14 @@ class MCMC: DataTool {
         if let value = settings.burnin, value >= 0 { burnin = value }
         if let value = settings.tuningInterval, value > 0 { tuningInterval = value }
         if let value = settings.runs, value >= 1 { runs = value }
+        if let value = settings.chains, value >= 1 { chains = min(value, MCMC.mostChains) }
+        if let value = settings.heatStep, value >= 0 { heatStep = value }
+        if let value = settings.swapEvery, value >= 1 { swapEvery = value }
+        if let value = settings.stopAtESS, value > 0 { stopAtESS = value }
+        if let value = settings.stopAtPSRF, value > 0 { stopAtPSRF = value }
+        if let value = settings.stopAfterMinutes, value > 0 { stopAfterMinutes = value }
+        if let value = settings.checkEvery, value >= 1 { checkEvery = value }
+        if let value = settings.ignoresData { ignoresData = value }
         if let value = settings.parametersEvery, value >= 1 { monitor(.parameters).every = value }
         if let value = settings.treesEvery, value >= 1 { monitor(.trees).every = value }
         if let value = settings.screenEvery, value >= 1 { monitor(.screen).every = value }
@@ -428,6 +526,18 @@ class MCMC: DataTool {
             burnin = aDecoder.decodeInteger(forKey: Key.burnin.rawValue)
             runs = aDecoder.decodeInteger(forKey: Key.runs.rawValue)
             tuningInterval = aDecoder.decodeInteger(forKey: "tuningInterval")
+            if aDecoder.containsValue(forKey: "chains") {
+                chains = max(aDecoder.decodeInteger(forKey: "chains"), 1)
+                heatStep = aDecoder.decodeDouble(forKey: "heatStep")
+                swapEvery = max(aDecoder.decodeInteger(forKey: "swapEvery"), 1)
+            }
+            if aDecoder.containsValue(forKey: "checkEvery") {
+                stopAtESS = aDecoder.decodeDouble(forKey: "stopAtESS")
+                stopAtPSRF = aDecoder.decodeDouble(forKey: "stopAtPSRF")
+                stopAfterMinutes = aDecoder.decodeDouble(forKey: "stopAfterMinutes")
+                checkEvery = max(aDecoder.decodeInteger(forKey: "checkEvery"), 1)
+            }
+            ignoresData = aDecoder.decodeBool(forKey: "ignoresData")
             if let monitors = aDecoder.decodeObject(forKey: Key.monitors.rawValue) as? [MonitorSetting], !monitors.isEmpty {
                 self.monitors = monitors
             } else {
@@ -469,6 +579,14 @@ class MCMC: DataTool {
         coder.encode(burnin, forKey: Key.burnin.rawValue)
         coder.encode(runs, forKey: Key.runs.rawValue)
         coder.encode(tuningInterval, forKey: "tuningInterval")
+        coder.encode(chains, forKey: "chains")
+        coder.encode(heatStep, forKey: "heatStep")
+        coder.encode(swapEvery, forKey: "swapEvery")
+        coder.encode(stopAtESS, forKey: "stopAtESS")
+        coder.encode(stopAtPSRF, forKey: "stopAtPSRF")
+        coder.encode(stopAfterMinutes, forKey: "stopAfterMinutes")
+        coder.encode(checkEvery, forKey: "checkEvery")
+        coder.encode(ignoresData, forKey: "ignoresData")
         coder.encode(sampleEvery, forKey: Key.sampleEvery.rawValue)
         coder.encode(monitors, forKey: Key.monitors.rawValue)
         coder.encode(moves, forKey: Key.moves.rawValue)
@@ -556,6 +674,9 @@ class MCMC: DataTool {
         var tuningInterval: Int
         /// The commands that estimate the marginal likelihood, if it is asked for.
         var marginalCommands: [String] = []
+        /// If the chain may stop early because it has converged: every how many generations RevBayes
+        /// looks, how often the parameters are recorded, and the file of the first run's parameters.
+        var convergenceCheck: (every: Int, sampleEvery: Int, log: URL)?
         /// The commands that simulate data from the posterior, if that is asked for.
         var simulationCommands: [String] = []
         /// The script that works out the statistics of the simulated and the observed data; empty if there is none.
@@ -659,6 +780,10 @@ class MCMC: DataTool {
             lines.append("")
         }
         lines.append("mymodel = model(\(modelScript.anyVariable))")
+        if ignoresData {
+            // the priors alone: what is observed takes no part
+            lines.append("mymodel.ignoreAllData()")
+        }
         // The states recorded for the nodes of a tree are summed up on that
         // tree afterwards (in a Tree Set Summary tool): a tree that is not
         // sampled is written beside them, with the numbers of its nodes.
@@ -729,18 +854,41 @@ class MCMC: DataTool {
         }
         lines.append("")
         lines.append("# The analysis")
-        lines.append("mymcmc = mcmc(mymodel, monitors, moves, nruns=\(max(runs, 1)), combine=\"none\")")
+        lines.append("mymcmc = \(analysisCall)")
+        // When the chain may stop before its last generation. The rules about convergence read the file of
+        // the sampled parameters (RevBayes finds the file of each run from its name).
+        var ruleCount = 0
+        var convergenceCheck: (every: Int, sampleEvery: Int, log: URL)?
+        if hasConvergenceRules {
+            let frequency = effectiveCheckEvery
+            if stopAtESS > 0 {
+                ruleCount += 1
+                lines.append("stop_rules[\(ruleCount)] = srMinESS(\(ModelRevGenerator.number(stopAtESS)), filename=\(file("log")), frequency=\(frequency))")
+            }
+            if stopAtPSRF > 0 {
+                ruleCount += 1
+                lines.append("stop_rules[\(ruleCount)] = srGelmanRubin(\(ModelRevGenerator.number(stopAtPSRF)), filename=\(file("log")), frequency=\(frequency))")
+            }
+            let name = max(runs, 1) > 1 ? "\(MCMC.outputPrefix)_run_1.log" : "\(MCMC.outputPrefix).log"
+            convergenceCheck = (frequency, max(monitor(.parameters).every, 1), outputDirectory.appendingPathComponent(name))
+        }
+        if stopAfterMinutes > 0 {
+            // (in the GUI the tool keeps the time itself, between the pieces it runs the chain in)
+            ruleCount += 1
+            lines.append("stop_rules[\(ruleCount)] = srMaxTime(\(ModelRevGenerator.number(stopAfterMinutes)), unit=\"minutes\")")
+        }
         // the GUI reports progress itself, segment by segment; RevBayes' screen
         // monitor would print its heading again for every segment
-        let setupText = lines.filter { !$0.contains("mnScreen(") }.joined(separator: "\n") + "\n"
+        let setupText = lines.filter { !$0.contains("mnScreen(") && !$0.contains("= srMaxTime(") }.joined(separator: "\n") + "\n"
         let tuningInterval = effectiveTuningInterval
         let samplesChain = !(marginal.isEnabled && marginal.insteadOfChain)
         if samplesChain {
             if burnin > 0 {
                 lines.append("mymcmc.burnin(generations=\(burnin), tuningInterval=\(tuningInterval))")
             }
-            lines.append("mymcmc.run(generations=\(length))")
+            lines.append("mymcmc.run(generations=\(length)\(ruleCount > 0 ? ", rules=stop_rules" : ""))")
         }
+
         // Data simulated from the posterior: the samples of every random
         // variable are read back, and the observed ones drawn anew for each.
         var simulationCommands: [String] = []
@@ -797,6 +945,7 @@ class MCMC: DataTool {
                       setupText: setupText,
                       tuningInterval: tuningInterval,
                       marginalCommands: marginalCommands,
+                      convergenceCheck: samplesChain ? convergenceCheck : nil,
                       simulationCommands: simulationCommands,
                       statisticsText: statisticsLines.isEmpty ? "" : statisticsLines.joined(separator: "\n") + "\n",
                       dataFiles: modelScript.dataFiles,
@@ -995,16 +1144,36 @@ class MCMC: DataTool {
             var segment = 20
             var lastResults = Date.distantPast
             let reportEvery = self.monitor(.screen).isEnabled ? max(self.monitor(.screen).every, 1) : 0
-            func runSegments(of length: Int, done alreadyDone: Int, multipleOf unit: Int, andOneMore: Bool = false, phase: String, command: (Int, Int) -> String) {
+            var stoppedEarly: (generation: Int, reason: String)?
+            func runSegments(of length: Int, done alreadyDone: Int, multipleOf unit: Int, andOneMore: Bool = false, phase: String,
+                             check: (every: Int, sampleEvery: Int, log: URL)? = nil, minutes: Double = 0, command: (Int, Int) -> String) {
                 var done = 0
                 var reported = 0
+                let began = Date()
                 while done < length, outcome == .finished {
                     if self.isCancelled {
                         outcome = .stopped
                         break
                     }
+                    // (the time allowed is kept here, between the pieces)
+                    if minutes > 0, done > 0, Date().timeIntervalSince(began) >= minutes * 60 {
+                        stoppedEarly = (done, "the time allowed, \(ModelRevGenerator.number(minutes)) \(minutes == 1 ? "minute" : "minutes"), was up")
+                        break
+                    }
                     var n = min(max(segment / unit, 1) * unit + (andOneMore ? 1 : 0), length - done)
                     if n <= 0 { n = length - done }
+                    // A piece in which RevBayes looks whether the chain can stop (at generation m) goes on to the
+                    // next sample of the parameters at least: if the chain stops at m, its last sample is that of
+                    // m, short of where the piece would have ended, and that is how it is known to have stopped.
+                    var looked = false
+                    if let check = check {
+                        let end = done + n
+                        let m = (end / check.every) * check.every
+                        if m > done {
+                            looked = true
+                            if end < m + check.sampleEvery { n = min(m + check.sampleEvery, length) - done }
+                        }
+                    }
                     let started = Date()
                     // RevBayes describes the run once, with the first segment
                     if !self.send(command(n, done == 0 ? 1 : 0)) {
@@ -1013,7 +1182,14 @@ class MCMC: DataTool {
                         outcome = .failed("RevBayes reported an error while the chain was running.\n\n" + MCMC.errorReport(in: output))
                         break
                     }
-                    done += n
+                    if looked, let check = check, let last = MCMC.lastIteration(inLog: check.log),
+                       last < ((done + n) / check.sampleEvery) * check.sampleEvery {
+                        // RevBayes stopped the chain: its rules were met
+                        done = last
+                        stoppedEarly = (last, "it had converged by the rules given")
+                    } else {
+                        done += n
+                    }
                     let elapsed = max(Date().timeIntervalSince(started), 0.001)
                     segment = min(max(Int(Double(n) * 0.33 / elapsed), 1), max(self.longestSegment, 1))
 
@@ -1037,6 +1213,7 @@ class MCMC: DataTool {
                         }
                         self.noteWhetherSamplesAreWatched()
                     }
+                    if stoppedEarly != nil { break }
                 }
             }
 
@@ -1053,7 +1230,10 @@ class MCMC: DataTool {
                 }
             }
             if samplesChain, outcome == .finished {
-                runSegments(of: generations, done: burnin, multipleOf: 1, phase: "Sampling") { "mymcmc.run(generations=\($0), verbose=\($1))" }
+                let rules = script.convergenceCheck != nil ? ", rules=stop_rules" : ""
+                runSegments(of: generations, done: burnin, multipleOf: 1, phase: "Sampling", check: script.convergenceCheck, minutes: self.stopAfterMinutes) {
+                    "mymcmc.run(generations=\($0)\(rules), verbose=\($1))"
+                }
             }
             // Data simulated from the posterior, from the samples of the chain.
             var simulated: Int?
@@ -1113,6 +1293,13 @@ class MCMC: DataTool {
                 switch outcome {
                 case .finished:
                     self.progress = 1.0
+                    self.stoppedEarly = stoppedEarly
+                    if self.ignoresData {
+                        self.log += "\nThe data were left out: these are samples from the priors alone, not from the posterior.\n"
+                    }
+                    if let early = stoppedEarly {
+                        self.log += "\nThe chain was stopped at generation \(early.generation) of \(generations): \(early.reason).\n"
+                    }
                     self.log += "\nThe analysis is complete: \(trees.count) trees and \(traces.count) parameters were sampled.\n"
                     if let simulated = simulated {
                         self.simulatedDataSetCount = simulated
@@ -1350,6 +1537,13 @@ class MCMC: DataTool {
         var problems: [String] = []
         if generations < 1 { problems.append("The number of generations must be at least 1.") }
         if runs < 1 { problems.append("The number of runs must be at least 1.") }
+        if chains < 1 || chains > MCMC.mostChains { problems.append("The number of chains in a run must be from 1 to \(MCMC.mostChains).") }
+        if hasConvergenceRules, !monitors.contains(where: { $0.isEnabled && $0.kind == .parameters }) {
+            problems.append("To stop the chain when it has converged, RevBayes reads the parameters it has sampled: switch the monitor of the parameters on.")
+        }
+        if stopAtPSRF > 0, runs < 2 { problems.append("The potential scale reduction factor compares runs: it takes two runs or more.") }
+        if stopAtPSRF > 0, stopAtPSRF <= 1 { problems.append("The potential scale reduction factor to stop at must be greater than 1 (1.01, say): it never falls below 1.") }
+        if isCoupled, heatStep <= 0 { problems.append("With more than one chain in a run, the heat step must be greater than 0: at 0 all the chains are the same.") }
         if !monitors.contains(where: { $0.isEnabled && $0.kind != .screen }) {
             problems.append("No monitor is switched on, so nothing would be recorded.")
         }

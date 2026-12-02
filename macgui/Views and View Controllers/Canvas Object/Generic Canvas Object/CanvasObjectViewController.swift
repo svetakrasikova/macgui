@@ -11,6 +11,11 @@ import Cocoa
 class CanvasObjectViewController: NSViewController, NSWindowDelegate, ToolTipDelegate {
     
     var isPartOfMultipleSelection: Bool = false
+
+    /// Whether a box dragged on the canvas takes the object in: whether it touches what is drawn of it.
+    func isTouched(by box: NSRect) -> Bool {
+        return view.frame.intersects(box)
+    }
     
     var viewSelected: Bool = false {
         didSet {
@@ -81,9 +86,20 @@ class CanvasObjectViewController: NSViewController, NSWindowDelegate, ToolTipDel
         }
     }
     
+    /// Whether the mouse rests on a part of the object that has a tip of its own (an inlet or
+    /// outlet of a tool): the object's own tip then stays away.
+    var isMouseOverPartWithOwnTip: Bool { return false }
+
     @objc func showPopover(){
         if self.view.window?.isMainWindow ?? true, let view = self.view as? MovingCanvasObjectView, view.isMouseDown {
-        self.toolTipPopover.show(relativeTo: self.view.bounds, of: self.view, preferredEdge: NSRectEdge.minY)
+            if isMouseOverPartWithOwnTip {
+                // (looked at again shortly, for as long as the tip would have been up: the mouse may move on to the tool itself)
+                if closePopoverTimer?.isValid == true {
+                    startPopoverTimer = Timer.scheduledTimer(timeInterval: 0.5, target: self, selector: #selector(showPopover), userInfo: nil, repeats: false)
+                }
+                return
+            }
+            self.toolTipPopover.show(relativeTo: self.view.bounds, of: self.view, preferredEdge: NSRectEdge.minY)
         }
     }
 

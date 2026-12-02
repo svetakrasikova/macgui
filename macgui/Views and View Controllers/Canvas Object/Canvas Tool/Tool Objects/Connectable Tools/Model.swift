@@ -182,6 +182,11 @@ class Model: DataTool {
         }
     }
 
+    /// How the model reads the regional features connected to it, as Rev lines a script gave
+    /// (which features are taken, under which names; how they are made comparable): the model
+    /// names what they give ("layer_CW") where a function takes it. Empty if it takes none.
+    var featureLines: [String] = []
+
     var unitesTaxa = false {
         didSet { if unitesTaxa != oldValue { NotificationCenter.default.post(name: .didUpdateDocument, object: self) } }
     }
@@ -279,6 +284,7 @@ class Model: DataTool {
         plates = aDecoder.decodeObject(forKey: Key.plates.rawValue) as? [Plate] ?? []
         seed = (aDecoder.decodeObject(forKey: "seed") as? NSNumber)?.intValue
         unitesTaxa = aDecoder.decodeBool(forKey: "unitesTaxa")
+        featureLines = aDecoder.decodeObject(forKey: "featureLines") as? [String] ?? []
         namesOfModelData = aDecoder.decodeObject(forKey: "namesOfModelData") as? [String] ?? dataMatrices.map { $0.matrixName }
         matchesTaxaToTree = aDecoder.decodeInteger(forKey: "matchesTaxaToTree")
         ownTaxaCount = aDecoder.decodeInteger(forKey: "ownTaxaCount")
@@ -309,6 +315,7 @@ class Model: DataTool {
         coder.encode(plates, forKey: Key.plates.rawValue)
         coder.encode(seed.map { NSNumber(value: $0) }, forKey: "seed")
         coder.encode(unitesTaxa, forKey: "unitesTaxa")
+        coder.encode(featureLines, forKey: "featureLines")
         coder.encode(namesOfModelData, forKey: "namesOfModelData")
         coder.encode(matchesTaxaToTree, forKey: "matchesTaxaToTree")
         coder.encode(ownTaxaCount, forKey: "ownTaxaCount")

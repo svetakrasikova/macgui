@@ -71,12 +71,16 @@ class ReadNumbers: DataTool {
         DispatchQueue.global(qos: .background).async {
             do {
                 let readData = try self.readNumberDataTask(fileURL)
-                if !readData.isEmpty || !readData.tables.isEmpty {
+                if !readData.isEmpty || !readData.tables.isEmpty || !readData.regionalFeatures.isEmpty {
                     DispatchQueue.main.async {
                         self.numberData.append(data: readData)
                         self.propagateNumberData(data: self.numberData)
                     }
                 }
+            }
+            catch let error as RegionalFeatures.ReadError {
+                successfullyReadData = false
+                message = error.localizedDescription
             }
             catch {
                 successfullyReadData = false
@@ -96,6 +100,14 @@ class ReadNumbers: DataTool {
         /// A file of plain rows of numbers is a table, which a model reads by
         /// the name of the file; anything else is lists of numbers, as before.
         func read(_ file: URL) throws {
+            // the summary of the features of regions: kept with the files it names, which are also tables to look at
+            if let data = try? Data(contentsOf: file), let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1),
+               RegionalFeatures.isSummary(text) {
+                let features = try RegionalFeatures(summary: file)
+                numberData.regionalFeatures.append(features)
+                for table in features.tables where !numberData.tables.contains(where: { $0.fileName == table.fileName }) { numberData.tables.append(table) }
+                return
+            }
             if let data = try? Data(contentsOf: file), let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1),
                let table = NumberTable(text: text, fileName: file.lastPathComponent) {
                 numberData.tables.append(table)
@@ -103,9 +115,19 @@ class ReadNumbers: DataTool {
                 numberData.append(data: try NumberData(url: file))
             }
         }
-        if url.hasDirectoryPath {
-            for fileURL in try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil){
-                try read(fileURL)
+        if url.hasDirectoryPath || (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
+            let files = try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil).sorted { $0.lastPathComponent < $1.lastPathComponent }
+            // (a summary of regional features first: the files it names are then not read a second time)
+            let summaries = files.filter { file in
+                guard !file.hasDirectoryPath, let data = try? Data(contentsOf: file), let text = String(data: data, encoding: .utf8) else { return false }
+                return RegionalFeatures.isSummary(text)
+            }
+            for fileURL in summaries { try read(fileURL) }
+            for fileURL in files where !summaries.contains(fileURL) {
+                if (try? fileURL.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true { continue }
+                if numberData.tables.contains(where: { $0.fileName == fileURL.lastPathComponent }) { continue }
+                // (among regional features, a file that is neither a table nor lists of numbers is left out: a description, say)
+                if summaries.isEmpty { try read(fileURL) } else { try? read(fileURL) }
             }
         } else {
             try read(url)

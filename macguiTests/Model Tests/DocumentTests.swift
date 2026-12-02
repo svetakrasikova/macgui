@@ -33,6 +33,151 @@ class DocumentTests: XCTestCase {
         try? FileManager.default.removeItem(at: directory)
     }
 
+    func testInletsAndOutletsSayWhatTheyAre() throws {
+        XCTAssertEqual(Connector.toolTip(type: .alignedData, isOutlet: true), "Outlet: aligned data\nDrag from here to a green inlet of another tool.")
+        XCTAssertEqual(Connector.toolTip(type: .treedata, isOutlet: false), "Inlet: trees\nDrag an arrow here from a red outlet of another tool.")
+        // every kind says something of its own
+        let kinds: [ConnectorType] = [.alignedData, .unalignedData, .treedata, .purple, .magenta, .orange, .readnumbers, .numberSummary, .taxa, .diagnosis]
+        XCTAssertEqual(Set(kinds.map { Connector.describe(type: $0).carries }).count, kinds.count)
+        XCTAssertEqual(Set(kinds.map { Connector.describe(type: $0).colour }).count, kinds.count)
+
+        // on the canvas: each inlet and outlet of a tool has its tip
+        let document = makeDocument()
+        let analysis = document.analysis
+        let model = Model(frameOnCanvas: NSRect(x: 300, y: 60, width: 50, height: 50), analysis: analysis)
+        let mcmc = MCMC(frameOnCanvas: NSRect(x: 300, y: 400, width: 50, height: 50), analysis: analysis)
+        analysis.tools = [model, mcmc]
+        document.makeWindowControllers()
+        let windowController = try XCTUnwrap(document.windowControllers.first as? MainWindowController)
+        windowController.showWindow(nil)
+        defer { windowController.close() }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        let canvas = try XCTUnwrap(windowController.canvasViewController)
+        func tips(of tool: ToolObject) throws -> [String] {
+            let controller = try XCTUnwrap(canvas.children.compactMap { $0 as? CanvasToolViewController }.first { $0.tool === tool })
+            func items(in view: NSView) -> [NSView] {
+                return view.subviews.flatMap { ($0 is ConnectorItemArrowView ? [$0] : []) + items(in: $0) }
+            }
+            return items(in: controller.view).compactMap { $0.toolTip }.sorted()
+        }
+        let ofModel = try tips(of: model)
+        XCTAssertTrue(ofModel.contains("Outlet: the model\nDrag from here to a purple inlet of another tool."), "\(ofModel)")
+        XCTAssertTrue(ofModel.contains("Inlet: aligned data\nDrag an arrow here from a green outlet of another tool."), "\(ofModel)")
+        XCTAssertTrue(ofModel.contains { $0.hasPrefix("Inlet: taxa and their ages") }, "\(ofModel)")
+        let ofChain = try tips(of: mcmc)
+        XCTAssertTrue(ofChain.contains("Inlet: the model\nDrag an arrow here from a purple outlet of another tool."), "\(ofChain)")
+        XCTAssertTrue(ofChain.contains { $0.hasPrefix("Outlet: sampled parameters") } && ofChain.contains { $0.hasPrefix("Outlet: trees") }, "\(ofChain)")
+    }
+
+    func testADeletedToolGoesInAPuffAndTheToolsTipKeepsOffItsConnectors() throws {
+        let document = makeDocument()
+        let analysis = document.analysis
+        let model = Model(frameOnCanvas: NSRect(x: 300, y: 200, width: 50, height: 50), analysis: analysis)
+        let mcmc = MCMC(frameOnCanvas: NSRect(x: 300, y: 400, width: 50, height: 50), analysis: analysis)
+        analysis.tools = [model, mcmc]
+        analysis.arrows = [try XCTUnwrap(Connection(to: mcmc, from: model, type: .purple))]
+        document.makeWindowControllers()
+        let windowController = try XCTUnwrap(document.windowControllers.first as? MainWindowController)
+        windowController.showWindow(nil)
+        defer { windowController.close() }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        let canvas = try XCTUnwrap(windowController.canvasViewController)
+        func controller(of tool: ToolObject) throws -> CanvasToolViewController {
+            return try XCTUnwrap(canvas.children.compactMap { $0 as? CanvasToolViewController }.first { $0.tool === tool })
+        }
+
+        // a point on an inlet or outlet is known to be on one, a point in the middle of the tool is not
+        let chain = try controller(of: mcmc)
+        let connector = try XCTUnwrap(chain.connectorViews.first)
+        let onConnector = connector.convert(NSPoint(x: connector.bounds.midX, y: connector.bounds.midY), to: nil)
+        XCTAssertTrue(chain.isOnConnector(onConnector))
+        XCTAssertFalse(chain.isOnConnector(chain.view.convert(NSPoint(x: chain.view.bounds.midX, y: chain.view.bounds.midY), to: nil)))
+
+        // deleted, the tool goes in a puff where it was, and the puff clears itself away
+        func puffs() -> [CALayer] { return (canvas.canvasView.layer?.sublayers ?? []).filter { $0.name == GenericCanvasViewController.puffLayerName } }
+        XCTAssertTrue(puffs().isEmpty)
+        let where_ = try controller(of: model).view.frame
+        try controller(of: model).viewSelected = true
+        canvas.deleteSelectedCanvasObjects()
+        XCTAssertEqual(puffs().map { $0.frame }, [where_])
+        // a burst of wisps of cloud from the middle of where it stood (or, with less motion asked for, the tool fading)
+        if let emitter = puffs().first as? CAEmitterLayer {
+            XCTAssertEqual(emitter.emitterPosition, CGPoint(x: where_.width / 2, y: where_.height / 2))
+            XCTAssertEqual(emitter.birthRate, 1)
+            XCTAssertNotNil(emitter.emitterCells?.first?.contents)
+            XCTAssertNotNil(GenericCanvasViewController.puffWisp)
+            // the burst is short: after it no more wisps are given off, and those that are out fade
+            RunLoop.current.run(until: Date().addingTimeInterval(GenericCanvasViewController.puffBurst + 0.1))
+            XCTAssertEqual(emitter.birthRate, 0)
+        } else {
+            XCTAssertTrue(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        }
+        XCTAssertFalse(analysis.tools.contains { $0 === model })
+        RunLoop.current.run(until: Date().addingTimeInterval(GenericCanvasViewController.puffDuration + 0.4))
+        XCTAssertTrue(puffs().isEmpty)
+    }
+
+    func testDraggingABoxSelectsWhatIsInIt() throws {
+        let document = makeDocument()
+        let analysis = document.analysis
+        let reader = ReadTree(frameOnCanvas: NSRect(x: 60, y: 60, width: 50, height: 50), analysis: analysis)
+        let model = Model(frameOnCanvas: NSRect(x: 300, y: 60, width: 50, height: 50), analysis: analysis)
+        let mcmc = MCMC(frameOnCanvas: NSRect(x: 300, y: 400, width: 50, height: 50), analysis: analysis)
+        analysis.tools = [reader, model, mcmc]
+        analysis.arrows = [try XCTUnwrap(Connection(to: model, from: reader, type: .treedata)), try XCTUnwrap(Connection(to: mcmc, from: model, type: .purple))]
+        document.makeWindowControllers()
+        let windowController = try XCTUnwrap(document.windowControllers.first as? MainWindowController)
+        windowController.showWindow(nil)
+        defer { windowController.close() }
+        windowController.window?.setContentSize(NSSize(width: 1000, height: 800))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        let canvas = try XCTUnwrap(windowController.canvasViewController)
+        func selected() -> [String] {
+            return canvas.children.compactMap { $0 as? CanvasObjectViewController }.filter { $0.viewSelected }.map { controller in
+                if let arrow = controller as? ArrowViewController { return "arrow to \(arrow.targetTool.name)" }
+                return controller.tool?.name ?? "?"
+            }.sorted()
+        }
+        func drag(_ box: NSRect) {
+            canvas.mouseDownOnCanvasView()
+            canvas.selectBySelectionBox(selectedArea: box)
+        }
+        // (an arrow's view is as large as the canvas: what counts is the arrow drawn in it)
+        XCTAssertEqual(canvas.children.compactMap { ($0 as? ArrowViewController)?.view.frame.size }.first, canvas.canvasView.frame.size)
+        // a box on the first tool alone takes that tool, and not the arrow that starts under it
+        drag(NSRect(x: 62, y: 62, width: 46, height: 46))
+        XCTAssertEqual(selected(), ["readtree"])
+        // a looser box, which reaches the arrow where it comes out from under the tool, takes the arrow too
+        drag(NSRect(x: 40, y: 40, width: 90, height: 90))
+        XCTAssertEqual(selected(), ["arrow to model", "readtree"])
+        // a box across the middle of the first arrow, touching no tool, takes that arrow and no other
+        drag(NSRect(x: 180, y: 60, width: 40, height: 50))
+        XCTAssertEqual(selected(), ["arrow to model"])
+        // a box beside the arrow, not on it, takes nothing; nor does one on empty paper
+        drag(NSRect(x: 180, y: 120, width: 40, height: 50))
+        XCTAssertEqual(selected(), [])
+        drag(NSRect(x: 600, y: 600, width: 50, height: 50))
+        XCTAssertEqual(selected(), [])
+        // the arrow that runs upwards is taken by a thin box across it
+        drag(NSRect(x: 310, y: 240, width: 30, height: 4))
+        XCTAssertEqual(selected(), ["arrow to mcmc"])
+        // a box over two tools takes them and the arrow between them
+        drag(NSRect(x: 62, y: 62, width: 286, height: 46))
+        XCTAssertEqual(selected(), ["arrow to model", "model", "readtree"])
+        // as the box is made smaller, what it no longer touches is let go
+        canvas.selectBySelectionBox(selectedArea: NSRect(x: 62, y: 62, width: 46, height: 46))
+        XCTAssertEqual(selected(), ["readtree"])
+        // and everything is taken only by a box over everything
+        drag(NSRect(x: 0, y: 0, width: 700, height: 700))
+        XCTAssertEqual(selected().count, 5)
+
+        // the line of an arrow in a box: where it comes in and goes out
+        let part = try XCTUnwrap(ArrowViewController.part(ofLineFrom: NSPoint(x: 0, y: 0), to: NSPoint(x: 10, y: 0), in: NSRect(x: 2, y: -1, width: 3, height: 2)))
+        XCTAssertEqual(part.from, 0.2, accuracy: 1e-9)
+        XCTAssertEqual(part.to, 0.5, accuracy: 1e-9)
+        XCTAssertNil(ArrowViewController.part(ofLineFrom: NSPoint(x: 0, y: 0), to: NSPoint(x: 10, y: 0), in: NSRect(x: 2, y: 1, width: 3, height: 2)))
+    }
+
     func testTheWindowShowsTheAnalysisOfTheDocumentAndNothingElse() throws {
         let document = makeDocument()
         document.analysis.tools = [ReadData(frameOnCanvas: frame, analysis: document.analysis)]
