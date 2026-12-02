@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MCMC Tool</title>
+<meta name="robots" content="index, anchors">
+<meta name="description" content="The MCMC Tool runs the chain that samples a model: its length, burn-in, runs, heated chains, stopping rules, checkpoints, moves, monitors and model testing.">
+<meta name="keywords" content="MCMC, chain, generations, burn-in, runs, heated chains, Metropolis coupling, mcmcmc, stopping rules, ESS, PSRF, checkpoint, moves, monitors, marginal likelihood, posterior predictive">
+<link rel="stylesheet" href="help.css">
+</head>
+<body>
+<a name="mcmc-tool"></a>
+<div class="nav"><a href="index.html">RevBayes Help</a> &rsaquo; MCMC Tool</div>
+<h1>MCMC Tool</h1>
+<p class="lead">Runs the Markov chain that samples the model connected to it, and holds everything about how the chain is run.</p>
+
+<p>Connect the purple outlet of a Model Tool to the purple inlet of the MCMC Tool. What the chain samples leaves by two outlets: trees (red) to a Tree Set tool, and parameters (magenta) to a Number Set tool. The chain is run when the analysis is run, with Run Analysis in the main window; the window of the tool shows its progress and what RevBayes prints.</p>
+
+<a name="mcmc-settings"></a>
+<h2>Settings</h2>
+
+<h3>The chain</h3>
+<dl>
+<dt>Generations</dt>
+<dd>The length of the chain, after the burn-in.</dd>
+<dt>Burn-in generations</dt>
+<dd>Generations run before sampling starts. Nothing is recorded in them, and the moves are tuned.</dd>
+<dt>Tune the moves every</dt>
+<dd>How often, in generations of burn-in, the moves are tuned. Left empty, they are tuned ten times in the burn-in. What is tuned in burn-in is held fixed while the chain is sampled.</dd>
+<dt>Number of runs</dt>
+<dd>The number of independent chains. Their samples are kept apart, so that the runs can be compared in the Number Set, Tree Set and Diagnose tools.</dd>
+<dt>Write a checkpoint every</dt>
+<dd>Every how many generations the state of the chain is written among the files of the run. A run that was stopped can then be taken up again. Left empty, none is written.</dd>
+<dt>Sample the priors alone (leave the data out)</dt>
+<dd>The chain is run with what the model is observed to be left out of the reckoning, so that it samples the priors by themselves. What comes out is not the posterior: it shows what the priors say before the data are taken in.</dd>
+<dt>Continue the last run from its checkpoint</dt>
+<dd>The next time the analysis is run, the chain goes on from where its state was last written, adding to what the last run sampled, with no new burn-in. It can be ticked when the last run wrote a checkpoint and has generations left to run; to make a finished run longer, raise Generations first. It applies to one run.</dd>
+</dl>
+
+<a name="mcmc-heated-chains"></a>
+<h3>Heated chains (Metropolis coupling)</h3>
+<p>With more than one chain in a run, the run is Metropolis-coupled. The first chain samples the posterior and is the one recorded. The others sample a flattened, or heated, copy of it and now and then swap places with it, which helps the first across valleys between peaks. Each chain is as much work as a run.</p>
+<dl>
+<dt>Chains in each run</dt>
+<dd>One is a plain chain.</dd>
+<dt>Heat step between chains</dt>
+<dd>How much hotter each chain is than the one before it: chain <i>i</i> has heat 1 / (1 + step &times; (<i>i</i> &minus; 1)).</dd>
+<dt>Swap chains every</dt>
+<dd>Every how many generations two chains are asked to swap places.</dd>
+</dl>
+
+<a name="mcmc-stopping-rules"></a>
+<h3>Stop before the last generation when</h3>
+<p>Generations is the most the chain will run. With rules given here it may stop sooner. An empty field is a rule that is not asked for. The chain stops when every rule about convergence is met, or when the time is up.</p>
+<dl>
+<dt>the smallest ESS reaches</dt>
+<dd>The smallest effective sample size among the parameters has reached this number.</dd>
+<dt>the PSRF between runs falls to</dt>
+<dd>The potential scale reduction factor of every parameter, which compares the runs, has fallen to this: 1.01, say. It takes two runs or more.</dd>
+<dt>this many minutes have passed</dt>
+<dd>A limit on the time spent sampling, whether or not the chain has converged.</dd>
+<dt>Look every (generations)</dt>
+<dd>How often RevBayes looks whether the chain has converged, which means reading all it has sampled so far. It is rounded up to a whole number of samples.</dd>
+</dl>
+<p class="note">The rules about convergence read the parameters the chain has recorded, so the monitor of the parameters has to be switched on.</p>
+
+<h3>Files and script</h3>
+<dl>
+<dt>Files of a run are kept in</dt>
+<dd>The files RevBayes writes during a run go to a temporary folder unless a folder is chosen here.</dd>
+<dt>Show Rev Script</dt>
+<dd>The whole analysis as a Rev script, as it would be run in RevBayes from the command line.</dd>
+</dl>
+
+<a name="mcmc-moves"></a>
+<h2>Moves</h2>
+<p>Each random variable of the model is updated by the moves listed for it. The weight is how often a move is tried in each generation, relative to the others. A variable on a plate has one row for all its elements. A move can be switched off, removed, or added; Reset to Defaults puts back the moves the tool chooses by itself. Add Move on Several Variables makes a move that changes several variables together.</p>
+
+<a name="mcmc-monitors"></a>
+<h2>Monitors</h2>
+<p>What the analysis records while it runs, and how often. The first three, for the parameters, the trees and the progress line, can be switched off but not removed. Add Monitor adds one of RevBayes' other monitors, which writes a file of its own among the files of the run.</p>
+
+<a name="mcmc-model-testing"></a>
+<h2>Model Testing</h2>
+<dl>
+<dt>Estimate the marginal likelihood</dt>
+<dd>For comparing models by their Bayes factors. It is estimated by a power posterior analysis, a series of chains (stones) from the posterior to the prior, run after the chain has been sampled. Stones, Generations on each stone, Burn-in generations and Record the likelihood every say how. Do this in place of sampling the chain skips the chain itself.</dd>
+<dt>Simulate data from the posterior</dt>
+<dd>For judging how well the model fits. Once the chain has been sampled, the observed variables of the model are drawn anew for samples of the chain, and each draw is written as a data set among the files of the run. Use one sample of the chain in every says how many samples lie between those used.</dd>
+</dl>
+</body>
+</html>

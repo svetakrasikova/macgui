@@ -35,6 +35,10 @@
 	<string>RevBayes</string>
 	<key>CFBundleName</key>
 	<string>RevBayes</string>
+	<key>CFBundleHelpBookFolder</key>
+	<string>RevBayes.help</string>
+	<key>CFBundleHelpBookName</key>
+	<string>ucb.macgui.help</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>

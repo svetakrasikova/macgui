@@ -842,6 +842,40 @@ class MCMCToolTests: XCTestCase {
         XCTAssertEqual(restored.checkpointEvery, 100)
     }
 
+    func testTheWindowHasAHelpButtonThatOpensItsPageOfTheHelpBook() throws {
+        // the help book is in the application, under the name the application gives for it
+        let book = try XCTUnwrap(Bundle.main.url(forResource: "RevBayes", withExtension: "help"))
+        let about = try XCTUnwrap(NSDictionary(contentsOf: book.appendingPathComponent("Contents/Info.plist")))
+        XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: "CFBundleHelpBookFolder") as? String, "RevBayes.help")
+        XCTAssertEqual(HelpButton.bookName, about["CFBundleIdentifier"] as? String)
+        let pages = book.appendingPathComponent("Contents/Resources/en.lproj")
+        for name in ["index.html", "mcmc-tool.html", "help.css", try XCTUnwrap(about["HPDBookIndexPath"] as? String), try XCTUnwrap(about["HPDBookCSIndexPath"] as? String)] {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: pages.appendingPathComponent(name).path), name)
+        }
+        XCTAssertTrue(HelpButton.anchorsInBook.isSuperset(of: ["mcmc-tool", "mcmc-settings", "mcmc-moves", "mcmc-monitors", "mcmc-model-testing"]), "\(HelpButton.anchorsInBook)")
+
+        // the window has the button, at its lower left, and the button opens a page that is there
+        let windowController = MCMCWindowController(tool: mcmc)
+        windowController.showWindow(nil)
+        defer { windowController.close() }
+        windowController.window?.appearance = NSAppearance(named: .aqua)
+        windowController.window?.layoutIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        let window = try XCTUnwrap(windowController.window)
+        let button = try XCTUnwrap(HelpButton.button(in: window))
+        XCTAssertEqual(button.anchor, "mcmc-tool")
+        XCTAssertTrue(HelpButton.anchorsInBook.contains(button.anchor))
+        XCTAssertEqual(button.bezelStyle, .helpButton)
+        let content = try XCTUnwrap(window.contentView)
+        let place = button.convert(button.bounds, to: content)
+        XCTAssertLessThan(place.minX, 30, "at the left")
+        XCTAssertLessThan(content.isFlipped ? content.bounds.height - place.maxY : place.minY, 20, "at the foot")
+        // what the window shows is above the strip the button stands in, not under it
+        let tabs = try XCTUnwrap(content.subviews.first { $0 is NSTabView })
+        // (a tab view's frame reaches a little beyond what it draws: its alignment rectangle is what is laid out)
+        XCTAssertEqual(tabs.alignmentRect(forFrame: tabs.frame).height, content.bounds.height - HelpButton.stripHeight, accuracy: 1)
+    }
+
     func testSettingsAreSavedWithTheDocument() throws {
         mcmc.generations = 5000
         mcmc.burnin = 250
@@ -1715,7 +1749,12 @@ class MCMCToolTests: XCTestCase {
             XCTAssertEqual(frame.midY, barFrame.midY, accuracy: 1.5, "control \(index) is not in the middle of the bar")
             if index > 0 { XCTAssertGreaterThan(frame.minX, controlFrames[index - 1].maxX, "control \(index) is not to the right of the one before") }
         }
-        XCTAssertEqual(try XCTUnwrap(controlFrames.last).maxX, barFrame.maxX - 12, accuracy: 1, "anchored to the right side of the window")
+        // (the help button of the main window is the last thing in the bar, at the right)
+        let help = try XCTUnwrap(HelpButton.button(in: try XCTUnwrap(bar.window)))
+        XCTAssertTrue(help.isDescendant(of: bar))
+        XCTAssertEqual(help.anchor, "workspace")
+        XCTAssertGreaterThan(help.convert(help.bounds, to: nil).minX, try XCTUnwrap(controlFrames.last).maxX)
+        XCTAssertEqual(help.convert(help.bounds, to: nil).maxX, barFrame.maxX - 12, accuracy: 3, "anchored to the right side of the window")
         let status = analysisView.statusLabel
         XCTAssertTrue(status.isDescendant(of: bar))
         XCTAssertEqual(status.convert(status.bounds, to: nil).minX, barFrame.minX + 12, accuracy: 3, "what the bar says is at its left end")

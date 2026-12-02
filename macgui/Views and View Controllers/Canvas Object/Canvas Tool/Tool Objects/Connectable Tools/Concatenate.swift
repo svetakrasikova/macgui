@@ -252,6 +252,7 @@ class Concatenate: DataTool {
     /// Choose which taxa the joined alignment has, and its name.
     func editSettings(in window: NSWindow?) {
         let alert = NSAlert()
+        HelpButton.addHelp(to: alert, anchor: HelpTopics.anchor(of: self))
         alert.messageText = "Concatenate"
         alert.informativeText = "The alignments that arrive at the tool are joined end to end into one alignment. Those of different kinds of data (DNA, RNA, protein) are kept apart: there is one alignment for each kind.\n\n\(summary)"
         let rules = NSPopUpButton(frame: NSRect(x: 0, y: 32, width: 440, height: 26), pullsDown: false)

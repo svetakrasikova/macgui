@@ -137,6 +137,7 @@ class Model: DataTool {
     /// Set the taxa and the sites the model has when it stands by itself.
     func editOwnDimensions(in window: NSWindow?) {
         let alert = NSAlert()
+        HelpButton.addHelp(to: alert, anchor: "model-tool")
         alert.messageText = "Taxa and Sites of the Model"
         alert.informativeText = "A model usually takes its taxa and the number of its sites from the data it is connected to. To simulate data from a model that is connected to none, give it taxa of its own, and the length and kind of the sequences. These are used only when no data, tree or Read Taxa tool is connected to the Model Tool, and for variables of character data that are not observed.\n\n\(taxaSourceSummary)"
         func label(_ text: String, _ y: CGFloat) -> NSTextField {

@@ -33,6 +33,119 @@ class DocumentTests: XCTestCase {
         try? FileManager.default.removeItem(at: directory)
     }
 
+    func testEveryWindowHasAHelpButtonThatOpensAPageOfTheHelpBook() throws {
+        // every page a window can open is in the help book
+        let inBook = HelpButton.anchorsInBook
+        XCTAssertTrue(HelpTopics.allAnchors.isSubset(of: inBook), "not in the book: \(HelpTopics.allAnchors.subtracting(inBook).sorted())")
+        // and every kind of tool has its page
+        for type in ToolType.allCases { XCTAssertNotNil(HelpTopics.ofTools[type], type.rawValue) }
+        var pictures: [(String, NSWindow)] = []
+        func picture(_ name: String, _ window: NSWindow) {
+            guard FileManager.default.fileExists(atPath: FileManager.default.temporaryDirectory.appendingPathComponent("help-pictures").path),
+                  let view = window.contentView?.superview ?? window.contentView, let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            try? bitmap.representation(using: .png, properties: [:])?.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("help-\(name).png"))
+        }
+        _ = pictures
+
+        // the main window: in its bar
+        let document = makeDocument()
+        let analysis = document.analysis
+        let model = Model(frameOnCanvas: NSRect(x: 300, y: 200, width: 50, height: 50), analysis: analysis)
+        let treeSet = TreeSet(frameOnCanvas: NSRect(x: 300, y: 400, width: 50, height: 50), analysis: analysis)
+        analysis.tools = [model, treeSet]
+        document.makeWindowControllers()
+        let main = try XCTUnwrap(document.windowControllers.first as? MainWindowController)
+        main.showWindow(nil)
+        defer { main.close() }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertEqual(HelpButton.button(in: try XCTUnwrap(main.window))?.anchor, "workspace")
+        picture("main", try XCTUnwrap(main.window))
+
+        // a window a storyboard makes, filled by a view controller: the Model Tool. It gets its button
+        // in a strip at its foot, and is still the window of its controller, at the size it had.
+        let modelWindow = try XCTUnwrap(NSStoryboard.loadWC(StoryBoardName.modelTool) as? ModelToolWindowController)
+        modelWindow.tool = model
+        modelWindow.parameters = PaletteCategory.paletteCategoryList(palettItemsList: model.palettItems)
+        modelWindow.showWindow(nil)
+        defer { modelWindow.close() }
+        let split = try XCTUnwrap(modelWindow.contentViewController as? ModelToolViewController)
+        split.tool = model
+        _ = split.canvasViewController?.view
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        let before = try XCTUnwrap(modelWindow.window).frame
+        HelpButton.giveButton(to: try XCTUnwrap(modelWindow.window))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        let modelButton = try XCTUnwrap(HelpButton.button(in: try XCTUnwrap(modelWindow.window)))
+        XCTAssertEqual(modelButton.anchor, "model-tool")
+        XCTAssertTrue(modelWindow.contentViewController === split, "the window keeps its controller")
+        XCTAssertNotNil(split.canvasViewController)
+        XCTAssertEqual(try XCTUnwrap(modelWindow.window).frame.size, before.size)
+        XCTAssertLessThan(modelButton.convert(modelButton.bounds, to: nil).minY, 20, "at the foot of the window")
+        XCTAssertLessThan(modelButton.convert(modelButton.bounds, to: nil).minX, 30, "at the left")
+        // (asked again, it is not given a second one)
+        HelpButton.giveButton(to: try XCTUnwrap(modelWindow.window))
+        func count(_ view: NSView) -> Int { return (view is HelpButton ? 1 : 0) + view.subviews.reduce(0) { $0 + count($1) } }
+        XCTAssertEqual(count(try XCTUnwrap(modelWindow.window?.contentView)), 1)
+        picture("model-tool", try XCTUnwrap(modelWindow.window))
+
+        // the notebook
+        let notebookWindow = try XCTUnwrap(NSStoryboard.loadWC(StoryBoardName.notebook) as? NotebookWindowController)
+        let notebook = try XCTUnwrap(notebookWindow.contentViewController as? NotebookViewController)
+        notebook.analysis = analysis
+        notebookWindow.showWindow(nil)
+        defer { notebookWindow.close() }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        HelpButton.giveButton(to: try XCTUnwrap(notebookWindow.window))
+        XCTAssertEqual(HelpButton.button(in: try XCTUnwrap(notebookWindow.window))?.anchor, "notebook")
+        XCTAssertTrue(notebookWindow.contentViewController === notebook)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        picture("notebook", try XCTUnwrap(notebookWindow.window))
+
+        // a dialog with the settings of a tool: made taller for the strip its button stands in, at the lower left, opening the page of that tool
+        let sheet = try XCTUnwrap(NSStoryboard.loadVC(.modalSheet) as? SheetViewController)
+        sheet.tool = treeSet
+        let dialog = NSWindow(contentViewController: sheet)
+        dialog.isReleasedWhenClosed = false
+        dialog.orderFront(nil)
+        defer { dialog.close() }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        let dialogHeight = dialog.frame.height
+        HelpButton.giveButton(to: dialog)
+        let dialogButton = try XCTUnwrap(HelpButton.button(in: dialog))
+        XCTAssertEqual(dialog.frame.height, dialogHeight + HelpButton.stripHeight, accuracy: 1, "what the dialog shows keeps its size")
+        XCTAssertEqual(dialogButton.anchor, "tree-set")
+        XCTAssertTrue(dialog.contentViewController === sheet)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertLessThan(dialogButton.convert(dialogButton.bounds, to: nil).minX, 30)
+        XCTAssertLessThan(dialogButton.convert(dialogButton.bounds, to: nil).minY, 30)
+        // (it covers none of the dialog's own buttons: this dialog has one at its lower left)
+        func buttons(in view: NSView) -> [NSButton] { return view.subviews.flatMap { ($0 as? NSButton).map { [$0] } ?? buttons(in: $0) } }
+        let place = dialogButton.convert(dialogButton.bounds, to: nil)
+        for other in buttons(in: try XCTUnwrap(dialog.contentView)) where other !== dialogButton && !other.isHidden {
+            XCTAssertFalse(other.convert(other.bounds, to: nil).intersects(place), "the help button covers \(other.title)")
+        }
+        picture("dialog", dialog)
+
+        // a window built in code
+        let tables = NumberTablesWindowController(tables: [], toolName: "Read Numbers")
+        tables.showWindow(nil)
+        defer { tables.close() }
+        HelpButton.giveButton(to: try XCTUnwrap(tables.window))
+        XCTAssertEqual(HelpButton.button(in: try XCTUnwrap(tables.window))?.anchor, "read-numbers")
+
+        // an alert that holds the settings of a tool has the help button of alerts
+        let alert = NSAlert()
+        HelpButton.addHelp(to: alert, anchor: HelpTopics.anchor(of: treeSet))
+        XCTAssertTrue(alert.showsHelp)
+        XCTAssertEqual(alert.helpAnchor, "tree-set")
+
+        // a window that is none of the application's own (an open panel, an alert) is left alone
+        let other = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: true)
+        HelpButton.giveButton(to: other)
+        XCTAssertNil(HelpButton.button(in: other))
+    }
+
     func testInletsAndOutletsSayWhatTheyAre() throws {
         XCTAssertEqual(Connector.toolTip(type: .alignedData, isOutlet: true), "Outlet: aligned data\nDrag from here to a green inlet of another tool.")
         XCTAssertEqual(Connector.toolTip(type: .treedata, isOutlet: false), "Inlet: trees\nDrag an arrow here from a red outlet of another tool.")

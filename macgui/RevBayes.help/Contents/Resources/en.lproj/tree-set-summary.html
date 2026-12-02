@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tree Set Summary Tool</title>
+<meta name="robots" content="index, anchors">
+<meta name="description" content="The Tree Set Summary tool sums up sampled trees as a consensus, MAP or MCC tree.">
+<meta name="keywords" content="tree summary, consensus tree, MAP tree, MCC tree, credible set, ancestral states, character map">
+<link rel="stylesheet" href="help.css">
+</head>
+<body>
+<a name="tree-set-summary"></a>
+<div class="nav"><a href="index.html">RevBayes Help</a> &rsaquo; Tree Set Summary Tool</div>
+<h1>Tree Set Summary Tool</h1>
+<p class="lead">Sums up a set of trees as one tree.</p>
+<p>Connect the orange outlet of a Tree Set tool to the orange inlet. The summary tree leaves by the red outlet. The <b>i</b> on the tool opens its settings; the magnifying glass shows the tree.</p>
+<h2>Kinds of summary</h2>
+<dl>
+<dt>Consensus tree</dt>
+<dd>Has the groups of taxa found in more than a given share of the trees: more than half for the majority-rule consensus, or more for a stricter one.</dd>
+<dt>MAP tree</dt>
+<dd>The tree that was sampled most often.</dd>
+<dt>MCC tree</dt>
+<dd>The sampled tree whose groups are, taken together, the best supported.</dd>
+<dt>Ancestral states and character maps</dt>
+<dd>For a model that records the states of a character at the nodes or along the branches: the states summed up on a tree. These work from the files of the chain's last run.</dd>
+</dl>
+<h2>Other settings</h2>
+<dl>
+<dt>The credible set holds</dt>
+<dd>The share of the probability the credible set of trees is to hold.</dd>
+<dt>Sum up each run of the chain on its own</dt>
+<dd>One summary tree for each run, to compare them.</dd>
+<dt>Save Tree</dt>
+<dd>Writes the summary tree to a file.</dd>
+</dl>
+</body>
+</html>

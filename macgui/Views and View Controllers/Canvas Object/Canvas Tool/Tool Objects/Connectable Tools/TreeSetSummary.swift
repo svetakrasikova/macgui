@@ -314,6 +314,7 @@ class TreeSetSummary: Connectable {
     /// Ask for the settings of the tool (the information button).
     func editSettings(in window: NSWindow?) {
         let alert = NSAlert()
+        HelpButton.addHelp(to: alert, anchor: HelpTopics.anchor(of: self))
         alert.messageText = "Tree Set Summary"
         let count = trees.count
         let about = source == nil ? "No Tree Set tool is connected." : (count == 1 ? "The Tree Set tool gives 1 tree, after its burn-in." : "The Tree Set tool gives \(count) trees, after its burn-in.")

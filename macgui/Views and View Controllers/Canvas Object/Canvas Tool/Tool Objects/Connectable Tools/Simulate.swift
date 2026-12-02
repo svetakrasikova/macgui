@@ -339,6 +339,7 @@ class Simulate: DataTool {
     /// Choose how many data sets are simulated, and of how many sites.
     func editSettings(in window: NSWindow?) {
         let alert = NSAlert()
+        HelpButton.addHelp(to: alert, anchor: HelpTopics.anchor(of: self))
         alert.messageText = "Simulate"
         alert.informativeText = "Data are simulated from the model of the Model Tool connected to the tool: the parameters are drawn from their prior distributions, and the sequences from the model with those values. The tree and the values that were drawn are given to a Tree Set and a Number Set tool connected to the tool.\n\n\(summary)"
         func label(_ text: String, _ y: CGFloat) -> NSTextField {

@@ -281,6 +281,8 @@ class MCMCWindowController: NSWindowController {
             tabView.addTabViewItem(item)
         }
         window?.contentView = tabView
+        // (the window is given its help button here, as it is made: it is a window that has one however it is first shown)
+        if let window = window { HelpButton.giveButton(to: window) }
     }
 
     // MARK: - Marginal likelihood tab

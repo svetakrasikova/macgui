@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Number Set Summary Tool</title>
+<meta name="robots" content="index, anchors">
+<meta name="description" content="The Number Set Summary tool tabulates and plots the sampled parameters.">
+<meta name="keywords" content="summary, mean, median, credible interval, ESS, posterior distribution, prior, KL divergence, histogram, trace, joint plot">
+<link rel="stylesheet" href="help.css">
+</head>
+<body>
+<a name="number-set-summary"></a>
+<div class="nav"><a href="index.html">RevBayes Help</a> &rsaquo; Number Set Summary Tool</div>
+<h1>Number Set Summary Tool</h1>
+<p class="lead">Sums up the sampled values of each parameter in a table, and draws them.</p>
+<p>Connect the brown outlet of a Number Set tool to the brown inlet. The <b>i</b> on the tool sets how the summary is made; the magnifying glass shows it.</p>
+<h2>The table</h2>
+<p>A line for each parameter: its mean and median, its credible interval, and its effective sample size, shown in red when it is below a number that can be set. For a parameter whose prior is known, the table also says how far the posterior has moved from the prior. The table can be copied, or saved as a text file.</p>
+<a name="parameter-plots"></a>
+<h2>Pictures</h2>
+<dl>
+<dt>The distribution of a parameter</dt>
+<dd>Double-click a line, or select parameters and ask for their distributions: the sampled values as a picture, with the prior where it is known, and the values in the order they were sampled.</dd>
+<dt>Two parameters against each other</dt>
+<dd>Select the lines of two parameters.</dd>
+<dt>Several parameters side by side</dt>
+<dd>Select the lines of two or more parameters, to compare them on one axis.</dd>
+</dl>
+<p>Each picture can be saved or copied.</p>
+</body>
+</html>

@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tree Set Tool</title>
+<meta name="robots" content="index, anchors">
+<meta name="description" content="The Tree Set tool holds the trees a chain sampled or a search found.">
+<meta name="keywords" content="tree set, sampled trees, burn-in, runs, posterior trees">
+<link rel="stylesheet" href="help.css">
+</head>
+<body>
+<a name="tree-set"></a>
+<div class="nav"><a href="index.html">RevBayes Help</a> &rsaquo; Tree Set Tool</div>
+<h1>Tree Set Tool</h1>
+<p class="lead">Holds the trees an analysis made: those a chain sampled, or those a search found.</p>
+<p>Connect the red outlet of an MCMC Tool or a Parsimony tool to the red inlet. The trees can be passed on: to a Tree Set Summary tool (orange), to another tool that takes trees (red), and to a Diagnose tool (gray). The magnifying glass opens the <a href="tree-viewer.html">tree viewer</a>.</p>
+<h2>Settings</h2>
+<dl>
+<dt>Burn-in</dt>
+<dd>The share of the trees at the start of each run that is left out. In the viewer the numbers of those trees are grey.</dd>
+<dt>Runs</dt>
+<dd>When the chain had several runs, the tool holds the trees of each apart. All the runs, or one of them, can be passed on.</dd>
+</dl>
+</body>
+</html>

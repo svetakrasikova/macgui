@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Statistical Model Tool</title>
+<meta name="robots" content="index, anchors">
+<meta name="description" content="The Model Tool holds the model of the analysis as a graphical model.">
+<meta name="keywords" content="model, graphical model, variable, random variable, deterministic, constant, plate, distribution, function, Rev script, model library">
+<link rel="stylesheet" href="help.css">
+</head>
+<body>
+<a name="model-tool"></a>
+<div class="nav"><a href="index.html">RevBayes Help</a> &rsaquo; Statistical Model Tool</div>
+<h1>Statistical Model Tool</h1>
+<p class="lead">Holds the model of the analysis, drawn as a graph: its variables, the distributions and functions that define them, and the plates that repeat them.</p>
+<p>The inlets of the tool take what the model is built on: aligned data (green), trees (red), tables of numbers (cyan), and taxa with their ages (teal). The model leaves by the purple outlet, to an MCMC Tool or a Simulate tool. The <b>i</b> on the tool opens its window.</p>
+
+<h2>The graph</h2>
+<p>A model is a graph of variables. An arrow from one variable to another says that the second depends on the first.</p>
+<dl>
+<dt>Random variable</dt>
+<dd>Drawn from a distribution. Shaded when it is observed, which is to say clamped to data.</dd>
+<dt>Deterministic variable</dt>
+<dd>Worked out from other variables by a function.</dd>
+<dt>Constant</dt>
+<dd>A value that is given and does not change.</dd>
+<dt>Plate</dt>
+<dd>A box around variables that are repeated: once for each site, each branch, each gene.</dd>
+</dl>
+<p>Drag a kind of variable from the palette at the left onto the canvas. Drag from one variable to another to make the second depend on the first.</p>
+
+<a name="model-variables"></a>
+<h2>Setting up a variable</h2>
+<p>Double-click a variable to open its settings. A random variable is given its name, its distribution and the parameters of the distribution, each either a value or another variable of the graph; and, if it is observed, what it is observed to be. A deterministic variable is given its function and what the function takes. A constant is given its value.</p>
+
+<a name="model-plates"></a>
+<h2>Plates</h2>
+<p>A plate repeats the variables inside it. Its settings give the index it counts by and how many times it repeats: a number, or the number of sites, taxa or branches of the data the model is connected to.</p>
+
+<h2>The toolbar</h2>
+<dl>
+<dt>Neaten</dt>
+<dd>Arranges the graph tidily.</dd>
+<dt>Read a Rev script</dt>
+<dd>Makes the graph of the model a Rev script describes. What the script says of the analysis (the length of the chain, its monitors and moves) is taken up by an MCMC Tool connected to the Model Tool.</dd>
+<dt>Write a Rev script</dt>
+<dd>Writes the model as a Rev script, with the files it reads.</dd>
+<dt>Model library</dt>
+<dd>Models ready to use, to start from.</dd>
+<dt>Print</dt>
+<dd>Prints the graph, or saves it as a PDF. See <a href="print-model.html">Print Model</a>.</dd>
+</dl>
+<p>What is amiss with the model (a variable with no distribution, a parameter that is not given) is listed below the canvas.</p>
+</body>
+</html>

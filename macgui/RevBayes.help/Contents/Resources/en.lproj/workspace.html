@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The Workspace</title>
+<meta name="robots" content="index, anchors">
+<meta name="description" content="The main window of RevBayes: putting tools on the workspace, joining them with arrows, checking and running the analysis.">
+<meta name="keywords" content="workspace, canvas, tools, arrows, inlet, outlet, run analysis, check, stop, zoom, notebook, select, delete">
+<link rel="stylesheet" href="help.css">
+</head>
+<body>
+<a name="workspace"></a>
+<div class="nav"><a href="index.html">RevBayes Help</a> &rsaquo; The Workspace</div>
+<h1>The Workspace</h1>
+<p class="lead">The main window: the sheet of graph paper an analysis is put together on, the strip of tools below it, and the bar above it.</p>
+<h2>Putting an analysis together</h2>
+<p>Drag a tool from the strip at the foot of the window onto the workspace. A tool has inlets, on its left, and outlets, on its right, each a small coloured arrowhead. Drag from an outlet of one tool to an inlet of the same colour on another to join them with an arrow: what the first tool makes is then passed to the second. Resting the mouse on an inlet or outlet says what it carries.</p>
+<p>Each tool has two small buttons. The <b>i</b> opens the tool's settings, or lets it read its file. The magnifying glass shows what the tool holds. A warning triangle on a tool says that it is not ready to run; resting the mouse on the triangle says why.</p>
+
+<h2>What the colours carry</h2>
+<dl>
+<dt>Green</dt>
+<dd>Aligned data.</dd>
+<dt>Blue</dt>
+<dd>Unaligned sequences.</dd>
+<dt>Red</dt>
+<dd>Trees.</dd>
+<dt>Purple</dt>
+<dd>The model.</dd>
+<dt>Magenta</dt>
+<dd>Sampled parameters.</dd>
+<dt>Orange</dt>
+<dd>Sampled trees, to sum up.</dd>
+<dt>Cyan</dt>
+<dd>Tables of numbers, and other files of numbers.</dd>
+<dt>Brown</dt>
+<dd>Sampled parameters, to sum up.</dd>
+<dt>Teal</dt>
+<dd>Taxa and their ages.</dd>
+<dt>Gray</dt>
+<dd>Samples, to check for convergence.</dd>
+</dl>
+
+<h2>Selecting, moving and deleting</h2>
+<p>Click a tool or an arrow to select it. Drag on empty paper to draw a box: what the box touches is selected. Drag a tool to move it. Press Delete to remove what is selected; a tool that is deleted takes its arrows with it.</p>
+
+<h2>The bar above the workspace</h2>
+<dl>
+<dt>Check</dt>
+<dd>Looks whether the analysis is ready to run, and lists what is not.</dd>
+<dt>Run</dt>
+<dd>Runs the tools in the order the arrows give. The bar says which tool is at work.</dd>
+<dt>Stop</dt>
+<dd>Stops the run at the tool it is on. What has been done so far is kept.</dd>
+<dt>Zoom</dt>
+<dd>Makes the workspace larger or smaller on the screen.</dd>
+</dl>
+<p>The notebook, at the left of the strip of tools, is a place for notes about the analysis. It is saved with the document.</p>
+
+<a name="workspace-issues"></a>
+<h2>When the analysis is not ready</h2>
+<p>Check, and Run when something is amiss, list what stands in the way, tool by tool: an inlet with nothing connected, a model with a variable that has no distribution, a setting out of range.</p>
+</body>
+</html>

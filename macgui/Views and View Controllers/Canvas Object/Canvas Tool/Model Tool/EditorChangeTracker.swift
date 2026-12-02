@@ -97,7 +97,7 @@ final class EditorChangeTracker: NSObject, NSWindowDelegate {
     private class func buttons(in view: NSView) -> [NSButton] {
         var found: [NSButton] = []
         for subview in view.subviews {
-            if let button = subview as? NSButton, !(subview is NSPopUpButton) {
+            if let button = subview as? NSButton, !(subview is NSPopUpButton), !(subview is HelpButton) {
                 found.append(button)
             }
             found.append(contentsOf: buttons(in: subview))

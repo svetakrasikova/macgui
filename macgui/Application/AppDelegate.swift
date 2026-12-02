@@ -18,6 +18,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ aNotification: Notification) {
         UNUserNotificationCenter.current().delegate = self
+        // (the help book is made known to the system's help service now, so that it is ready when a help button is pressed)
+        HelpButton.registerBook()
+        HelpButton.watchWindows()
         addAnalysisMenu()
         coreBridge.startCore()
         // read what RevBayes offers for building models now, so that the first

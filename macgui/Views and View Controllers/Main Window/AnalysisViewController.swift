@@ -115,8 +115,11 @@ class AnalysisViewController: NSViewController {
         // at the right, in the middle of the height of the bar.
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        let stack = NSStackView(views: [runStatusLabel, spacer, check, run, stop, zoom])
+        // (the main window's help button is in its bar, at the right: its foot is the strip of tools)
+        let help = HelpButton(anchor: "workspace")
+        let stack = NSStackView(views: [runStatusLabel, spacer, check, run, stop, zoom, help])
         stack.setCustomSpacing(16, after: stop)
+        stack.setCustomSpacing(12, after: zoom)
         stack.orientation = .horizontal
         stack.alignment = .centerY
         stack.spacing = 8

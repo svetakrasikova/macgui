@@ -215,6 +215,7 @@ class Diagnose: Connectable {
     /// Ask for the settings of the tool (the information button).
     func editSettings(in window: NSWindow?) {
         let alert = NSAlert()
+        HelpButton.addHelp(to: alert, anchor: HelpTopics.anchor(of: self))
         alert.messageText = descriptiveName
         alert.informativeText = settingsExplanation
         let settings = self.settings
