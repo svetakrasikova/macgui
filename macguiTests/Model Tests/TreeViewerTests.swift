@@ -29,6 +29,28 @@ class TreeViewerTests: XCTestCase {
         windowController.close()
     }
 
+    /// The close-up is a sheet. It has its help button among its own controls, and is not
+    /// rearranged to be given one when it comes to the front (which left it blank).
+    func testTheCloseUpHasItsOwnHelpButtonAndIsLeftAsItIs() throws {
+        let closeUp = viewer.showCloseUp(of: try XCTUnwrap(windowController.trees?.first))
+        let sheet = try XCTUnwrap(closeUp.window)
+        let content = try XCTUnwrap(sheet.contentView)
+        XCTAssertEqual(HelpButton.button(in: sheet)?.anchor, "tree-viewer")
+        XCTAssertTrue(HelpButton.anchorsInBook.contains("tree-viewer"))
+        HelpButton.giveButton(to: sheet)
+        XCTAssertTrue(sheet.contentView === content, "what the sheet shows was moved")
+        XCTAssertTrue(closeUp.printButton.window === sheet)
+        XCTAssertGreaterThan(closeUp.printButton.frame.width, 0)
+
+        // and no sheet is rearranged, whatever it shows
+        let other = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+        other.isReleasedWhenClosed = false
+        let otherContent = other.contentView
+        HelpButton.install(in: other, anchor: "tree-viewer")
+        XCTAssertFalse(other.contentView === otherContent, "a window that is no sheet is given a strip")
+        closeUp.dismiss(nil)
+    }
+
     /// A scroll event as a trackpad sends it during a two-finger swipe.
     func swipe(deltaX: Int32, phase: Int64) throws -> NSEvent {
         let event = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: deltaX, wheel3: 0))

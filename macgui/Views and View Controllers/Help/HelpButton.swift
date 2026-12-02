@@ -152,7 +152,6 @@ enum HelpTopics {
         "MCMCWindowController": ("mcmc-tool", .strip),
         "NotebookWindowController": ("notebook", .strip),
         "TreeInspectorWindowController": ("tree-viewer", .strip),
-        "TreeCloseUpWindowController": ("tree-viewer", .strip),
         "TreePrintWindowController": ("print-tree", .strip),
         "ModelPrintWindowController": ("print-model", .strip),
         "NumberSetWindowController": ("number-set", .strip),
@@ -239,6 +238,9 @@ extension HelpButton {
     /// Give a window its help button, if it is one that has help and it has none yet. Called
     /// whenever a window comes to the front.
     static func giveButton(to window: NSWindow) {
+        // (a sheet is left as it is: what it shows cannot be moved into a holder while it is up, and
+        // comes out blank. A window shown as a sheet has its help button among its own controls.)
+        guard !window.isSheet, window.sheetParent == nil else { return }
         guard HelpButton.button(in: window) == nil, let help = HelpTopics.help(for: window) else { return }
         install(in: window, anchor: help.anchor, growing: help.place == .dialog)
     }

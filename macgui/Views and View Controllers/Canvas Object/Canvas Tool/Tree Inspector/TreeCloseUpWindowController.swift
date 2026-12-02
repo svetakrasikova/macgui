@@ -92,7 +92,10 @@ class TreeCloseUpWindowController: NSWindowController {
         print.imagePosition = .imageLeading
         print.toolTip = "Print this tree, or save it as a PDF: choose how it is laid out, its lines and the look of its names"
         printButton = print
-        let controls = NSStackView(views: [zoomOut, zoomIn, fit, zoomLabel, branchLengthBox, hint, NSView(), print, done])
+        // (the help button is one of the close-up's own controls: the close-up is a sheet, and what a
+        // sheet shows is not to be rearranged once it is up, as is done to give other windows their button)
+        let help = HelpButton(anchor: "tree-viewer")
+        let controls = NSStackView(views: [help, zoomOut, zoomIn, fit, zoomLabel, branchLengthBox, hint, NSView(), print, done])
         controls.orientation = .horizontal
         controls.spacing = 8
         controls.edgeInsets = NSEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
