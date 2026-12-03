@@ -723,25 +723,24 @@ class DocumentTests: XCTestCase {
     /// PAUP* Tool is locked while none is chosen or the file is gone.
     func testThePaupToolIsLockedUntilPaupIsChosen() throws {
         let before = PaupLocation.bookmark
-        let usedBundledCopy = PaupLocation.usesBundledCopy
+        let wasHidden = PaupLocation.isHidden
         defer {
-            PaupLocation.usesBundledCopy = usedBundledCopy
+            PaupLocation.isHidden = wasHidden
             PaupLocation.bookmark = before
         }
+        PaupLocation.isHidden = false
 
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("paup-location-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
 
-        // the tests search with the copy in the app; the program as people use it has none
+        // a program is tried before it is taken: one that can be started, and a file that is not a program
+        XCTAssertTrue(PaupLocation.isProgram(URL(fileURLWithPath: "/bin/ls")))
+        XCTAssertNil(PaupLocation.problemStarting(URL(fileURLWithPath: "/bin/ls")))
+        XCTAssertFalse(PaupLocation.isProgram(URL(fileURLWithPath: "/etc/hosts")))
+        XCTAssertNotNil(PaupLocation.problemStarting(URL(fileURLWithPath: "/etc/hosts")))
+
         PaupLocation.forget()
-        let inApp = try XCTUnwrap(PaupLocation.bundled, "this build has a copy of PAUP* for the tests")
-        // (a program is tried before it is taken: PAUP* can be started, something that is not a program cannot)
-        XCTAssertTrue(PaupLocation.isProgram(inApp))
-        XCTAssertNil(PaupLocation.problemStarting(inApp))
-        XCTAssertNotNil(PaupLocation.problemStarting(URL(fileURLWithPath: "/usr/share/dict/words")))
-        PaupLocation.usesBundledCopy = false
-        XCTAssertNil(PaupLocation.bundled)
 
         // nothing chosen: locked
         XCTAssertNil(PaupLocation.chosen)

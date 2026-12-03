@@ -50,7 +50,7 @@ The Release configuration signs the application with a Developer ID certificate,
 
 This builds the application, signs it and the programs inside it, sends it to Apple to be notarized, and leaves `build/release/RevBayes.zip`. The comments at the top of the script say what has to be set up first.
 
-PAUP\* is not part of the released application. The person who uses the PAUP\* Tool chooses their own copy of PAUP\* in the Settings window. The application does not run in the App Sandbox, because a sandboxed application cannot run a program that is not built into it.
+PAUP\* is not part of the application, and it is not in this repository. The person who uses the PAUP\* Tool chooses their own copy of PAUP\* in the Settings window. The tests that search with PAUP\* use that copy, and are skipped on a Mac where none has been chosen. The application does not run in the App Sandbox, because a sandboxed application cannot run a program that is not built into it.
 
 By default the RevBayes checkout is expected at `~/GitHub/revbayes` and Boost under `/opt/homebrew`. To change either, create `Config/Local.xcconfig` (ignored by git):
 

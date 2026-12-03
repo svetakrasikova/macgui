@@ -17,7 +17,7 @@
 #
 #   xcrun notarytool store-credentials "RevBayes-notary" --apple-id YOUR_APPLE_ID --team-id YOUR_TEAM_ID
 #
-# The app holds other programs (the alignment programs, PAUP*, the TensorPhylo library).
+# The app holds other programs (the alignment programs and the TensorPhylo library).
 # Apple notarizes an app only if every program in it is signed with the Developer ID, with
 # the hardened runtime on and a timestamp. Xcode signs only the app itself, so this script
 # signs the programs inside first and the app last. (A signature of the app covers what is

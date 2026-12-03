@@ -27,6 +27,8 @@ class ReadTreeTests: XCTestCase {
     /// The trees a parsimony search finds are given to the Tree Set connected to the tool, in
     /// place of those of the search before.
     func testTheTreesOfAParsimonySearchReachTheTreeSet() throws {
+        // (PAUP* is not part of the program: the search is made with the copy chosen in Settings)
+        try XCTSkipUnless(PaupLocation.isAvailable, "PAUP* has not been chosen in Settings.")
         let analysis = Analysis()
         keptAnalyses.append(analysis)
         let data = ReadData(frameOnCanvas: frame, analysis: analysis)
@@ -68,6 +70,8 @@ class ReadTreeTests: XCTestCase {
     /// Sequences of unequal length are aligned by Clustal, and the alignment goes on to the
     /// tool after: it has the name and the outgroup of the sequences it was made from.
     func testSequencesAreAlignedAndGoOnToTheNextTool() throws {
+        // (PAUP* is not part of the program: the search is made with the copy chosen in Settings)
+        try XCTSkipUnless(PaupLocation.isAvailable, "PAUP* has not been chosen in Settings.")
         // eight sequences from one, each with its own changes and a stretch left out
         var seed: UInt64 = 20261116
         func next(_ bound: Int) -> Int {
@@ -770,6 +774,8 @@ class ReadTreeTests: XCTestCase {
     /// Stop ends PAUP*: a search that would take very long (branch and bound, of random
     /// sequences) is over a moment after the run is stopped, and gives no trees.
     func testStoppingARunEndsPaup() throws {
+        // (PAUP* is not part of the program: the search is made with the copy chosen in Settings)
+        try XCTSkipUnless(PaupLocation.isAvailable, "PAUP* has not been chosen in Settings.")
         var generator = SystemRandomNumberGenerator()
         var text = "#NEXUS\nbegin data;\ndimensions ntax=30 nchar=400;\nformat datatype=dna;\nmatrix\n"
         for taxon in 1...30 {
@@ -858,6 +864,8 @@ class ReadTreeTests: XCTestCase {
     /// A bootstrap: the alignment is resampled and searched on each pass of a loop, and the Tree
     /// Set gathers the trees of every pass. Running it again starts the Tree Set afresh.
     func testABootstrapRunAgainStartsItsTreeSetAfresh() throws {
+        // (PAUP* is not part of the program: the search is made with the copy chosen in Settings)
+        try XCTSkipUnless(PaupLocation.isAvailable, "PAUP* has not been chosen in Settings.")
         let analysis = Analysis()
         keptAnalyses.append(analysis)
         let data = ReadData(frameOnCanvas: frame, analysis: analysis)

@@ -22,9 +22,6 @@ extension Notification.Name {
 ///
 /// (This is why the app does not run in the App Sandbox: a sandboxed app is not allowed to run
 /// a program that is not built into it, whether the user chose it or the app made a copy.)
-///
-/// (A build made for development has a copy of PAUP* in it for the tests to search with. It
-/// is used only while the tests are run. The Release build leaves that copy out.)
 enum PaupLocation {
 
     static let defaultsKey = "paupBookmark"
@@ -32,14 +29,10 @@ enum PaupLocation {
     /// What to do to unlock the PAUP* Tool.
     static let advice = "Choose your copy of PAUP* in Settings, under the PAUP* tab."
 
-    /// Whether the copy inside the app is used when no other has been chosen: only by the tests.
-    static var usesBundledCopy = NSClassFromString("XCTestCase") != nil
-
-    /// The copy inside the app, if this build has one and it is to be used.
-    static var bundled: URL? {
-        guard usesBundledCopy else { return nil }
-        return Bundle.main.url(forResource: ExecutableTool.paup.rawValue, withExtension: nil)
-    }
+    /// Whether to go on as if PAUP* had not been chosen, whatever is remembered. It is set by
+    /// starting the program with REVBAYES_NO_PAUP in its environment: a way to see the program
+    /// as someone without PAUP* sees it, and to check that the tests do not need PAUP*.
+    static var isHidden = ProcessInfo.processInfo.environment["REVBAYES_NO_PAUP"] != nil
 
     /// The bookmark of the copy the user chose, as it is kept.
     static var bookmark: Data? {
@@ -54,7 +47,7 @@ enum PaupLocation {
 
     /// The copy the user chose, if one was chosen and it is still there.
     static var chosen: URL? {
-        guard let bookmark = bookmark else { return nil }
+        guard !isHidden, let bookmark = bookmark else { return nil }
         var isStale = false
         let url = (try? URL(resolvingBookmarkData: bookmark, options: [.withSecurityScope], relativeTo: nil, bookmarkDataIsStale: &isStale))
             ?? (try? URL(resolvingBookmarkData: bookmark, options: [], relativeTo: nil, bookmarkDataIsStale: &isStale))
@@ -67,7 +60,7 @@ enum PaupLocation {
 
     /// The PAUP* to search with, if there is one.
     static var url: URL? {
-        return chosen ?? bundled
+        return chosen
     }
 
     /// Whether the PAUP* Tool can be used.
