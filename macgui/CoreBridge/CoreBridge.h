@@ -23,4 +23,8 @@
 - (NSString*)takeOutput;
 - (void)startCore;
 
+/// The version of the RevBayes core that the program was built with, and where and when
+/// that core was built: for example "1.5.0-preview (development, 0a1b2c, 2026-12-03)".
+- (NSString*)coreVersion;
+
 @end

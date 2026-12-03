@@ -692,4 +692,28 @@ class DocumentTests: XCTestCase {
         XCTAssertTrue(opened.isDocumentEdited)
         XCTAssertFalse(blank.isDocumentEdited)
     }
+
+    // MARK: - About RevBayes
+
+    /// The About window says what the program is, where its web site is, what its license is,
+    /// which paper to cite, and which RevBayes core it was built with.
+    func testAboutWindowDescribesTheProgram() throws {
+        let delegate = try XCTUnwrap(NSApp.delegate as? AppDelegate)
+        let credits = delegate.aboutCredits()
+        let text = credits.string
+        XCTAssertTrue(text.contains("Bayesian inference of phylogeny"))
+        XCTAssertTrue(text.contains("revbayes.github.io"))
+        XCTAssertTrue(text.contains("GNU General Public License, version 3"))
+        XCTAssertTrue(text.contains("Höhna"))
+        XCTAssertTrue(text.contains("65:726–736"))
+
+        // the web site is a link
+        let site = (text as NSString).range(of: "revbayes.github.io")
+        XCTAssertNotNil(credits.attribute(.link, at: site.location, effectiveRange: nil))
+
+        // the version of the core is the last line, and it is filled in
+        let version = try XCTUnwrap(delegate.coreBridge.coreVersion())
+        XCTAssertTrue(text.hasSuffix("RevBayes core " + version))
+        XCTAssertNotNil(version.range(of: #"^\d+\.\d+\S* \(.+, .+, \d{4}-\d{2}-\d{2}\)$"#, options: .regularExpression), version)
+    }
 }

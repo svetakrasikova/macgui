@@ -30,6 +30,7 @@
 #include "NclReader.h"
 #include "Parser.h"
 #include "RbFileManager.h"
+#include "RbVersion.h"
 #include "RevNullObject.h"
 #include "RlAminoAcidState.h"
 #include "RlFunction.h"
@@ -311,6 +312,13 @@ static NSRecursiveLock* coreLock(void) {
     std::vector<std::string> expressions;
     std::vector<std::string> rb_args;
     rl.startRevLanguageEnvironment(expressions, std::nullopt, rb_args);
+}
+
+- (NSString*)coreVersion {
+
+    RbVersion version;
+    std::string text = version.getVersion() + " (" + version.getGitBranch() + ", " + version.getGitCommit() + ", " + version.getDate() + ")";
+    return [NSString stringWithUTF8String:text.c_str()];
 }
 
 - (int)sendParser:(NSString*)theCommand {

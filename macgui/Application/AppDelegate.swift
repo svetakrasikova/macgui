@@ -16,6 +16,34 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     let coreBridge: CoreBridge = CoreBridge()
     let preferencesManager = PreferencesManager()
 
+    // MARK: - About RevBayes
+
+    /// The text under the version in the About window: what is in Credits.rtf (the description
+    /// of the program, the web site, the license and the paper to cite), and after it the
+    /// version of the RevBayes core, which is known only to the core itself.
+    func aboutCredits() -> NSAttributedString {
+        let credits = NSMutableAttributedString()
+        if let url = Bundle.main.url(forResource: "Credits", withExtension: "rtf"),
+           let text = try? NSAttributedString(url: url, options: [.documentType: NSAttributedString.DocumentType.rtf], documentAttributes: nil) {
+            credits.append(text)
+        }
+        // (the file has no colours of its own; this one is right on a light and on a dark window)
+        credits.addAttribute(.foregroundColor, value: NSColor.labelColor, range: NSRange(location: 0, length: credits.length))
+
+        let centred = NSMutableParagraphStyle()
+        centred.alignment = .center
+        let core = NSAttributedString(string: "RevBayes core \(coreBridge.coreVersion() ?? "")",
+                                      attributes: [.font: NSFont.systemFont(ofSize: 10),
+                                                   .foregroundColor: NSColor.secondaryLabelColor,
+                                                   .paragraphStyle: centred])
+        credits.append(core)
+        return credits
+    }
+
+    @IBAction func showAboutPanel(_ sender: Any?) {
+        NSApp.orderFrontStandardAboutPanel(options: [.credits: aboutCredits()])
+    }
+
     func applicationWillFinishLaunching(_ notification: Notification) {
         // The windows of this app are not put together as tabs. (With this off, the system does
         // not add Show Tab Bar, Show All Tabs and the other tab items to the View and Window menus.)
