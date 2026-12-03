@@ -44,7 +44,10 @@ extension ToolObject {
         case is Align, is Parsimony, is Bootstrap, is Concatenate:
             // these produce their output when the analysis is run
             let connectable = self as! Connectable
-            if connectable.connectedInlets.isEmpty { return ["No data is connected to its inlet."] }
+            // (PAUP* is the user's own copy, and has to be chosen before the tool can search)
+            let locked = self is Parsimony && !PaupLocation.isAvailable ? ["The tool is locked. " + PaupLocation.advice] : []
+            if connectable.connectedInlets.isEmpty { return locked + ["No data is connected to its inlet."] }
+            if !locked.isEmpty { return locked }
             // (a method that cannot align the sequences the tool has been given)
             return ((self as? Align)?.methodProblem).map { [$0] } ?? []
         case is TreeSet, is NumberSet:
@@ -564,7 +567,7 @@ class AnalysisRunner {
                     completion(succeeded ? .finished : .failed("The trees could not be read."))
                 }
             } catch {
-                completion(.failed("PAUP* could not be run."))
+                completion(.failed(PaupLocation.isAvailable ? "PAUP* could not be run." : "The PAUP* Tool is locked. " + PaupLocation.advice))
             }
         default:
             // Read Data, Read Numbers and Model hold their state already;

@@ -5,22 +5,34 @@
 <title>Settings</title>
 <meta name="robots" content="index, anchors">
 <meta name="description" content="The settings of the program: how the workspace and the model canvas are drawn.">
-<meta name="keywords" content="preferences, settings, canvas, colors, grid">
+<meta name="keywords" content="preferences, settings, canvas, colors, grid, PAUP, choose PAUP, locked, unlock">
 <link rel="stylesheet" href="help.css">
 </head>
 <body>
 <a name="preferences"></a>
 <div class="nav"><a href="index.html">RevBayes Help</a> &rsaquo; Settings</div>
 <h1>Settings</h1>
-<p class="lead">This window is for changing how the program looks.</p>
-<p>There are two groups of settings. The first group is for the workspace in the main window. The second group is for the canvas of the Statistical Model Tool, where the model is drawn. The settings only change how things are drawn; they do not change the analysis. They apply to all of your documents.</p>
+<p class="lead">This window is for changing how the program looks, and for telling the program where PAUP* is.</p>
+<p>There are two groups of settings for how the program looks. The first group is for the workspace in the main window. The second group is for the canvas of the Statistical Model Tool, where the model is drawn. The settings only change how things are drawn; they do not change the analysis. They apply to all of your documents.</p>
+
+<a name="preferences-paup"></a>
+<h2>PAUP*</h2>
+<p>The PAUP* Tool searches for trees using the program PAUP*. PAUP* is not part of this program, so you have to tell the program where your copy of PAUP* is. You do this once, under the PAUP* tab of this window.</p>
+<dl>
+<dt>Choose PAUP*</dt>
+<dd>Lets you browse for PAUP* on your computer. Choose the PAUP* program itself (the file that is run), not the folder or the disk image it came in. The program remembers where PAUP* is the next time you start it.</dd>
+<dt>Forget</dt>
+<dd>Makes the program forget where PAUP* is.</dd>
+</dl>
+<p>Until you have chosen PAUP*, the PAUP* Tool is locked. A locked tool is drawn faded, and you cannot drag it from the tool strip into the workspace. If you rest the pointer on it, a tip reminds you how to unlock it. (Remember that a document made on another computer can already have a PAUP* Tool in it. That tool is also drawn faded, and the analysis will not run, until you choose PAUP*.)</p>
+<p>If you move or delete PAUP* after you have chosen it, the tool is locked again, and you have to choose PAUP* again.</p>
 
 <h2>The buttons</h2>
 <dl>
 <dt>Restore</dt>
 <dd>Changes all of the settings back to the values the program had when it was first installed. The window stays open, so you can look at the result and go on making changes.</dd>
 <dt>Cancel</dt>
-<dd>Closes the window and throws away the changes you made since you opened it. This includes a Restore.</dd>
+<dd>Closes the window and throws away the changes you made since you opened it. This includes a Restore, and it includes choosing or forgetting PAUP*.</dd>
 <dt>Save</dt>
 <dd>Keeps the changes and closes the window. The settings are remembered the next time you start the program.</dd>
 </dl>

@@ -384,6 +384,7 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
         NotificationCenter.default.addObserver(self, selector: #selector(toolStateMayHaveChanged(notification:)), name: .didUpdateDocument, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(toolStateMayHaveChanged(notification:)), name: .didAddNewArrow, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(toolStateMayHaveChanged(notification:)), name: .analysisRunDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(toolStateMayHaveChanged(notification:)), name: .paupLocationDidChange, object: nil)
     }
     
     // MARK: - State of the tool
@@ -446,6 +447,8 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
             stateBadge = badge
         }
         stateBadge?.isHidden = reasons.isEmpty
+        // a PAUP* Tool is shown faded while it is locked (until PAUP* has been chosen in Settings)
+        imageView?.alphaValue = tool is Parsimony && !PaupLocation.isAvailable ? Tool.lockedOpacity : 1
         stateBadge?.toolTip = reasons.isEmpty ? nil : "Not ready to run:\n" + reasons.map { "• " + $0 }.joined(separator: "\n")
     }
     

@@ -462,10 +462,10 @@ DQ
             </objects>
             <point key="canvasLocation" x="972" y="-4"/>
         </scene>
-        <!--Notebook-->
+        <!--PAUP*-->
         <scene sceneID="5ct-I6-XX4">
             <objects>
-                <viewController title="Notebook" id="KZA-BJ-vlx" sceneMemberID="viewController">
+                <viewController title="PAUP*" id="KZA-BJ-vlx" customClass="PaupPreferencesController" customModule="macgui" customModuleProvider="target" sceneMemberID="viewController">
                     <view key="view" id="0zT-rZ-ee5">
                         <rect key="frame" x="0.0" y="0.0" width="450" height="300"/>
                         <autoresizingMask key="autoresizingMask"/>

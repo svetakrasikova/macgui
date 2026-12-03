@@ -716,4 +716,98 @@ class DocumentTests: XCTestCase {
         XCTAssertTrue(text.hasSuffix("RevBayes core " + version))
         XCTAssertNotNil(version.range(of: #"^\d+\.\d+\S* \(.+, .+, \d{4}-\d{2}-\d{2}\)$"#, options: .regularExpression), version)
     }
+
+    // MARK: - Where PAUP* is
+
+    /// PAUP* is the user's own copy. The program remembers the one that was chosen, and the
+    /// PAUP* Tool is locked while none is chosen or the file is gone.
+    func testThePaupToolIsLockedUntilPaupIsChosen() throws {
+        let before = PaupLocation.bookmark
+        let usedBundledCopy = PaupLocation.usesBundledCopy
+        defer {
+            PaupLocation.usesBundledCopy = usedBundledCopy
+            PaupLocation.bookmark = before
+        }
+
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("paup-location-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        // the tests search with the copy in the app; the program as people use it has none
+        PaupLocation.forget()
+        let inApp = try XCTUnwrap(PaupLocation.bundled, "this build has a copy of PAUP* for the tests")
+        // (a program is tried before it is taken: PAUP* can be started, something that is not a program cannot)
+        XCTAssertTrue(PaupLocation.isProgram(inApp))
+        XCTAssertNil(PaupLocation.problemStarting(inApp))
+        XCTAssertNotNil(PaupLocation.problemStarting(URL(fileURLWithPath: "/usr/share/dict/words")))
+        PaupLocation.usesBundledCopy = false
+        XCTAssertNil(PaupLocation.bundled)
+
+        // nothing chosen: locked
+        XCTAssertNil(PaupLocation.chosen)
+        XCTAssertFalse(PaupLocation.isAvailable)
+
+        // the tool in the tool strip is faded, cannot be dragged, and its tip says what to do
+        let item = Tool(nibName: "Tool", bundle: nil)
+        _ = item.view
+        item.name = ToolType.parsimony.rawValue
+        XCTAssertTrue(item.isLocked)
+        XCTAssertEqual(item.imageView?.alphaValue, Tool.lockedOpacity)
+        XCTAssertEqual(item.view.toolTip, "PAUP* Tool: locked. To unlock this tool, choose your copy of PAUP* in Settings, under the PAUP* tab.")
+        let other = Tool(nibName: "Tool", bundle: nil)
+        _ = other.view
+        other.name = ToolType.align.rawValue
+        XCTAssertFalse(other.isLocked)
+        XCTAssertEqual(other.imageView?.alphaValue, 1)
+
+        // a PAUP* Tool in a document is not ready to run, and a search with it is refused
+        let analysis = Analysis()
+        let search = Parsimony(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)
+        analysis.tools.append(search)
+        XCTAssertEqual(search.unresolvedReasons.first, "The tool is locked. Choose your copy of PAUP* in Settings, under the PAUP* tab.")
+        XCTAssertThrowsError(try search.createTreesWithPaup([], options: search.options))
+
+        // the Settings tab says so
+        let settings = PaupPreferencesController()
+        _ = settings.view
+        XCTAssertEqual(settings.statusLabel.stringValue, "PAUP* has not been chosen. The PAUP* Tool is locked.")
+        XCTAssertFalse(settings.forgetButton.isEnabled)
+
+        // a file that cannot be run is not taken, and neither is a folder
+        let text = folder.appendingPathComponent("paup.txt")
+        try "not a program".write(to: text, atomically: true, encoding: .utf8)
+        XCTAssertThrowsError(try PaupLocation.remember(text))
+        XCTAssertThrowsError(try PaupLocation.remember(folder))
+        XCTAssertFalse(PaupLocation.isAvailable)
+
+        // a program is taken: everything is unlocked, without being asked to look again
+        let program = folder.appendingPathComponent("paup4a169")
+        try "#!/bin/sh\n".write(to: program, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
+        let told = expectation(forNotification: .paupLocationDidChange, object: nil)
+        try PaupLocation.remember(program)
+        wait(for: [told], timeout: 2)
+        XCTAssertEqual(PaupLocation.url?.lastPathComponent, "paup4a169")
+        XCTAssertTrue(PaupLocation.isAvailable)
+        item.showLockedState()
+        XCTAssertFalse(item.isLocked)
+        XCTAssertEqual(item.imageView?.alphaValue, 1)
+        XCTAssertEqual(item.view.toolTip, "PAUP* Tool")
+        XCTAssertFalse(search.unresolvedReasons.contains { $0.contains("locked") })
+        XCTAssertEqual(settings.statusLabel.stringValue, "PAUP* is chosen. The PAUP* Tool is unlocked.")
+        XCTAssertTrue(settings.pathLabel.stringValue.hasSuffix("paup4a169"))
+        XCTAssertTrue(settings.forgetButton.isEnabled)
+
+        // Forget in Settings locks it again
+        settings.forgetPushed(nil)
+        XCTAssertFalse(PaupLocation.isAvailable)
+        XCTAssertEqual(settings.statusLabel.stringValue, "PAUP* has not been chosen. The PAUP* Tool is locked.")
+
+        // and so does the file going away
+        try PaupLocation.remember(program)
+        XCTAssertTrue(PaupLocation.isAvailable)
+        try FileManager.default.removeItem(at: program)
+        XCTAssertNil(PaupLocation.chosen)
+        XCTAssertFalse(PaupLocation.isAvailable)
+    }
 }

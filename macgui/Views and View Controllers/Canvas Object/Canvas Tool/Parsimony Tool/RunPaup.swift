@@ -8,6 +8,166 @@
 
 import Cocoa
 
+extension Notification.Name {
+    /// PAUP* was chosen, or forgotten: the PAUP* Tool is now unlocked, or locked.
+    static let paupLocationDidChange = Notification.Name("paupLocationDidChange")
+}
+
+/// Where PAUP* is on this computer.
+///
+/// PAUP* is not part of the program: the person who uses the PAUP* Tool has a copy of their
+/// own, and tells the program where it is, once, in the Settings window. Until then the tool
+/// is locked. The program remembers the place as a bookmark, which still finds the file if it
+/// is renamed or moved to another folder of the same disk.
+///
+/// (This is why the app does not run in the App Sandbox: a sandboxed app is not allowed to run
+/// a program that is not built into it, whether the user chose it or the app made a copy.)
+///
+/// (A build made for development has a copy of PAUP* in it for the tests to search with. It
+/// is used only while the tests are run. The Release build leaves that copy out.)
+enum PaupLocation {
+
+    static let defaultsKey = "paupBookmark"
+
+    /// What to do to unlock the PAUP* Tool.
+    static let advice = "Choose your copy of PAUP* in Settings, under the PAUP* tab."
+
+    /// Whether the copy inside the app is used when no other has been chosen: only by the tests.
+    static var usesBundledCopy = NSClassFromString("XCTestCase") != nil
+
+    /// The copy inside the app, if this build has one and it is to be used.
+    static var bundled: URL? {
+        guard usesBundledCopy else { return nil }
+        return Bundle.main.url(forResource: ExecutableTool.paup.rawValue, withExtension: nil)
+    }
+
+    /// The bookmark of the copy the user chose, as it is kept.
+    static var bookmark: Data? {
+        get { return UserDefaults.standard.data(forKey: defaultsKey) }
+        set {
+            guard newValue != bookmark else { return }
+            if let data = newValue { UserDefaults.standard.set(data, forKey: defaultsKey) }
+            else { UserDefaults.standard.removeObject(forKey: defaultsKey) }
+            NotificationCenter.default.post(name: .paupLocationDidChange, object: nil)
+        }
+    }
+
+    /// The copy the user chose, if one was chosen and it is still there.
+    static var chosen: URL? {
+        guard let bookmark = bookmark else { return nil }
+        var isStale = false
+        let url = (try? URL(resolvingBookmarkData: bookmark, options: [.withSecurityScope], relativeTo: nil, bookmarkDataIsStale: &isStale))
+            ?? (try? URL(resolvingBookmarkData: bookmark, options: [], relativeTo: nil, bookmarkDataIsStale: &isStale))
+        guard let found = url else { return nil }
+        let scoped = found.startAccessingSecurityScopedResource()
+        defer { if scoped { found.stopAccessingSecurityScopedResource() } }
+        guard isProgram(found) else { return nil }
+        return found
+    }
+
+    /// The PAUP* to search with, if there is one.
+    static var url: URL? {
+        return chosen ?? bundled
+    }
+
+    /// Whether the PAUP* Tool can be used.
+    static var isAvailable: Bool {
+        return url != nil
+    }
+
+    /// Whether the file is one that can be run: a file, not a folder, that someone is allowed
+    /// to run.
+    static func isProgram(_ url: URL) -> Bool {
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), !isDirectory.boolValue else { return false }
+        guard let permissions = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.posixPermissions] as? NSNumber else { return false }
+        return permissions.intValue & 0o111 != 0
+    }
+
+    /// Start the program, to see that it can be run from this app, and end it. Returns what
+    /// went wrong, or nil if it was started. (PAUP* that is given nothing to read quits.)
+    static func problemStarting(_ url: URL) -> String? {
+        let process = Process()
+        process.executableURL = url
+        process.arguments = []
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        let ended = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in ended.signal() }
+        do {
+            try process.run()
+        } catch {
+            return error.localizedDescription
+        }
+        if ended.wait(timeout: .now() + 3) == .timedOut {
+            // still running: it was started, which is all that is asked
+            process.terminate()
+            return nil
+        }
+        if process.terminationReason == .uncaughtSignal {
+            return "The system stopped it as soon as it was started (signal \(process.terminationStatus))."
+        }
+        return nil
+    }
+
+    /// Remember where PAUP* is.
+    static func remember(_ url: URL) throws {
+        guard isProgram(url) else { throw RunBinaryError.launchPathError }
+        bookmark = try (try? url.bookmarkData(options: [.withSecurityScope], includingResourceValuesForKeys: nil, relativeTo: nil))
+            ?? url.bookmarkData()
+    }
+
+    /// Forget where PAUP* is. The PAUP* Tool is locked again.
+    static func forget() {
+        bookmark = nil
+    }
+
+    /// Let the user browse for PAUP*, and remember the file that is chosen. Returns whether
+    /// one was chosen.
+    @discardableResult
+    static func choose() -> Bool {
+        while true {
+            let panel = NSOpenPanel()
+            panel.message = "Choose the PAUP* program."
+            panel.prompt = "Choose"
+            panel.canChooseFiles = true
+            panel.canChooseDirectories = false
+            panel.allowsMultipleSelection = false
+            panel.treatsFilePackagesAsDirectories = true
+            guard panel.runModal() == .OK, let url = panel.url else { return false }
+            let wrong = NSAlert()
+            if !isProgram(url) {
+                wrong.messageText = "“\(url.lastPathComponent)” is not a program."
+                wrong.informativeText = "Choose the PAUP* program itself: the file that is run, not the folder or the disk image it came in."
+            } else if let problem = problemStarting(url) {
+                wrong.messageText = "“\(url.lastPathComponent)” could not be started."
+                wrong.informativeText = problem
+            } else {
+                do {
+                    try remember(url)
+                    return true
+                } catch {
+                    wrong.messageText = "The program could not remember where “\(url.lastPathComponent)” is."
+                    wrong.informativeText = error.localizedDescription
+                }
+            }
+            wrong.addButton(withTitle: "Choose Again")
+            wrong.addButton(withTitle: "Cancel")
+            guard wrong.runModal() == .alertFirstButtonReturn else { return false }
+        }
+    }
+
+    /// Tell the user that the PAUP* Tool is locked, and how to unlock it.
+    static func showLockedAlert() {
+        let alert = NSAlert()
+        alert.messageText = "The PAUP* Tool is locked."
+        alert.informativeText = "PAUP* is not part of this program. " + advice
+        alert.addButton(withTitle: "OK")
+        alert.runModal()
+    }
+}
+
 class RunPaup {
     
     var exeDirURL: URL
@@ -24,11 +184,22 @@ class RunPaup {
         guard !dataMatrices.isEmpty else {
             throw RunBinaryError.writeError
         }
+        guard let paup = PaupLocation.url else {
+            throw RunBinaryError.launchPathError
+        }
+        let scoped = paup.startAccessingSecurityScopedResource()
         for index in 0..<dataMatrices.count {
             group.enter()
-            try runPaup(dataMatrix: dataMatrices[index], options: options)
+            do {
+                try runPaup(paup, dataMatrix: dataMatrices[index], options: options)
+            } catch {
+                group.leave()
+                if scoped { paup.stopAccessingSecurityScopedResource() }
+                throw error
+            }
         }
         group.notify(queue: .main) {
+            if scoped { paup.stopAccessingSecurityScopedResource() }
             completion()
         }
     }
@@ -42,12 +213,10 @@ class RunPaup {
         for controller in binaryControllers { controller.stopBinary() }
     }
 
-    func runPaup(dataMatrix: DataMatrix, options: PaupOptions) throws {
-        
-        guard let paupPath = Bundle.main.path(forResource: ExecutableTool.paup.rawValue, ofType: nil) else {
-                 throw RunBinaryError.launchPathError
-             }
-        
+    func runPaup(_ paup: URL, dataMatrix: DataMatrix, options: PaupOptions) throws {
+
+        let paupPath = paup.path
+
         let dataFileURL = FileManager.createDataFileURL(dataFileName: dataMatrix.matrixName)
         
         do {

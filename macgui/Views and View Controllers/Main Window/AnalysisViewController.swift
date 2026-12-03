@@ -60,6 +60,12 @@ class AnalysisViewController: NSViewController {
         addAnalysisBar()
         layOutToolStrip()
         NotificationCenter.default.addObserver(self, selector: #selector(analysisRunDidChange(notification:)), name: .analysisRunDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(paupLocationDidChange(notification:)), name: .paupLocationDidChange, object: nil)
+    }
+
+    /// PAUP* was chosen or forgotten: the PAUP* Tool is shown unlocked or locked.
+    @objc private func paupLocationDidChange(notification: Notification) {
+        for item in toolView.visibleItems() { (item as? Tool)?.showLockedState() }
     }
     
     private func barButton(_ title: String, symbol: String, action: Selector, toolTip: String) -> NSButton {
@@ -328,7 +334,8 @@ final class BarButton: NSButton {
 
 extension AnalysisViewController: NSCollectionViewDelegate {
     func collectionView(_ collectionView: NSCollectionView, canDragItemsAt indexes: IndexSet, with event: NSEvent) -> Bool {
-        return true
+        // a tool that is locked (the PAUP* Tool, until PAUP* has been chosen) cannot be put in the workspace
+        return !indexes.contains { tools[$0] == .parsimony && !PaupLocation.isAvailable }
     }
     func collectionView(_ collectionView: NSCollectionView, pasteboardWriterForItemAt indexPath: IndexPath) -> NSPasteboardWriting? {
         let name = tools[indexPath.item].rawValue

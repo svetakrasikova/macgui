@@ -42,6 +42,16 @@ Open `macgui.xcodeproj` and build the `macgui` scheme. The first build phase run
 
 The Debug configuration builds the application for the Mac it is built on. The Release configuration builds it for Apple Silicon and Intel Macs together: RevBayes is then compiled once for each (in `build/revbayes-arm64` and `build/revbayes-x86_64`), and the two libraries are joined into one. Only the headers of Boost are used, so one installation of Boost does for both.
 
+### Making a release
+
+The Release configuration signs the application with a Developer ID certificate, so it can be built only on a Mac that has one in its keychain. (The Debug configuration needs no certificate.) To make the application that is given to people:
+
+    sh scripts/make-release.sh --notarize
+
+This builds the application, signs it and the programs inside it, sends it to Apple to be notarized, and leaves `build/release/RevBayes.zip`. The comments at the top of the script say what has to be set up first.
+
+PAUP\* is not part of the released application. The person who uses the PAUP\* Tool chooses their own copy of PAUP\* in the Settings window. The application does not run in the App Sandbox, because a sandboxed application cannot run a program that is not built into it.
+
 By default the RevBayes checkout is expected at `~/GitHub/revbayes` and Boost under `/opt/homebrew`. To change either, create `Config/Local.xcconfig` (ignored by git):
 
 ```

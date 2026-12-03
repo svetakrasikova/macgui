@@ -17,11 +17,16 @@ class PreferencesViewController: NSViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         preferencesManager.noteSettingsForCancel()
+        paupBookmarkAtOpen = PaupLocation.bookmark
     }
+
+    /// Where PAUP* was when the window opened, for Cancel.
+    private var paupBookmarkAtOpen: Data?
 
     /// Cancel puts the settings back as they were when the window was opened, and closes it.
     @IBAction func cancelPushed(_ sender: NSButton) {
         preferencesManager.resetToCachedPreferences()
+        PaupLocation.bookmark = paupBookmarkAtOpen
         self.view.window?.close()
     }
 

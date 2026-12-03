@@ -75,9 +75,6 @@
 		14710521225DA67E00E88657 /* Loop.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14710520225DA67D00E88657 /* Loop.swift */; };
 		14710523225DA69500E88657 /* Connectable.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14710522225DA69500E88657 /* Connectable.swift */; };
 		147105252265437600E88657 /* Bootstrap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 147105242265437600E88657 /* Bootstrap.swift */; };
-		A11CE00C2EC0000100A11CE0 /* Concatenate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11CE00B2EC0000100A11CE0 /* Concatenate.swift */; };
-		A11CE00E2EC0000100A11CE0 /* Diagnose.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11CE00D2EC0000100A11CE0 /* Diagnose.swift */; };
-		A11CE0122EC0000100A11CE0 /* SwiftMath in Frameworks */ = {isa = PBXBuildFile; productRef = A11CE0112EC0000100A11CE0 /* SwiftMath */; };
 		1471052A226CD75300E88657 /* ConnectorItemArrow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14710528226CD75300E88657 /* ConnectorItemArrow.swift */; };
 		1471052B226CD75300E88657 /* ConnectorItemArrow.xib in Resources */ = {isa = PBXBuildFile; fileRef = 14710529226CD75300E88657 /* ConnectorItemArrow.xib */; };
 		1471052D227B94E200E88657 /* ConnectorItemArrowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1471052C227B94E200E88657 /* ConnectorItemArrowView.swift */; };
@@ -102,13 +99,7 @@
 		149A4FFE24983B2A007E4D4B /* AlignToolViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 149A4FFD24983B2A007E4D4B /* AlignToolViewController.swift */; };
 		149A500024983C61007E4D4B /* AlignTool.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 149A4FFF24983C61007E4D4B /* AlignTool.storyboard */; };
 		149A500224995A80007E4D4B /* ClustalViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 149A500124995A80007E4D4B /* ClustalViewController.swift */; };
-		149A500624995B8C007E4D4B /* paup in Resources */ = {isa = PBXBuildFile; fileRef = 149A500424995B8C007E4D4B /* paup */; };
 		149A500724995B8C007E4D4B /* clustal in Resources */ = {isa = PBXBuildFile; fileRef = 149A500524995B8C007E4D4B /* clustal */; };
-		A11CE0022EC0000100A11CE0 /* Mafft in Resources */ = {isa = PBXBuildFile; fileRef = A11CE0012EC0000100A11CE0 /* Mafft */; };
-		A11CE0042EC0000100A11CE0 /* TCoffee in Resources */ = {isa = PBXBuildFile; fileRef = A11CE0032EC0000100A11CE0 /* TCoffee */; };
-		A11CE0062EC0000100A11CE0 /* Muscle in Resources */ = {isa = PBXBuildFile; fileRef = A11CE0052EC0000100A11CE0 /* Muscle */; };
-		A11CE0082EC0000100A11CE0 /* Dialign in Resources */ = {isa = PBXBuildFile; fileRef = A11CE0072EC0000100A11CE0 /* Dialign */; };
-		A11CE00A2EC0000100A11CE0 /* Probcons in Resources */ = {isa = PBXBuildFile; fileRef = A11CE0092EC0000100A11CE0 /* Probcons */; };
 		149A500B24995CA5007E4D4B /* BinaryController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 149A500A24995CA4007E4D4B /* BinaryController.swift */; };
 		149A500D24995D1A007E4D4B /* RunClustal.swift in Sources */ = {isa = PBXBuildFile; fileRef = 149A500C24995D1A007E4D4B /* RunClustal.swift */; };
 		149B15D624BD1010006673CB /* ExecutableTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = 149B15D524BD100F006673CB /* ExecutableTools.swift */; };
@@ -186,6 +177,22 @@
 		14F89EE3276954470065F251 /* ModelNodeChecker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14F89EE2276954470065F251 /* ModelNodeChecker.swift */; };
 		14F95D6623569913009884D2 /* InfoToolViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14F95D6523569913009884D2 /* InfoToolViewController.swift */; };
 		14F95D6C23569A70009884D2 /* CoreBridge.mm in Sources */ = {isa = PBXBuildFile; fileRef = 14F95D6A23569A70009884D2 /* CoreBridge.mm */; };
+		A11CE0022EC0000100A11CE0 /* Mafft in Resources */ = {isa = PBXBuildFile; fileRef = A11CE0012EC0000100A11CE0 /* Mafft */; };
+		A11CE0042EC0000100A11CE0 /* TCoffee in Resources */ = {isa = PBXBuildFile; fileRef = A11CE0032EC0000100A11CE0 /* TCoffee */; };
+		A11CE0062EC0000100A11CE0 /* Muscle in Resources */ = {isa = PBXBuildFile; fileRef = A11CE0052EC0000100A11CE0 /* Muscle */; };
+		A11CE0082EC0000100A11CE0 /* Dialign in Resources */ = {isa = PBXBuildFile; fileRef = A11CE0072EC0000100A11CE0 /* Dialign */; };
+		A11CE00A2EC0000100A11CE0 /* Probcons in Resources */ = {isa = PBXBuildFile; fileRef = A11CE0092EC0000100A11CE0 /* Probcons */; };
+		A11CE00C2EC0000100A11CE0 /* Concatenate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11CE00B2EC0000100A11CE0 /* Concatenate.swift */; };
+		A11CE00E2EC0000100A11CE0 /* Diagnose.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11CE00D2EC0000100A11CE0 /* Diagnose.swift */; };
+		A11CE0122EC0000100A11CE0 /* SwiftMath in Frameworks */ = {isa = PBXBuildFile; productRef = A11CE0112EC0000100A11CE0 /* SwiftMath */; };
+		A11CE0142EC0000100A11CE0 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreePrint.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11CE0132EC0000100A11CE0 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreePrint.swift */; };
+		A11CE0162EC0000100A11CE0 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Model Tool/ModelPrint.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11CE0152EC0000100A11CE0 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Model Tool/ModelPrint.swift */; };
+		A11CE0182EC0000100A11CE0 /* macgui/Views and View Controllers/Help/HelpButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11CE0172EC0000100A11CE0 /* macgui/Views and View Controllers/Help/HelpButton.swift */; };
+		A11CE01A2EC0000100A11CE0 /* RevBayes.help in Resources */ = {isa = PBXBuildFile; fileRef = A11CE0192EC0000100A11CE0 /* RevBayes.help */; };
+		A11CE01D2EC0000100A11CE0 /* macgui/Views and View Controllers/Help/HelpWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11CE01C2EC0000100A11CE0 /* macgui/Views and View Controllers/Help/HelpWindowController.swift */; };
+		A11CE01F2EC0000100A11CE0 /* macgui/Views and View Controllers/Generic Canvas View/PuffEffect.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11CE01E2EC0000100A11CE0 /* macgui/Views and View Controllers/Generic Canvas View/PuffEffect.swift */; };
+		A11CE0AC2EC0000100A11CE0 /* Credits.rtf in Resources */ = {isa = PBXBuildFile; fileRef = A11CE0AB2EC0000100A11CE0 /* Credits.rtf */; };
+		A11CE0AE2EC0000100A11CE0 /* PaupPreferencesController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11CE0AD2EC0000100A11CE0 /* PaupPreferencesController.swift */; };
 		C0FFEE000000000000000012 /* RevBayesCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000011 /* RevBayesCatalog.swift */; };
 		C0FFEE000000000000000022 /* RevBayesCatalogTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000021 /* RevBayesCatalogTests.swift */; };
 		C0FFEE000000000000000032 /* AnalysisArchivingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000031 /* AnalysisArchivingTests.swift */; };
@@ -204,8 +211,6 @@
 		C0FFEE0000000000000000B2 /* AnalysisIssuesWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE0000000000000000B1 /* AnalysisIssuesWindowController.swift */; };
 		C0FFEE0000000000000000C2 /* MCMCEditors.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE0000000000000000C1 /* MCMCEditors.swift */; };
 		C0FFEE0000000000000000D2 /* NumberSetSummary.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE0000000000000000D1 /* NumberSetSummary.swift */; };
-		C0FFEE000000000000000B02 /* ParameterDistribution.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000B01 /* ParameterDistribution.swift */; };
-		C0FFEE000000000000000B04 /* ParameterPlots.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000B03 /* ParameterPlots.swift */; };
 		C0FFEE0000000000000000D4 /* TreeSetSummary.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE0000000000000000D3 /* TreeSetSummary.swift */; };
 		C0FFEE0000000000000000D6 /* SummaryToolTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE0000000000000000D5 /* SummaryToolTests.swift */; };
 		C0FFEE0000000000000000E2 /* EditorChangeTracker.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE0000000000000000E1 /* EditorChangeTracker.swift */; };
@@ -217,11 +222,6 @@
 		C0FFEE000000000000000A02 /* ModelLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A01 /* ModelLibrary.swift */; };
 		C0FFEE000000000000000A04 /* ModelLibraryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A03 /* ModelLibraryTests.swift */; };
 		C0FFEE000000000000000A06 /* ModelLibrary in Resources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A05 /* ModelLibrary */; };
-		A11CE01A2EC0000100A11CE0 /* RevBayes.help in Resources */ = {isa = PBXBuildFile; fileRef = A11CE0192EC0000100A11CE0 /* RevBayes.help */; };
-		A11CE0AC2EC0000100A11CE0 /* Credits.rtf in Resources */ = {isa = PBXBuildFile; fileRef = A11CE0AB2EC0000100A11CE0 /* Credits.rtf */; };
-		A11CE0182EC0000100A11CE0 /* macgui/Views and View Controllers/Help/HelpButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11CE0172EC0000100A11CE0 /* macgui/Views and View Controllers/Help/HelpButton.swift */; };
-		A11CE01D2EC0000100A11CE0 /* macgui/Views and View Controllers/Help/HelpWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11CE01C2EC0000100A11CE0 /* macgui/Views and View Controllers/Help/HelpWindowController.swift */; };
-		A11CE01F2EC0000100A11CE0 /* macgui/Views and View Controllers/Generic Canvas View/PuffEffect.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11CE01E2EC0000100A11CE0 /* macgui/Views and View Controllers/Generic Canvas View/PuffEffect.swift */; };
 		C0FFEE000000000000000A08 /* DocumentTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A07 /* DocumentTests.swift */; };
 		C0FFEE000000000000000A0A /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/ToolProgressViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A09 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/ToolProgressViews.swift */; };
 		C0FFEE000000000000000A0C /* macgui/Model/Tree/TreeRooting.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A0B /* macgui/Model/Tree/TreeRooting.swift */; };
@@ -232,9 +232,9 @@
 		C0FFEE000000000000000A16 /* macgui/Model/Model Tool/ModelInputTrees.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A15 /* macgui/Model/Model Tool/ModelInputTrees.swift */; };
 		C0FFEE000000000000000A18 /* macgui/Model/Model Tool/ModelExtras.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A17 /* macgui/Model/Model Tool/ModelExtras.swift */; };
 		C0FFEE000000000000000A1A /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreeViewOptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A19 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreeViewOptions.swift */; };
-		A11CE0142EC0000100A11CE0 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreePrint.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11CE0132EC0000100A11CE0 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreePrint.swift */; };
-		A11CE0162EC0000100A11CE0 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Model Tool/ModelPrint.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11CE0152EC0000100A11CE0 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Model Tool/ModelPrint.swift */; };
 		C0FFEE000000000000000A1C /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/ReadTaxa.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A1B /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/ReadTaxa.swift */; };
+		C0FFEE000000000000000B02 /* ParameterDistribution.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000B01 /* ParameterDistribution.swift */; };
+		C0FFEE000000000000000B04 /* ParameterPlots.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000B03 /* ParameterPlots.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -321,8 +321,6 @@
 		14710520225DA67D00E88657 /* Loop.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Loop.swift; sourceTree = "<group>"; };
 		14710522225DA69500E88657 /* Connectable.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Connectable.swift; sourceTree = "<group>"; };
 		147105242265437600E88657 /* Bootstrap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Bootstrap.swift; sourceTree = "<group>"; };
-		A11CE00B2EC0000100A11CE0 /* Concatenate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Concatenate.swift; sourceTree = "<group>"; };
-		A11CE00D2EC0000100A11CE0 /* Diagnose.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Diagnose.swift; sourceTree = "<group>"; };
 		14710528226CD75300E88657 /* ConnectorItemArrow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectorItemArrow.swift; sourceTree = "<group>"; };
 		14710529226CD75300E88657 /* ConnectorItemArrow.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = ConnectorItemArrow.xib; sourceTree = "<group>"; };
 		1471052C227B94E200E88657 /* ConnectorItemArrowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectorItemArrowView.swift; sourceTree = "<group>"; };
@@ -347,13 +345,7 @@
 		149A4FFD24983B2A007E4D4B /* AlignToolViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlignToolViewController.swift; sourceTree = "<group>"; };
 		149A4FFF24983C61007E4D4B /* AlignTool.storyboard */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.storyboard; path = AlignTool.storyboard; sourceTree = "<group>"; };
 		149A500124995A80007E4D4B /* ClustalViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClustalViewController.swift; sourceTree = "<group>"; };
-		149A500424995B8C007E4D4B /* paup */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.executable"; path = paup; sourceTree = "<group>"; };
 		149A500524995B8C007E4D4B /* clustal */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.executable"; name = clustal; path = Clustal/clustal; sourceTree = "<group>"; };
-		A11CE0012EC0000100A11CE0 /* Mafft */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Mafft; sourceTree = "<group>"; };
-		A11CE0032EC0000100A11CE0 /* TCoffee */ = {isa = PBXFileReference; lastKnownFileType = folder; path = TCoffee; sourceTree = "<group>"; };
-		A11CE0052EC0000100A11CE0 /* Muscle */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Muscle; sourceTree = "<group>"; };
-		A11CE0072EC0000100A11CE0 /* Dialign */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Dialign; sourceTree = "<group>"; };
-		A11CE0092EC0000100A11CE0 /* Probcons */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Probcons; sourceTree = "<group>"; };
 		149A500A24995CA4007E4D4B /* BinaryController.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = BinaryController.swift; sourceTree = "<group>"; };
 		149A500C24995D1A007E4D4B /* RunClustal.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = RunClustal.swift; sourceTree = "<group>"; };
 		149B15D524BD100F006673CB /* ExecutableTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExecutableTools.swift; sourceTree = "<group>"; };
@@ -434,6 +426,21 @@
 		14F95D6A23569A70009884D2 /* CoreBridge.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; path = CoreBridge.mm; sourceTree = "<group>"; };
 		14F95D6B23569A70009884D2 /* CoreBridge.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = CoreBridge.h; sourceTree = "<group>"; };
 		14F95D6D23569A87009884D2 /* macgui-Bridging-Header.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = "macgui-Bridging-Header.h"; sourceTree = "<group>"; };
+		A11CE0012EC0000100A11CE0 /* Mafft */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Mafft; sourceTree = "<group>"; };
+		A11CE0032EC0000100A11CE0 /* TCoffee */ = {isa = PBXFileReference; lastKnownFileType = folder; path = TCoffee; sourceTree = "<group>"; };
+		A11CE0052EC0000100A11CE0 /* Muscle */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Muscle; sourceTree = "<group>"; };
+		A11CE0072EC0000100A11CE0 /* Dialign */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Dialign; sourceTree = "<group>"; };
+		A11CE0092EC0000100A11CE0 /* Probcons */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Probcons; sourceTree = "<group>"; };
+		A11CE00B2EC0000100A11CE0 /* Concatenate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Concatenate.swift; sourceTree = "<group>"; };
+		A11CE00D2EC0000100A11CE0 /* Diagnose.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Diagnose.swift; sourceTree = "<group>"; };
+		A11CE0132EC0000100A11CE0 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreePrint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreePrint.swift"; sourceTree = SOURCE_ROOT; };
+		A11CE0152EC0000100A11CE0 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Model Tool/ModelPrint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/Model Tool/ModelPrint.swift"; sourceTree = SOURCE_ROOT; };
+		A11CE0172EC0000100A11CE0 /* macgui/Views and View Controllers/Help/HelpButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Views and View Controllers/Help/HelpButton.swift"; sourceTree = SOURCE_ROOT; };
+		A11CE0192EC0000100A11CE0 /* RevBayes.help */ = {isa = PBXFileReference; lastKnownFileType = wrapper.help; path = RevBayes.help; sourceTree = "<group>"; };
+		A11CE01C2EC0000100A11CE0 /* macgui/Views and View Controllers/Help/HelpWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Views and View Controllers/Help/HelpWindowController.swift"; sourceTree = SOURCE_ROOT; };
+		A11CE01E2EC0000100A11CE0 /* macgui/Views and View Controllers/Generic Canvas View/PuffEffect.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Views and View Controllers/Generic Canvas View/PuffEffect.swift"; sourceTree = SOURCE_ROOT; };
+		A11CE0AB2EC0000100A11CE0 /* Credits.rtf */ = {isa = PBXFileReference; lastKnownFileType = text.rtf; path = Credits.rtf; sourceTree = "<group>"; };
+		A11CE0AD2EC0000100A11CE0 /* PaupPreferencesController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaupPreferencesController.swift; sourceTree = "<group>"; };
 		C0FFEE000000000000000001 /* macgui.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = macgui.xcconfig; path = Config/macgui.xcconfig; sourceTree = SOURCE_ROOT; };
 		C0FFEE000000000000000011 /* RevBayesCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RevBayesCatalog.swift; sourceTree = "<group>"; };
 		C0FFEE000000000000000013 /* CoreIntrospection.hpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.h; path = CoreIntrospection.hpp; sourceTree = "<group>"; };
@@ -454,8 +461,6 @@
 		C0FFEE0000000000000000B1 /* AnalysisIssuesWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AnalysisIssuesWindowController.swift; path = "macgui/Views and View Controllers/Document/AnalysisIssuesWindowController.swift"; sourceTree = SOURCE_ROOT; };
 		C0FFEE0000000000000000C1 /* MCMCEditors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MCMCEditors.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/MCMC Tool/MCMCEditors.swift"; sourceTree = SOURCE_ROOT; };
 		C0FFEE0000000000000000D1 /* NumberSetSummary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NumberSetSummary.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/NumberSetSummary.swift"; sourceTree = SOURCE_ROOT; };
-		C0FFEE000000000000000B01 /* ParameterDistribution.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ParameterDistribution.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/MCMC Tool/ParameterDistribution.swift"; sourceTree = SOURCE_ROOT; };
-		C0FFEE000000000000000B03 /* ParameterPlots.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ParameterPlots.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/MCMC Tool/ParameterPlots.swift"; sourceTree = SOURCE_ROOT; };
 		C0FFEE0000000000000000D3 /* TreeSetSummary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TreeSetSummary.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/TreeSetSummary.swift"; sourceTree = SOURCE_ROOT; };
 		C0FFEE0000000000000000D5 /* SummaryToolTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SummaryToolTests.swift; sourceTree = "<group>"; };
 		C0FFEE0000000000000000E1 /* EditorChangeTracker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = EditorChangeTracker.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/Model Tool/EditorChangeTracker.swift"; sourceTree = SOURCE_ROOT; };
@@ -467,11 +472,6 @@
 		C0FFEE000000000000000A01 /* ModelLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelLibrary.swift; sourceTree = "<group>"; };
 		C0FFEE000000000000000A03 /* ModelLibraryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelLibraryTests.swift; sourceTree = "<group>"; };
 		C0FFEE000000000000000A05 /* ModelLibrary */ = {isa = PBXFileReference; lastKnownFileType = folder; path = ModelLibrary; sourceTree = "<group>"; };
-		A11CE0192EC0000100A11CE0 /* RevBayes.help */ = {isa = PBXFileReference; lastKnownFileType = wrapper.help; path = RevBayes.help; sourceTree = "<group>"; };
-		A11CE0AB2EC0000100A11CE0 /* Credits.rtf */ = {isa = PBXFileReference; lastKnownFileType = text.rtf; path = Credits.rtf; sourceTree = "<group>"; };
-		A11CE0172EC0000100A11CE0 /* macgui/Views and View Controllers/Help/HelpButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Views and View Controllers/Help/HelpButton.swift"; sourceTree = SOURCE_ROOT; };
-		A11CE01C2EC0000100A11CE0 /* macgui/Views and View Controllers/Help/HelpWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Views and View Controllers/Help/HelpWindowController.swift"; sourceTree = SOURCE_ROOT; };
-		A11CE01E2EC0000100A11CE0 /* macgui/Views and View Controllers/Generic Canvas View/PuffEffect.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Views and View Controllers/Generic Canvas View/PuffEffect.swift"; sourceTree = SOURCE_ROOT; };
 		C0FFEE000000000000000A07 /* DocumentTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentTests.swift; sourceTree = "<group>"; };
 		C0FFEE000000000000000A09 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/ToolProgressViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/ToolProgressViews.swift"; sourceTree = SOURCE_ROOT; };
 		C0FFEE000000000000000A0B /* macgui/Model/Tree/TreeRooting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = macgui/Model/Tree/TreeRooting.swift; sourceTree = SOURCE_ROOT; };
@@ -482,9 +482,9 @@
 		C0FFEE000000000000000A15 /* macgui/Model/Model Tool/ModelInputTrees.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Model/Model Tool/ModelInputTrees.swift"; sourceTree = SOURCE_ROOT; };
 		C0FFEE000000000000000A17 /* macgui/Model/Model Tool/ModelExtras.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Model/Model Tool/ModelExtras.swift"; sourceTree = SOURCE_ROOT; };
 		C0FFEE000000000000000A19 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreeViewOptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreeViewOptions.swift"; sourceTree = SOURCE_ROOT; };
-		A11CE0132EC0000100A11CE0 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreePrint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreePrint.swift"; sourceTree = SOURCE_ROOT; };
-		A11CE0152EC0000100A11CE0 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Model Tool/ModelPrint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/Model Tool/ModelPrint.swift"; sourceTree = SOURCE_ROOT; };
 		C0FFEE000000000000000A1B /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/ReadTaxa.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/ReadTaxa.swift"; sourceTree = SOURCE_ROOT; };
+		C0FFEE000000000000000B01 /* ParameterDistribution.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ParameterDistribution.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/MCMC Tool/ParameterDistribution.swift"; sourceTree = SOURCE_ROOT; };
+		C0FFEE000000000000000B03 /* ParameterPlots.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ParameterPlots.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/MCMC Tool/ParameterPlots.swift"; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -614,6 +614,7 @@
 				142945F823EF50E40093608F /* PreferencesManager.swift */,
 				142945FA23EF76890093608F /* MainCanvasPreferencesController.swift */,
 				140E725E23F219D400E86919 /* PreferencesViewController.swift */,
+				A11CE0AD2EC0000100A11CE0 /* PaupPreferencesController.swift */,
 				1410C3A623FCC4260044EB48 /* ModelCanvasPreferencesController.swift */,
 			);
 			path = Preferences;
@@ -898,7 +899,6 @@
 			isa = PBXGroup;
 			children = (
 				149A500A24995CA4007E4D4B /* BinaryController.swift */,
-				149A500424995B8C007E4D4B /* paup */,
 				149A500524995B8C007E4D4B /* clustal */,
 				A11CE0012EC0000100A11CE0 /* Mafft */,
 				A11CE0032EC0000100A11CE0 /* TCoffee */,
@@ -1171,7 +1171,6 @@
 			files = (
 				141106B9230742D500A8B936 /* ToolTip.storyboard in Resources */,
 				1411BEE92208FE91009BEE1D /* Tool.xib in Resources */,
-				149A500624995B8C007E4D4B /* paup in Resources */,
 				1419FDBD244E772900007232 /* VariableController.storyboard in Resources */,
 				14E22D4C264C7C640090B860 /* ReadNumbersInspector.storyboard in Resources */,
 				1411BEE322052B7E009BEE1D /* Main.storyboard in Resources */,
@@ -1289,6 +1288,7 @@
 				1410C3BD240EE92A0044EB48 /* MovingCanvasObjectView.swift in Sources */,
 				14F89EE3276954470065F251 /* ModelNodeChecker.swift in Sources */,
 				140E726023F219D400E86919 /* PreferencesViewController.swift in Sources */,
+				A11CE0AE2EC0000100A11CE0 /* PaupPreferencesController.swift in Sources */,
 				1435C6D122272B7B00A13AE0 /* CanvasToolView.swift in Sources */,
 				14EE87E0255B2D980064F290 /* PaupSearchOptionsViewController.swift in Sources */,
 				1410C3A723FCC4260044EB48 /* ModelCanvasPreferencesController.swift in Sources */,
@@ -1619,13 +1619,14 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = macgui/macgui.entitlements;
-				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_IDENTITY = "Developer ID Application";
+				CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO;
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				DEVELOPMENT_TEAM = P3X4F8B2U7;
-				"DEVELOPMENT_TEAM[sdk=macosx*]" = S6XY2P2G3D;
+				DEVELOPMENT_TEAM = S6XY2P2G3D;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
+				EXCLUDED_SOURCE_FILE_NAMES = paup;
 				GCC_NO_COMMON_BLOCKS = YES;
 				GCC_OPTIMIZATION_LEVEL = 0;
 				INFOPLIST_FILE = macgui/Info.plist;
@@ -1633,6 +1634,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
+				OTHER_CODE_SIGN_FLAGS = "--timestamp";
 				PRODUCT_BUNDLE_IDENTIFIER = ucb.macgui;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";

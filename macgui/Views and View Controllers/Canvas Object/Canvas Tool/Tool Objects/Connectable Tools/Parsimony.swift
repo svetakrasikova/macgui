@@ -46,7 +46,10 @@ class Parsimony: DataTool, ResolveStateOnExecution {
     
     
     func createTreesWithPaup (_ data: [DataMatrix], options: PaupOptions, finished: ((Bool) -> Void)? = nil) throws {
-        
+
+        // PAUP* is the user's own copy: until it has been chosen (in Settings), the tool is locked
+        guard PaupLocation.isAvailable else { throw RunBinaryError.launchPathError }
+
         let paup = RunPaup()
         runningPaup = paup
         
@@ -132,7 +135,7 @@ class Parsimony: DataTool, ResolveStateOnExecution {
             try createTreesWithPaup(self.alignedDataMatrices, options: options)
         } catch  {
             self.delegate?.endProgressIndicator()
-            print("Handling exceptions from PAUP not implemented")
+            if !PaupLocation.isAvailable { PaupLocation.showLockedAlert() }
         }
     }
 

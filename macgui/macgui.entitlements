@@ -2,19 +2,17 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>com.apple.security.app-sandbox</key>
-	<true/>
-    <key>com.apple.security.inherit</key>
-    <true/>
+	<!--
+	The app does not run in the App Sandbox. A sandboxed app can run only the programs
+	that are built into it, and the PAUP* Tool runs the user's own copy of PAUP*, which
+	is not part of the app. The sandbox is needed for the Mac App Store only; an app
+	signed with a Developer ID and notarized does not need it.
+
+	The hardened runtime stays on (it is a build setting, and notarization needs it).
+	This one exception to it lets the app load a library that is not signed by the same
+	team, as the TensorPhylo plugin is in a build made for development.
+	-->
 	<key>com.apple.security.cs.disable-library-validation</key>
-	<true/>
-	<key>com.apple.security.network.client</key>
-	<true/>
-	<key>com.apple.security.print</key>
-	<true/>
-	<key>com.apple.security.files.user-selected.read-write</key>
-	<true/>
-	<key>com.apple.security.files.bookmarks.app-scope</key>
 	<true/>
 </dict>
 </plist>
