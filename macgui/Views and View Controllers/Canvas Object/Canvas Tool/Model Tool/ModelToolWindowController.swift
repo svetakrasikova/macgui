@@ -30,6 +30,12 @@ class ModelToolWindowController: InspectorWindowController {
         picker.show(relativeTo: .zero, of: sender, preferredEdge: .minY)
     }
     
+    /// Edit > Select All, when nothing in the window that has a Select All of its own has the
+    /// keyboard: everything on the canvas of the model is selected.
+    @IBAction override func selectAll(_ sender: Any?) {
+        (contentViewController as? ModelToolViewController)?.canvasViewController?.selectAll(sender)
+    }
+
     /// Tidy the graph of the model.
     @IBAction func neatenGraph(_ sender: Any?) {
         (contentViewController as? ModelToolViewController)?.canvasViewController?.neatenGraph()

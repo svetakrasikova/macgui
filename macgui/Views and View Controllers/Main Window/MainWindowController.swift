@@ -186,6 +186,17 @@ class MainWindowController: NSWindowController, NSWindowDelegate, NSUserInterfac
         }
     }
 
+    /// The canvas of the analysis that is shown.
+    var activeCanvas: GenericCanvasViewController? {
+        return (contentViewController as? MainSplitViewController)?.detailViewController.canvasViewController
+    }
+
+    /// Edit > Select All, when nothing in the window that has a Select All of its own (a text
+    /// field, a list) has the keyboard: everything on the workspace is selected.
+    @IBAction override func selectAll(_ sender: Any?) {
+        activeCanvas?.selectAll(sender)
+    }
+
     /// Stop a running analysis after the step it is on.
     @IBAction func stopAnalysis(_ sender: Any?) {
         runner?.stop()
@@ -197,6 +208,7 @@ class MainWindowController: NSWindowController, NSWindowDelegate, NSUserInterfac
         switch item.action {
         case #selector(runAnalysis(_:)), #selector(checkAnalysis(_:)): return !isRunning
         case #selector(clearResults(_:)): return !isRunning && !AnalysisCheck.resultsToClear(in: activeAnalysis).isEmpty
+        case #selector(selectAll(_:)): return !(activeCanvas?.canvasObjects.isEmpty ?? true)
         case #selector(stopAnalysis(_:)): return isRunning
         default: return true
         }

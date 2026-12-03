@@ -71,6 +71,9 @@ class GenericCanvasViewController: NSViewController, NSWindowDelegate {
         scrollView.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(visibleAreaDidChange(_:)), name: NSView.frameDidChangeNotification, object: scrollView.contentView)
         NotificationCenter.default.addObserver(self, selector: #selector(visibleAreaDidChange(_:)), name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
+        for name in [NSScrollView.willStartLiveScrollNotification, NSScrollView.didLiveScrollNotification, NSScrollView.didEndLiveScrollNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(userDidScroll(_:)), name: name, object: scrollView)
+        }
         fitCanvasToVisibleArea()
     }
     
@@ -79,9 +82,35 @@ class GenericCanvasViewController: NSViewController, NSWindowDelegate {
     /// The point of the canvas at the bottom left corner of what is seen of it.
     private var scrolledTo = NSPoint.zero
     private var isFittingCanvas = false
+
+    /// The top right corner of what was seen of the canvas when the user last scrolled it. The
+    /// sheet goes on past that, so that scrolling into the empty canvas makes more of it.
+    private var exploredTo = NSPoint.zero
+
+    /// Whether the canvas is still where it is put at first: the user has not scrolled it.
+    private(set) var showsFirstPlace = true
+
+    /// The user scrolled the canvas (with the trackpad, the mouse or a scroller).
+    @objc private func userDidScroll(_ notification: Notification) {
+        userScrolledCanvas()
+    }
+
+    /// The canvas was scrolled by the user, or under a tool that the user drags.
+    func userScrolledCanvas() {
+        guard let scrollView = scrollView, !isFittingCanvas else { return }
+        showsFirstPlace = false
+        let seen = scrollView.documentVisibleRect
+        scrolledTo = NSPoint(x: max(seen.minX, 0), y: max(seen.minY, 0))
+        exploredTo = NSPoint(x: seen.maxX, y: seen.maxY)
+        fitCanvasToVisibleArea()
+    }
     
     /// The canvas is never smaller than this, however small the window.
     static let minimumCanvasSide: CGFloat = 800
+
+    /// How far the canvas goes on past what is seen of it and past what is on it, as a part of
+    /// what the window shows.
+    static let marginInWindows: CGFloat = 0.5
     
     @objc private func visibleAreaDidChange(_ notification: Notification) {
         fitCanvasToVisibleArea()
@@ -108,18 +137,50 @@ class GenericCanvasViewController: NSViewController, NSWindowDelegate {
               let width = sizeConstraint(.width), let height = sizeConstraint(.height) else { return }
         // the bounds of the clip view are in the measure of the canvas, whatever the magnification
         let visible = scrollView.contentView.bounds.size
+        // The sheet goes on past what is on it, and past what is seen of it, to the right and
+        // upward (the ways it can grow), by half of what the window shows: so there is always
+        // some empty canvas to scroll to, and scrolling there makes more.
+        let margin = NSSize(width: (visible.width * GenericCanvasViewController.marginInWindows).rounded(),
+                            height: (visible.height * GenericCanvasViewController.marginInWindows).rounded())
         var needed = NSSize(width: GenericCanvasViewController.minimumCanvasSide, height: GenericCanvasViewController.minimumCanvasSide)
+        // (the top of what the canvas shows at first: of its first size, or of what is on it, or of the window if that is taller)
+        var firstTop = max(GenericCanvasViewController.minimumCanvasSide, visible.height)
         for child in children where !(child is ArrowViewController) {
             guard child is CanvasObjectViewController, child.isViewLoaded, child.view.superview === canvasView else { continue }
-            needed.width = max(needed.width, child.view.frame.maxX + 20)
-            needed.height = max(needed.height, child.view.frame.maxY + 20)
+            needed.width = max(needed.width, child.view.frame.maxX + max(margin.width, 20))
+            needed.height = max(needed.height, child.view.frame.maxY + max(margin.height, 20))
+            firstTop = max(firstTop, child.view.frame.maxY + 20)
         }
-        // exactly what is seen, so that a sheet that fits the window does not scroll by a sliver
-        needed.width = max(needed.width, visible.width)
-        needed.height = max(needed.height, visible.height)
+        // Until the user scrolls, the canvas shows its left edge, and at the top what it showed
+        // at the top before there was a margin above: the tools are where they were in the window.
+        if showsFirstPlace && !isFittingCanvas {
+            scrolledTo = NSPoint(x: 0, y: max(min(firstTop, canvasView.largestSize.height) - visible.height, 0))
+            exploredTo = NSPoint(x: visible.width, y: scrolledTo.y + visible.height)
+        }
+        needed.width = max(needed.width, visible.width + margin.width, exploredTo.x + margin.width)
+        needed.height = max(needed.height, visible.height + margin.height, exploredTo.y + margin.height)
+        // (never larger than the largest canvas there can be)
+        needed.width = min(needed.width, canvasView.largestSize.width)
+        needed.height = min(needed.height, canvasView.largestSize.height)
+        // and never smaller than what is seen; in whole points
+        needed.width = max(needed.width, visible.width).rounded(.up)
+        needed.height = max(needed.height, visible.height).rounded(.up)
         guard abs(width.constant - needed.width) > 0.01 || abs(height.constant - needed.height) > 0.01 else {
             // the sheet is as it should be: where it is scrolled to is where the user (or the window) left it
-            if !isFittingCanvas { scrolledTo = scrollView.documentVisibleRect.origin }
+            // the sheet is as it should be: where it is scrolled to is where the user (or the window) left it
+            if !isFittingCanvas {
+                let at = scrollView.documentVisibleRect.origin
+                if showsFirstPlace {
+                    if abs(at.x - scrolledTo.x) > 0.5 || abs(at.y - scrolledTo.y) > 0.5 {
+                        isFittingCanvas = true
+                        canvasView.scroll(scrolledTo)
+                        scrollView.reflectScrolledClipView(scrollView.contentView)
+                        isFittingCanvas = false
+                    }
+                } else {
+                    scrolledTo = at
+                }
+            }
             return
         }
         // The part of the canvas that was in view stays in view. (Laying the
@@ -452,6 +513,27 @@ extension GenericCanvasViewController: GenericCanvasViewDelegate {
            }
        }
  
+    // MARK: - Select All
+
+    /// The objects on the canvas: the tools (or the parts of a model), the arrows and the loops.
+    var canvasObjects: [CanvasObjectViewController] {
+        return children.compactMap { $0 as? CanvasObjectViewController }
+    }
+
+    /// Edit > Select All (Command-A): everything on the canvas is selected.
+    @IBAction override func selectAll(_ sender: Any?) {
+        takenByBox.removeAll()
+        for canvasObject in canvasObjects where !canvasObject.viewSelected {
+            canvasObject.isPartOfMultipleSelection = true
+            canvasObject.viewSelected = true
+        }
+        // so that the Delete key, typed next, comes to the canvas
+        if isViewLoaded, let canvasView = canvasView, let window = canvasView.window,
+           !((window.firstResponder as? NSView)?.isDescendant(of: canvasView) ?? false) {
+            window.makeFirstResponder(canvasView)
+        }
+    }
+
     /// Select what a box dragged on the canvas touches, and no more: an object the box has taken
     /// and then moved off is let go again.
     func selectBySelectionBox(selectedArea: NSRect) {
@@ -490,4 +572,12 @@ extension GenericCanvasViewController: LoopControllerDelegate {
         return loopIndices
     }
 }
-    
+
+extension GenericCanvasViewController: NSUserInterfaceValidations {
+
+    /// Select All is offered when there is something on the canvas.
+    func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(selectAll(_:)) { return !canvasObjects.isEmpty }
+        return true
+    }
+}

@@ -32,6 +32,16 @@ class GenericCanvasView: NSView {
         return preferencesManager.canvasLoopDimension
     }
     
+    /// The canvas is never larger than this many widths of a tool, each way. Nothing can be
+    /// moved past that.
+    static let largestSideInTools: CGFloat = 1000
+
+    /// The largest size the canvas can have.
+    var largestSize: NSSize {
+        let side = GenericCanvasView.largestSideInTools * (canvasObjectDimension ?? 50.0)
+        return NSSize(width: side, height: side)
+    }
+
     weak var delegate: GenericCanvasViewController? = nil
     
     var selectionStartPoint: NSPoint?
@@ -50,6 +60,13 @@ class GenericCanvasView: NSView {
         setup()
     }
     
+    /// A scroll with the wheel or the trackpad is the user's: the canvas no longer keeps to
+    /// the place it showed at first, and there is more empty canvas where the user scrolls to.
+    override func scrollWheel(with event: NSEvent) {
+        super.scrollWheel(with: event)
+        delegate?.userScrolledCanvas()
+    }
+
     override func mouseDown(with event: NSEvent) {
         delegate?.mouseDownOnCanvasView()
         selectionStartPoint = self.convert(event.locationInWindow, from: nil)

@@ -58,28 +58,63 @@ class MovingCanvasObjectView: CanvasObjectView {
 
     override func mouseDragged(with event: NSEvent) {
         isMouseDragged = true
+        lastDragEvent = event
+        followMouse(of: event)
+        startScrollingWhileHeld()
+        window?.invalidateCursorRects(for: self)
+    }
+
+    /// Puts the object where the mouse of a drag is, and scrolls the canvas when the mouse is
+    /// outside what is seen of it.
+    private func followMouse(of event: NSEvent) {
         if let newPoint = self.window?.contentView?.convert(event.locationInWindow, to: self), let firstMouseDownPoint = firstMouseDownPoint, let canvas = self.superview as? GenericCanvasView{
             let offset = NSPoint(x: newPoint.x - firstMouseDownPoint.x, y: newPoint.y - firstMouseDownPoint.y)
             move(by: offset, on: canvas)
         }
-        self.autoscroll(with: event)
-        window?.invalidateCursorRects(for: self)
+        if self.autoscroll(with: event) {
+            (self.superview as? GenericCanvasView)?.delegate?.userScrolledCanvas()
+        }
     }
 
-    /// Moves the object, and the other selected objects with it, by the same amount. They stay
-    /// on the canvas: when one of them is at an edge, none goes further that way, so that they
-    /// keep their places with respect to one another.
+    /// The last event of the drag that is going on, and the timer that keeps the canvas
+    /// scrolling while the mouse is held still outside what is seen of the canvas. (Without
+    /// it the canvas would scroll only while the mouse moves.)
+    private var lastDragEvent: NSEvent?
+    private var scrollTimer: Timer?
+
+    private func startScrollingWhileHeld() {
+        guard scrollTimer == nil else { return }
+        let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
+            guard let self = self, self.isMouseDragged, self.isMovingDrag, let event = self.lastDragEvent,
+                  let canvas = self.superview as? GenericCanvasView else { return }
+            let mouse = canvas.convert(event.locationInWindow, from: nil)
+            if !canvas.visibleRect.contains(mouse) { self.followMouse(of: event) }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        scrollTimer = timer
+    }
+
+    private func stopScrollingWhileHeld() {
+        scrollTimer?.invalidate()
+        scrollTimer = nil
+        lastDragEvent = nil
+    }
+
+    /// Moves the object, and the other selected objects with it, by the same amount. They can
+    /// go past what is seen of the canvas, which is made larger for them, as far as the largest
+    /// canvas there can be. When one of them is at an edge of that, none goes further that way,
+    /// so that they keep their places with respect to one another.
     func move(by offset: NSPoint, on canvas: GenericCanvasView) {
         let moved = [self] + selectedCompanions
-        let dimension = canvas.canvasObjectDimension ?? 50.0
+        let limit = canvas.largestSize
         var low = NSPoint(x: -CGFloat.greatestFiniteMagnitude, y: -CGFloat.greatestFiniteMagnitude)
         var high = NSPoint(x: CGFloat.greatestFiniteMagnitude, y: CGFloat.greatestFiniteMagnitude)
         for view in moved {
             let origin = view.frame.origin
             low.x = max(low.x, -origin.x)
             low.y = max(low.y, -origin.y)
-            high.x = min(high.x, canvas.frame.width - dimension - origin.x)
-            high.y = min(high.y, canvas.frame.height - dimension - origin.y)
+            high.x = min(high.x, limit.width - view.frame.width - origin.x)
+            high.y = min(high.y, limit.height - view.frame.height - origin.y)
         }
         var step = offset
         if low.x <= high.x { step.x = min(max(step.x, low.x), high.x) } else { step.x = 0 }
@@ -88,9 +123,12 @@ class MovingCanvasObjectView: CanvasObjectView {
             view.setFrameOrigin(NSPoint(x: view.frame.origin.x + step.x, y: view.frame.origin.y + step.y))
             view.delegate?.updateFrame()
         }
+        // the sheet of the canvas covers everything on it
+        canvas.delegate?.fitCanvasToVisibleArea()
     }
       
       override func mouseUp(with event: NSEvent) {
+        stopScrollingWhileHeld()
         let wasDragged = isMouseDragged
         let movedWithThis = wasDragged && isMovingDrag ? selectedCompanions : []
         isMouseDragged = false

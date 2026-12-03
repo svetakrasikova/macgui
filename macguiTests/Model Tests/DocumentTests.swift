@@ -527,15 +527,21 @@ class DocumentTests: XCTestCase {
         }
         assertThePaperCoversWhatIsSeen("in a large window")
         XCTAssertEqual(scroll.contentView.bounds.minX, canvasVC.canvasView.frame.minX, accuracy: 0.5, "the left edge of the paper is at the left edge of the window")
-        XCTAssertEqual(canvasVC.canvasView.frame.width, scroll.contentView.bounds.width, accuracy: 0.5, "a sheet as wide as the window does not scroll sideways")
-        XCTAssertEqual(scroll.documentVisibleRect.maxY, canvasVC.canvasView.bounds.height, accuracy: 1, "the top of the paper stays at the top of the window, as in a new document")
+        // the paper goes on past what is seen by half of it, to the right and upward: there is empty canvas to scroll to both ways
+        XCTAssertEqual(canvasVC.canvasView.frame.width, scroll.contentView.bounds.width * 1.5, accuracy: 1.5, "half a window more to the right")
+        XCTAssertEqual(canvasVC.canvasView.frame.height, max(800, scroll.contentView.bounds.height) + scroll.contentView.bounds.height * 0.5, accuracy: 1.5, "half a window more above")
+        XCTAssertEqual(scroll.documentVisibleRect.maxY, max(800, scroll.contentView.bounds.height), accuracy: 1, "what is at the top of the window is what was there without the margin, as in a new document")
+        XCTAssertTrue(canvasVC.showsFirstPlace)
         XCTAssertGreaterThan(canvasVC.canvasView.frame.width, 1100, "wider than the 800 points it started with")
         // where the user has scrolled to is kept when the window changes size
         windowController.window?.setContentSize(NSSize(width: 900, height: 700))
         content.view.layoutSubtreeIfNeeded()
         RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        canvasVC.userScrolledCanvas()
+        XCTAssertFalse(canvasVC.showsFirstPlace)
         canvasVC.canvasView.scroll(NSPoint(x: 0, y: 120))
         scroll.reflectScrolledClipView(scroll.contentView)
+        NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: scroll)
         RunLoop.current.run(until: Date().addingTimeInterval(0.2))
         XCTAssertEqual(scroll.documentVisibleRect.minY, 120, accuracy: 1)
         windowController.window?.setContentSize(NSSize(width: 1500, height: 700))
@@ -558,7 +564,20 @@ class DocumentTests: XCTestCase {
         content.view.layoutSubtreeIfNeeded()
         RunLoop.current.run(until: Date().addingTimeInterval(0.3))
         assertThePaperCoversWhatIsSeen("in a small window")
-        XCTAssertEqual(canvasVC.canvasView.frame.width, 800, accuracy: 0.5)
+        XCTAssertGreaterThanOrEqual(canvasVC.canvasView.frame.width, max(800, scroll.contentView.bounds.width * 1.5) - 1.5)
+        XCTAssertLessThan(canvasVC.canvasView.frame.width, 1000)
+        // scrolled into the empty canvas at the right and the top, there is more of it
+        let widthBefore = canvasVC.canvasView.frame.width, heightBefore = canvasVC.canvasView.frame.height
+        canvasVC.canvasView.scroll(NSPoint(x: widthBefore - scroll.contentView.bounds.width, y: heightBefore - scroll.contentView.bounds.height))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: scroll)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertGreaterThan(canvasVC.canvasView.frame.width, widthBefore + 100)
+        XCTAssertGreaterThan(canvasVC.canvasView.frame.height, heightBefore + 100)
+        XCTAssertEqual(scroll.documentVisibleRect.maxX, widthBefore, accuracy: 1.5, "and what is seen stays where it was")
+        canvasVC.canvasView.scroll(.zero)
+        scroll.reflectScrolledClipView(scroll.contentView)
+        NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: scroll)
 
         // and it shows the document's analysis
         XCTAssertTrue(windowController.canvasViewController?.analysis === document.analysis)

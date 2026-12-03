@@ -1689,6 +1689,75 @@ class MCMCToolTests: XCTestCase {
         XCTAssertEqual(Array(origins()[0..<2]), Array(alone[0..<2]))
         XCTAssertNotEqual(origins()[2], alone[2])
 
+        // Select All selects the tools, the arrows and the loops; it is offered when there is something to select
+        let loop = Loop(frameOnCanvas: NSRect(x: 400, y: 300, width: 150, height: 150), analysis: analysis, index: "i")
+        analysis.tools.append(loop)
+        canvas.addLoopView(loop: loop)
+        let arrow = try XCTUnwrap(Connection(to: second, from: first, type: .treedata))
+        analysis.arrows.append(arrow)
+        canvas.addArrowView(connection: arrow)
+        let item = NSMenuItem(title: "Select All", action: #selector(GenericCanvasViewController.selectAll(_:)), keyEquivalent: "a")
+        XCTAssertTrue(windowController.validateUserInterfaceItem(item))
+        XCTAssertTrue(canvas.validateUserInterfaceItem(item))
+        XCTAssertEqual(canvas.canvasObjects.count, 5)
+        XCTAssertTrue(canvas.canvasObjects.contains { $0 is ArrowViewController })
+        XCTAssertTrue(canvas.canvasObjects.contains { $0 is ResizableCanvasObjectViewController })
+        XCTAssertFalse(canvas.canvasObjects.allSatisfy { $0.viewSelected })
+        windowController.selectAll(nil)
+        XCTAssertTrue(canvas.canvasObjects.allSatisfy { $0.viewSelected }, "everything on the workspace is selected")
+        // (the menu item of the application leads here: the action is the standard one)
+        let menuItem = try XCTUnwrap(NSApp.mainMenu?.item(withTitle: "Edit")?.submenu?.item(withTitle: "Select All"))
+        XCTAssertEqual(menuItem.action, #selector(GenericCanvasViewController.selectAll(_:)))
+        XCTAssertEqual(menuItem.keyEquivalent, "a")
+        // a click on the canvas lets everything go again
+        canvas.mouseDownOnCanvasView()
+        XCTAssertFalse(canvas.canvasObjects.contains { $0.viewSelected })
+        canvas.selectAll(nil)
+        XCTAssertTrue(canvas.canvasObjects.allSatisfy { $0.viewSelected })
+        canvas.mouseDownOnCanvasView()
+        views[2].mouseDown(with: try event(.leftMouseDown, at: middle(views[2])))
+        views[2].mouseUp(with: try event(.leftMouseUp, at: middle(views[2])))
+        XCTAssertEqual(selected(), [false, false, true])
+
+        // a tool can be moved past what is seen of the canvas: the sheet is made larger for it
+        let sheet = canvas.canvasView.frame.size
+        var place = views[2].frame.origin
+        views[2].move(by: NSPoint(x: sheet.width + 500 - place.x, y: sheet.height + 300 - place.y), on: canvas.canvasView)
+        XCTAssertEqual(views[2].frame.origin.x, sheet.width + 500, accuracy: 0.01)
+        XCTAssertEqual(views[2].frame.origin.y, sheet.height + 300, accuracy: 0.01)
+        XCTAssertEqual(third.frameOnCanvas.origin, views[2].frame.origin)
+        XCTAssertGreaterThanOrEqual(canvas.canvasView.frame.width, views[2].frame.maxX)
+        XCTAssertGreaterThanOrEqual(canvas.canvasView.frame.height, views[2].frame.maxY)
+        // as far as the largest canvas there can be (a thousand widths of a tool), and no further
+        let largest = canvas.canvasView.largestSize
+        XCTAssertEqual(largest.width, 1000 * 50)
+        func megabytes() -> Double {
+            var info = mach_task_basic_info()
+            var count = mach_msg_type_number_t(MemoryLayout<mach_task_basic_info>.size / MemoryLayout<natural_t>.size)
+            _ = withUnsafeMutablePointer(to: &info) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(MACH_TASK_BASIC_INFO), $0, &count) } }
+            return Double(info.resident_size) / 1_048_576
+        }
+        let memoryBefore = megabytes()
+        views[2].move(by: NSPoint(x: 1e7, y: 1e7), on: canvas.canvasView)
+        XCTAssertEqual(views[2].frame.maxX, largest.width, accuracy: 0.01)
+        XCTAssertEqual(views[2].frame.maxY, largest.height, accuracy: 0.01)
+        XCTAssertEqual(canvas.canvasView.frame.width, largest.width, accuracy: 0.01)
+        XCTAssertEqual(canvas.canvasView.frame.height, largest.height, accuracy: 0.01)
+        // (the largest canvas is drawn, and does not take the memory of a picture of that size)
+        canvas.canvasView.scroll(NSPoint(x: largest.width - 600, y: largest.height - 400))
+        window.displayIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        print("LARGEST CANVAS memory \(memoryBefore) -> \(megabytes()) MB")
+        XCTAssertLessThan(megabytes() - memoryBefore, 500)
+        // and not past the left or the bottom edge
+        views[2].move(by: NSPoint(x: -1e7, y: -1e7), on: canvas.canvasView)
+        XCTAssertEqual(views[2].frame.origin, .zero)
+        // put back; the sheet is again no larger than is needed
+        place = alone[2]
+        views[2].move(by: place, on: canvas.canvasView)
+        XCTAssertEqual(views[2].frame.origin, place)
+        XCTAssertLessThan(canvas.canvasView.frame.width, 3000)
+
         // a click, without a drag, on one of several selected tools selects that one alone
         views[0].mouseDown(with: try event(.leftMouseDown, at: middle(views[0]), .shift))
         views[0].mouseUp(with: try event(.leftMouseUp, at: middle(views[0]), .shift))
