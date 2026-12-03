@@ -268,27 +268,39 @@ class DocumentTests: XCTestCase {
         XCTAssertFalse(chain.isOnConnector(chain.view.convert(NSPoint(x: chain.view.bounds.midX, y: chain.view.bounds.midY), to: nil)))
 
         // deleted, the tool goes in a puff where it was, and the puff clears itself away
-        func puffs() -> [CALayer] { return (canvas.canvasView.layer?.sublayers ?? []).filter { $0.name == GenericCanvasViewController.puffLayerName } }
-        XCTAssertTrue(puffs().isEmpty)
-        let where_ = try controller(of: model).view.frame
-        try controller(of: model).viewSelected = true
-        canvas.deleteSelectedCanvasObjects()
-        XCTAssertEqual(puffs().map { $0.frame }, [where_])
-        // a burst of wisps of cloud from the middle of where it stood (or, with less motion asked for, the tool fading)
-        if let emitter = puffs().first as? CAEmitterLayer {
-            XCTAssertEqual(emitter.emitterPosition, CGPoint(x: where_.width / 2, y: where_.height / 2))
-            XCTAssertEqual(emitter.birthRate, 1)
-            XCTAssertNotNil(emitter.emitterCells?.first?.contents)
-            XCTAssertNotNil(GenericCanvasViewController.puffWisp)
-            // the burst is short: after it no more wisps are given off, and those that are out fade
-            RunLoop.current.run(until: Date().addingTimeInterval(GenericCanvasViewController.puffBurst + 0.1))
-            XCTAssertEqual(emitter.birthRate, 0)
-        } else {
-            XCTAssertTrue(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        // (a flip-book of five drawings of a cloud, in a small window of its own over the place)
+        XCTAssertEqual(PuffEffect.frames.count, PuffEffect.frameCount)
+        XCTAssertTrue(PuffEffect.showing.isEmpty)
+        // (the drawings side by side, on paper and on a dark ground, as a picture to look at)
+        let sheet = NSImage(size: NSSize(width: 128 * PuffEffect.frames.count, height: 256), flipped: false) { rect in
+            NSColor.white.setFill(); NSRect(x: 0, y: 128, width: rect.width, height: 128).fill()
+            NSColor(white: 0.15, alpha: 1).setFill(); NSRect(x: 0, y: 0, width: rect.width, height: 128).fill()
+            for (index, frame) in PuffEffect.frames.enumerated() {
+                for y in [0, 128] { NSImage(cgImage: frame, size: NSSize(width: 128, height: 128)).draw(in: NSRect(x: 128 * index, y: y, width: 128, height: 128)) }
+            }
+            return true
         }
+        if let tiff = sheet.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+            try? png.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("puff-frames.png"))
+        }
+        let gone = try controller(of: model)
+        let window = try XCTUnwrap(gone.view.window)
+        let where_ = window.convertToScreen(gone.view.convert(gone.view.bounds, to: nil))
+        gone.viewSelected = true
+        canvas.deleteSelectedCanvasObjects()
+        let puff = try XCTUnwrap(PuffEffect.showing.first)
+        XCTAssertEqual(PuffEffect.showing.count, 1)
+        XCTAssertEqual(puff.frame.midX, where_.midX, accuracy: 0.5)
+        XCTAssertEqual(puff.frame.midY, where_.midY, accuracy: 0.5)
+        XCTAssertEqual(puff.frame.width, max(where_.width, where_.height) * PuffEffect.spread, accuracy: 0.5)
+        XCTAssertTrue(puff.parent === window, "it goes with the window of the canvas")
+        XCTAssertTrue(puff.ignoresMouseEvents)
+        XCTAssertFalse(puff.isOpaque)
         XCTAssertFalse(analysis.tools.contains { $0 === model })
-        RunLoop.current.run(until: Date().addingTimeInterval(GenericCanvasViewController.puffDuration + 0.4))
-        XCTAssertTrue(puffs().isEmpty)
+        RunLoop.current.run(until: Date().addingTimeInterval(PuffEffect.duration + 0.4))
+        XCTAssertTrue(PuffEffect.showing.isEmpty)
+        XCTAssertFalse(puff.isVisible)
+        XCTAssertNil(puff.parent)
     }
 
     func testDraggingABoxSelectsWhatIsInIt() throws {

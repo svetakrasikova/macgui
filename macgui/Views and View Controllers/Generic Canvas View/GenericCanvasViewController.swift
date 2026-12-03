@@ -256,84 +256,10 @@ class GenericCanvasViewController: NSViewController, NSWindowDelegate {
         for childController in children {
             if let canvasObject = childController as? CanvasObjectViewController, canvasObject.viewSelected == true {
                 // (a tool goes in a puff, so that it is seen to go; an arrow is simply gone)
-                if !(canvasObject is ArrowViewController) { showPuff(inPlaceOf: canvasObject.view) }
+                if !(canvasObject is ArrowViewController) { PuffEffect.show(inPlaceOf: canvasObject.view) }
                 removeCanvasObjectView(canvasObjectViewController: canvasObject)
             }
         }
-    }
-
-    static let puffLayerName = "puff of a deleted object"
-    /// How long the puff gives off its cloud, and how long until the last of it has faded.
-    static let puffBurst: TimeInterval = 0.08
-    static let puffDuration: TimeInterval = 0.6
-
-    /// A soft round wisp of cloud, grey so that it shows on the white of the paper: dense in the
-    /// middle and fading to nothing at its edge.
-    static let puffWisp: CGImage? = {
-        let size = NSSize(width: 32, height: 32)
-        let image = NSImage(size: size, flipped: false) { rect in
-            let gradient = NSGradient(colorsAndLocations: (NSColor(white: 0.55, alpha: 0.9), 0), (NSColor(white: 0.7, alpha: 0.5), 0.5), (NSColor(white: 0.8, alpha: 0), 1))
-            gradient?.draw(in: rect, relativeCenterPosition: .zero)
-            return true
-        }
-        return image.cgImage(forProposedRect: nil, context: nil, hints: nil)
-    }()
-
-    /// A puff of cloud where an object on the canvas was, as when something is dragged off the Dock:
-    /// a short burst of soft wisps that spread out, grow and fade. It says that the object was
-    /// deleted, and where it was.
-    func showPuff(inPlaceOf view: NSView) {
-        guard let host = canvasView.layer, view.superview === canvasView else { return }
-        let frame = view.frame
-        let size = max(frame.width, frame.height)
-
-        // for someone who has asked for less motion: the object fades where it stands
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
-            view.cacheDisplay(in: view.bounds, to: bitmap)
-            let ghost = CALayer()
-            ghost.name = GenericCanvasViewController.puffLayerName
-            ghost.frame = frame
-            ghost.zPosition = 1000
-            ghost.contents = bitmap.cgImage
-            ghost.opacity = 0
-            host.addSublayer(ghost)
-            let fade = CABasicAnimation(keyPath: "opacity")
-            fade.fromValue = 0.8
-            fade.toValue = 0.0
-            fade.duration = GenericCanvasViewController.puffDuration * 0.6
-            ghost.add(fade, forKey: "going")
-            DispatchQueue.main.asyncAfter(deadline: .now() + GenericCanvasViewController.puffDuration) { ghost.removeFromSuperlayer() }
-            return
-        }
-
-        let emitter = CAEmitterLayer()
-        emitter.name = GenericCanvasViewController.puffLayerName
-        emitter.frame = frame
-        emitter.zPosition = 1000
-        emitter.emitterPosition = CGPoint(x: frame.width / 2, y: frame.height / 2)
-        emitter.emitterShape = .circle
-        emitter.emitterSize = CGSize(width: size * 0.25, height: size * 0.25)
-        emitter.renderMode = .unordered
-
-        // (sized for the object: a tool is 50 points across)
-        let scale = size / 50
-        let cell = CAEmitterCell()
-        cell.contents = GenericCanvasViewController.puffWisp
-        cell.birthRate = 180
-        cell.lifetime = 0.45
-        cell.velocity = 55 * scale
-        cell.velocityRange = 25 * scale
-        cell.emissionRange = .pi * 2
-        cell.scale = 0.35 * scale
-        cell.scaleSpeed = 0.8 * scale
-        cell.alphaSpeed = -2.2
-        emitter.emitterCells = [cell]
-        host.addSublayer(emitter)
-
-        // a short burst, then the wisps already out fade away, and the puff is cleared up
-        DispatchQueue.main.asyncAfter(deadline: .now() + GenericCanvasViewController.puffBurst) { emitter.birthRate = 0 }
-        DispatchQueue.main.asyncAfter(deadline: .now() + GenericCanvasViewController.puffDuration) { emitter.removeFromSuperlayer() }
     }
 
     /// Whether a press of the Delete key was made in this canvas: on the
