@@ -4115,6 +4115,122 @@ class ReadTreeTests: XCTestCase {
         print("DOCUMENTS ARRANGED ANEW: \(arranged) of \(files.count)")
     }
 
+    /// Adds the tools of a complete analysis (the sampled parameters and trees, summed up and
+    /// diagnosed) to documents that were made before the survey added them.
+    func testAddTheSummaryAndDiagnosisToolsToTheTutorialDocuments() throws {
+        let temporary = FileManager.default.temporaryDirectory
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: temporary.appendingPathComponent("complete-tutorial-documents").path), "Not asked for.")
+        let place = temporary.appendingPathComponent("tutorial-documents-check")
+        let files = (FileManager.default.enumerator(at: place, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? []).filter { $0.pathExtension == "revgui" }
+        var completed = 0, report = ""
+        for file in files.sorted(by: { $0.path < $1.path }) {
+            guard let source = NSKeyedUnarchiver.unarchiveObject(with: try Data(contentsOf: file)) as? DataSource, let analysis = source.analyses.first else { continue }
+            keptAnalyses.append(analysis)
+            var added: [ToolObject] = []
+            for sampler in analysis.tools.compactMap({ $0 as? MCMC }) where sampler.model != nil { added += sampler.addSummaryAndDiagnosisTools() }
+            guard !added.isEmpty else { continue }
+            // (no two tools in the same place)
+            let frames = analysis.tools.map { $0.frameOnCanvas }
+            let clash = frames.indices.contains { i in frames.indices.contains { j in j > i && frames[i].intersects(frames[j]) } }
+            try NSKeyedArchiver.archivedData(withRootObject: source).write(to: file)
+            completed += 1
+            report += "\(file.lastPathComponent)\t\(added.map { String(describing: type(of: $0)) }.joined(separator: " "))\(clash ? "\tTOOLS OVERLAP" : "")\n"
+        }
+        try report.write(to: temporary.appendingPathComponent("complete-tutorial-documents-report.txt"), atomically: true, encoding: .utf8)
+        print("DOCUMENTS COMPLETED: \(completed) of \(files.count)")
+    }
+
+    /// The inspector of a Read Data tool shows every kind of data, also numbers of which there is
+    /// one for each taxon (written with several letters, but one column of the table).
+    func testTheInspectorShowsDataOfNumbers() throws {
+        let inspector = try XCTUnwrap(NSStoryboard.loadWC(StoryBoardName.matrixInspector).contentViewController as? MatrixInspectorViewController)
+        _ = inspector.view
+        let viewer = try XCTUnwrap(inspector.matrixViewer)
+        _ = viewer.view
+        func show(_ matrices: [DataMatrix]) {
+            viewer.dataMatrices = matrices
+            for index in matrices.indices { viewer.showSelectedMatrix(matrixIndex: index) }
+        }
+        let one = ReadTreeTests.traits.replacingOccurrences(of: "nchar=3", with: "nchar=1")
+            .replacingOccurrences(of: #"(\d\.\d\d)  \d\.\d\d  (\?|\d\.\d\d)"#, with: "$1", options: .regularExpression)
+        let single = try ReadData(frameOnCanvas: frame, analysis: Analysis()).readMatrixDataTask(try file("one-trait.nex", one))
+        XCTAssertEqual(single.first?.getNumCharacters().1, 1)
+        show(single)
+        XCTAssertEqual(viewer.dataMatrix?.numberOfColumns, 1)
+        XCTAssertEqual((viewer.dataMatrix?.cell(atRow: 2, column: 0) as? NSTextFieldCell)?.stringValue, "4.09")
+        let three = try ReadData(frameOnCanvas: frame, analysis: Analysis()).readMatrixDataTask(try file("traits.nex", ReadTreeTests.traits))
+        show(three)
+        XCTAssertEqual(viewer.dataMatrix?.numberOfColumns, 3)
+        XCTAssertEqual((viewer.dataMatrix?.cell(atRow: 3, column: 2) as? NSTextFieldCell)?.stringValue, "?")
+        show(try ReadData(frameOnCanvas: frame, analysis: Analysis()).readMatrixDataTask(try file("morphology.nex", ReadTreeTests.morphology)))
+
+        // and the data of every tutorial document, if they are at hand
+        let place = FileManager.default.temporaryDirectory.appendingPathComponent("tutorial-documents-check")
+        let files = (FileManager.default.enumerator(at: place, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? []).filter { $0.pathExtension == "revgui" }
+        var shown = 0
+        for document in files {
+            // (a document with the results of a run is large, and has the same data as the one without)
+            guard ((try? document.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0) < 20_000_000 else { continue }
+            guard let source = NSKeyedUnarchiver.unarchiveObject(with: try Data(contentsOf: document)) as? DataSource, let analysis = source.analyses.first else { continue }
+            keptAnalyses.append(analysis)
+            for tool in analysis.tools.compactMap({ $0 as? DataTool }) where !tool.dataMatrices.isEmpty {
+                print("INSPECTING \(document.lastPathComponent)")
+                show(tool.dataMatrices)
+                shown += tool.dataMatrices.count
+            }
+        }
+        if !files.isEmpty { print("MATRICES OF THE TUTORIAL DOCUMENTS SHOWN: \(shown) in \(files.count) documents") }
+    }
+
+    /// Opens every tutorial document as the user does, and for each of its tools the window its
+    /// buttons open (the data, the trees, the model, the settings of the analysis, the summaries
+    /// and diagnoses), to find the ones that cannot be shown. The documents that were got
+    /// through are noted in a file, so that the sweep goes on from there when it is run again.
+    func testSweepTheWindowsOfTheToolsOfTheTutorialDocuments() throws {
+        let temporary = FileManager.default.temporaryDirectory
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: temporary.appendingPathComponent("sweep-tutorial-documents").path), "Not asked for.")
+        let place = temporary.appendingPathComponent("tutorial-documents-check")
+        let files = (FileManager.default.enumerator(at: place, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? [])
+            .filter { $0.pathExtension == "revgui" }.sorted { $0.path < $1.path }
+        let progress = temporary.appendingPathComponent("sweep-tutorial-documents-done.txt")
+        var done = Set(((try? String(contentsOf: progress, encoding: .utf8)) ?? "").components(separatedBy: "\n"))
+        func pause(_ seconds: TimeInterval) { RunLoop.current.run(until: Date().addingTimeInterval(seconds)) }
+        var windowsShown = 0
+        for file in files where !done.contains(file.lastPathComponent) {
+            guard ((try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0) < 20_000_000 else { continue }
+            // (what is being opened, in a file: if the application stops, this says where)
+            try file.lastPathComponent.write(to: temporary.appendingPathComponent("sweep-tutorial-documents-at.txt"), atomically: true, encoding: .utf8)
+            let type = try NSDocumentController.shared.typeForContents(of: file)
+            let document = try Document(contentsOf: file, ofType: type)
+            document.makeWindowControllers()
+            let main = try XCTUnwrap(document.windowControllers.first as? MainWindowController)
+            main.showWindow(nil)
+            pause(0.15)
+            let canvas = try XCTUnwrap(main.canvasViewController)
+            for controller in canvas.children.compactMap({ $0 as? CanvasToolViewController }) {
+                guard let tool = controller.tool else { continue }
+                try "\(file.lastPathComponent): \(tool.name)".write(to: temporary.appendingPathComponent("sweep-tutorial-documents-at.txt"), atomically: true, encoding: .utf8)
+                let before = Set(NSApp.windows.map { ObjectIdentifier($0) })
+                switch tool {
+                case is Model: controller.modelToolWindowController.showWindow(nil)
+                case is MCMC: controller.mcmcWindowController?.showWindow(nil)
+                case is TreeSetSummary: break       // (it says in an alert that there are no trees yet)
+                default: controller.inspectorButtonClicked()
+                }
+                pause(0.15)
+                for window in NSApp.windows where !before.contains(ObjectIdentifier(window)) {
+                    windowsShown += 1
+                    window.close()
+                }
+            }
+            document.updateChangeCount(.changeCleared)
+            document.close()
+            done.insert(file.lastPathComponent)
+            try done.sorted().joined(separator: "\n").write(to: progress, atomically: true, encoding: .utf8)
+        }
+        print("WINDOWS OF THE TUTORIAL DOCUMENTS SHOWN: \(windowsShown); documents done: \(done.count - 1) of \(files.count)")
+    }
+
     func testAScriptIsReadWithTheScriptsItSources() throws {
         let folder = directory.appendingPathComponent("tutorial")
         try FileManager.default.createDirectory(at: folder.appendingPathComponent("scripts"), withIntermediateDirectories: true)
@@ -4374,6 +4490,8 @@ class ReadTreeTests: XCTestCase {
                     sampler.frameOnCanvas = NSRect(x: 480, y: middle, width: 50, height: 50)
                     // the trees the script makes of its samples after the chain: a Tree Set and its summaries
                     if let settings = model.scriptAnalysis { summaryTools = sampler.addTreeSummaryTools(for: settings) }
+                    // and the tools of a complete analysis: the sampled parameters and trees, summed up and diagnosed
+                    sampler.addSummaryAndDiagnosisTools()
                     let source = DataSource()
                     source.analyses = [analysis]
                     let data = NSKeyedArchiver.archivedData(withRootObject: source)

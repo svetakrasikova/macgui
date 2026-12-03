@@ -208,8 +208,10 @@ class MatrixViewController: NSViewController {
                 if i == 0 || i == 1 {
                     nc = numberColumns
                 } else {
-                    nc = taxonData[taxaNames[i-2]]?.count ?? 0
-                    
+                    // (for numbers, the count of the numbers, not of the letters they are written with;
+                    // and never more than the table has columns)
+                    let written = taxonData[taxaNames[i-2]] ?? ""
+                    nc = min(isContinuous ? written.split(separator: " ").count : written.count, numberColumns)
                 }
                 
                 for j in 0..<nc {

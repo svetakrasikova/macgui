@@ -1604,6 +1604,102 @@ class MCMC: DataTool {
         return tools
     }
 
+    /// Add the tools that take up what the chain samples, for a complete analysis: a Number Set
+    /// tool for the sampled parameters, with a tool that sums them up and one that diagnoses
+    /// convergence; and, if the model samples a tree, a Tree Set tool with a summary of the
+    /// trees and a tool that diagnoses their convergence. Tools that are there already (a Tree
+    /// Set and its summaries, from `addTreeSummaryTools`) are kept and put in line with the new
+    /// ones. The tools are put in columns to the right of this one, the numbers in the upper row
+    /// and the trees below, or further down where other tools are in the way. Returns the tools
+    /// that were added.
+    @discardableResult
+    func addSummaryAndDiagnosisTools() -> [ToolObject] {
+        let column: CGFloat = 100, row: CGFloat = 42, between: CGFloat = 84
+        func connect(_ from: Connectable, _ to: Connectable, _ type: ConnectorType) {
+            if let arrow = Connection(to: to, from: from, type: type) { analysis.arrows.append(arrow) }
+        }
+        /// The first of the given distances down at which the given columns to the right of a
+        /// frame are free of the other tools (those in `mine` are not counted: they are moved).
+        func freeRow(rightOf base: NSRect, columns: [CGFloat], down candidates: [CGFloat], mine: [ToolObject]) -> CGFloat {
+            let others = analysis.tools.filter { tool in tool !== self && !mine.contains { $0 === tool } }.map { $0.frameOnCanvas.insetBy(dx: -4, dy: -4) }
+            for down in candidates {
+                let wanted = columns.map { base.offsetBy(dx: $0 * column, dy: down) }
+                if wanted.allSatisfy({ frame in frame.minY >= 10 && !others.contains { $0.intersects(frame) } }) { return down }
+            }
+            return candidates.last ?? 0
+        }
+        let further: [CGFloat] = [84, 126, 168, 210, 252, 294, 336, 420, 504]
+        var added: [ToolObject] = []
+
+        // (a tree that is fixed is not sampled: there is nothing of it to sum up or to diagnose)
+        var samplesTree = false
+        if let model = self.model {
+            samplesTree = (try? ModelRevGenerator(model: model, dataDirectory: FileManager.default.temporaryDirectory, includeMoves: false).generate())?.treeVariable != nil
+        }
+        var treeSet = analysis.arrows.first(where: { $0.from === self && $0.to is TreeSet })?.to as? TreeSet
+        var summaries = treeSet.map { trees in analysis.arrows.filter { $0.from === trees }.compactMap { $0.to as? TreeSetSummary } } ?? []
+        // A Tree Set that hands its trees on to another tool (the model of a second analysis) is left where it is.
+        let treeSetIsFixed = treeSet.map { trees in analysis.arrows.contains { $0.from === trees && !($0.to is TreeSetSummary) && !($0.to is Diagnose) } } ?? false
+        var movable: [ToolObject] = summaries
+        if let trees = treeSet, !treeSetIsFixed { movable.append(trees) }
+
+        // the sampled parameters
+        if !analysis.arrows.contains(where: { $0.from === self && $0.to is NumberSet }) {
+            let down = freeRow(rightOf: frameOnCanvas, columns: [1, 2, 3], down: [-row] + further, mine: movable)
+            let numbers = NumberSet(frameOnCanvas: frameOnCanvas.offsetBy(dx: column, dy: down), analysis: analysis)
+            let summary = NumberSetSummary(frameOnCanvas: frameOnCanvas.offsetBy(dx: 2 * column, dy: down), analysis: analysis)
+            let diagnosis = NumberSetDiagnose(frameOnCanvas: frameOnCanvas.offsetBy(dx: 3 * column, dy: down), analysis: analysis)
+            analysis.tools.append(contentsOf: [numbers, summary, diagnosis])
+            connect(self, numbers, .parameterSamples)
+            connect(numbers, summary, .numberSummary)
+            connect(summary, diagnosis, .diagnosis)
+            added += [numbers, summary, diagnosis]
+        }
+
+        // the sampled trees
+        if treeSet == nil {
+            guard samplesTree else { return added }
+            let down = freeRow(rightOf: frameOnCanvas, columns: [1, 2, 3], down: [row] + further, mine: [])
+            let made = TreeSet(frameOnCanvas: frameOnCanvas.offsetBy(dx: column, dy: down), analysis: analysis)
+            analysis.tools.append(made)
+            connect(self, made, .treedata)
+            added.append(made)
+            treeSet = made
+        } else if let trees = treeSet, !treeSetIsFixed {
+            let rows = (0..<max(summaries.count, 1)).map { CGFloat($0) * between }
+            let down = ([row] + further).first { start in rows.allSatisfy { freeRow(rightOf: frameOnCanvas, columns: [1, 2, 3], down: [start + $0, .infinity], mine: movable) == start + $0 } } ?? row
+            trees.frameOnCanvas = frameOnCanvas.offsetBy(dx: column, dy: down)
+        }
+        guard let trees = treeSet else { return added }
+        // the summaries to the right of the Tree Set: the one that is diagnosed in its row, the others below it
+        // (the convergence of the trees is diagnosed from a summary of the trees themselves, not of the states on them)
+        if samplesTree, !summaries.contains(where: { !$0.kind.isOfStates }) {
+            let consensus = TreeSetSummary(frameOnCanvas: trees.frameOnCanvas.offsetBy(dx: column, dy: 0), analysis: analysis)
+            consensus.kind = .consensus
+            analysis.tools.append(consensus)
+            connect(trees, consensus, .treeSummary)
+            added.append(consensus)
+            summaries.insert(consensus, at: 0)
+        }
+        let diagnosed = summaries.first { !$0.kind.isOfStates } ?? summaries.first
+        var below: CGFloat = 0
+        for summary in summaries {
+            if summary === diagnosed {
+                summary.frameOnCanvas = trees.frameOnCanvas.offsetBy(dx: column, dy: 0)
+            } else {
+                below += between
+                summary.frameOnCanvas = trees.frameOnCanvas.offsetBy(dx: column, dy: below)
+            }
+        }
+        if samplesTree, let diagnosed = diagnosed, !diagnosed.kind.isOfStates, !analysis.arrows.contains(where: { $0.from === diagnosed && $0.to is TreeSetDiagnose }) {
+            let diagnosis = TreeSetDiagnose(frameOnCanvas: trees.frameOnCanvas.offsetBy(dx: 2 * column, dy: 0), analysis: analysis)
+            analysis.tools.append(diagnosis)
+            connect(diagnosed, diagnosis, .diagnosis)
+            added.append(diagnosis)
+        }
+        return added
+    }
+
     /// What has to be put right before the tool can run. Empty if it is ready.
     func settingsProblems() -> [String] {
         guard let model = self.model else { return ["No Model Tool is connected to its inlet."] }
