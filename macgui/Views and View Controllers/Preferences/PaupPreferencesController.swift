@@ -99,12 +99,102 @@ class PaupPreferencesController: NSViewController {
     }
 
     @IBAction func choosePushed(_ sender: Any?) {
-        PaupLocation.choose()
+        let chosen = PaupLocation.choose()
         showLocation()
+        // PAUP* is someone else's program: say how it is cited, as soon as it has been chosen
+        if chosen { PaupLocation.showAttribution() }
     }
 
     @IBAction func forgetPushed(_ sender: Any?) {
         PaupLocation.forget()
         showLocation()
+    }
+}
+
+
+/// The window that says how PAUP* is cited. It is shown when PAUP* has been chosen, under the
+/// mark of PAUP* (not that of this program, as an alert would have it), and nothing else can
+/// be done in the program until it is dismissed.
+final class PaupAttributionWindow: NSObject {
+
+    let panel: NSPanel
+    let okButton = NSButton(title: "OK", target: nil, action: nil)
+
+    override init() {
+        let width: CGFloat = 320
+        let margin: CGFloat = 22
+        panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: width, height: 300), styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+        panel.titleVisibility = .hidden
+        panel.titlebarAppearsTransparent = true
+        panel.isMovableByWindowBackground = true
+        panel.isReleasedWhenClosed = false
+        super.init()
+
+        // the mark of PAUP*, on white as it was drawn (it is dark blue, and would not show on a dark window)
+        let logo = NSImageView()
+        logo.image = NSImage(named: "PaupLogo")
+        logo.imageScaling = .scaleProportionallyUpOrDown
+        logo.setAccessibilityLabel("PAUP*")
+        let plate = NSBox()
+        plate.boxType = .custom
+        plate.borderWidth = 0
+        plate.cornerRadius = 8
+        plate.fillColor = .white
+        plate.contentViewMargins = NSSize(width: 12, height: 8)
+        plate.contentView = logo
+        let logoSize = logo.image?.size ?? NSSize(width: 327, height: 142)
+        let logoWidth: CGFloat = 190
+
+        let title = NSTextField(wrappingLabelWithString: PaupLocation.attributionTitle)
+        title.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
+        title.alignment = .center
+
+        let text = NSTextField(wrappingLabelWithString: PaupLocation.attributionText)
+        text.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        text.alignment = .center
+        text.isSelectable = true
+
+        okButton.target = self
+        okButton.action = #selector(dismiss(_:))
+        okButton.keyEquivalent = "\r"
+        okButton.controlSize = .large
+        okButton.bezelStyle = .rounded
+
+        let column = NSStackView(views: [plate, title, text, okButton])
+        column.orientation = .vertical
+        column.alignment = .centerX
+        column.spacing = 12
+        column.setCustomSpacing(16, after: plate)
+        column.setCustomSpacing(18, after: text)
+        column.edgeInsets = NSEdgeInsets(top: margin + 6, left: margin, bottom: margin, right: margin)
+        column.translatesAutoresizingMaskIntoConstraints = false
+        let content = NSView()
+        content.addSubview(column)
+        panel.contentView = content
+        NSLayoutConstraint.activate([
+            column.topAnchor.constraint(equalTo: content.topAnchor),
+            column.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            column.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            column.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            content.widthAnchor.constraint(equalToConstant: width),
+            logo.widthAnchor.constraint(equalToConstant: logoWidth),
+            logo.heightAnchor.constraint(equalToConstant: (logoWidth * logoSize.height / max(logoSize.width, 1)).rounded()),
+            title.widthAnchor.constraint(equalToConstant: width - 2 * margin),
+            text.widthAnchor.constraint(equalToConstant: width - 2 * margin),
+            okButton.widthAnchor.constraint(equalToConstant: width - 2 * margin),
+        ])
+        content.layoutSubtreeIfNeeded()
+        panel.setContentSize(content.fittingSize)
+    }
+
+    /// Show the window, and wait until it is dismissed.
+    func runModal() {
+        panel.center()
+        NSApp.runModal(for: panel)
+        panel.orderOut(nil)
+    }
+
+    @objc func dismiss(_ sender: Any?) {
+        NSApp.stopModal()
     }
 }

@@ -797,6 +797,15 @@ class DocumentTests: XCTestCase {
         XCTAssertTrue(settings.pathLabel.stringValue.hasSuffix("paup4a169"))
         XCTAssertTrue(settings.forgetButton.isEnabled)
 
+        // how PAUP* is cited is what is shown when it has been chosen
+        XCTAssertEqual(PaupLocation.attributionTitle, "Proper attribution of the PAUP* program")
+        XCTAssertEqual(PaupLocation.attributionText, "PAUP* is a separate program written by Dr. David Swofford. If you publish any analysis that uses the PAUP* tool, make certain to properly cite the program:\n\nSwofford, D. L. 2003. PAUP*. Phylogenetic Analysis Using Parsimony (and Other Methods). Version 4. Sinauer Associates, Sunderland, Massachusetts.")
+
+        // (it is shown under the mark of PAUP*)
+        XCTAssertNotNil(NSImage(named: "PaupLogo"))
+        let attribution = PaupAttributionWindow()
+        XCTAssertEqual(attribution.okButton.keyEquivalent, "\r")
+
         // Forget in Settings locks it again
         settings.forgetPushed(nil)
         XCTAssertFalse(PaupLocation.isAvailable)

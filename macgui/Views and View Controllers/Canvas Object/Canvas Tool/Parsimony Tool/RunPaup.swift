@@ -151,6 +151,19 @@ enum PaupLocation {
         }
     }
 
+    /// How PAUP* is cited.
+    static let citation = "Swofford, D. L. 2003. PAUP*. Phylogenetic Analysis Using Parsimony (and Other Methods). Version 4. Sinauer Associates, Sunderland, Massachusetts."
+
+    /// What the user is told about giving credit for PAUP*.
+    static let attributionTitle = "Proper attribution of the PAUP* program"
+    static let attributionText = "PAUP* is a separate program written by Dr. David Swofford. If you publish any analysis that uses the PAUP* tool, make certain to properly cite the program:\n\n" + citation
+
+    /// Tell the user how to give credit for PAUP*. It is shown when PAUP* has been chosen, and
+    /// nothing else can be done in the program until it is dismissed.
+    static func showAttribution() {
+        PaupAttributionWindow().runModal()
+    }
+
     /// Tell the user that the PAUP* Tool is locked, and how to unlock it.
     static func showLockedAlert() {
         let alert = NSAlert()

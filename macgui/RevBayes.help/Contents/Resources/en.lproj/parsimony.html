@@ -5,22 +5,26 @@
 <title>Parsimony Tool</title>
 <meta name="robots" content="index, anchors">
 <meta name="description" content="The Parsimony Tool searches for trees using PAUP*.">
-<meta name="keywords" content="parsimony, PAUP, heuristic search, branch and bound, exhaustive, likelihood, distance">
+<meta name="keywords" content="parsimony, PAUP, citation, cite, Swofford, heuristic search, branch and bound, exhaustive, maximum likelihood, likelihood, distance">
 <link rel="stylesheet" href="help.css">
 </head>
 <body>
 <a name="parsimony"></a>
 <div class="nav"><a href="index.html">RevBayes Help</a> &rsaquo; Parsimony Tool</div>
 <h1>Parsimony Tool</h1>
-<p class="lead">This tool searches for the best tree using the program PAUP*. Despite its name, the tool can use the likelihood and distance criteria as well as parsimony.</p>
+<p class="lead">This tool searches for the best tree using the program PAUP*. Despite its name, the tool can use the maximum likelihood and distance criteria as well as parsimony.</p>
 <p>Connect a green outlet to the green inlet of this tool. The trees that are found are passed on through the red outlet, which you would normally connect to a Tree Set Tool. Press the <b>i</b> button on the tool to open its settings.</p>
 <dl>
 <dt>Criterion</dt>
-<dd>The criterion used to decide whether one tree is better than another. The choices are parsimony, likelihood, and distance. Each one has its own options.</dd>
+<dd>The criterion used to decide whether one tree is better than another. The choices are parsimony, maximum likelihood, and distance. Each one has its own options.</dd>
 <dt>Search</dt>
 <dd>How the program looks for the best tree. The choices are a heuristic search, branch and bound, and an exhaustive search. Remember that branch and bound and the exhaustive search are guaranteed to find the best tree, but are only practical for a small number of taxa.</dd>
 </dl>
 
 <p class="note">PAUP* is not part of this program. It has to be installed on your computer for this tool to work. You tell the program where your copy of PAUP* is in the <a href="preferences.html#preferences-paup">Settings</a> window, under the PAUP* tab. You do this once. Until then the tool is locked: it is drawn faded, and you cannot drag it into the workspace.</p>
+<a name="parsimony-citation"></a>
+<h2>Citing PAUP*</h2>
+<p>If you publish an analysis that uses the PAUP* tool, you should make certain to properly cite the PAUP* program:</p>
+<p class="note">Swofford, D. L. 2003. PAUP*. Phylogenetic Analysis Using Parsimony (and Other Methods). Version 4. Sinauer Associates, Sunderland, Massachusetts.</p>
 </body>
 </html>
