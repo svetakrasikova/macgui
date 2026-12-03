@@ -63,10 +63,15 @@ class CanvasObjectView: NSView {
     
 //    MARK: - Mouse and Key Events
     
+    /// A press with Shift or Command adds the object to those that are selected, or takes it
+    /// out if it is one of them. A press without them selects the object alone.
     override func mouseDown(with event: NSEvent) {
-        let shiftKeyDown = (event.modifierFlags.rawValue &  NSEvent.ModifierFlags.shift.rawValue) != 0
-        let delegate = self.delegate
-        delegate?.setObjectViewSelected(flag: shiftKeyDown)
+        let addsToSelection = !event.modifierFlags.intersection([.shift, .command]).isEmpty
+        if addsToSelection && isSelected {
+            delegate?.viewSelected = false
+        } else {
+            delegate?.setObjectViewSelected(flag: addsToSelection)
+        }
     }
     
         

@@ -1600,6 +1600,105 @@ class MCMCToolTests: XCTestCase {
         XCTAssertEqual(treeSet.outgroup, ["Gibbon", "Orangutan"])
     }
 
+    /// A drag of one of several selected tools moves all of them; a click without a drag selects the one.
+    func testADragOfASelectedToolMovesAllTheSelectedTools() throws {
+        let first = TreeSet(frameOnCanvas: NSRect(x: 100, y: 100, width: 50, height: 50), analysis: analysis)
+        let second = NumberSet(frameOnCanvas: NSRect(x: 200, y: 160, width: 50, height: 50), analysis: analysis)
+        let third = TreeSet(frameOnCanvas: NSRect(x: 320, y: 100, width: 50, height: 50), analysis: analysis)
+        analysis.tools = [first, second, third]
+        analysis.arrows = []
+
+        let windowController = try XCTUnwrap(NSStoryboard(name: "Main", bundle: nil).instantiateController(withIdentifier: "Document Window Controller") as? MainWindowController)
+        windowController.showWindow(nil)
+        defer { windowController.close() }
+        let split = try XCTUnwrap(windowController.contentViewController as? MainSplitViewController)
+        _ = split.detailViewController.view
+        split.detailViewController.addAnalysisToCanvas(analysis: analysis)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        let window = try XCTUnwrap(windowController.window)
+        let canvas = try XCTUnwrap(split.detailViewController.canvasViewController)
+        let controllers = try [first, second, third].map { try XCTUnwrap(canvas.findVCByTool($0)) }
+        let views = try controllers.map { try XCTUnwrap($0.view as? MovingCanvasObjectView) }
+
+        func event(_ type: NSEvent.EventType, at point: NSPoint, _ flags: NSEvent.ModifierFlags = []) throws -> NSEvent {
+            return try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber,
+                                                    context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        }
+        func middle(_ view: NSView) -> NSPoint { return view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil) }
+        func selected() -> [Bool] { return controllers.map { $0.viewSelected } }
+        func origins() -> [NSPoint] { return [first, second, third].map { $0.frameOnCanvas.origin } }
+        /// (how far a step of the mouse in the window is on the canvas, which is magnified)
+        let scale = views[0].convert(NSSize(width: 1, height: 1), from: nil).width
+
+        // a click selects one; a click with Shift adds another, and a second one takes it out again
+        views[0].mouseDown(with: try event(.leftMouseDown, at: middle(views[0])))
+        views[0].mouseUp(with: try event(.leftMouseUp, at: middle(views[0])))
+        XCTAssertEqual(selected(), [true, false, false])
+        views[1].mouseDown(with: try event(.leftMouseDown, at: middle(views[1]), .shift))
+        views[1].mouseUp(with: try event(.leftMouseUp, at: middle(views[1]), .shift))
+        XCTAssertEqual(selected(), [true, true, false])
+        views[1].mouseDown(with: try event(.leftMouseDown, at: middle(views[1]), .shift))
+        views[1].mouseUp(with: try event(.leftMouseUp, at: middle(views[1]), .shift))
+        XCTAssertEqual(selected(), [true, false, false])
+        views[1].mouseDown(with: try event(.leftMouseDown, at: middle(views[1]), .command))
+        views[1].mouseUp(with: try event(.leftMouseUp, at: middle(views[1]), .command))
+        XCTAssertEqual(selected(), [true, true, false])
+
+        // a drag of one of the two, with no key held: both move by the same amount, the third stays
+        let before = origins()
+        var at = middle(views[0])
+        views[0].mouseDown(with: try event(.leftMouseDown, at: at))
+        XCTAssertEqual(selected(), [true, true, false], "the press leaves the selection as it is")
+        for _ in 0..<4 {
+            at.x += 10
+            at.y += 5
+            views[0].mouseDragged(with: try event(.leftMouseDragged, at: at))
+        }
+        views[0].mouseUp(with: try event(.leftMouseUp, at: at))
+        XCTAssertEqual(selected(), [true, true, false], "and so does the drag")
+        var after = origins()
+        XCTAssertEqual(after[0].x - before[0].x, 40 * scale, accuracy: 0.5)
+        // (up and down, the canvas scrolls under the mouse in this window, so only this is looked at: they move alike)
+        XCTAssertEqual(after[1].x - before[1].x, after[0].x - before[0].x, accuracy: 0.01)
+        XCTAssertEqual(after[1].y - before[1].y, after[0].y - before[0].y, accuracy: 0.01)
+        XCTAssertEqual(after[2], before[2])
+        XCTAssertEqual(views[1].frame.origin, second.frameOnCanvas.origin)
+
+        // at the edge of the canvas they stop together: the one on the left is at the edge, and
+        // the other is as far from it as it was
+        at = middle(views[1])
+        views[1].mouseDown(with: try event(.leftMouseDown, at: at))
+        for _ in 0..<40 {
+            at.x -= 40
+            views[1].mouseDragged(with: try event(.leftMouseDragged, at: at))
+        }
+        views[1].mouseUp(with: try event(.leftMouseUp, at: at))
+        let apart = after[1].x - after[0].x
+        after = origins()
+        XCTAssertEqual(after[0].x, 0, accuracy: 0.01)
+        XCTAssertEqual(after[1].x - after[0].x, apart, accuracy: 0.01)
+
+        // a tool that is not selected is dragged alone, and becomes the selection
+        let alone = origins()
+        at = middle(views[2])
+        views[2].mouseDown(with: try event(.leftMouseDown, at: at))
+        at.y += 20
+        views[2].mouseDragged(with: try event(.leftMouseDragged, at: at))
+        views[2].mouseUp(with: try event(.leftMouseUp, at: at))
+        XCTAssertEqual(selected(), [false, false, true])
+        XCTAssertEqual(Array(origins()[0..<2]), Array(alone[0..<2]))
+        XCTAssertNotEqual(origins()[2], alone[2])
+
+        // a click, without a drag, on one of several selected tools selects that one alone
+        views[0].mouseDown(with: try event(.leftMouseDown, at: middle(views[0]), .shift))
+        views[0].mouseUp(with: try event(.leftMouseUp, at: middle(views[0]), .shift))
+        XCTAssertEqual(selected(), [true, false, true])
+        views[0].mouseDown(with: try event(.leftMouseDown, at: middle(views[0])))
+        XCTAssertEqual(selected(), [true, false, true])
+        views[0].mouseUp(with: try event(.leftMouseUp, at: middle(views[0])))
+        XCTAssertEqual(selected(), [true, false, false])
+    }
+
     /// Clear Results empties the tools of what a run gave them, after asking, and keeps what was read from files.
     func testClearResultsEmptiesTheToolsOfARunAndKeepsWhatWasRead() throws {
         try buildGTRGamma()

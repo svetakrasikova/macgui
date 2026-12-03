@@ -355,6 +355,8 @@ class ResizableCanvasObjectView: MovingCanvasObjectView {
         
     }
     
+    override var isMovingDrag: Bool { return self.resizeDirection == nil }
+
     override func mouseDown(with event: NSEvent) {
         super.mouseDown(with: event)
         if let point = self.window?.contentView?.convert(event.locationInWindow, to: self) {
