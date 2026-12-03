@@ -475,6 +475,20 @@ class TreeSetSummary: Connectable {
 
     // MARK: - The MAP and MCC trees, made by RevBayes
 
+    /// The title of the first column that has no value in one of the samples of a file of
+    /// recorded states, if there is one.
+    class func columnWithoutState(in contents: String) -> String? {
+        let lines = contents.split(separator: "\n").filter { !$0.hasPrefix("#") }
+        guard let titles = lines.first?.split(separator: "\t", omittingEmptySubsequences: false) else { return nil }
+        for line in lines.dropFirst() {
+            let values = line.split(separator: "\t", omittingEmptySubsequences: false)
+            for (column, title) in titles.enumerated() where !title.isEmpty {
+                if column >= values.count || values[column].trimmingCharacters(in: .whitespaces).isEmpty { return String(title) }
+            }
+        }
+        return nil
+    }
+
     enum SummaryError: LocalizedError {
         case noTrees
         case failed(String)
@@ -554,6 +568,11 @@ class TreeSetSummary: Connectable {
         }
         guard let treeFile = files.first(where: { $0.lastPathComponent == MCMC.stateTreeFileName }) else {
             throw SummaryError.noStates("The tree of this model is sampled too. Summing up the states over sampled trees is not offered yet; it can be done for a tree that is read.")
+        }
+        // A sample without a state for one of the nodes: RevBayes does not check for this, and the
+        // application would stop. (It happens with the distribution dnGLHBDSP.)
+        if let missing = TreeSetSummary.columnWithoutState(in: (try? String(contentsOf: samples, encoding: .utf8)) ?? "") {
+            throw SummaryError.noStates("RevBayes recorded no state for one of the nodes (\(missing)) in at least one sample, so the tree cannot be made. This is a fault of RevBayes with the distribution of this tree, not of your analysis.")
         }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("RevBayesGUI-summary-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }

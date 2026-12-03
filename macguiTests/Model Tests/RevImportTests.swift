@@ -41,6 +41,70 @@ class RevImportTests: XCTestCase {
         return Set(try node(name).distributionParameters.compactMap { ($0 as? ModelNode)?.parameterName })
     }
 
+    // MARK: - The TensorPhylo plugin
+
+    func testTheTensorPhyloPluginIsLoadedForADistributionThatNeedsIt() throws {
+        // the lines that need the plugin
+        XCTAssertTrue(ModelRevGenerator.usesTensorPhylo(["rate ~ dnExponential(1)", "timetree ~ dnGLHBDSP(rootAge=10, lambda=l)"]))
+        XCTAssertTrue(ModelRevGenerator.usesTensorPhylo(["psi ~ dnGeneralizedLineageHeterogeneousBirthDeathProcess(originAge=10)"]))
+        XCTAssertFalse(ModelRevGenerator.usesTensorPhylo(["timetree ~ dnCDBDP(rootAge=10)", "x <- my_dnGLHBDSP(1)", "# dnGLHBDSP is in the plugin"]))
+
+        // the plugin comes with the application, for Apple Silicon and for Intel
+        let folder = try XCTUnwrap(ModelRevGenerator.tensorPhyloFolder, "the plugin is not in the application")
+        let library = folder.appendingPathComponent(ModelRevGenerator.tensorPhyloFileName)
+        XCTAssertTrue(library.path.contains(".app/Contents/Frameworks/"), library.path)
+        let load = "loadPlugin(\"TensorPhylo\", \"\(folder.path)\")"
+        XCTAssertEqual(ModelRevGenerator.tensorPhyloLines.last, load)
+        let start = try Data(contentsOf: library).prefix(8)
+        XCTAssertEqual(Array(start.prefix(4)), [0xCA, 0xFE, 0xBA, 0xBE], "a universal library")
+        XCTAssertEqual(start[start.startIndex + 7], 2, "of two architectures")
+
+        // RevBayes loads it, and again later in the same session
+        let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
+        for _ in 1...2 {
+            _ = bridge.takeOutput()
+            bridge.sendParser("clear()")
+            bridge.sendParser(load)
+            let said = bridge.takeOutput() ?? ""
+            XCTAssertFalse(said.lowercased().contains("error") || said.contains("Failed") || said.contains("not found"), said)
+        }
+
+        // a script's own line that loads the plugin (from a folder of another computer) is not part
+        // of the model: a model that does not need the plugin is written without it
+        let imported = model.readRev("loadPlugin(\"TensorPhylo\", \"/tensorphylo/build/installer/lib\")\nrate ~ dnExponential(10)\nmoves.append( mvScale(rate, weight=1.0) )\n")
+        XCTAssertTrue(imported.problems.isEmpty, imported.notesText)
+        XCTAssertNotNil(model.nodes.first { $0.parameterName == "rate" })
+        let written = try ModelRevGenerator(model: model, dataDirectory: directory).generate()
+        XCTAssertFalse(written.text.contains("loadPlugin"), written.text)
+    }
+
+    func testTheDescriptionsOfTheStatesAreNotAVariableOfTheModel() throws {
+        // (the geosse tutorial writes them to a file of labels; RevBayes does not take them as a variable of the model)
+        let script = """
+        rate ~ dnExponential(10)
+        moves.append( mvScale(rate, weight=1.0) )
+        Q := fnJC(4)
+        state_labels = Q.getStateDescriptions()
+        for (i in 1:state_labels.size()) {
+            write( (i-1), ",", state_labels[i], "\\n", file="labels.csv", append=true, separator="")
+        }
+        """
+        let imported = model.readRev(script)
+        XCTAssertTrue(imported.problems.isEmpty, imported.notesText)
+        XCTAssertNotNil(model.nodes.first { $0.parameterName == "Q" })
+        XCTAssertNil(model.nodes.first { $0.parameterName == "state_labels" })
+        let written = try ModelRevGenerator(model: model, dataDirectory: directory).generate()
+        XCTAssertFalse(written.text.contains("state_labels"), written.text)
+    }
+
+    func testASampleWithoutAStateForANodeIsNotHandedToRevBayes() {
+        // (RevBayes records no state for one node under dnGLHBDSP, and stops when it sums such samples up)
+        XCTAssertNil(TreeSetSummary.columnWithoutState(in: "Iteration\tend_1\tend_2\tend_3\n0\t1\t0\t1\n10\t1\t1\t1\n"))
+        XCTAssertEqual(TreeSetSummary.columnWithoutState(in: "Iteration\tend_1\tend_2\tend_3\n0\t1\t0\t1\n10\t1\t\t1\n"), "end_2")
+        XCTAssertEqual(TreeSetSummary.columnWithoutState(in: "Iteration\tend_1\tend_2\tend_3\n0\t1\t0\n"), "end_3")
+        XCTAssertNil(TreeSetSummary.columnWithoutState(in: ""))
+    }
+
     // MARK: - The parser
 
     func testParsingStatements() {

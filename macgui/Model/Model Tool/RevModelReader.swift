@@ -2511,6 +2511,12 @@ class RevModelReader {
                 pending[name] = Pending(value: .tree(1), frames: [], line: currentLine)
             }
         }
+        // The descriptions of the states of a rate matrix of the model: for the script to print or
+        // write to a file. They cannot be a variable of the model (RevBayes refuses that).
+        if op == "<-" || op == "=", case .call(.member(.name(let matrix), "getStateDescriptions"), let none) = value, none.isEmpty, nodes[matrix] != nil {
+            result.analysisStatements += 1
+            return
+        }
         if (op == "<-" || op == "=") && (RevModelReader.isAnalysis(value) || RevModelReader.isAnalysisTarget(expression)) {
             // the chain, or a move on several variables that is given a name
             if noteAnalysis(target: expression, value: value) {

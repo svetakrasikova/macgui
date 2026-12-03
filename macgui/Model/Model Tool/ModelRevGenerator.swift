@@ -368,6 +368,10 @@ class ModelRevGenerator {
             script.lines.append("")
         }
         script.lines.append(contentsOf: body)
+        // a distribution that is in the TensorPhylo plugin: the plugin is loaded before anything else
+        if ModelRevGenerator.usesTensorPhylo(script.lines) {
+            script.lines.insert(contentsOf: ModelRevGenerator.tensorPhyloLines + [""], at: 0)
+        }
         // any variable identifies the model; a random variable reads best
         // (not one element of a vector or matrix that is only partly filled in: RevBayes cannot take hold of the model by that)
         func isElement(_ node: ModelNode) -> Bool {
@@ -413,6 +417,46 @@ class ModelRevGenerator {
             }
         }
         return script
+    }
+
+    // MARK: - The TensorPhylo plugin
+
+    /// The distributions that are in the TensorPhylo plugin of RevBayes and not in RevBayes itself
+    /// (one distribution, by its three names).
+    static let tensorPhyloDistributions = ["dnGLHBDSP", "dnGeneralizedLineageHeterogeneousBirthDeathProcess",
+                                           "dnTimeHeterogeneousLineageHeterogeneousBirthDeathSamplingProcess"]
+
+    /// The name of the file of the plugin.
+    static let tensorPhyloFileName = "libTensorPhylo.dylib"
+
+    /// The folder of the application that the plugin is in, if it is there.
+    static var tensorPhyloFolder: URL? {
+        guard let folder = Bundle.main.privateFrameworksURL,
+              FileManager.default.fileExists(atPath: folder.appendingPathComponent(tensorPhyloFileName).path) else { return nil }
+        return folder
+    }
+
+    /// Whether any of the lines uses a distribution of the plugin.
+    static func usesTensorPhylo(_ lines: [String]) -> Bool {
+        return lines.contains { line in
+            tensorPhyloDistributions.contains { name in
+                guard let found = line.range(of: name + "(") else { return false }
+                // (not the end of a longer name)
+                guard found.lowerBound > line.startIndex else { return true }
+                let before = line[line.index(before: found.lowerBound)]
+                return !(before.isLetter || before.isNumber || before == "_")
+            }
+        }
+    }
+
+    /// The lines that load the plugin: the one that comes with the application or, if that is not
+    /// there, one the user has put where RevBayes looks by default (.plugins in the home folder).
+    static var tensorPhyloLines: [String] {
+        let comment = "# The TensorPhylo plugin, which has the distribution dnGLHBDSP"
+        if let folder = tensorPhyloFolder {
+            return [comment, "loadPlugin(\"TensorPhylo\", \(quoted(folder.path)))"]
+        }
+        return [comment, "loadPlugin(\"TensorPhylo\")"]
     }
 
     // MARK: - Names

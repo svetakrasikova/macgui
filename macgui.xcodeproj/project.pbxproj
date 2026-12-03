@@ -1083,6 +1083,7 @@
 				1411BE882203D8FB009BEE1D /* Sources */,
 				1411BE892203D8FB009BEE1D /* Frameworks */,
 				1411BE8A2203D8FB009BEE1D /* Resources */,
+				C0FFEE000000000000000003 /* Bundle TensorPhylo */,
 			);
 			buildRules = (
 			);
@@ -1227,6 +1228,22 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
 			shellScript = "\"$SRCROOT/scripts/build-revbayes.sh\"\n";
+		};
+		C0FFEE000000000000000003 /* Bundle TensorPhylo */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "Bundle TensorPhylo";
+			outputPaths = (
+				"$(BUILT_PRODUCTS_DIR)/$(FRAMEWORKS_FOLDER_PATH)/libTensorPhylo.dylib",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"$SRCROOT/scripts/build-tensorphylo.sh\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
