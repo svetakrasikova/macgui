@@ -2523,6 +2523,12 @@ class RevModelReader {
                 result.analysisStatements += 1
                 return
             }
+            // something to record put into a list of monitors: mn[mni++] = mnModel(filename="...", printgen=10)
+            if case .index = expression, case .call(.name(let monitor), let given) = value, monitor.hasPrefix("mn") {
+                noteMonitor(monitor, given)
+                result.analysisStatements += 1
+                return
+            }
             // a move put into a list of moves: moves[i++] = mvScale(x, weight=1)
             noteMove(call: value)
             result.analysisStatements += 1

@@ -97,6 +97,24 @@ class RevImportTests: XCTestCase {
         XCTAssertFalse(written.text.contains("state_labels"), written.text)
     }
 
+    func testMonitorsPutIntoAListByIndexAreRead() throws {
+        // (as the geosse and timefig tutorials write them: mn[mni++] = ...)
+        let script = """
+        rate ~ dnExponential(10)
+        mv[1] = mvScale(rate, weight=1.0)
+        mni = 1
+        mn[mni++] = mnScreen(printgen=50)
+        mn[mni++] = mnModel(printgen=20, filename="output/model.log")
+        mn[mni++] = mnFile(rate, printgen=5, filename="output/rate.log")
+        """
+        let imported = model.readRev(script)
+        XCTAssertTrue(imported.problems.isEmpty, imported.notesText)
+        let settings = try XCTUnwrap(model.scriptAnalysis)
+        XCTAssertEqual(settings.screenEvery, 50)
+        XCTAssertEqual(settings.parametersEvery, 20)
+        XCTAssertEqual(settings.customMonitors.map { $0.revName }, ["mnFile"])
+    }
+
     func testASampleWithoutAStateForANodeIsNotHandedToRevBayes() {
         // (RevBayes records no state for one node under dnGLHBDSP, and stops when it sums such samples up)
         XCTAssertNil(TreeSetSummary.columnWithoutState(in: "Iteration\tend_1\tend_2\tend_3\n0\t1\t0\t1\n10\t1\t1\t1\n"))
