@@ -1657,7 +1657,16 @@ class MCMCToolTests: XCTestCase {
         XCTAssertEqual(canvas.children.filter { $0 is ArrowViewController }.count, 3, "the arrows are still there")
         // a second time changes nothing
         let neat = analysis.tools.map { $0.frameOnCanvas }
-        XCTAssertEqual(analysis.tidyToolFrames(top: max(800, scroll.contentView.bounds.height)).map { $0.frame }, neat)
+        XCTAssertEqual(analysis.tidyToolFrames().map { $0.frame }, neat)
+        // all of it is at the bottom left of the canvas, the same place for every analysis
+        XCTAssertEqual(neat.map { $0.minY }.min() ?? 0, 30, accuracy: 0.5)
+        XCTAssertEqual(neat.map { $0.minX }.min() ?? 0, 30, accuracy: 0.5)
+        // and a window that shows the analysis anew shows that corner
+        analysisView.addAnalysisToCanvas(analysis: analysis)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertTrue(canvas.showsFirstPlace)
+        XCTAssertEqual(scroll.documentVisibleRect.origin.x, 0, accuracy: 0.5)
+        XCTAssertEqual(scroll.documentVisibleRect.origin.y, 0, accuracy: 0.5)
 
         // Undo puts every tool back, and Redo arranges them again
         let undoManager = try XCTUnwrap(canvas.undoManager)

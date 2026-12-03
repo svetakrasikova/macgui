@@ -90,6 +90,17 @@ class GenericCanvasViewController: NSViewController, NSWindowDelegate {
     /// Whether the canvas is still where it is put at first: the user has not scrolled it.
     private(set) var showsFirstPlace = true
 
+    /// The point of the canvas that is at the bottom left of the window at first, if one was asked for.
+    private(set) var firstPlace: NSPoint?
+
+    /// The canvas shows the given place, as a window does at first, until the user scrolls.
+    /// Without a place it shows its left edge and the top of its first sheet.
+    func showFirstPlace(at place: NSPoint?) {
+        firstPlace = place
+        showsFirstPlace = true
+        fitCanvasToVisibleArea()
+    }
+
     /// The user scrolled the canvas (with the trackpad, the mouse or a scroller).
     @objc private func userDidScroll(_ notification: Notification) {
         userScrolledCanvas()
@@ -154,8 +165,14 @@ class GenericCanvasViewController: NSViewController, NSWindowDelegate {
         // Until the user scrolls, the canvas shows its left edge, and at the top what it showed
         // at the top before there was a margin above: the tools are where they were in the window.
         if showsFirstPlace && !isFittingCanvas {
-            scrolledTo = NSPoint(x: 0, y: max(min(firstTop, canvasView.largestSize.height) - visible.height, 0))
-            exploredTo = NSPoint(x: visible.width, y: scrolledTo.y + visible.height)
+            if let place = firstPlace {
+                // (or the place that was asked for: where the tools of the analysis are)
+                scrolledTo = NSPoint(x: max(min(place.x, canvasView.largestSize.width - visible.width), 0),
+                                     y: max(min(place.y, canvasView.largestSize.height - visible.height), 0))
+            } else {
+                scrolledTo = NSPoint(x: 0, y: max(min(firstTop, canvasView.largestSize.height) - visible.height, 0))
+            }
+            exploredTo = NSPoint(x: scrolledTo.x + visible.width, y: scrolledTo.y + visible.height)
         }
         needed.width = max(needed.width, visible.width + margin.width, exploredTo.x + margin.width)
         needed.height = max(needed.height, visible.height + margin.height, exploredTo.y + margin.height)

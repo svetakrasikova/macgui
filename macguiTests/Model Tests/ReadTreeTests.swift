@@ -4140,6 +4140,58 @@ class ReadTreeTests: XCTestCase {
         print("DOCUMENTS COMPLETED: \(completed) of \(files.count)")
     }
 
+    /// Arranges the tools of every tutorial document that is at hand, when asked to, and writes the documents again.
+    func testNeatenTheTutorialDocuments() throws {
+        let temporary = FileManager.default.temporaryDirectory
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: temporary.appendingPathComponent("neaten-tutorial-documents").path), "Not asked for.")
+        let place = temporary.appendingPathComponent("tutorial-documents-check")
+        let files = (FileManager.default.enumerator(at: place, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? []).filter { $0.pathExtension == "revgui" }
+        var neatened = 0, report = ""
+        for file in files.sorted(by: { $0.path < $1.path }) {
+            guard let source = NSKeyedUnarchiver.unarchiveObject(with: try Data(contentsOf: file)) as? DataSource else { report += "\(file.lastPathComponent)\tNOT READ\n"; continue }
+            var notes: [String] = []
+            for analysis in source.analyses {
+                keptAnalyses.append(analysis)
+                let counts = (analysis.tools.count, analysis.arrows.count)
+                for (tool, frame) in analysis.tidyToolFrames() { tool.frameOnCanvas = frame }
+                XCTAssertEqual(analysis.tools.count, counts.0)
+                XCTAssertEqual(analysis.arrows.count, counts.1)
+                let boxes = analysis.tools.filter { !($0 is Loop) }.map { $0.frameOnCanvas }
+                var all = NSRect.null
+                for frame in analysis.tools.map({ $0.frameOnCanvas }) { all = all.union(frame) }
+                if boxes.indices.contains(where: { i in boxes.indices.contains { j in j > i && boxes[i].intersects(boxes[j]) } }) { notes.append("TOOLS OVERLAP") }
+                // every arrow goes from left to right
+                if analysis.arrows.contains(where: { $0.from.frameOnCanvas.minX >= $0.to.frameOnCanvas.minX }) { notes.append("ARROW NOT LEFT TO RIGHT") }
+                if !analysis.tools.isEmpty && (abs(all.minX - 30) > 0.5 || abs(all.minY - 30) > 0.5) { notes.append("NOT AT THE CORNER \(all.origin)") }
+                notes.append("\(analysis.tools.count) tools \(Int(all.width)) x \(Int(all.height))")
+            }
+            try NSKeyedArchiver.archivedData(withRootObject: source).write(to: file)
+            neatened += 1
+            report += "\(file.lastPathComponent)\t\(notes.joined(separator: "\t"))\n"
+        }
+        try report.write(to: temporary.appendingPathComponent("neaten-tutorial-documents-report.txt"), atomically: true, encoding: .utf8)
+        print("DOCUMENTS NEATENED: \(neatened) of \(files.count)")
+
+        // pictures of two of them as a window first shows them, to look at
+        for name in ["coalescent__mcmc_heterochronous_SkyfishAC", "ctmc__mcmc_GTR"] {
+            guard let file = files.first(where: { $0.deletingPathExtension().lastPathComponent == name }) else { continue }
+            let document = try Document(contentsOf: file, ofType: try NSDocumentController.shared.typeForContents(of: file))
+            document.makeWindowControllers()
+            let main = try XCTUnwrap(document.windowControllers.first as? MainWindowController)
+            main.showWindow(nil)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+            if let view = main.window?.contentView, let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                view.cacheDisplay(in: view.bounds, to: bitmap)
+                try? bitmap.representation(using: .png, properties: [:])?.write(to: temporary.appendingPathComponent("neatened-\(name).png"))
+            }
+            let canvas = try XCTUnwrap(main.canvasViewController)
+            let seen = try XCTUnwrap(canvas.canvasView.enclosingScrollView).documentVisibleRect
+            XCTAssertEqual(seen.origin.x, 0, accuracy: 0.5, "the window shows the bottom left corner of the workspace")
+            XCTAssertEqual(seen.origin.y, 0, accuracy: 0.5)
+            document.close()
+        }
+    }
+
     /// The inspector of a Read Data tool shows every kind of data, also numbers of which there is
     /// one for each taxon (written with several letters, but one column of the table).
     func testTheInspectorShowsDataOfNumbers() throws {

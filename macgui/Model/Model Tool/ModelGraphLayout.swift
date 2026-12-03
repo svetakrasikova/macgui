@@ -476,15 +476,18 @@ extension Model {
 
 extension Analysis {
 
+    /// How far the tidy arrangement is from the left and the bottom edge of the canvas.
+    static let tidyMargin: CGFloat = 30
+
     /// A tidy arrangement of the tools of the analysis: where each tool and loop goes.
     ///
     /// The tools that are connected are in columns from left to right, in the order the data
     /// goes through them, with as few crossing arrows as can be found; a loop is drawn around
-    /// the tools that are in it. The tools that have no arrows are in a row below. The top left
-    /// corner of it all is near the left edge of the canvas and near `top`, the top of what a
-    /// window first shows of the canvas; if it is too tall for that, it starts at the bottom.
-    func tidyToolFrames(top: CGFloat) -> [(tool: ToolObject, frame: NSRect)] {
-        let gapInColumn: CGFloat = 45, gapBetweenColumns: CGFloat = 10, gapAboveLooseRow: CGFloat = 55, margin: CGFloat = 30
+    /// the tools that are in it. The tools that have no arrows are in a row below. All of it is
+    /// at the bottom left of the canvas, which is the corner of the canvas that does not move:
+    /// the same place for every analysis.
+    func tidyToolFrames() -> [(tool: ToolObject, frame: NSRect)] {
+        let gapInColumn: CGFloat = 45, gapBetweenColumns: CGFloat = 10, gapAboveLooseRow: CGFloat = 55, margin = Analysis.tidyMargin
         let loops = tools.compactMap { $0 as? Loop }
         let boxes = tools.filter { !($0 is Loop) }
         func isInTheGraph(_ tool: ToolObject) -> Bool {
@@ -541,9 +544,7 @@ extension Analysis {
         var box = NSRect.null
         for frame in frames.values { box = box.union(frame) }
         guard !box.isNull else { return [] }
-        let dx = margin - box.minX
-        var dy = (top - margin) - box.maxY
-        if box.minY + dy < margin { dy = margin - box.minY }
+        let dx = margin - box.minX, dy = margin - box.minY
         return tools.compactMap { tool in
             guard let frame = frames[ObjectIdentifier(tool)] else { return nil }
             return (tool, NSRect(x: (frame.minX + dx).rounded(), y: (frame.minY + dy).rounded(), width: frame.width, height: frame.height))

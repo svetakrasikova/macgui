@@ -35,6 +35,12 @@ class CanvasViewController: GenericCanvasViewController {
         
         didSet{
             reset()
+            // A window first shows the tools of its analysis, with the bottom left corner of
+            // them at the bottom left of the window. (Where they are when the analysis is
+            // shown: the view does not follow tools that are put on the workspace later.)
+            var box = NSRect.null
+            for tool in analysis?.tools ?? [] { box = box.union(tool.frameOnCanvas) }
+            showFirstPlace(at: box.isNull ? nil : NSPoint(x: max(box.minX - Analysis.tidyMargin, 0), y: max(box.minY - Analysis.tidyMargin, 0)))
         }
     }
     
@@ -123,9 +129,7 @@ class CanvasViewController: GenericCanvasViewController {
     @discardableResult
     func neatenWorkspace() -> Bool {
         guard let analysis = analysis, canNeaten else { return false }
-        let visible = scrollView?.contentView.bounds.size ?? .zero
-        let top = max(GenericCanvasViewController.minimumCanvasSide, visible.height)
-        setToolFrames(analysis.tidyToolFrames(top: top), actionName: "Neaten Workspace")
+        setToolFrames(analysis.tidyToolFrames(), actionName: "Neaten Workspace")
         goHome()
         return true
     }

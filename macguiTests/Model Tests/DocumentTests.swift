@@ -529,8 +529,14 @@ class DocumentTests: XCTestCase {
         XCTAssertEqual(scroll.contentView.bounds.minX, canvasVC.canvasView.frame.minX, accuracy: 0.5, "the left edge of the paper is at the left edge of the window")
         // the paper goes on past what is seen by half of it, to the right and upward: there is empty canvas to scroll to both ways
         XCTAssertEqual(canvasVC.canvasView.frame.width, scroll.contentView.bounds.width * 1.5, accuracy: 1.5, "half a window more to the right")
-        XCTAssertEqual(canvasVC.canvasView.frame.height, max(800, scroll.contentView.bounds.height) + scroll.contentView.bounds.height * 0.5, accuracy: 1.5, "half a window more above")
-        XCTAssertEqual(scroll.documentVisibleRect.maxY, max(800, scroll.contentView.bounds.height), accuracy: 1, "what is at the top of the window is what was there without the margin, as in a new document")
+        // A window first shows the tools of its analysis, the bottom left corner of them at the bottom left
+        // of the window; with no tools, the top of the first sheet. Above what is seen there is half a window more.
+        var toolsBox = NSRect.null
+        for tool in document.analysis.tools { toolsBox = toolsBox.union(tool.frameOnCanvas) }
+        let seenHeight = scroll.contentView.bounds.height
+        let firstY = toolsBox.isNull ? max(800, seenHeight) - seenHeight : max(toolsBox.minY - 30, 0)
+        XCTAssertEqual(scroll.documentVisibleRect.minY, firstY, accuracy: 1, "where the window first shows the workspace")
+        XCTAssertGreaterThanOrEqual(canvasVC.canvasView.frame.height, firstY + seenHeight * 1.5 - 1.5, "half a window more above")
         XCTAssertTrue(canvasVC.showsFirstPlace)
         XCTAssertGreaterThan(canvasVC.canvasView.frame.width, 1100, "wider than the 800 points it started with")
         // where the user has scrolled to is kept when the window changes size
