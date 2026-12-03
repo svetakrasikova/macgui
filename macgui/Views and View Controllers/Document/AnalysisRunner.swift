@@ -108,6 +108,56 @@ struct AnalysisCheck {
 
     var errors: [AnalysisIssue] { return issues.filter { $0.isError } }
 
+    // MARK: - Clearing the results
+
+    /// The tools that hold results of a run of the MCMC and Parsimony tools, with what each
+    /// holds: Clear Results empties these. Data, trees and numbers that were read from files
+    /// are not results, and neither are the trees a Tree Set has from a Read Tree tool.
+    static func resultsToClear(in analysis: Analysis) -> [(tool: ToolObject, holds: String)] {
+        func count(_ n: Int, _ one: String, _ many: String) -> String {
+            return n == 1 ? "1 \(one)" : "\(n) \(many)"
+        }
+        var list: [(tool: ToolObject, holds: String)] = []
+        for tool in analysis.tools {
+            switch tool {
+            case let search as Parsimony:
+                if !search.trees.isEmpty { list.append((search, count(search.trees.count, "tree", "trees"))) }
+            case let numbers as NumberSet:
+                if !numbers.traces.isEmpty { list.append((numbers, "samples of " + count(numbers.traces.count, "parameter", "parameters"))) }
+            case let treeSet as TreeSet:
+                // the trees it would keep are those of the tools that hold their own
+                let kept = analysis.arrows.filter { $0.to === treeSet }.compactMap { $0.from as? DataTool }
+                    .filter { !($0 is MCMC || $0 is Parsimony) }.reduce(0) { $0 + $1.trees.count }
+                let lost = treeSet.trees.count - kept
+                if isFedByARun(treeSet, in: analysis) && lost > 0 { list.append((treeSet, count(lost, "tree", "trees"))) }
+            default:
+                break
+            }
+        }
+        return list
+    }
+
+    private static func isFedByARun(_ treeSet: TreeSet, in analysis: Analysis) -> Bool {
+        return analysis.arrows.contains { $0.to === treeSet && ($0.from is MCMC || $0.from is Parsimony) }
+    }
+
+    /// Empties the tools of the results of a run, as the start of a run does. What was read
+    /// from files stays.
+    static func clearResults(in analysis: Analysis) {
+        for tool in analysis.tools {
+            switch tool {
+            case let mcmc as MCMC: mcmc.clearResults()
+            case let numbers as NumberSet: numbers.traces = []
+            case let search as Parsimony: search.clearResults()
+            default: break
+            }
+        }
+        for case let treeSet as TreeSet in analysis.tools where isFedByARun(treeSet, in: analysis) {
+            treeSet.emptyForRun { $0 is MCMC || $0 is Parsimony }
+        }
+        for case let loop as Loop in analysis.tools { loop.runState = .idle }
+    }
+
     /// The tools that hold results a run would replace, with what each holds:
     /// the tools that are run and have results from an earlier run, and the
     /// tools that collect the samples of those.

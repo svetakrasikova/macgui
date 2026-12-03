@@ -1600,6 +1600,72 @@ class MCMCToolTests: XCTestCase {
         XCTAssertEqual(treeSet.outgroup, ["Gibbon", "Orangutan"])
     }
 
+    /// Clear Results empties the tools of what a run gave them, after asking, and keeps what was read from files.
+    func testClearResultsEmptiesTheToolsOfARunAndKeepsWhatWasRead() throws {
+        try buildGTRGamma()
+        let treeSet = TreeSet(frameOnCanvas: frame, analysis: analysis)
+        let numbers = NumberSet(frameOnCanvas: frame, analysis: analysis)
+        let readTree = ReadTree(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools += [treeSet, numbers, readTree]
+        analysis.arrows.append(try XCTUnwrap(Connection(to: treeSet, from: mcmc, type: .treedata)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: treeSet, from: readTree, type: .treedata)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: numbers, from: mcmc, type: .parameterSamples)))
+
+        let windowController = try XCTUnwrap(NSStoryboard(name: "Main", bundle: nil).instantiateController(withIdentifier: "Document Window Controller") as? MainWindowController)
+        windowController.showWindow(nil)
+        defer { windowController.close() }
+        let split = try XCTUnwrap(windowController.contentViewController as? MainSplitViewController)
+        _ = split.detailViewController.view
+        split.detailViewController.addAnalysisToCanvas(analysis: analysis)
+        let item = NSMenuItem(title: "Clear Results", action: #selector(MainWindowController.clearResults(_:)), keyEquivalent: "")
+
+        // the Analysis menu has the item
+        let menu = try XCTUnwrap(NSApp.mainMenu?.item(withTitle: "Analysis")?.submenu)
+        XCTAssertTrue(menu.items.contains { $0.action == #selector(MainWindowController.clearResults(_:)) })
+
+        // a tree that was read is not a result: nothing to clear, and the item is not offered
+        let read = try Tree(newickString: "((A:1,B:1):1,(C:1,D:1):1);")
+        readTree.trees = [read]
+        treeSet.trees = [read]
+        XCTAssertTrue(AnalysisCheck.resultsToClear(in: analysis).isEmpty)
+        XCTAssertFalse(windowController.validateUserInterfaceItem(item))
+        windowController.clearResults(nil)
+        XCTAssertNil(windowController.clearAlert)
+
+        // results of a run
+        numbers.traces = [ParameterTrace(name: "alpha", runs: [[1, 2, 3]])]
+        treeSet.trees = [read, try Tree(newickString: "((A:1,C:1):1,(B:1,D:1):1);"), try Tree(newickString: "((A:1,D:1):1,(B:1,C:1):1);")]
+        let held = AnalysisCheck.resultsToClear(in: analysis)
+        XCTAssertEqual(held.count, 2)
+        XCTAssertTrue(held.contains { $0.tool === treeSet && $0.holds == "2 trees" }, "\(held.map { $0.holds })")
+        XCTAssertTrue(held.contains { $0.tool === numbers && $0.holds == "samples of 1 parameter" })
+        XCTAssertTrue(windowController.validateUserInterfaceItem(item))
+
+        // it asks first, naming the tools; Cancel leaves everything
+        windowController.clearResults(nil)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        let question = try XCTUnwrap(windowController.clearAlert)
+        XCTAssertTrue(question.informativeText.contains("2 trees"), question.informativeText)
+        XCTAssertTrue(question.informativeText.contains("samples of 1 parameter"), question.informativeText)
+        XCTAssertEqual(question.buttons.map { $0.title }, ["Clear Results", "Cancel"])
+        question.buttons[1].performClick(nil)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        XCTAssertNil(windowController.clearAlert)
+        XCTAssertEqual(treeSet.trees.count, 3)
+        XCTAssertEqual(numbers.traces.count, 1)
+
+        // Clear Results: the samples are gone, the tree that was read is still in the Tree Set and in its tool
+        windowController.clearResults(nil)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        try XCTUnwrap(windowController.clearAlert).buttons[0].performClick(nil)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        XCTAssertTrue(numbers.traces.isEmpty)
+        XCTAssertEqual(treeSet.trees.count, 1)
+        XCTAssertEqual(readTree.trees.count, 1)
+        XCTAssertTrue(AnalysisCheck.resultsToClear(in: analysis).isEmpty)
+        XCTAssertFalse(windowController.validateUserInterfaceItem(item))
+    }
+
     /// A check says how it came out; a run that would replace results asks first.
     func testCheckGivesFeedbackAndRunWarnsBeforeReplacingResults() throws {
         try buildGTRGamma()
@@ -1790,7 +1856,7 @@ class MCMCToolTests: XCTestCase {
             if index > 0 { XCTAssertGreaterThan(frame.minX, frames[index - 1].maxX, "tool \(index) is not to the right of the one before") }
         }
         let menu = try XCTUnwrap(NSApp.mainMenu?.item(withTitle: "Analysis")?.submenu)
-        XCTAssertEqual(menu.items.map { $0.title }, ["Check Analysis", "Run Analysis", "Stop Analysis"])
+        XCTAssertEqual(menu.items.map { $0.title }, ["Check Analysis", "Run Analysis", "Stop Analysis", "", "Clear Results\u{2026}"])
     }
 
     /// The magnifying glass on a tool is shown when the tool has something to

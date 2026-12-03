@@ -235,14 +235,18 @@ class TreeSet: DataTool {
     /// Start afresh for a run of the analysis: the trees that tools of the run gave before are
     /// dropped, whatever is known of where they came from. The trees of tools that hold their
     /// own (a Read Tree tool) are taken from those tools again.
-    func emptyForRun() {
+    ///
+    /// `isEmptied` says of which tools the trees are dropped. Without it, they are the tools that
+    /// make trees when they are run.
+    func emptyForRun(isEmptied: ((DataTool) -> Bool)? = nil) {
         let feeders = analysis.arrows.filter { $0.to === self }.compactMap { $0.from as? DataTool }
+        let isEmptied = isEmptied ?? { $0 is MCMC || $0 is Parsimony || $0 is Simulate }
         trees = []
         treeSourcesMap = []
         traces = []
         sources = []
         for feeder in feeders {
-            let held = (feeder is MCMC || feeder is Parsimony || feeder is Simulate) ? [] : feeder.trees
+            let held = isEmptied(feeder) ? [] : feeder.trees
             trees.append(contentsOf: held)
             addTreeSource(tool: feeder, key: feeder.description, count: held.count)
         }

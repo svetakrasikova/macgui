@@ -232,25 +232,53 @@ class PreferencesManager {
     
     func registerDefaultPreferences() {
         userDefaults.register(defaults: self.preferences)
-        storeDefaultColorSettings()
+        // (only the colours that have no value yet: a colour that was saved is kept when the
+        // application is opened again)
+        storeDefaultColorSettings(replacingSaved: false)
     }
     
-    func storeDefaultColorSettings() {
-        userDefaults.set(NSColor.white, forKey: PreferenceKey.modelCanvasBackgroundColor.rawValue)
-        userDefaults.set(NSColor.gray, forKey: PreferenceKey.mainCanvasLoopBorderColor.rawValue)
-        userDefaults.set(NSColor.gray, forKey: PreferenceKey.modelCanvasNodeBorderColor.rawValue)
-        userDefaults.set(NSColor.gray, forKey: PreferenceKey.modelCanvasArrowColor.rawValue)
-        userDefaults.set(NSColor.yellow, forKey: PreferenceKey.modelCanvasClampedNodeColor.rawValue)
-        userDefaults.set(NSColor.white, forKey: PreferenceKey.mainCanvasBackgroundColor.rawValue)
-        userDefaults.set(NSColor.systemGray, forKey: PreferenceKey.mainCanvasGridColor.rawValue)
-        userDefaults.set(NSColor.systemGray, forKey: PreferenceKey.canvasToolSelectionColor.rawValue)
-        userDefaults.set(NSColor.gray, forKey: PreferenceKey.canvasLoopBackgroundColor.rawValue)
+    /// The original colours.
+    static let defaultColors: [(key: PreferenceKey, color: NSColor)] = [
+        (.modelCanvasBackgroundColor, .white),
+        (.mainCanvasLoopBorderColor, .gray),
+        (.modelCanvasNodeBorderColor, .gray),
+        (.modelCanvasArrowColor, .gray),
+        (.modelCanvasClampedNodeColor, .yellow),
+        (.mainCanvasBackgroundColor, .white),
+        (.mainCanvasGridColor, .systemGray),
+        (.canvasToolSelectionColor, .systemGray),
+        (.canvasLoopBackgroundColor, .gray),
+    ]
+
+    /// Sets the colours to the original ones: all of them, or only those that have no value.
+    func storeDefaultColorSettings(replacingSaved: Bool = true) {
+        for (key, color) in PreferencesManager.defaultColors {
+            if replacingSaved || userDefaults.color(forKey: key.rawValue) == nil {
+                userDefaults.set(color, forKey: key.rawValue)
+            }
+        }
     }
     
 
     
+    /// The settings that can be changed in the Settings window, noted as they are now. Cancel
+    /// in that window puts them back.
+    func noteSettingsForCancel() {
+        cachedPreferences = [:]
+        let colours: [PreferenceKey] = [.mainCanvasBackgroundColor, .mainCanvasGridColor, .mainCanvasLoopBorderColor, .canvasLoopBackgroundColor,
+                                        .canvasToolSelectionColor, .modelCanvasBackgroundColor, .modelCanvasArrowColor,
+                                        .modelCanvasClampedNodeColor, .modelCanvasNodeBorderColor]
+        for key in colours {
+            if let colour = userDefaults.color(forKey: key.rawValue) { cachedPreferences[key.rawValue] = colour }
+        }
+        for key in preferences.keys {
+            if let value = userDefaults.object(forKey: key) { cachedPreferences[key] = value }
+        }
+    }
+
     @objc func willChangePreferences(notification: Notification) {
-        if let userInfo = notification.userInfo as? [String: String], let key = userInfo["key"] {
+        // (a value that is noted already is the one from before the changes; it is kept)
+        if let userInfo = notification.userInfo as? [String: String], let key = userInfo["key"], cachedPreferences[key] == nil {
             switch key {
             case PreferenceKey.mainCanvasBackgroundColor.rawValue:
                 self.cachedPreferences[key] = mainCanvasBackroundColor
@@ -298,6 +326,7 @@ class PreferencesManager {
                 userDefaults.set(value, forKey: key)
             }
         }
+        cachedPreferences = [:]
         NotificationCenter.default.post(name: UserDefaults.didChangeNotification,
                                         object: self)
     }

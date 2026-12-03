@@ -34,6 +34,101 @@ class DocumentTests: XCTestCase {
     }
 
     /// A sheet has its help button among its own buttons, opening a page that is in the book.
+    func testTheMenusHaveNoTabItemsAndTheFormatMenuIsForTheNotebook() throws {
+        // windows are not put together as tabs, so the system adds no tab items to the menus
+        XCTAssertFalse(NSWindow.allowsAutomaticWindowTabbing)
+        let mainMenu = try XCTUnwrap(NSApp.mainMenu)
+        func titles(_ menu: NSMenu) -> [String] {
+            return menu.items.flatMap { [$0.title] + ($0.submenu.map(titles) ?? []) }
+        }
+        for title in titles(mainMenu) {
+            let isOfTabs = title.contains("Tab Bar") || title.contains("Tabs") || title.hasSuffix(" Tab") || title.contains("Tab to")
+            XCTAssertFalse(isOfTabs, "the menus have the item \(title)")
+        }
+
+        // the Format menu is for a Notebook window only
+        XCTAssertFalse(AppDelegate.formatMenuIsFor(nil))
+        XCTAssertFalse(AppDelegate.formatMenuIsFor(NSWindow()))
+        let notebook = NotebookWindowController(window: NSWindow())
+        XCTAssertTrue(AppDelegate.formatMenuIsFor(notebook.window))
+
+        // disabled, no item of it can be chosen, at any depth; enabled, the items are again
+        // enabled or not by what the text view can do
+        let format = try XCTUnwrap(mainMenu.item(withTitle: "Format"))
+        func items(_ menu: NSMenu) -> [NSMenuItem] {
+            return menu.items.flatMap { [$0] + ($0.submenu.map(items) ?? []) }
+        }
+        func menus(_ item: NSMenuItem) -> [NSMenu] {
+            guard let menu = item.submenu else { return [] }
+            return [menu] + menu.items.flatMap(menus)
+        }
+        let all = items(try XCTUnwrap(format.submenu)).filter { !$0.isSeparatorItem }
+        XCTAssertGreaterThan(all.count, 30)
+        AppDelegate.setFormatMenu(format, enabled: false)
+        XCTAssertFalse(format.isEnabled)
+        XCTAssertTrue(all.allSatisfy { !$0.isEnabled })
+        XCTAssertTrue(menus(format).allSatisfy { !$0.autoenablesItems })
+        AppDelegate.setFormatMenu(format, enabled: true)
+        XCTAssertTrue(format.isEnabled)
+        XCTAssertTrue(menus(format).allSatisfy { $0.autoenablesItems })
+        // (as it is when no Notebook is open)
+        (NSApp.delegate as? AppDelegate)?.updateFormatMenu()
+    }
+
+    func testRestoreInSettingsKeepsTheWindowOpenAndCancelUndoesIt() throws {
+        let manager = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.preferencesManager)
+        let before = manager.mainCanvasBackroundColor
+        let gridBefore = manager.mainCanvasGridColor
+        defer {
+            manager.mainCanvasBackroundColor = before
+            manager.mainCanvasGridColor = gridBefore
+            manager.cachedPreferences = [:]
+        }
+        manager.mainCanvasBackroundColor = NSColor.red
+        manager.mainCanvasGridColor = NSColor.blue
+
+        let storyboard = NSStoryboard(name: "Preferences", bundle: Bundle(for: PreferencesViewController.self))
+        let controller = try XCTUnwrap(storyboard.instantiateController(withIdentifier: "Preferences") as? PreferencesViewController)
+        let window = NSWindow(contentViewController: controller)
+        window.isReleasedWhenClosed = false
+        window.orderFront(nil)
+        defer { window.close() }
+        let button = NSButton()
+
+        // Restore: the original values, and the window is still there
+        controller.restorePreferencesPushed(button)
+        XCTAssertTrue(window.isVisible)
+        XCTAssertEqual(manager.mainCanvasBackroundColor, NSColor.white)
+        XCTAssertEqual(manager.mainCanvasGridColor, NSColor.systemGray)
+
+        // a change after Restore, then Cancel: as it was when the window was opened
+        manager.mainCanvasGridColor = NSColor.green
+        controller.cancelPushed(button)
+        XCTAssertFalse(window.isVisible)
+        XCTAssertEqual(manager.mainCanvasBackroundColor, NSColor.red)
+        XCTAssertEqual(manager.mainCanvasGridColor, NSColor.blue)
+
+        // Restore and then Save: the original values are kept, and the window closes
+        let again = try XCTUnwrap(storyboard.instantiateController(withIdentifier: "Preferences") as? PreferencesViewController)
+        let second = NSWindow(contentViewController: again)
+        second.isReleasedWhenClosed = false
+        second.orderFront(nil)
+        defer { second.close() }
+        again.restorePreferencesPushed(button)
+        again.savePushed(button)
+        XCTAssertFalse(second.isVisible)
+        XCTAssertEqual(manager.mainCanvasBackroundColor, NSColor.white)
+        XCTAssertTrue(manager.cachedPreferences.isEmpty)
+
+        // a colour that was saved is kept when the application is opened again (when the settings
+        // are made ready, as at launch); a colour that has no value gets the original one
+        manager.mainCanvasBackroundColor = NSColor.red
+        UserDefaults.standard.removeObject(forKey: PreferenceKey.mainCanvasGridColor.rawValue)
+        manager.registerDefaultPreferences()
+        XCTAssertEqual(manager.mainCanvasBackroundColor, NSColor.red)
+        XCTAssertEqual(manager.mainCanvasGridColor, NSColor.systemGray)
+    }
+
     func testTheSheetsHaveHelpButtonsOfTheirOwn() throws {
         let inBook = HelpButton.anchorsInBook
         func anchor(_ controller: NSWindowController) throws -> String {

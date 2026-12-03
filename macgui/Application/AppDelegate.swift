@@ -16,6 +16,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     let coreBridge: CoreBridge = CoreBridge()
     let preferencesManager = PreferencesManager()
 
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // The windows of this app are not put together as tabs. (With this off, the system does
+        // not add Show Tab Bar, Show All Tabs and the other tab items to the View and Window menus.)
+        NSWindow.allowsAutomaticWindowTabbing = false
+    }
+
     func applicationDidFinishLaunching(_ aNotification: Notification) {
         UNUserNotificationCenter.current().delegate = self
         // (the help book is made known to the system's help service, for the search field of the Help menu)
@@ -23,6 +29,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         HelpButton.takeOverHelpMenu()
         HelpButton.watchWindows()
         addAnalysisMenu()
+        watchWindowsForTheFormatMenu()
         coreBridge.startCore()
         // read what RevBayes offers for building models now, so that the first
         // Model Tool opens without a pause
@@ -41,10 +48,56 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(withTitle: "Check Analysis", action: #selector(MainWindowController.checkAnalysis(_:)), keyEquivalent: "k")
         menu.addItem(withTitle: "Run Analysis", action: #selector(MainWindowController.runAnalysis(_:)), keyEquivalent: "r")
         menu.addItem(withTitle: "Stop Analysis", action: #selector(MainWindowController.stopAnalysis(_:)), keyEquivalent: ".")
+        menu.addItem(NSMenuItem.separator())
+        menu.addItem(withTitle: "Clear Results\u{2026}", action: #selector(MainWindowController.clearResults(_:)), keyEquivalent: "")
         let item = NSMenuItem(title: "Analysis", action: nil, keyEquivalent: "")
         item.submenu = menu
         // before the Window and Help menus
         mainMenu.insertItem(item, at: max(mainMenu.numberOfItems - 2, 1))
+    }
+
+    // MARK: - The Format menu
+
+    /// The Format menu (fonts, alignment and so on) is for the text of the Notebook, which is the
+    /// only place where text with styles is written. It is enabled while a Notebook window is the
+    /// key window and disabled otherwise.
+    func watchWindowsForTheFormatMenu() {
+        let center = NotificationCenter.default
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification, NSWindow.willCloseNotification] {
+            center.addObserver(self, selector: #selector(keyWindowChanged(_:)), name: name, object: nil)
+        }
+        updateFormatMenu()
+    }
+
+    /// (After the turn of the run loop, since the new key window is not known yet when the old one resigns.)
+    @objc func keyWindowChanged(_ notification: Notification) {
+        DispatchQueue.main.async { self.updateFormatMenu() }
+    }
+
+    func updateFormatMenu() {
+        guard let item = NSApp.mainMenu?.item(withTitle: "Format") else { return }
+        AppDelegate.setFormatMenu(item, enabled: AppDelegate.formatMenuIsFor(NSApp.keyWindow))
+    }
+
+    /// True for a Notebook window.
+    static func formatMenuIsFor(_ window: NSWindow?) -> Bool {
+        return window?.windowController is NotebookWindowController
+    }
+
+    /// Enables or disables the Format menu and every item in it. When it is enabled, each item is
+    /// again enabled or not by what the text view can do; when it is disabled, no item is, so
+    /// that the key equivalents (Command-B and the others) do nothing either.
+    static func setFormatMenu(_ item: NSMenuItem, enabled: Bool) {
+        item.isEnabled = enabled
+        guard let menu = item.submenu else { return }
+        menu.autoenablesItems = enabled
+        for inner in menu.items where !inner.isSeparatorItem {
+            if inner.submenu != nil {
+                setFormatMenu(inner, enabled: enabled)
+            } else {
+                inner.isEnabled = enabled
+            }
+        }
     }
 
 

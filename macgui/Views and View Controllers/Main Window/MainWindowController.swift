@@ -161,6 +161,31 @@ class MainWindowController: NSWindowController, NSWindowDelegate, NSUserInterfac
         }
     }
     
+    /// The question that is being asked before the results are cleared, if one is.
+    private(set) var clearAlert: NSAlert?
+
+    /// Empty the tools of the results of a run, after asking. What was read from files stays.
+    @IBAction func clearResults(_ sender: Any?) {
+        guard runner?.isRunning != true, clearAlert == nil, overwriteAlert == nil, let window = self.window else { return }
+        let analysis = activeAnalysis
+        let held = AnalysisCheck.resultsToClear(in: analysis)
+        guard !held.isEmpty else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Clear the results of the analysis?"
+        let lines = held.map { "\u{2022} \($0.tool.descriptiveName): \($0.holds)" }.joined(separator: "\n")
+        alert.informativeText = "These tools will lose their contents:\n\n\(lines)\n\nData, trees and numbers that were read from files are kept. You cannot undo this. To keep the results, cancel and use File \u{25B8} Duplicate first."
+        alert.addButton(withTitle: "Clear Results")
+        alert.addButton(withTitle: "Cancel")
+        clearAlert = alert
+        alert.beginSheetModal(for: window) { [weak self] response in
+            self?.clearAlert = nil
+            guard response == .alertFirstButtonReturn else { return }
+            AnalysisCheck.clearResults(in: analysis)
+            (self?.document as? NSDocument)?.updateChangeCount(.changeDone)
+        }
+    }
+
     /// Stop a running analysis after the step it is on.
     @IBAction func stopAnalysis(_ sender: Any?) {
         runner?.stop()
@@ -171,6 +196,7 @@ class MainWindowController: NSWindowController, NSWindowDelegate, NSUserInterfac
         let isRunning = runner?.isRunning == true
         switch item.action {
         case #selector(runAnalysis(_:)), #selector(checkAnalysis(_:)): return !isRunning
+        case #selector(clearResults(_:)): return !isRunning && !AnalysisCheck.resultsToClear(in: activeAnalysis).isEmpty
         case #selector(stopAnalysis(_:)): return isRunning
         default: return true
         }
