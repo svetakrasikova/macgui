@@ -513,6 +513,55 @@ extension GenericCanvasViewController: GenericCanvasViewDelegate {
            }
        }
  
+    // MARK: - Home
+
+    /// The rectangle that holds everything on the canvas, or nil if there is nothing on it.
+    var graphFrame: NSRect? {
+        var box = NSRect.null
+        for child in children where !(child is ArrowViewController) {
+            guard child is CanvasObjectViewController, child.isViewLoaded, child.view.superview === canvasView else { continue }
+            box = box.union(child.view.frame)
+        }
+        return box.isNull ? nil : box
+    }
+
+    /// Scrolls the canvas so that the middle of what is on it is in the middle of what is seen.
+    /// The size it is shown at stays as it is. Returns false if there is nothing on the canvas.
+    @discardableResult
+    func goHome() -> Bool {
+        guard isViewLoaded, let scrollView = scrollView, let canvasView = canvasView, let box = graphFrame else { return false }
+        let visible = scrollView.contentView.bounds.size
+        let largest = canvasView.largestSize
+        var origin = NSPoint(x: (box.midX - visible.width / 2).rounded(), y: (box.midY - visible.height / 2).rounded())
+        origin.x = max(min(origin.x, largest.width - visible.width), 0)
+        origin.y = max(min(origin.y, largest.height - visible.height), 0)
+        showsFirstPlace = false
+        scrolledTo = origin
+        exploredTo = NSPoint(x: origin.x + visible.width, y: origin.y + visible.height)
+        fitCanvasToVisibleArea()
+        isFittingCanvas = true
+        canvasView.scroll(origin)
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+        isFittingCanvas = false
+        scrolledTo = origin
+        return true
+    }
+
+    // MARK: - What is on the canvas changes
+
+    /// Posted when an object is put on a canvas or taken off it. The object of the notification is the controller of the canvas.
+    static let objectsDidChange = Notification.Name("GenericCanvasObjectsDidChange")
+
+    override func insertChild(_ childViewController: NSViewController, at index: Int) {
+        super.insertChild(childViewController, at: index)
+        NotificationCenter.default.post(name: GenericCanvasViewController.objectsDidChange, object: self)
+    }
+
+    override func removeChild(at index: Int) {
+        super.removeChild(at: index)
+        NotificationCenter.default.post(name: GenericCanvasViewController.objectsDidChange, object: self)
+    }
+
     // MARK: - Select All
 
     /// The objects on the canvas: the tools (or the parts of a model), the arrows and the loops.

@@ -191,6 +191,17 @@ class MainWindowController: NSWindowController, NSWindowDelegate, NSUserInterfac
         return (contentViewController as? MainSplitViewController)?.detailViewController.canvasViewController
     }
 
+    /// View > Home, and the Home button: the middle of the tools of the analysis is shown.
+    @IBAction func goHome(_ sender: Any?) {
+        activeCanvas?.goHome()
+    }
+
+    /// Analysis > Neaten Workspace: the tools are arranged in columns, in the order the data goes through them.
+    @IBAction func neatenWorkspace(_ sender: Any?) {
+        guard runner?.isRunning != true else { return }
+        (activeCanvas as? CanvasViewController)?.neatenWorkspace()
+    }
+
     /// Edit > Select All, when nothing in the window that has a Select All of its own (a text
     /// field, a list) has the keyboard: everything on the workspace is selected.
     @IBAction override func selectAll(_ sender: Any?) {
@@ -209,6 +220,8 @@ class MainWindowController: NSWindowController, NSWindowDelegate, NSUserInterfac
         case #selector(runAnalysis(_:)), #selector(checkAnalysis(_:)): return !isRunning
         case #selector(clearResults(_:)): return !isRunning && !AnalysisCheck.resultsToClear(in: activeAnalysis).isEmpty
         case #selector(selectAll(_:)): return !(activeCanvas?.canvasObjects.isEmpty ?? true)
+        case #selector(goHome(_:)): return activeCanvas?.graphFrame != nil
+        case #selector(neatenWorkspace(_:)): return !isRunning && ((activeCanvas as? CanvasViewController)?.canNeaten ?? false)
         case #selector(stopAnalysis(_:)): return isRunning
         default: return true
         }

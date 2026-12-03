@@ -1600,6 +1600,133 @@ class MCMCToolTests: XCTestCase {
         XCTAssertEqual(treeSet.outgroup, ["Gibbon", "Orangutan"])
     }
 
+    /// Neaten Workspace puts the tools in columns in the order the data goes through them, and can be undone; Home shows the middle of them.
+    func testNeatenArrangesTheToolsAndHomeShowsThem() throws {
+        let read = ReadTree(frameOnCanvas: NSRect(x: 600, y: 90, width: 50, height: 50), analysis: analysis)
+        let upper = TreeSet(frameOnCanvas: NSRect(x: 80, y: 700, width: 50, height: 50), analysis: analysis)
+        let lower = TreeSet(frameOnCanvas: NSRect(x: 300, y: 200, width: 50, height: 50), analysis: analysis)
+        let last = NumberSet(frameOnCanvas: NSRect(x: 120, y: 420, width: 50, height: 50), analysis: analysis)
+        let loose = NumberSet(frameOnCanvas: NSRect(x: 500, y: 650, width: 50, height: 50), analysis: analysis)
+        analysis.tools = [read, upper, lower, last, loose]
+        analysis.arrows = [try XCTUnwrap(Connection(to: upper, from: read, type: .treedata)),
+                           try XCTUnwrap(Connection(to: lower, from: read, type: .treedata)),
+                           try XCTUnwrap(Connection(to: last, from: upper, type: .treedata))]
+        let before = analysis.tools.map { $0.frameOnCanvas }
+
+        let windowController = try XCTUnwrap(NSStoryboard(name: "Main", bundle: nil).instantiateController(withIdentifier: "Document Window Controller") as? MainWindowController)
+        windowController.showWindow(nil)
+        defer { windowController.close() }
+        let split = try XCTUnwrap(windowController.contentViewController as? MainSplitViewController)
+        let analysisView = split.detailViewController
+        _ = analysisView.view
+        analysisView.addAnalysisToCanvas(analysis: analysis)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        let canvas = try XCTUnwrap(analysisView.canvasViewController)
+        let scroll = try XCTUnwrap(canvas.canvasView.enclosingScrollView)
+
+        // the menus have the items, and they are offered when there are tools
+        let homeItem = try XCTUnwrap(NSApp.mainMenu?.item(withTitle: "View")?.submenu?.items.first)
+        XCTAssertEqual(homeItem.title, "Home")
+        XCTAssertEqual(homeItem.action, #selector(MainWindowController.goHome(_:)))
+        let neatenItem = try XCTUnwrap(NSApp.mainMenu?.item(withTitle: "Analysis")?.submenu?.item(withTitle: "Neaten Workspace"))
+        XCTAssertTrue(windowController.validateUserInterfaceItem(homeItem))
+        XCTAssertTrue(windowController.validateUserInterfaceItem(neatenItem))
+        XCTAssertEqual(analysisView.homeButton?.isEnabled, true, "the Home button of the bar")
+        XCTAssertEqual(analysisView.homeButton?.action, #selector(MainWindowController.goHome(_:)))
+
+        // Neaten: columns from left to right in the order of the arrows
+        windowController.neatenWorkspace(nil)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        let a = read.frameOnCanvas, b = upper.frameOnCanvas, c = lower.frameOnCanvas, d = last.frameOnCanvas, e = loose.frameOnCanvas
+        XCTAssertLessThan(a.maxX, b.minX, "the reader is to the left of the tools it gives its trees to")
+        XCTAssertEqual(b.minX, c.minX, accuracy: 0.5, "the two that take from it are in one column")
+        XCTAssertLessThan(b.maxX, d.minX)
+        XCTAssertGreaterThanOrEqual(abs(b.midY - c.midY), 50 + 45 - 0.5, "one above the other, apart")
+        XCTAssertGreaterThan(b.midY, c.midY, "in the order from the top they were in")
+        XCTAssertEqual(d.midY, b.midY, accuracy: 30, "what follows a tool is beside it")
+        // the tool without arrows is in a row below the rest
+        XCTAssertLessThan(e.maxY, [a, b, c, d].map { $0.minY }.min()! - 20)
+        // on the canvas, of the size they had, and the views are where the tools are
+        for (tool, was) in zip(analysis.tools, before) {
+            XCTAssertGreaterThanOrEqual(tool.frameOnCanvas.minX, 0)
+            XCTAssertGreaterThanOrEqual(tool.frameOnCanvas.minY, 0)
+            XCTAssertEqual(tool.frameOnCanvas.size, was.size)
+            XCTAssertEqual(try XCTUnwrap(canvas.findVCByTool(tool)).view.frame.origin, tool.frameOnCanvas.origin)
+        }
+        XCTAssertEqual(a.minX, 30, accuracy: 0.5, "near the left edge")
+        XCTAssertEqual(canvas.children.filter { $0 is ArrowViewController }.count, 3, "the arrows are still there")
+        // a second time changes nothing
+        let neat = analysis.tools.map { $0.frameOnCanvas }
+        XCTAssertEqual(analysis.tidyToolFrames(top: max(800, scroll.contentView.bounds.height)).map { $0.frame }, neat)
+
+        // Undo puts every tool back, and Redo arranges them again
+        let undoManager = try XCTUnwrap(canvas.undoManager)
+        XCTAssertTrue(undoManager.canUndo)
+        XCTAssertEqual(undoManager.undoActionName, "Neaten Workspace")
+        undoManager.undo()
+        XCTAssertEqual(analysis.tools.map { $0.frameOnCanvas }, before)
+        XCTAssertEqual(try XCTUnwrap(canvas.findVCByTool(upper)).view.frame.origin, before[1].origin)
+        XCTAssertTrue(undoManager.canRedo)
+        undoManager.redo()
+        XCTAssertEqual(analysis.tools.map { $0.frameOnCanvas }, neat)
+
+        // Home: scrolled away from the tools, it shows the middle of them (or, when they are at an edge of the canvas, that edge)
+        let graph = try XCTUnwrap(canvas.graphFrame)
+        XCTAssertEqual(graph, neat.reduce(NSRect.null) { $0.union($1) })
+        last.frameOnCanvas.origin = NSPoint(x: 3000, y: 2500)
+        canvas.reset()
+        canvas.fitCanvasToVisibleArea()
+        canvas.userScrolledCanvas()
+        canvas.canvasView.scroll(.zero)
+        scroll.reflectScrolledClipView(scroll.contentView)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        let wide = try XCTUnwrap(canvas.graphFrame)
+        XCTAssertFalse(scroll.documentVisibleRect.contains(NSPoint(x: wide.midX, y: wide.midY)))
+        windowController.goHome(nil)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        let seen = scroll.documentVisibleRect
+        XCTAssertEqual(seen.midX, wide.midX, accuracy: 1.5)
+        XCTAssertEqual(seen.midY, wide.midY, accuracy: 1.5)
+        // and it stays there when the window is laid out again
+        canvas.fitCanvasToVisibleArea()
+        XCTAssertEqual(scroll.documentVisibleRect.midX, wide.midX, accuracy: 1.5)
+
+        // a loop is drawn around the tools that are in it, and the others are kept out of it
+        // (a tool is in a loop when it lies within it: the loop is drawn around two of them, as they were arranged)
+        for (tool, frame) in zip(analysis.tools, neat) { tool.frameOnCanvas = frame }
+        let loop = Loop(frameOnCanvas: neat[1].union(neat[3]).insetBy(dx: -20, dy: -20), analysis: analysis, index: "i")
+        analysis.tools.append(loop)
+        canvas.reset()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertEqual(loop.embeddedNodes.count, 2, "the two tools are in the loop")
+        // moved about, so that there is something to arrange
+        read.frameOnCanvas.origin.y += 300
+        loose.frameOnCanvas.origin = NSPoint(x: 700, y: 700)
+        canvas.reset()
+        windowController.neatenWorkspace(nil)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertTrue(loop.frameOnCanvas.contains(upper.frameOnCanvas))
+        XCTAssertTrue(loop.frameOnCanvas.contains(last.frameOnCanvas))
+        for outside in [read, lower, loose] {
+            XCTAssertFalse(loop.frameOnCanvas.intersects(outside.frameOnCanvas), "\(outside.descriptiveName) is not in the loop")
+        }
+        XCTAssertLessThan(read.frameOnCanvas.maxX, upper.frameOnCanvas.minX)
+        if let view = windowController.window?.contentView, let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            try? bitmap.representation(using: .png, properties: [:])?.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("neaten-workspace.png"))
+        }
+
+        // with nothing on the workspace there is no home to go to, and nothing to neaten
+        analysis.tools = []
+        analysis.arrows = []
+        canvas.reset()
+        XCTAssertNil(canvas.graphFrame)
+        XCTAssertEqual(analysisView.homeButton?.isEnabled, false)
+        XCTAssertFalse(windowController.validateUserInterfaceItem(homeItem))
+        XCTAssertFalse(windowController.validateUserInterfaceItem(neatenItem))
+        XCTAssertFalse(canvas.goHome())
+    }
+
     /// A drag of one of several selected tools moves all of them; a click without a drag selects the one.
     func testADragOfASelectedToolMovesAllTheSelectedTools() throws {
         let first = TreeSet(frameOnCanvas: NSRect(x: 100, y: 100, width: 50, height: 50), analysis: analysis)
@@ -2024,7 +2151,7 @@ class MCMCToolTests: XCTestCase {
             if index > 0 { XCTAssertGreaterThan(frame.minX, frames[index - 1].maxX, "tool \(index) is not to the right of the one before") }
         }
         let menu = try XCTUnwrap(NSApp.mainMenu?.item(withTitle: "Analysis")?.submenu)
-        XCTAssertEqual(menu.items.map { $0.title }, ["Check Analysis", "Run Analysis", "Stop Analysis", "", "Clear Results\u{2026}"])
+        XCTAssertEqual(menu.items.map { $0.title }, ["Check Analysis", "Run Analysis", "Stop Analysis", "", "Neaten Workspace", "Clear Results\u{2026}"])
     }
 
     /// The magnifying glass on a tool is shown when the tool has something to

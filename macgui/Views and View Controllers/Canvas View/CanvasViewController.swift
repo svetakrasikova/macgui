@@ -113,6 +113,38 @@ class CanvasViewController: GenericCanvasViewController {
 
     }
 
+    // MARK: - Neaten
+
+    /// Whether there is something to arrange: two tools or more.
+    var canNeaten: Bool { return (analysis?.tools.count ?? 0) >= 2 }
+
+    /// Arranges the tools of the analysis in columns from left to right, in the order the data
+    /// goes through them, and shows the middle of the result. It can be undone.
+    @discardableResult
+    func neatenWorkspace() -> Bool {
+        guard let analysis = analysis, canNeaten else { return false }
+        let visible = scrollView?.contentView.bounds.size ?? .zero
+        let top = max(GenericCanvasViewController.minimumCanvasSide, visible.height)
+        setToolFrames(analysis.tidyToolFrames(top: top), actionName: "Neaten Workspace")
+        goHome()
+        return true
+    }
+
+    /// Puts tools where the list says. Undo puts them back where they were, and Redo here again.
+    func setToolFrames(_ frames: [(tool: ToolObject, frame: NSRect)], actionName: String) {
+        let before = frames.map { (tool: $0.tool, frame: $0.tool.frameOnCanvas) }
+        if let undoManager = undoManager {
+            undoManager.registerUndo(withTarget: self) { canvas in
+                canvas.setToolFrames(before, actionName: actionName)
+            }
+            undoManager.setActionName(actionName)
+        }
+        for (tool, frame) in frames { tool.frameOnCanvas = frame }
+        reset()
+        fitCanvasToVisibleArea()
+        NotificationCenter.default.post(name: .didUpdateDocument, object: self)
+    }
+
     @objc func reset(){
         guard let analysis = self.analysis else {
             return

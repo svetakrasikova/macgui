@@ -49,11 +49,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(withTitle: "Run Analysis", action: #selector(MainWindowController.runAnalysis(_:)), keyEquivalent: "r")
         menu.addItem(withTitle: "Stop Analysis", action: #selector(MainWindowController.stopAnalysis(_:)), keyEquivalent: ".")
         menu.addItem(NSMenuItem.separator())
+        menu.addItem(withTitle: "Neaten Workspace", action: #selector(MainWindowController.neatenWorkspace(_:)), keyEquivalent: "")
         menu.addItem(withTitle: "Clear Results\u{2026}", action: #selector(MainWindowController.clearResults(_:)), keyEquivalent: "")
         let item = NSMenuItem(title: "Analysis", action: nil, keyEquivalent: "")
         item.submenu = menu
         // before the Window and Help menus
         mainMenu.insertItem(item, at: max(mainMenu.numberOfItems - 2, 1))
+        // Home is at the head of the View menu: it shows the middle of what is on the canvas of the front window
+        if let view = mainMenu.item(withTitle: "View")?.submenu, !view.items.contains(where: { $0.action == #selector(MainWindowController.goHome(_:)) }) {
+            view.insertItem(NSMenuItem(title: "Home", action: #selector(MainWindowController.goHome(_:)), keyEquivalent: ""), at: 0)
+            view.insertItem(NSMenuItem.separator(), at: 1)
+        }
     }
 
     // MARK: - The Format menu

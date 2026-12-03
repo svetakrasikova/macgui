@@ -40,6 +40,13 @@ class AnalysisViewController: NSViewController {
     
     /// The selector of the size the workspace is shown at, at the right end of the bar.
     private(set) var zoomPopUp: NSPopUpButton?
+    private(set) var homeButton: NSButton?
+
+    /// Home is offered when there is something on the workspace.
+    @objc func canvasObjectsDidChange(_ notification: Notification) {
+        guard let canvas = canvasViewController, notification.object as AnyObject? === canvas else { return }
+        homeButton?.isEnabled = !canvas.canvasObjects.isEmpty
+    }
     
     /// What the bar says: the state of a run, or the outcome of a check. At its left end.
     var statusLabel: NSTextField { return runStatusLabel }
@@ -117,7 +124,10 @@ class AnalysisViewController: NSViewController {
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
         // (the main window's help button is in its bar, at the right: its foot is the strip of tools)
         let help = HelpButton(anchor: "workspace")
-        let stack = NSStackView(views: [runStatusLabel, spacer, check, run, stop, zoom, help])
+        // Home: back to the tools, from wherever the workspace has been scrolled to
+        let home = barButton("Home", symbol: "house", action: #selector(MainWindowController.goHome(_:)), toolTip: "Home: show the middle of the tools of the analysis")
+        home.isEnabled = false
+        let stack = NSStackView(views: [runStatusLabel, spacer, check, run, stop, home, zoom, help])
         stack.setCustomSpacing(16, after: stop)
         stack.setCustomSpacing(12, after: zoom)
         stack.orientation = .horizontal
@@ -152,6 +162,8 @@ class AnalysisViewController: NSViewController {
         notebookButton = notebook
         zoomPopUp = zoom
         analysisBar = bar
+        homeButton = home
+        NotificationCenter.default.addObserver(self, selector: #selector(canvasObjectsDidChange(_:)), name: GenericCanvasViewController.objectsDidChange, object: nil)
         checkButton = check
         runButton = run
         stopButton = stop

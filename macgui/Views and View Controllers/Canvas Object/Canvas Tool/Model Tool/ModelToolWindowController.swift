@@ -30,6 +30,11 @@ class ModelToolWindowController: InspectorWindowController {
         picker.show(relativeTo: .zero, of: sender, preferredEdge: .minY)
     }
     
+    /// View > Home: the middle of the graph of the model is shown.
+    @IBAction func goHome(_ sender: Any?) {
+        (contentViewController as? ModelToolViewController)?.canvasViewController?.goHome()
+    }
+
     /// Edit > Select All, when nothing in the window that has a Select All of its own has the
     /// keyboard: everything on the canvas of the model is selected.
     @IBAction override func selectAll(_ sender: Any?) {

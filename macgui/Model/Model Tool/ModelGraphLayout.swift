@@ -471,3 +471,82 @@ extension Model {
         return result
     }
 }
+
+// MARK: - Applying a layout to the tools of an analysis
+
+extension Analysis {
+
+    /// A tidy arrangement of the tools of the analysis: where each tool and loop goes.
+    ///
+    /// The tools that are connected are in columns from left to right, in the order the data
+    /// goes through them, with as few crossing arrows as can be found; a loop is drawn around
+    /// the tools that are in it. The tools that have no arrows are in a row below. The top left
+    /// corner of it all is near the left edge of the canvas and near `top`, the top of what a
+    /// window first shows of the canvas; if it is too tall for that, it starts at the bottom.
+    func tidyToolFrames(top: CGFloat) -> [(tool: ToolObject, frame: NSRect)] {
+        let gapInColumn: CGFloat = 45, gapBetweenColumns: CGFloat = 10, gapAboveLooseRow: CGFloat = 55, margin: CGFloat = 30
+        let loops = tools.compactMap { $0 as? Loop }
+        let boxes = tools.filter { !($0 is Loop) }
+        func isInTheGraph(_ tool: ToolObject) -> Bool {
+            return arrows.contains { $0.from === tool || $0.to === tool } || loops.contains { loop in loop.embeddedNodes.contains { $0 === tool } }
+        }
+        let graph = boxes.filter(isInTheGraph)
+        var frames: [ObjectIdentifier: NSRect] = [:]
+
+        // The layout puts its rows from the top down. Here the rows are the columns: what is
+        // across for the layout is down on the canvas, and what is down for it is to the right.
+        if !graph.isEmpty {
+            func index(_ tool: AnyObject) -> Int? { return graph.firstIndex { $0 === tool } }
+            let nodes = graph.map { tool -> ModelGraphLayout.NodeInput in
+                let frame = tool.frameOnCanvas
+                // (the order in a column is at first the order from the top that the tools are in now)
+                return ModelGraphLayout.NodeInput(size: NSSize(width: frame.height, height: frame.width), currentCenter: NSPoint(x: -frame.midY, y: 0))
+            }
+            var edges: [(from: Int, to: Int)] = []
+            for arrow in arrows {
+                if let from = index(arrow.from), let to = index(arrow.to) { edges.append((from, to)) }
+            }
+            let plates = loops.map { loop -> ModelGraphLayout.PlateInput in
+                let members = loop.embeddedNodes.compactMap { index($0) }
+                let inner = loops.enumerated().filter { $0.element.outerLoop === loop }.map { $0.offset }
+                return ModelGraphLayout.PlateInput(members: members, innerPlates: inner)
+            }
+            var layout = ModelGraphLayout(nodes: nodes, edges: edges, plates: plates, canvas: NSSize(width: 1_000_000, height: 1_000_000))
+            layout.horizontalGap = gapInColumn
+            layout.verticalGap = gapBetweenColumns
+            let result = layout.arrange()
+            for (place, tool) in graph.enumerated() where place < result.nodeFrames.count {
+                let made = result.nodeFrames[place], size = tool.frameOnCanvas.size
+                frames[ObjectIdentifier(tool)] = NSRect(x: -made.midY - size.width / 2, y: -made.midX - size.height / 2, width: size.width, height: size.height)
+            }
+            for (place, loop) in loops.enumerated() where place < result.plateFrames.count && !result.plateFrames[place].isEmpty {
+                let made = result.plateFrames[place]
+                frames[ObjectIdentifier(loop)] = NSRect(x: -made.maxY, y: -made.maxX, width: made.height, height: made.width)
+            }
+        }
+
+        // what has no arrows (and a loop with nothing in it): in a row below, in the order from the left it is in now
+        var graphBox = NSRect.null
+        for frame in frames.values { graphBox = graphBox.union(frame) }
+        let loose = tools.filter { frames[ObjectIdentifier($0)] == nil }.sorted { $0.frameOnCanvas.minX < $1.frameOnCanvas.minX }
+        var x = graphBox.isNull ? 0 : graphBox.minX
+        let rowTop = graphBox.isNull ? 0 : graphBox.minY - gapAboveLooseRow
+        for tool in loose {
+            let size = tool.frameOnCanvas.size
+            frames[ObjectIdentifier(tool)] = NSRect(x: x, y: rowTop - size.height, width: size.width, height: size.height)
+            x += size.width + gapInColumn
+        }
+
+        // all of it to its place on the canvas
+        var box = NSRect.null
+        for frame in frames.values { box = box.union(frame) }
+        guard !box.isNull else { return [] }
+        let dx = margin - box.minX
+        var dy = (top - margin) - box.maxY
+        if box.minY + dy < margin { dy = margin - box.minY }
+        return tools.compactMap { tool in
+            guard let frame = frames[ObjectIdentifier(tool)] else { return nil }
+            return (tool, NSRect(x: (frame.minX + dx).rounded(), y: (frame.minY + dy).rounded(), width: frame.width, height: frame.height))
+        }
+    }
+}
