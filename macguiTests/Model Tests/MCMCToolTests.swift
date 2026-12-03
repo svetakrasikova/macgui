@@ -2789,6 +2789,76 @@ class MCMCToolTests: XCTestCase {
     /// about (the trees of the chain to the inlet for a tree to look for, the tree the data were
     /// simulated on to the inlet for the trees to sum up), the tool still makes the credible
     /// set of the trees of the chain and looks for the true tree in it.
+    /// If the tree of the model is sampled, the states recorded for its nodes are summed up over the
+    /// sampled trees, and drawn on their MCC or MAP tree.
+    func testStatesAreSummedUpOverSampledTrees() throws {
+        try buildGTRGamma()
+        let sampled = TreeSet(frameOnCanvas: frame, analysis: analysis)
+        let summary = TreeSetSummary(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools += [sampled, summary]
+        analysis.arrows.append(try XCTUnwrap(Connection(to: sampled, from: mcmc, type: .treedata)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: summary, from: sampled, type: .treeSummary)))
+        summary.kind = .ancestralStates
+        XCTAssertEqual(summary.treeForStates, .mcc)
+        mcmc.generations = 100
+        mcmc.burnin = 0
+        mcmc.sampleEvery = 10
+
+        // the trees have to be recorded, and as often as the states
+        let states = CustomMonitorSetting(revName: "mnJointConditionalAncestralState", every: 5, arguments: ["tree": "psi", "ctmc": "seq", "type": "DNA"])
+        mcmc.customMonitors = [states]
+        XCTAssertTrue(mcmc.settingsProblems().contains { $0.contains("every 5 generations") && $0.contains("every 10") }, "\(mcmc.settingsProblems())")
+        mcmc.monitor(.trees).isEnabled = false
+        XCTAssertTrue(mcmc.settingsProblems().contains { $0.contains("switch the monitor of the trees on") }, "\(mcmc.settingsProblems())")
+        mcmc.monitor(.trees).isEnabled = true
+        states.every = 10
+        XCTAssertNil(mcmc.stateRecordingProblem())
+        XCTAssertEqual(mcmc.settingsProblems(), [])
+
+        let prepared = try mcmc.prepareRun()
+        let result = mcmc.runInCore(scriptFile: prepared.scriptFile)
+        XCTAssertTrue(result.succeeded, result.output)
+
+        let made = try summary.stateTree()
+        XCTAssertEqual(made.treeCount, 11)
+        XCTAssertEqual(made.title, "Ancestral states of 11 samples, on the MCC tree of the sampled trees")
+        XCTAssertEqual(Set(made.tree.taxonNames), Set(try XCTUnwrap(model.alignedDataMatrices.first).taxonNames))
+        var inner: [String] = []
+        func visit(_ node: Node) {
+            node.descendants.forEach(visit)
+            if !node.isLeaf { inner.append(node.name) }
+        }
+        visit(made.tree.root)
+        XCTAssertTrue(inner.contains { $0.hasSuffix("%)") }, "the nodes are named by their states: \(inner)")
+        XCTAssertTrue(made.tree.annotatedNewick?.contains("anc_state_1=") ?? false)
+
+        summary.treeForStates = .map
+        XCTAssertEqual(try summary.stateTree().title, "Ancestral states of 11 samples, on the MAP tree of the sampled trees")
+
+        // the choice is saved with the document
+        let data = try NSKeyedArchiver.archivedData(withRootObject: analysis!, requiringSecureCoding: false)
+        let restored = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: data) as? Analysis)
+        XCTAssertEqual(restored.tools.compactMap { ($0 as? TreeSetSummary)?.treeForStates }, [.map])
+
+        // a file of trees with fewer trees than there are samples of the states is not handed to RevBayes
+        let folder = try XCTUnwrap(mcmc.outputDirectory)
+        let treesFile = folder.appendingPathComponent("samples.trees")
+        let lines = try String(contentsOf: treesFile, encoding: .utf8).split(separator: "\n")
+        XCTAssertFalse(TreeSetSummary.firstTreeIsRooted(inFile: treesFile))
+        try (lines.dropLast(2).joined(separator: "\n") + "\n").write(to: treesFile, atomically: true, encoding: .utf8)
+        XCTAssertThrowsError(try summary.stateTree()) { error in
+            XCTAssertTrue(error.localizedDescription.contains("9 trees and 11 samples of the states"), error.localizedDescription)
+        }
+        try FileManager.default.removeItem(at: treesFile)
+        XCTAssertThrowsError(try summary.stateTree()) { error in
+            XCTAssertTrue(error.localizedDescription.contains("The trees were not recorded"), error.localizedDescription)
+        }
+
+        // the file of trees is that of the same run as the states
+        XCTAssertEqual(TreeSetSummary.treesFileName(forStatesFile: "samples_mnJointConditionalAncestralState_1.txt"), "samples.trees")
+        XCTAssertEqual(TreeSetSummary.treesFileName(forStatesFile: "samples_mnJointConditionalAncestralState_1_run_2.txt"), "samples_run_2.trees")
+    }
+
     func testTheCredibleSetIsOfTheTreesOfTheChainHoweverTheInletsAreConnected() throws {
         try buildGTRGamma()
         let first: Model = model

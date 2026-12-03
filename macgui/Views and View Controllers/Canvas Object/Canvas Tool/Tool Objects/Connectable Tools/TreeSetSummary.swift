@@ -38,6 +38,7 @@ class TreeSetSummary: Connectable {
         if !outlets.contains(where: { $0.type == .parameterSamples }) { outlets.append(Connector(type: .parameterSamples)) }
         if !outlets.contains(where: { $0.type == .diagnosis }) { outlets.append(Connector(type: .diagnosis)) }
         runsSeparately = aDecoder.decodeBool(forKey: "runsSeparately")
+        if let name = aDecoder.decodeObject(forKey: "treeForStates") as? String, let choice = TreeForStates(rawValue: name) { treeForStates = choice }
         if aDecoder.containsValue(forKey: "level") { level = TreeSetSummary.acceptableLevel(aDecoder.decodeDouble(forKey: "level")) }
     }
 
@@ -137,6 +138,23 @@ class TreeSetSummary: Connectable {
         coder.encode(givenTree, forKey: "givenTree")
         coder.encode(level, forKey: "level")
         coder.encode(runsSeparately, forKey: "runsSeparately")
+        coder.encode(treeForStates.rawValue as NSString, forKey: "treeForStates")
+    }
+
+    /// The tree that the states or the histories of a character are drawn on, if the tree of the
+    /// model was sampled too: there is then no one tree of the model, and the states are summed
+    /// up over the sampled trees on a tree that sums those up.
+    enum TreeForStates: String, CaseIterable {
+        case mcc, map
+
+        var title: String { return self == .mcc ? "MCC tree" : "MAP tree" }
+
+        /// The function of RevBayes that makes the tree.
+        var revName: String { return self == .mcc ? "mccTree" : "mapTree" }
+    }
+
+    var treeForStates: TreeForStates = .mcc {
+        didSet { if treeForStates != oldValue { cached = nil; NotificationCenter.default.post(name: .didUpdateDocument, object: self) } }
     }
 
     // MARK: - Each run on its own
@@ -318,7 +336,7 @@ class TreeSetSummary: Connectable {
         alert.messageText = "Tree Set Summary"
         let count = trees.count
         let about = source == nil ? "No Tree Set tool is connected." : (count == 1 ? "The Tree Set tool gives 1 tree, after its burn-in." : "The Tree Set tool gives \(count) trees, after its burn-in.")
-        alert.informativeText = "The consensus tree has the groups of taxa that are found in more than a given share of the trees: more than half for the majority-rule consensus, or more for a stricter one. The MAP tree is the tree that was sampled most often, and the MCC tree the sampled tree whose groups are the best supported; RevBayes makes those two. It also sums up, on the tree of the model, the states or the histories of a character that the MCMC Tool recorded in its last run (with the monitor mnJoint\u{00AD}Conditional\u{00AD}Ancestral\u{00AD}State or mnStochastic\u{00AD}Character\u{00AD}Map). The credible set is the trees that were sampled most often, which together hold a share of the probability; to see whether it holds a tree of your own (the tree data were simulated on, say), connect the tool that has that tree to the second inlet. The share of the trees is for the consensus; the options are for the trees RevBayes makes. Where a chain was run several times, each run can be summed up on its own as well, to see whether the runs agree: the magnifying glass then shows a tree for each run. The tree itself is shown by the magnifying glass on the tool.\n\n\(about)\(kind == .credibleSet && count > 0 ? "\n\n" + credibleSetReport : "")"
+        alert.informativeText = "The consensus tree has the groups of taxa that are found in more than a given share of the trees: more than half for the majority-rule consensus, or more for a stricter one. The MAP tree is the tree that was sampled most often, and the MCC tree the sampled tree whose groups are the best supported; RevBayes makes those two. It also sums up, on the tree of the model, the states or the histories of a character that the MCMC Tool recorded in its last run (with the monitor mnJoint\u{00AD}Conditional\u{00AD}Ancestral\u{00AD}State or mnStochastic\u{00AD}Character\u{00AD}Map). If the tree of the model was sampled too, the states are summed up over the sampled trees and drawn on their MCC or MAP tree; the trees and the states then have to be recorded every same number of generations. The credible set is the trees that were sampled most often, which together hold a share of the probability; to see whether it holds a tree of your own (the tree data were simulated on, say), connect the tool that has that tree to the second inlet. The share of the trees is for the consensus; the options are for the trees RevBayes makes. Where a chain was run several times, each run can be summed up on its own as well, to see whether the runs agree: the magnifying glass then shows a tree for each run. The tree itself is shown by the magnifying glass on the tool.\n\n\(about)\(kind == .credibleSet && count > 0 ? "\n\n" + credibleSetReport : "")"
         let label = NSTextField(labelWithString: "Keep groups found in more than")
         label.frame = NSRect(x: 0, y: 3, width: 205, height: 17)
         label.alignment = .right
@@ -346,10 +364,17 @@ class TreeSetSummary: Connectable {
         for view in [label, field, percent] { view.frame.origin.y += 58 }
         kinds.frame.origin.y += 29
         let separately = NSButton(checkboxWithTitle: "Sum up each run of the chain on its own", target: nil, action: nil)
-        separately.frame = NSRect(x: 0, y: 118, width: 395, height: 20)
+        separately.frame = NSRect(x: 0, y: 147, width: 395, height: 20)
         separately.state = runsSeparately ? .on : .off
-        let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 395, height: 142))
+        let drawnLabel = NSTextField(labelWithString: "Draw states over sampled trees on the")
+        drawnLabel.frame = NSRect(x: 0, y: 120, width: 250, height: 17)
+        let drawn = NSPopUpButton(frame: NSRect(x: 252, y: 114, width: 113, height: 26), pullsDown: false)
+        drawn.addItems(withTitles: TreeForStates.allCases.map { $0.title })
+        drawn.selectItem(at: TreeForStates.allCases.firstIndex(of: treeForStates) ?? 0)
+        let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 395, height: 171))
         accessory.addSubview(separately)
+        accessory.addSubview(drawnLabel)
+        accessory.addSubview(drawn)
         for view in [levelLabel, levelField, levelPercent] { accessory.addSubview(view) }
         accessory.addSubview(kinds)
         accessory.addSubview(label)
@@ -368,6 +393,7 @@ class TreeSetSummary: Connectable {
             self?.options = optionsField.stringValue.trimmingCharacters(in: .whitespaces)
             self?.level = TreeSetSummary.acceptableLevel(levelField.doubleValue / 100.0)
             self?.runsSeparately = separately.state == .on
+            self?.treeForStates = TreeForStates.allCases[max(drawn.indexOfSelectedItem, 0)]
             if response == .alertThirdButtonReturn { self?.saveTree() }
         }
         if let window = window {
@@ -566,8 +592,20 @@ class TreeSetSummary: Connectable {
             throw SummaryError.noStates(has ? "Run the analysis first. The sampled states are kept in the files of a run, which are gone when the document is closed."
                                             : "The MCMC Tool does not record the states: add the monitor \(monitor) to it, and run the analysis.")
         }
-        guard let treeFile = files.first(where: { $0.lastPathComponent == MCMC.stateTreeFileName }) else {
-            throw SummaryError.noStates("The tree of this model is sampled too. Summing up the states over sampled trees is not offered yet; it can be done for a tree that is read.")
+        // The tree of the model, if it is not sampled. If it is, the states are summed up over the
+        // trees the chain sampled, which are in the file of the same run as the states.
+        let treeFile = files.first(where: { $0.lastPathComponent == MCMC.stateTreeFileName })
+        var sampledTrees: URL?
+        if treeFile == nil {
+            let wanted = TreeSetSummary.treesFileName(forStatesFile: samples.lastPathComponent)
+            sampledTrees = mcmc.outputFiles(withExtension: "trees", in: folder).first { $0.lastPathComponent == wanted }
+            guard let trees = sampledTrees else {
+                throw SummaryError.noStates("The tree of this model is sampled too, and the states are summed up over the sampled trees. The trees were not recorded: switch on the monitor of the trees in the MCMC Tool, and run the analysis.")
+            }
+            let treeCount = TreeSetSummary.sampleCount(inFile: trees), stateCount = TreeSetSummary.sampleCount(inFile: samples)
+            guard treeCount == stateCount else {
+                throw SummaryError.noStates("The tree of this model is sampled too, and the states are summed up over the sampled trees. For that there has to be a tree for each sample of the states, but \(treeCount) trees and \(stateCount) samples of the states were recorded. In the MCMC Tool, set the monitor of the trees and the monitor \(monitor) to record every same number of generations, and run the analysis.")
+            }
         }
         // A sample without a state for one of the nodes: RevBayes does not check for this, and the
         // application would stop. (It happens with the distribution dnGLHBDSP.)
@@ -577,18 +615,30 @@ class TreeSetSummary: Connectable {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("RevBayesGUI-summary-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
         let output = directory.appendingPathComponent("summary.tree"), second = directory.appendingPathComponent("posterior.tree")
+        let drawnOn = directory.appendingPathComponent("drawn_on.tree")
         var arguments = ["tree=summary_tree_read", "ancestral_state_trace_vector=summary_states"]
+        if sampledTrees != nil { arguments.append("tree_trace=summary_tree_trace") }
         arguments.append(kind == .ancestralStates ? "file=\(ModelRevGenerator.quoted(output.path))"
                          : "character_file=\(ModelRevGenerator.quoted(output.path)), posterior_file=\(ModelRevGenerator.quoted(second.path))")
-        arguments.append("burnin=\(min(max(source?.burninFraction ?? 0.25, 0), 0.99))")
+        let burnin = min(max(source?.burninFraction ?? 0.25, 0), 0.99)
+        arguments.append("burnin=\(burnin)")
         let options = self.options.trimmingCharacters(in: .whitespaces)
         if !options.isEmpty { arguments.append(options) }
-        let script = """
-        summary_tree_read = readTrees(\(ModelRevGenerator.quoted(treeFile.path)))[1]
-        summary_states = readAncestralStateTrace(\(ModelRevGenerator.quoted(samples.path)))
-        summary_tree = \(kind.revName)(\(arguments.joined(separator: ", ")))
-
-        """
+        var treeLines: [String] = []
+        if let treeFile = treeFile {
+            treeLines.append("summary_tree_read = readTrees(\(ModelRevGenerator.quoted(treeFile.path)))[1]")
+        } else if let trees = sampledTrees {
+            // (the trees are read twice: once to make the tree the states are drawn on, and once with the
+            // numbers RevBayes gave their nodes, by which it knows which state is of which node)
+            let type = "treetype=\"\(TreeSetSummary.firstTreeIsRooted(inFile: trees) ? "clock" : "non-clock")\""
+            treeLines.append("summary_trees = readTreeTrace(\(ModelRevGenerator.quoted(trees.path)), \(type), burnin=\(burnin))")
+            treeLines.append("summary_tree_read = \(treeForStates.revName)(summary_trees, file=\(ModelRevGenerator.quoted(drawnOn.path)))")
+            treeLines.append("summary_tree_trace = readAncestralStateTreeTrace(\(ModelRevGenerator.quoted(trees.path)), \(type))")
+        }
+        let script = (treeLines + [
+            "summary_states = readAncestralStateTrace(\(ModelRevGenerator.quoted(samples.path)))",
+            "summary_tree = \(kind.revName)(\(arguments.joined(separator: ", ")))",
+        ]).joined(separator: "\n") + "\n"
         let scriptFile = directory.appendingPathComponent("summary.Rev")
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -601,13 +651,15 @@ class TreeSetSummary: Connectable {
         let outcome = bridge.sourceFile(scriptFile.path)
         let printed = bridge.takeOutput() ?? ""
         guard outcome == 0, let text = try? String(contentsOf: output, encoding: .utf8) else { throw SummaryError.failed(MCMC.errorReport(in: printed)) }
-        let sampleCount = max(((try? String(contentsOf: samples, encoding: .utf8))?.split(separator: "\n").filter { !$0.hasPrefix("#") }.count ?? 1) - 1, 0)
+        let sampleCount = TreeSetSummary.sampleCount(inFile: samples)
+        // (what the title says the states are drawn on, if it is not the tree of the model)
+        let over = sampledTrees == nil ? "" : ", on the \(treeForStates.title) of the sampled trees"
         if kind == .characterMap {
             // histories are written along the branches ({state,time:state,time}); the tree shown is the tree itself
-            guard let shown = (try? String(contentsOf: treeFile, encoding: .utf8)).flatMap({ TreeFileReader.trees(in: $0).first }) else { throw SummaryError.failed(printed) }
+            guard let shown = (try? String(contentsOf: treeFile ?? drawnOn, encoding: .utf8)).flatMap({ TreeFileReader.trees(in: $0).first }) else { throw SummaryError.failed(printed) }
             shown.annotatedNewick = nil
             stateFiles = [("character.tree", text)] + ((try? String(contentsOf: second, encoding: .utf8)).map { [("posterior.tree", $0)] } ?? [])
-            return (shown, sampleCount, "Character histories of \(sampleCount) samples (the histories are in the saved files)")
+            return (shown, sampleCount, "Character histories of \(sampleCount) samples\(over) (the histories are in the saved files)")
         }
         guard let tree = TreeFileReader.trees(in: text).first else { throw SummaryError.failed(MCMC.errorReport(in: printed)) }
         if let range = text.range(of: #"(?m)^\s*tree [^=]*=\s*(\[&[RU]\])?\s*"#, options: .regularExpression) {
@@ -629,7 +681,41 @@ class TreeSetSummary: Connectable {
             }
         }
         stateFiles = []
-        return (tree, sampleCount, "Ancestral states of \(sampleCount) samples")
+        return (tree, sampleCount, "Ancestral states of \(sampleCount) samples\(over)")
+    }
+
+    /// The number of samples in a file a monitor of RevBayes wrote: its lines, without the comments and the titles.
+    class func sampleCount(inFile file: URL) -> Int {
+        return max(((try? String(contentsOf: file, encoding: .utf8))?.split(separator: "\n").filter { !$0.hasPrefix("#") }.count ?? 1) - 1, 0)
+    }
+
+    /// Whether the first tree in a file of sampled trees has a root: two branches at its base, not three or more.
+    class func firstTreeIsRooted(inFile file: URL) -> Bool {
+        guard let lines = (try? String(contentsOf: file, encoding: .utf8))?.split(separator: "\n").filter({ !$0.hasPrefix("#") }), lines.count > 1,
+              let newick = lines[1].split(separator: "\t").last else { return true }
+        var depth = 0, branches = 1, inComment = false
+        for character in newick {
+            if inComment { inComment = character != "]"; continue }
+            switch character {
+            case "[": inComment = true
+            case "(": depth += 1
+            case ")": depth -= 1
+            case "," where depth == 1: branches += 1
+            default: break
+            }
+        }
+        return branches == 2
+    }
+
+    /// The name of the file of sampled trees that is of the same run as a file of sampled states:
+    /// "samples_run_2.trees" for "samples_mnJointConditionalAncestralState_1_run_2.txt", and
+    /// "samples.trees" if the chain was run once.
+    class func treesFileName(forStatesFile name: String) -> String {
+        let stem = (name as NSString).deletingPathExtension
+        if let range = stem.range(of: #"_run_[0-9]+$"#, options: .regularExpression) {
+            return "\(MCMC.outputPrefix)\(stem[range]).trees"
+        }
+        return "\(MCMC.outputPrefix).trees"
     }
 
     /// The files RevBayes wrote of the character histories, when they were last summed up.

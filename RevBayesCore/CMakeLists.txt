@@ -23,7 +23,13 @@ endif()
 
 # Same warning suppressions as RevBayes' own build.
 add_compile_options(-Wno-sign-compare -Wno-unknown-pragmas -Wno-reorder -Wno-unused-variable)
-if(CMAKE_SYSTEM_PROCESSOR MATCHES "^arm|aarch64")
+# (The architecture that is built for is the one asked for with
+# CMAKE_OSX_ARCHITECTURES, which need not be the one of this machine.)
+set(RB_ARCH "${CMAKE_SYSTEM_PROCESSOR}")
+if(CMAKE_OSX_ARCHITECTURES)
+  set(RB_ARCH "${CMAKE_OSX_ARCHITECTURES}")
+endif()
+if(RB_ARCH MATCHES "^arm|aarch64")
   add_definitions(-DRB_ARM)
 else()
   add_compile_options(-msse -msse2 -msse3)

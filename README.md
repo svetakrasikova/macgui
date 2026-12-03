@@ -40,6 +40,8 @@ Requirements: Xcode, CMake and Boost (`brew install cmake boost`), and a checkou
 
 Open `macgui.xcodeproj` and build the `macgui` scheme. The first build phase runs `scripts/build-revbayes.sh`, which compiles RevBayes into a static library at `build/revbayes/librevbayes.a` (several minutes the first time, incremental afterwards). The RevBayes checkout itself is not modified.
 
+The Debug configuration builds the application for the Mac it is built on. The Release configuration builds it for Apple Silicon and Intel Macs together: RevBayes is then compiled once for each (in `build/revbayes-arm64` and `build/revbayes-x86_64`), and the two libraries are joined into one. Only the headers of Boost are used, so one installation of Boost does for both.
+
 By default the RevBayes checkout is expected at `~/GitHub/revbayes` and Boost under `/opt/homebrew`. To change either, create `Config/Local.xcconfig` (ignored by git):
 
 ```

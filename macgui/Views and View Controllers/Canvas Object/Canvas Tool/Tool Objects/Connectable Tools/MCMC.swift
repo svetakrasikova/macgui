@@ -1731,11 +1731,36 @@ class MCMC: DataTool {
         if variables.isEmpty {
             problems.append("The model has no random variable to sample.")
         }
+        if let problem = stateRecordingProblem() { problems.append(problem) }
         let jointlyMoved = Set(jointMoves.filter { $0.isEnabled && $0.weight > 0 && $0.variables.count >= 2 }.flatMap { $0.variables })
         for variable in variables where !jointlyMoved.contains(variable.name) && !moves.contains(where: { $0.variable == variable.name && $0.isEnabled && $0.weight > 0 }) {
             problems.append("No move is switched on for \(variable.name).")
         }
         return problems
+    }
+
+    /// What is wrong with how the states of a character are recorded, if the tree they are of is
+    /// sampled too. The states are then summed up over the sampled trees (in a Tree Set Summary
+    /// tool), which takes a tree for each sample of the states: the trees have to be recorded,
+    /// and as often as the states.
+    func stateRecordingProblem() -> String? {
+        let recorded = customMonitors.filter { $0.isEnabled && $0.missingArguments.isEmpty && MCMC.stateMonitors.contains($0.revName) }
+        guard !recorded.isEmpty, let model = self.model,
+              let modelScript = try? ModelRevGenerator(model: model, dataDirectory: FileManager.default.temporaryDirectory, includeMoves: false).generate(),
+              let sampledTree = modelScript.treeVariable else { return nil }
+        let trees = monitor(.trees)
+        for custom in recorded {
+            // (a monitor that names another tree than the one that is sampled records the states of a tree that is read)
+            let named = ["tree", "cdbdp", "glhbdsp"].compactMap { custom.arguments[$0] }.first { !$0.isEmpty }
+            if let named = named, named != sampledTree { continue }
+            if !trees.isEnabled {
+                return "\(custom.revName) records the states of a tree that is sampled. To sum them up, the trees have to be recorded too: switch the monitor of the trees on."
+            }
+            if max(trees.every, 1) != max(custom.every, 1) {
+                return "\(custom.revName) records the states of a tree that is sampled, every \(max(custom.every, 1)) generations, and the trees are recorded every \(max(trees.every, 1)). To sum the states up there has to be a tree for each sample of them: give the two monitors the same number of generations."
+            }
+        }
+        return nil
     }
 
     /// Give the sampled trees to the Tree Set tools connected to the outlet,
