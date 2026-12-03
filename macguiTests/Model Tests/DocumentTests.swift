@@ -165,11 +165,46 @@ class DocumentTests: XCTestCase {
         HelpButton.addHelp(to: alert, anchor: HelpTopics.anchor(of: treeSet))
         XCTAssertTrue(alert.showsHelp)
         XCTAssertEqual(alert.helpAnchor, "tree-set")
+        // (its button opens the page in the help window of the application)
+        XCTAssertTrue(alert.delegate is AlertHelp)
+        XCTAssertEqual((alert.delegate as? AlertHelp)?.anchor, "tree-set")
 
         // a window that is none of the application's own (an open panel, an alert) is left alone
         let other = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: true)
         HelpButton.giveButton(to: other)
         XCTAssertNil(HelpButton.button(in: other))
+    }
+
+    func testHelpIsShownInAWindowOfTheApplication() throws {
+        // every page a window or an alert opens is found in the help book
+        for anchor in HelpTopics.allAnchors.sorted() {
+            XCTAssertEqual(HelpWindowController.page(of: anchor)?.fragment, anchor, "no page for \(anchor)")
+        }
+        XCTAssertEqual(HelpWindowController.page(of: "mcmc-moves")?.lastPathComponent, "mcmc-tool.html")
+        XCTAssertNil(HelpWindowController.page(of: "no-such-place"))
+
+        // a help button opens the page in the help window, and the page is there to read
+        let help = HelpWindowController.shared
+        defer { help.close() }
+        HelpButton.openHelp(at: "mcmc-moves")
+        XCTAssertEqual(help.window?.isVisible, true)
+        XCTAssertEqual(help.shownURL?.lastPathComponent, "mcmc-tool.html")
+        XCTAssertEqual(help.shownURL?.fragment, "mcmc-moves")
+        let limit = Date().addingTimeInterval(10)
+        while !help.isLoaded, Date() < limit { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+        XCTAssertTrue(help.isLoaded, "the page did not load")
+        var text: String?
+        help.webView.evaluateJavaScript("document.body.innerText") { result, _ in text = (result as? String) ?? "" }
+        while text == nil, Date() < limit { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+        XCTAssertGreaterThan(text?.count ?? 0, 200, "the page is blank")
+        XCTAssertEqual(help.window?.title.isEmpty, false)
+
+        // the help window goes on working while an alert is up
+        XCTAssertEqual(help.window?.worksWhenModal, true)
+
+        // an anchor no page has opens the first page
+        HelpButton.openHelp(at: "no-such-place")
+        XCTAssertEqual(help.shownURL?.lastPathComponent, "index.html")
     }
 
     func testInletsAndOutletsSayWhatTheyAre() throws {

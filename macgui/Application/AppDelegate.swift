@@ -18,8 +18,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ aNotification: Notification) {
         UNUserNotificationCenter.current().delegate = self
-        // (the help book is made known to the system's help service now, so that it is ready when a help button is pressed)
+        // (the help book is made known to the system's help service, for the search field of the Help menu)
         HelpButton.registerBook()
+        HelpButton.takeOverHelpMenu()
         HelpButton.watchWindows()
         addAnalysisMenu()
         coreBridge.startCore()

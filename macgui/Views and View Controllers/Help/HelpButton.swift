@@ -43,20 +43,28 @@ final class HelpButton: NSButton {
         HelpButton.openHelp(at: anchor)
     }
 
-    /// Tell the system's help service of the help book in the application, so that it has it ready
-    /// (found, copied and indexed) by the time a help button is pressed. Called when the application
-    /// starts: a book the service first hears of at the press of a button is not yet there to show,
-    /// and the Help Viewer then says that the content is unavailable.
+    /// Tell the system's help service of the help book in the application, so that the search field
+    /// of the Help menu finds its pages. Called when the application starts. (The pages themselves
+    /// are shown in the help window of the application: see `HelpWindowController`.)
     static func registerBook() {
         guard !isRegistered else { return }
         isRegistered = NSHelpManager.shared.registerBooks(in: Bundle.main)
     }
     private static var isRegistered = false
 
-    /// Open the help book at an anchor.
+    /// Open the help book at an anchor, in the help window of the application.
     static func openHelp(at anchor: String) {
-        registerBook()
-        NSHelpManager.shared.openHelpAnchor(anchor, inBook: bookName)
+        HelpWindowController.shared.show(anchor: anchor)
+    }
+
+    /// Make the "Help" item of the Help menu open the help window of the application, in place of
+    /// the system's Help Viewer.
+    static func takeOverHelpMenu() {
+        guard let items = NSApp.helpMenu?.items ?? NSApp.mainMenu?.items.last?.submenu?.items else { return }
+        for item in items where item.action == #selector(NSApplication.showHelp(_:)) {
+            item.target = HelpWindowController.shared
+            item.action = #selector(HelpWindowController.showContents(_:))
+        }
     }
 
     /// Give a window its help button, at the lower left: what the window shows is moved up to make
@@ -233,6 +241,8 @@ enum HelpTopics {
     }
 }
 
+private var alertHelpKey: UInt8 = 0
+
 extension HelpButton {
 
     /// Give a window its help button, if it is one that has help and it has none yet. Called
@@ -257,9 +267,14 @@ extension HelpButton {
     /// Give an alert that holds the settings of a tool the standard help button of alerts, opening a page of the help book.
     static func addHelp(to alert: NSAlert, anchor: String?) {
         guard let anchor = anchor else { return }
-        registerBook()
         alert.showsHelp = true
         alert.helpAnchor = NSHelpManager.AnchorName(anchor)
+        // (the press of the button is answered here, so that the page opens in the help window of
+        // the application. The alert keeps the object that answers alive for as long as it lives.)
+        guard alert.delegate == nil else { return }
+        let help = AlertHelp(anchor: anchor)
+        objc_setAssociatedObject(alert, &alertHelpKey, help, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        alert.delegate = help
     }
 }
 

@@ -219,6 +219,7 @@
 		C0FFEE000000000000000A06 /* ModelLibrary in Resources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A05 /* ModelLibrary */; };
 		A11CE01A2EC0000100A11CE0 /* RevBayes.help in Resources */ = {isa = PBXBuildFile; fileRef = A11CE0192EC0000100A11CE0 /* RevBayes.help */; };
 		A11CE0182EC0000100A11CE0 /* macgui/Views and View Controllers/Help/HelpButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11CE0172EC0000100A11CE0 /* macgui/Views and View Controllers/Help/HelpButton.swift */; };
+		A11CE01D2EC0000100A11CE0 /* macgui/Views and View Controllers/Help/HelpWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11CE01C2EC0000100A11CE0 /* macgui/Views and View Controllers/Help/HelpWindowController.swift */; };
 		C0FFEE000000000000000A08 /* DocumentTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A07 /* DocumentTests.swift */; };
 		C0FFEE000000000000000A0A /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/ToolProgressViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A09 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/ToolProgressViews.swift */; };
 		C0FFEE000000000000000A0C /* macgui/Model/Tree/TreeRooting.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A0B /* macgui/Model/Tree/TreeRooting.swift */; };
@@ -466,6 +467,7 @@
 		C0FFEE000000000000000A05 /* ModelLibrary */ = {isa = PBXFileReference; lastKnownFileType = folder; path = ModelLibrary; sourceTree = "<group>"; };
 		A11CE0192EC0000100A11CE0 /* RevBayes.help */ = {isa = PBXFileReference; lastKnownFileType = wrapper.help; path = RevBayes.help; sourceTree = "<group>"; };
 		A11CE0172EC0000100A11CE0 /* macgui/Views and View Controllers/Help/HelpButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Views and View Controllers/Help/HelpButton.swift"; sourceTree = SOURCE_ROOT; };
+		A11CE01C2EC0000100A11CE0 /* macgui/Views and View Controllers/Help/HelpWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Views and View Controllers/Help/HelpWindowController.swift"; sourceTree = SOURCE_ROOT; };
 		C0FFEE000000000000000A07 /* DocumentTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentTests.swift; sourceTree = "<group>"; };
 		C0FFEE000000000000000A09 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/ToolProgressViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/ToolProgressViews.swift"; sourceTree = SOURCE_ROOT; };
 		C0FFEE000000000000000A0B /* macgui/Model/Tree/TreeRooting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = macgui/Model/Tree/TreeRooting.swift; sourceTree = SOURCE_ROOT; };
@@ -583,6 +585,7 @@
 				C0FFEE000000000000000A05 /* ModelLibrary */,
 				A11CE0192EC0000100A11CE0 /* RevBayes.help */,
 				A11CE0172EC0000100A11CE0 /* macgui/Views and View Controllers/Help/HelpButton.swift */,
+				A11CE01C2EC0000100A11CE0 /* macgui/Views and View Controllers/Help/HelpWindowController.swift */,
 				14640BB02383716300358042 /* TestDataConstants.swift */,
 				14F95D6D23569A87009884D2 /* macgui-Bridging-Header.h */,
 				1411BE982203D8FC009BEE1D /* Info.plist */,
@@ -1289,6 +1292,7 @@
 				C0FFEE000000000000000A1A /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreeViewOptions.swift in Sources */,
 				A11CE0142EC0000100A11CE0 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreePrint.swift in Sources */,
 				A11CE0182EC0000100A11CE0 /* macgui/Views and View Controllers/Help/HelpButton.swift in Sources */,
+				A11CE01D2EC0000100A11CE0 /* macgui/Views and View Controllers/Help/HelpWindowController.swift in Sources */,
 				A11CE0162EC0000100A11CE0 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Model Tool/ModelPrint.swift in Sources */,
 				C0FFEE000000000000000A1C /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/ReadTaxa.swift in Sources */,
 				C0FFEE000000000000000A0E /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/MCMC Tool/OutgroupChooser.swift in Sources */,
