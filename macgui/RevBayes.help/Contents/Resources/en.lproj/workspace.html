@@ -4,61 +4,84 @@
 <meta charset="utf-8">
 <title>The Workspace</title>
 <meta name="robots" content="index, anchors">
-<meta name="description" content="The main window of RevBayes: putting tools on the workspace, joining them with arrows, checking and running the analysis.">
-<meta name="keywords" content="workspace, canvas, tools, arrows, inlet, outlet, run analysis, check, stop, zoom, notebook, select, delete">
+<meta name="description" content="The main window of RevBayes: placing tools on the workspace, connecting them with arrows, and checking and running the analysis.">
+<meta name="keywords" content="workspace, canvas, tools, arrows, inlet, outlet, run analysis, check, stop, zoom, notebook, select, select all, delete, move, home, neaten, clear results">
 <link rel="stylesheet" href="help.css">
 </head>
 <body>
 <a name="workspace"></a>
 <div class="nav"><a href="index.html">RevBayes Help</a> &rsaquo; The Workspace</div>
 <h1>The Workspace</h1>
-<p class="lead">The main window: the sheet of graph paper an analysis is put together on, the strip of tools below it, and the bar above it.</p>
-<h2>Putting an analysis together</h2>
-<p>Drag a tool from the strip at the foot of the window onto the workspace. A tool has inlets, on its left, and outlets, on its right, each a small coloured arrowhead. Drag from an outlet of one tool to an inlet of the same colour on another to join them with an arrow: what the first tool makes is then passed to the second. Resting the mouse on an inlet or outlet says what it carries.</p>
-<p>Each tool has two small buttons. The <b>i</b> opens the tool's settings, or lets it read its file. The magnifying glass shows what the tool holds. A warning triangle on a tool says that it is not ready to run; resting the mouse on the triangle says why.</p>
+<p class="lead">This is the main window of the program. It is where you set up an analysis. The large area that looks like graph paper is the workspace. The tools you can use are in the row along the bottom of the window, and the buttons for checking and running the analysis are in the bar along the top.</p>
 
-<h2>What the colours carry</h2>
+<h2>Setting up an analysis</h2>
+<p>To add a tool to the analysis, drag it from the row at the bottom of the window onto the workspace. A tool has inlets on its left side and outlets on its right side. They are drawn as small colored arrowheads. Information comes into a tool through its inlets and goes out through its outlets. To connect two tools, drag from an outlet of the first tool to an inlet of the second tool. An arrow is drawn between them, and the second tool will then use what the first tool produces.</p>
+<p>You can only connect an outlet to an inlet of the same color. For example, the Read Data Tool has a green outlet (an alignment) and the Statistical Model Tool has a green inlet, so the two can be connected. If you forget what an inlet or outlet is for, move the mouse over it and wait a moment; a short description will appear.</p>
+<p>Every tool on the workspace has two small buttons. The button marked <b>i</b> opens the settings for the tool. (For the tools that read files, this is also how you choose the file.) The button with the magnifying glass shows you what the tool currently contains, such as the alignment or the trees. A warning triangle on a tool means that the tool is not ready to be run. Move the mouse over the triangle to find out why.</p>
+
+<h2>What the colors mean</h2>
+<p>The color of an inlet or outlet tells you what kind of information passes through it:</p>
 <dl>
 <dt>Green</dt>
-<dd>Aligned data.</dd>
+<dd>An alignment.</dd>
 <dt>Blue</dt>
-<dd>Unaligned sequences.</dd>
+<dd>Sequences that have not been aligned.</dd>
 <dt>Red</dt>
 <dd>Trees.</dd>
 <dt>Purple</dt>
-<dd>The model.</dd>
+<dd>A model.</dd>
 <dt>Magenta</dt>
-<dd>Sampled parameters.</dd>
+<dd>Sampled values of the parameters.</dd>
 <dt>Orange</dt>
-<dd>Sampled trees, to sum up.</dd>
-<dt>Cyan</dt>
-<dd>Tables of numbers, and other files of numbers.</dd>
+<dd>Sampled trees that are to be summarized.</dd>
 <dt>Brown</dt>
-<dd>Sampled parameters, to sum up.</dd>
+<dd>Sampled values of the parameters that are to be summarized.</dd>
+<dt>Cyan</dt>
+<dd>Tables of numbers, and the other files read by the Read Numbers Tool.</dd>
 <dt>Teal</dt>
 <dd>Taxa and their ages.</dd>
 <dt>Gray</dt>
-<dd>Samples, to check for convergence.</dd>
+<dd>Samples that are to be checked for convergence.</dd>
 </dl>
 
-<h2>Selecting, moving and deleting</h2>
-<p>Click a tool or an arrow to select it. Drag on empty paper to draw a box: what the box touches is selected. Drag a tool to move it. Press Delete to remove what is selected; a tool that is deleted takes its arrows with it.</p>
+<h2>Selecting, moving, and deleting</h2>
+<p>Click on a tool or an arrow to select it. To select several things at once, drag across an empty part of the workspace. This draws a box, and everything the box touches is selected. You can also hold down the Shift key or the Command key and click on the things you want, one after another. Each click adds to the selection. (If you click on something that is already selected, it is taken out of the selection.) To select everything on the workspace, choose Select All from the Edit menu, or press Command-A.</p>
+<p>You can move a tool by dragging it. If several tools are selected, drag any one of them and all of the selected tools move together. The arrows follow the tools. Press the Delete key to remove whatever is selected. Note that when you delete a tool, the arrows connected to it are deleted too.</p>
+
+<a name="workspace-size"></a>
+<h2>The size of the workspace</h2>
+<p>The workspace is much larger than the part of it you see in the window. Its bottom left corner is fixed. You cannot move a tool to the left of the left edge or below the bottom edge. In the other two directions, to the right and up, the workspace keeps going for a long way (about 1000 times the width of a tool), which is more room than any analysis should need.</p>
+<p>To move a tool to a part of the workspace that is not in the window, drag the tool to the edge of the window and keep the mouse button down. The workspace scrolls, and the tool goes with it. You can also scroll the workspace without dragging anything. There is always some empty workspace to scroll into, above and to the right of your tools. If you scroll so far that you lose sight of your analysis, press the Home button (see below).</p>
+<p>When you open a document, the window shows the bottom left corner of the analysis.</p>
 
 <h2>The bar above the workspace</h2>
 <dl>
 <dt>Check</dt>
-<dd>Looks whether the analysis is ready to run, and lists what is not.</dd>
+<dd>Checks whether the analysis is ready to run. If it is not, the program lists the problems it found.</dd>
 <dt>Run</dt>
-<dd>Runs the tools in the order the arrows give. The bar says which tool is at work.</dd>
+<dd>Runs the analysis. The tools are run one after another, in the order given by the arrows. The bar shows which tool is currently running.</dd>
 <dt>Stop</dt>
-<dd>Stops the run at the tool it is on. What has been done so far is kept.</dd>
+<dd>Stops the analysis. The results obtained up to that point are kept.</dd>
+<dt>Home</dt>
+<dd>Scrolls the workspace so that the tools of the analysis are in the middle of the window. Use it when you have scrolled away from your analysis and want to get back. You can also choose Home from the View menu. The button cannot be pressed when there are no tools on the workspace.</dd>
 <dt>Zoom</dt>
-<dd>Makes the workspace larger or smaller on the screen.</dd>
+<dd>Makes the workspace look larger or smaller. This only changes how the workspace is displayed.</dd>
 </dl>
-<p>The notebook, at the left of the strip of tools, is a place for notes about the analysis. It is saved with the document.</p>
+
+<p>The button at the left end of the row of tools opens the notebook, where you can write notes about the analysis. The notes are saved with the document.</p>
+
+<a name="workspace-neaten"></a>
+<h2>Neatening the workspace</h2>
+<p>After you have added, moved, and connected a number of tools, the workspace can look untidy. Choose Neaten Workspace from the Analysis menu and the program arranges the tools for you. The tools that are connected by arrows are placed in order from left to right, so that the arrows point to the right. For example, a Read Data Tool is placed to the left of the Statistical Model Tool it is connected to, and the MCMC Tool is placed to the right of the model. Tools that are not connected to anything are put in a row underneath. The whole arrangement is placed at the bottom left corner of the workspace, and the window is scrolled to show it.</p>
+<p>If you do not like the result, choose Undo Neaten Workspace from the Edit menu and the tools go back to where they were. Neaten Workspace only changes where the tools are drawn. It does not change the analysis.</p>
+
+<a name="workspace-clear"></a>
+<h2>Clearing the results</h2>
+<p>When an analysis has been run, some of its tools contain results. For example, the MCMC Tool has the samples from its chain, and the Tree Set Tool and Number Set Tool connected to it have the sampled trees and the sampled values of the parameters. To empty these tools, choose Clear Results from the Analysis menu. The program first shows you a list of the tools that will lose their contents, and you can cancel if you change your mind.</p>
+<p>Only the results of running the analysis are removed. Data, trees, and numbers that were read from files are kept, and so are the model and all of the settings. This is useful if you want to save a document that is set up and ready to run, but without the results of an earlier run. (Remember that you cannot undo Clear Results. If you want to keep the results, use Duplicate in the File menu first and clear the results in the copy.)</p>
 
 <a name="workspace-issues"></a>
-<h2>When the analysis is not ready</h2>
-<p>Check, and Run when something is amiss, list what stands in the way, tool by tool: an inlet with nothing connected, a model with a variable that has no distribution, a setting out of range.</p>
+<h2>If the analysis is not ready to run</h2>
+<p>When you press Check (or press Run when something is wrong), the program shows a list of the problems it found. Examples are an inlet that has nothing connected to it, a variable in the model that has not been assigned a distribution, or a setting with a value that is not allowed. Click on a problem in the list and the tool it refers to is selected on the workspace, so you can find it easily.</p>
 </body>
 </html>

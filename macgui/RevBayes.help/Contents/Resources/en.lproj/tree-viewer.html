@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>Tree Viewer</title>
 <meta name="robots" content="index, anchors">
-<meta name="description" content="The tree viewer shows the trees of a Tree Set, Read Tree or Tree Set Summary tool.">
+<meta name="description" content="The tree viewer shows the trees of a Tree Set, Read Tree, or Tree Set Summary tool.">
 <meta name="keywords" content="tree viewer, trees, branch lengths, go to tree, close-up">
 <link rel="stylesheet" href="help.css">
 </head>
@@ -12,16 +12,17 @@
 <a name="tree-viewer"></a>
 <div class="nav"><a href="index.html">RevBayes Help</a> &rsaquo; Tree Viewer</div>
 <h1>Tree Viewer</h1>
-<p class="lead">Shows the trees a tool holds, one at a time or one large.</p>
-<p>The magnifying glass on a tool that holds trees opens the viewer. Swipe or use the arrows to go from tree to tree; the place of the tree that is shown is given, and for a chain with several runs, its run.</p>
+<p class="lead">This window shows the trees stored by a tool. It opens when you press the magnifying glass on a tool that has trees.</p>
+<p>The trees are shown in a row, with one tree in the middle. Swipe left or right (or use the arrow keys) to move from one tree to the next. The number above the tree in the middle tells you which tree it is. For example, 12/500 is the twelfth of 500 trees. If the analysis had more than one run, the run is given as well.</p>
 <dl>
-<dt>Go To Tree</dt>
-<dd>Goes to a tree by its number: for a chain with several runs, the run and the number in that run, as in 2:15.</dd>
-<dt>Options</dt>
-<dd>How the trees are drawn: whether the branches are in proportion to their lengths, and what is shown at the nodes.</dd>
-<dt>A tree, large</dt>
-<dd>Opens one tree in a window of its own, where it can be made larger and smaller. Print there opens <a href="print-tree.html">Print Tree</a>.</dd>
+<dt>Go to tree</dt>
+<dd>Type the number of a tree to go straight to it. If the analysis had more than one run, type the run and the number of the tree in that run, separated by a colon. For example, 2:15 is the fifteenth tree of the second run.</dd>
+<dt>Branch lengths to scale</dt>
+<dd>If this is checked, the branches are drawn in proportion to their lengths. Otherwise all of the tips are lined up.</dd>
+<dt>Looking at one tree</dt>
+<dd>Double-click on a tree to see it at a larger size. You can then zoom in and out, and scroll around the tree. Press Print to open the <a href="print-tree.html">Print Tree</a> window. Press Done (or the Return key) to go back to the row of trees.</dd>
 </dl>
-<p>Trees that are left out as burn-in have their numbers in grey.</p>
+
+<p>Trees that are part of the burn-in have their numbers shown in gray.</p>
 </body>
 </html>

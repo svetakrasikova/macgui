@@ -4,28 +4,32 @@
 <meta charset="utf-8">
 <title>Number Set Summary Tool</title>
 <meta name="robots" content="index, anchors">
-<meta name="description" content="The Number Set Summary tool tabulates and plots the sampled parameters.">
-<meta name="keywords" content="summary, mean, median, credible interval, ESS, posterior distribution, prior, KL divergence, histogram, trace, joint plot">
+<meta name="description" content="The Number Set Summary Tool summarizes and plots the sampled values of the parameters.">
+<meta name="keywords" content="summary, mean, median, credible interval, ESS, posterior distribution, prior, KL divergence, histogram, trace, joint plot, density">
 <link rel="stylesheet" href="help.css">
 </head>
 <body>
 <a name="number-set-summary"></a>
 <div class="nav"><a href="index.html">RevBayes Help</a> &rsaquo; Number Set Summary Tool</div>
 <h1>Number Set Summary Tool</h1>
-<p class="lead">Sums up the sampled values of each parameter in a table, and draws them.</p>
-<p>Connect the brown outlet of a Number Set tool to the brown inlet. The <b>i</b> on the tool sets how the summary is made; the magnifying glass shows it.</p>
+<p class="lead">This tool summarizes the sampled values of the parameters. It makes a table with one line for each parameter, and it can plot the posterior distribution of a parameter.</p>
+<p>Connect the brown outlet of a Number Set Tool to the brown inlet of this tool. Press the <b>i</b> button on the tool to change how the summary is made (for example, the kind of credible interval). Press the magnifying glass to see the summary.</p>
+
 <h2>The table</h2>
-<p>A line for each parameter: its mean and median, its credible interval, and its effective sample size, shown in red when it is below a number that can be set. For a parameter whose prior is known, the table also says how far the posterior has moved from the prior. The table can be copied, or saved as a text file.</p>
+<p>The table has one line for each parameter. The line gives the mean and median of the sampled values, the credible interval, and the effective sample size (ESS). The ESS is shown in red if it is smaller than a threshold that you can set. A small ESS means that the parameter has not been sampled well, and that the chain should probably be run longer.</p>
+<p>If the prior of a parameter is one of the common distributions, the table also gives the Kullback-Leibler divergence of the posterior from the prior. This tells you how much the data changed what was known about the parameter. A value of zero means that the posterior is the same as the prior, that is, the data had nothing to say about the parameter. You can copy the table or save it as a text file.</p>
+
 <a name="parameter-plots"></a>
-<h2>Pictures</h2>
+<h2>Plots</h2>
 <dl>
 <dt>The distribution of a parameter</dt>
-<dd>Double-click a line, or select parameters and ask for their distributions: the sampled values as a picture, with the prior where it is known, and the values in the order they were sampled.</dd>
+<dd>Double-click on a line of the table to plot the marginal posterior distribution of that parameter. The plot shows a histogram of the sampled values and a smooth curve, which is an estimate of the posterior probability density. Below it, the sampled values are plotted in the order they were taken. If the prior of the parameter is one of the common distributions, the prior density is drawn as a dashed line. As you move the mouse across the plot, the density at that point is shown, with the prior density in parentheses. (When the horizontal axis is logarithmic, both are densities of the logarithm of the parameter.)</dd>
 <dt>Two parameters against each other</dt>
-<dd>Select the lines of two parameters.</dd>
+<dd>Select the lines for two parameters to plot one against the other. This is the best way to see whether two parameters are correlated.</dd>
 <dt>Several parameters side by side</dt>
-<dd>Select the lines of two or more parameters, to compare them on one axis.</dd>
+<dd>Select the lines for two or more parameters to draw their distributions on the same axis.</dd>
 </dl>
-<p>Each picture can be saved or copied.</p>
+
+<p>Any of the plots can be copied or saved to a file.</p>
 </body>
 </html>

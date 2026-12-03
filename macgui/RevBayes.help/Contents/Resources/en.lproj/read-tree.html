@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>Read Tree Tool</title>
 <meta name="robots" content="index, anchors">
-<meta name="description" content="The Read Tree tool reads trees from Newick or Nexus files.">
+<meta name="description" content="The Read Tree Tool reads trees from Newick or Nexus files.">
 <meta name="keywords" content="read tree, Newick, Nexus, starting tree, fixed tree">
 <link rel="stylesheet" href="help.css">
 </head>
@@ -12,7 +12,8 @@
 <a name="read-tree"></a>
 <div class="nav"><a href="index.html">RevBayes Help</a> &rsaquo; Read Tree Tool</div>
 <h1>Read Tree Tool</h1>
-<p class="lead">Reads trees from a file, to give to a model or to a tool that takes trees.</p>
-<p>Press the <b>i</b> on the tool to choose a file of trees, in Newick or Nexus format. The trees leave by the red outlet. Connected to a Model Tool, a tree can be what a variable is observed to be, the tree a chain starts from, or a tree that is held fixed. The magnifying glass shows the trees.</p>
+<p class="lead">This tool reads one or more trees from a file.</p>
+<p>Press the <b>i</b> button on the tool to choose the file. The trees can be in Newick format or in a Nexus file. The trees are passed on through the red outlet. Press the magnifying glass to look at the trees that were read.</p>
+<p>You will usually connect this tool to a Statistical Model Tool. In the model, the tree can then be used in one of three ways. It can be the starting tree for the MCMC analysis. It can be a fixed tree, which means that the tree is not changed during the analysis (for example, when you want to estimate other parameters on a tree you already trust). Or, it can be the observed value of a tree variable.</p>
 </body>
 </html>

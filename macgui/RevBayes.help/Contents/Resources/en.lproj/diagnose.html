@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>Diagnose Tool</title>
 <meta name="robots" content="index, anchors">
-<meta name="description" content="The Diagnose tool checks sampled parameters or trees for convergence.">
+<meta name="description" content="The Diagnose Tool checks sampled parameters or trees for convergence.">
 <meta name="keywords" content="diagnose, convergence, ESS, effective sample size, PSRF, Gelman-Rubin, Geweke, split frequencies">
 <link rel="stylesheet" href="help.css">
 </head>
@@ -12,17 +12,19 @@
 <a name="diagnose"></a>
 <div class="nav"><a href="index.html">RevBayes Help</a> &rsaquo; Diagnose Tool</div>
 <h1>Diagnose Tool</h1>
-<p class="lead">Checks whether a chain has run long enough for its samples to be trusted.</p>
-<p>Connect a gray outlet (of a Number Set, Tree Set, or one of their summary tools) to the gray inlet. The <b>i</b> on the tool opens its settings; the magnifying glass shows the diagnosis.</p>
-<h2>What it reports</h2>
+<p class="lead">This tool helps you decide whether the chain was run long enough. An MCMC analysis only gives a valid approximation of the posterior distribution after the chain has converged, and there is no way to prove that a chain has converged. All you can do is look for signs that it has not. This tool looks for those signs.</p>
+<p>Connect a gray outlet to the gray inlet of this tool. The Number Set and Tree Set tools have gray outlets, as do their summary tools. Press the <b>i</b> button on the tool to open its settings, and press the magnifying glass to see the results.</p>
+
+<h2>What is reported</h2>
 <dl>
 <dt>Effective sample size</dt>
-<dd>How many independent samples the samples of a parameter are worth. A small number says the chain has not moved freely.</dd>
+<dd>The samples taken by a chain are not independent of one another. The effective sample size (ESS) is the number of independent samples that would contain the same amount of information. A small ESS means that the chain did not mix well for that parameter.</dd>
 <dt>Between runs</dt>
-<dd>When the chain had several runs: how well the runs agree, parameter by parameter. Runs that disagree have not converged.</dd>
+<dd>If the analysis had more than one run, the runs are compared for each parameter. Independent runs that have converged should give the same answer. If the runs disagree, the chains have not converged.</dd>
 <dt>Within a run</dt>
-<dd>Whether the start of a run and its end look alike.</dd>
+<dd>The beginning of a run is compared with the end of the run. If they look different, the chain was still changing and had probably not reached stationarity.</dd>
 </dl>
-<p>What falls short is marked. The diagnosis can be copied, or saved as a text file.</p>
+
+<p>Values that indicate a problem are marked. You can copy the results or save them as a text file.</p>
 </body>
 </html>

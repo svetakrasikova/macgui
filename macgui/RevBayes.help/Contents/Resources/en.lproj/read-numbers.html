@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>Read Numbers Tool</title>
 <meta name="robots" content="index, anchors">
-<meta name="description" content="The Read Numbers tool reads tables of numbers and other files a model takes.">
+<meta name="description" content="The Read Numbers Tool reads tables of numbers and a few other files that models use.">
 <meta name="keywords" content="read numbers, table, delimited file, regional features, node age constraints, distance matrix">
 <link rel="stylesheet" href="help.css">
 </head>
@@ -12,19 +12,21 @@
 <a name="read-numbers"></a>
 <div class="nav"><a href="index.html">RevBayes Help</a> &rsaquo; Read Numbers Tool</div>
 <h1>Read Numbers Tool</h1>
-<p class="lead">Reads files of numbers that a model takes: tables, regional features, constraints on node ages, and matrices of distances.</p>
-<p>Press the <b>i</b> on the tool to choose a file, or a folder of files. What it has read leaves by the cyan outlet, to a Model Tool, which takes each file by its name. The magnifying glass shows the files as tables.</p>
-<h2>What it reads</h2>
+<p class="lead">This tool reads files of numbers that are used by a model. Most often this is a simple table, but the tool also reads a few special kinds of files.</p>
+<p>Press the <b>i</b> button on the tool to choose a file, or a folder of files. What was read is passed on through the cyan outlet, which you connect to a Statistical Model Tool. The model refers to each file by its name. Press the magnifying glass to look at the files as tables.</p>
+
+<h2>File formats</h2>
 <dl>
 <dt>Tables of numbers</dt>
-<dd>Rows of numbers with commas, tabs or spaces between them, with or without a first line of titles.</dd>
+<dd>Rows of numbers separated by commas, tabs, or spaces. The first line can contain the names of the columns, but it does not have to.</dd>
 <dt>Regional features</dt>
-<dd>A summary file that names a file for each feature of the regions of a biogeographic analysis. Choose the folder that holds the summary and the files it names.</dd>
+<dd>These are used in biogeographic analyses. There is a summary file that lists one file for each feature of the regions. Choose the folder that contains the summary file and the files it lists.</dd>
 <dt>Constraints on the order of node ages</dt>
-<dd>Four names of taxa to a line: the common ancestor of the first two is older than that of the last two. A fifth column gives each line a weight.</dd>
-<dt>A matrix of distances</dt>
-<dd>A first line with the number of taxa, then a line for each taxon with its name and its distance to every taxon.</dd>
+<dd>Each line has the names of four taxa. A line means that the most recent common ancestor of the first two taxa is older than the most recent common ancestor of the last two. You can add a fifth column that gives a weight to each line.</dd>
+<dt>Distance matrix</dt>
+<dd>The first line has the number of taxa. After that there is one line for each taxon, with the name of the taxon followed by its distance to every taxon.</dd>
 </dl>
-<p class="note">The last three are kept as they are written: RevBayes reads them itself when the model is run.</p>
+
+<p class="note">Note that the last three kinds of files are not interpreted by this program. They are passed to RevBayes unchanged, and RevBayes reads them when the analysis is run.</p>
 </body>
 </html>

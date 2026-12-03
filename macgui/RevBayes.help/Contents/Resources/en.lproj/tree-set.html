@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>Tree Set Tool</title>
 <meta name="robots" content="index, anchors">
-<meta name="description" content="The Tree Set tool holds the trees a chain sampled or a search found.">
+<meta name="description" content="The Tree Set Tool stores the trees that were sampled by a chain or found by a search.">
 <meta name="keywords" content="tree set, sampled trees, burn-in, runs, posterior trees">
 <link rel="stylesheet" href="help.css">
 </head>
@@ -12,14 +12,17 @@
 <a name="tree-set"></a>
 <div class="nav"><a href="index.html">RevBayes Help</a> &rsaquo; Tree Set Tool</div>
 <h1>Tree Set Tool</h1>
-<p class="lead">Holds the trees an analysis made: those a chain sampled, or those a search found.</p>
-<p>Connect the red outlet of an MCMC Tool or a Parsimony tool to the red inlet. The trees can be passed on: to a Tree Set Summary tool (orange), to another tool that takes trees (red), and to a Diagnose tool (gray). The magnifying glass opens the <a href="tree-viewer.html">tree viewer</a>.</p>
+<p class="lead">This tool stores the trees produced by an analysis. These are either the trees sampled by an MCMC analysis or the trees found by a search.</p>
+<p>Connect the red outlet of an MCMC Tool or a Parsimony Tool to the red inlet of this tool. The trees can be passed on in three ways: to a Tree Set Summary Tool (orange), to any other tool that uses trees (red), and to a Diagnose Tool (gray). Press the magnifying glass to look at the trees in the <a href="tree-viewer.html">tree viewer</a>.</p>
+
 <h2>Settings</h2>
 <dl>
 <dt>Burn-in</dt>
-<dd>The share of the trees at the start of each run that is left out. In the viewer the numbers of those trees are grey.</dd>
+<dd>The fraction of the trees at the beginning of each run that are discarded. The trees sampled early in a run, before the chain has reached stationarity, should not be used when you summarize the results. For example, a value of 0.25 means that the first 25% of the trees from each run are discarded. The discarded trees are still shown in the tree viewer, with their numbers in gray.</dd>
 <dt>Runs</dt>
-<dd>When the chain had several runs, the tool holds the trees of each apart. All the runs, or one of them, can be passed on.</dd>
+<dd>If the analysis had more than one run, the trees from each run are kept separate. You can pass on the trees from all of the runs or from just one of them.</dd>
+<dt>Outgroup</dt>
+<dd>The taxa used to root the trees when they are displayed and summarized. If you do not choose an outgroup here, the outgroup of the data is used.</dd>
 </dl>
 </body>
 </html>

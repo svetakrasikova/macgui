@@ -4,33 +4,44 @@
 <meta charset="utf-8">
 <title>Tree Set Summary Tool</title>
 <meta name="robots" content="index, anchors">
-<meta name="description" content="The Tree Set Summary tool sums up sampled trees as a consensus, MAP or MCC tree.">
-<meta name="keywords" content="tree summary, consensus tree, MAP tree, MCC tree, credible set, ancestral states, character map">
+<meta name="description" content="The Tree Set Summary Tool summarizes sampled trees as a consensus, MAP, or MCC tree.">
+<meta name="keywords" content="tree summary, consensus tree, MAP tree, MCC tree, credible set, ancestral states, character map, sampled trees">
 <link rel="stylesheet" href="help.css">
 </head>
 <body>
 <a name="tree-set-summary"></a>
 <div class="nav"><a href="index.html">RevBayes Help</a> &rsaquo; Tree Set Summary Tool</div>
 <h1>Tree Set Summary Tool</h1>
-<p class="lead">Sums up a set of trees as one tree.</p>
-<p>Connect the orange outlet of a Tree Set tool to the orange inlet. The summary tree leaves by the red outlet. The <b>i</b> on the tool opens its settings; the magnifying glass shows the tree.</p>
+<p class="lead">This tool summarizes a set of trees as a single tree.</p>
+<p>Connect the orange outlet of a Tree Set Tool to the orange inlet of this tool. The summary tree is passed on through the red outlet. Press the <b>i</b> button on the tool to open its settings, and press the magnifying glass to look at the tree.</p>
+
 <h2>Kinds of summary</h2>
 <dl>
 <dt>Consensus tree</dt>
-<dd>Has the groups of taxa found in more than a given share of the trees: more than half for the majority-rule consensus, or more for a stricter one.</dd>
+<dd>A tree that contains the groups of taxa found in more than a certain fraction of the sampled trees. For a majority rule consensus tree the fraction is one half. You can use a larger fraction if you want a more conservative tree. The fraction of the sampled trees that have a group is an approximation of the posterior probability of the group.</dd>
 <dt>MAP tree</dt>
-<dd>The tree that was sampled most often.</dd>
+<dd>The maximum a posteriori tree. This is the tree that was sampled most often.</dd>
 <dt>MCC tree</dt>
-<dd>The sampled tree whose groups are, taken together, the best supported.</dd>
+<dd>The maximum clade credibility tree. This is the sampled tree that has the best-supported groups, taken together.</dd>
+<dt>Credible set</dt>
+<dd>The smallest set of trees whose probabilities add up to the value you give. For example, to make a 95 percent credible set, the trees are sorted by their probabilities and trees are added to the set until the cumulative probability reaches 0.95. The trees of the set are shown in the tree viewer, with the most probable tree first.</dd>
 <dt>Ancestral states and character maps</dt>
-<dd>For a model that records the states of a character at the nodes or along the branches: the states summed up on a tree. These work from the files of the chain's last run.</dd>
+<dd>These are for models that save the states of a character at the nodes of the tree or along its branches. The states are summarized on a tree. Note that these summaries are made from the output files of the last run of the chain.</dd>
 </dl>
+
+<a name="tree-set-summary-states"></a>
+<h2>Ancestral states when the tree is sampled</h2>
+<p>The states of a character are saved by a monitor that you add to the MCMC Tool (mnJointConditionalAncestralState for the states at the nodes, or mnStochasticCharacterMap for the history of the character along the branches). What this tool does with the states depends on the tree of the model.</p>
+<p>If the tree of the model is read from a file and is not changed by the chain, there is only one tree, and the states are summarized on that tree.</p>
+<p>If the tree is a random variable of the model, the chain samples a different tree in each generation, and there is no single tree to put the states on. In this case the program first summarizes the sampled trees as an MCC tree or a MAP tree. It then goes through the samples one at a time. For each node of the summary tree, it finds the same group of taxa in the sampled tree and uses the state that was saved for that group. For example, if a node of the MCC tree is found in 800 of 1000 sampled trees, the probabilities of the states at that node are calculated from those 800 samples.</p>
+<p>For this to work, there has to be one sampled tree for every sample of the states. The monitor for the trees has to be turned on in the MCMC Tool, and it has to save as often as the monitor for the states. (If the trees are saved every 10 generations, the states have to be saved every 10 generations too.) The MCMC Tool will tell you if this is not the case before the analysis is run.</p>
+
 <h2>Other settings</h2>
 <dl>
-<dt>The credible set holds</dt>
-<dd>The share of the probability the credible set of trees is to hold.</dd>
+<dt>Draw states over sampled trees on the</dt>
+<dd>The tree that the ancestral states or the character map are drawn on when the tree of the model was sampled: the MCC tree or the MAP tree of the sampled trees. The default is the MCC tree. This setting is not used when the tree of the model was read from a file.</dd>
 <dt>Sum up each run of the chain on its own</dt>
-<dd>One summary tree for each run, to compare them.</dd>
+<dd>Makes a separate summary tree for each run, so that you can compare the runs.</dd>
 <dt>Save Tree</dt>
 <dd>Writes the summary tree to a file.</dd>
 </dl>

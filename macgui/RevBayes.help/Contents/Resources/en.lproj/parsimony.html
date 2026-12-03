@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>Parsimony Tool</title>
 <meta name="robots" content="index, anchors">
-<meta name="description" content="The Parsimony tool searches for trees with PAUP*.">
+<meta name="description" content="The Parsimony Tool searches for trees using PAUP*.">
 <meta name="keywords" content="parsimony, PAUP, heuristic search, branch and bound, exhaustive, likelihood, distance">
 <link rel="stylesheet" href="help.css">
 </head>
@@ -12,14 +12,15 @@
 <a name="parsimony"></a>
 <div class="nav"><a href="index.html">RevBayes Help</a> &rsaquo; Parsimony Tool</div>
 <h1>Parsimony Tool</h1>
-<p class="lead">Searches for trees with PAUP*, by parsimony, likelihood or distance.</p>
-<p>Connect a green outlet to the green inlet of the tool. The trees it finds leave by the red outlet, to a Tree Set tool. The <b>i</b> on the tool opens its settings.</p>
+<p class="lead">This tool searches for the best tree using the program PAUP*. Despite its name, the tool can use the likelihood and distance criteria as well as parsimony.</p>
+<p>Connect a green outlet to the green inlet of this tool. The trees that are found are passed on through the red outlet, which you would normally connect to a Tree Set Tool. Press the <b>i</b> button on the tool to open its settings.</p>
 <dl>
 <dt>Criterion</dt>
-<dd>What makes one tree better than another: parsimony, likelihood or distance, each with its options.</dd>
+<dd>The criterion used to decide whether one tree is better than another. The choices are parsimony, likelihood, and distance. Each one has its own options.</dd>
 <dt>Search</dt>
-<dd>How the trees are looked for: a heuristic search, branch and bound, or an exhaustive search, each with its options.</dd>
+<dd>How the program looks for the best tree. The choices are a heuristic search, branch and bound, and an exhaustive search. Remember that branch and bound and the exhaustive search are guaranteed to find the best tree, but are only practical for a small number of taxa.</dd>
 </dl>
-<p class="note">The tool needs PAUP* to be installed on the computer.</p>
+
+<p class="note">PAUP* is not part of this program. It has to be installed on your computer for this tool to work.</p>
 </body>
 </html>
