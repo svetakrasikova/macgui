@@ -1,0 +1,130 @@
+################################################################################
+#
+# RevBayes Example: Inferring a Phylogeny of Fossil Echinoderms Using the Mk Model
+#
+# This file: Runs the full MCMC, partitioning characters by their number of
+#            observed states, with Gamma-distributed ACRV.
+#
+# authors:  April M. Wright, Michael J. Landis, Sebastian Höhna
+#
+################################################################################
+
+#######################
+# Reading in the Data #
+#######################
+morpho <- readDiscreteCharacterData("data/Cinctans.nex")
+
+## helpers
+taxa <- morpho.names()
+num_taxa <- taxa.size()
+num_branches <- 2 * num_taxa - 2
+
+moves    = VectorMoves()
+monitors = VectorMonitors()
+
+##############
+# Tree model #
+##############
+
+# (from scripts/model_tree.Rev)
+################################################################################
+#
+# RevBayes: Discrete morphology
+# shared tree model
+################################################################################
+
+# We assume a uniform prior on topology, and exponentially distributed branch lengths.
+phylogeny ~ dnUniformTopologyBranchLength(taxa, branchLengthDistribution=dnExponential(10.0))
+
+# it is often useful to monitor the tree length, the total amount of
+# evolutionary change on the tree
+tree_length := phylogeny.treeLength()
+
+moves.append( mvNNI(phylogeny, weight=num_branches) )
+moves.append( mvSPR(phylogeny, weight=num_branches/5.0) )
+moves.append( mvBranchLengthScale(phylogeny, weight=num_branches) )
+
+
+###########################################
+# Multistate morphological substitution model #
+###########################################
+
+# (from scripts/model_multistate_partition.Rev)
+################################################################################
+#
+# RevBayes Example: Inferring a Phylogeny of Fossil Echinoderms Using the Mk Model
+#
+# authors:  April M. Wright, Michael J. Landis, Sebastian Höhna
+#
+################################################################################
+
+# Set up Gamma-distributed rate variation.
+alpha_morpho ~ dnUniform( 0.0, 1E6 )
+rates_morpho := fnDiscretizeGamma( alpha_morpho, alpha_morpho, 4 )
+
+# Moves on the parameter of the Gamma distribution.
+moves.append( mvScale(alpha_morpho, lambda=1, weight=2.0) )
+
+# We do not know in advance how many states the most variable character in our
+# matrix has, so we set an upper bound and simply skip any partition that turns
+# out to be empty.
+n_max_states <- 7
+idx = 1
+morpho_bystate[1] <- morpho
+for (i in 2:n_max_states) {
+    # make a local copy of the data, keeping only the characters with a state
+    # space of size i
+    morpho_bystate[i] <- morpho
+    morpho_bystate[i].setNumStatesPartition(i)
+
+    # get the number of characters with i-sized state spaces
+    nc = morpho_bystate[i].nchar()
+
+    # for non-empty character blocks
+    if (nc > 0) {
+
+        # make an i-by-i rate matrix
+        q[idx] <- fnJC(i)
+
+        # create the model of evolution for the character block
+        m_morph[idx] ~ dnPhyloCTMC( tree=phylogeny,
+                                    Q=q[idx],
+                                    nSites=nc,
+                                    siteRates=rates_morpho,
+                                    type="Standard")
+
+        # attach the data
+        m_morph[idx].clamp(morpho_bystate[i])
+
+        # increment counter
+        idx = idx + 1
+        idx
+    }
+}
+
+
+########
+# MCMC #
+########
+
+mymodel = model(phylogeny)
+
+monitors.append( mnModel(filename="output/multistate.log", printgen=10) )
+monitors.append( mnFile(filename="output/multistate.trees", printgen=10, phylogeny) )
+monitors.append( mnScreen(printgen=100) )
+
+mymcmc = mcmc(mymodel, monitors, moves, nruns=2, combine="mixed")
+mymcmc.run(generations=50000, tuningInterval=200)
+
+# Read in the tree trace and summarize tree topology #
+trace = readTreeTrace("output/multistate.trees", treetype="non-clock")
+trace.setBurnin(0.25)
+
+# maximum clade credibility tree
+mccTree(trace, file="output/multistate.mcc.tre")
+# maximum a posteriori tree
+mapTree(trace, file="output/multistate.map.tre")
+# majority rule consensus tree
+consensusTree(trace, file="output/multistate.majrule.tre")
+
+q()

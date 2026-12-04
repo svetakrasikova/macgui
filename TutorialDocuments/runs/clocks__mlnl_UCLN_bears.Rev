@@ -1,0 +1,203 @@
+############################################################################################
+#   File: timetree tutorial model specification and sampler setup for estimating marginal
+#          likelihoods under the UCLN model on a fixed tree
+############################################################################################
+
+### Load the sequence alignment
+D <- readDiscreteCharacterData(file="data/bears_irbp.nex")
+
+### get helpful variables from the data
+n_sites <- D.nchar()
+
+### initialize an iterator for the moves vector
+mi = 1
+
+### set up the birth-death model from file
+# (from scripts/m_BDP_bears.Rev)
+############################################################################################
+#   File: timetree tutorial birth-death, rho=10/147 model specification file -- FIXED topology
+############################################################################################
+
+## read in the tree 
+T <- readTrees("data/bears_dosReis.tre")[1]
+
+### get helpful variables from the tree
+n_taxa <- T.ntips()
+taxa <- T.taxa()
+
+#######################################
+###### birth-death process model  #####
+#######################################
+
+## Initialize move and monitor vectors
+moves    = VectorMoves()
+monitors = VectorMonitors()
+
+### diversification = birth_rate - death_rate
+### assume an exponential prior distribution and apply a scale proposal
+diversification ~ dnExponential(10.0) 
+moves.append( mvScale(diversification, lambda=1.0, tune=true, weight=3.0) )
+
+### turnover = death_rate / birth_rate
+### this parameter can only take values between 0 and 1
+### use a Beta prior distribution and a slide move
+turnover ~ dnBeta(2.0, 2.0) 
+moves.append( mvSlide(turnover, delta=1.0, tune=true, weight=3.0) )
+
+### the parameters of the BDP include birth and death rates
+### these are deterministic variables of the diversification & turnover
+##### create a variable to ensure the rates are always positive (RealPos)
+denom := abs(1.0 - turnover) 
+##### birth_rate = diversification / (1 - turnover)
+birth_rate := diversification / denom
+##### death_rate = (turnover * diversification) / (1 - turnover)
+death_rate := (turnover * diversification) / denom
+
+### rho is the probability of sampling species at the present
+### fix this to 0.068, since there are ~147 described species of caniforms (bears, dogs, mustelids, pinnipeds, etc.)
+### and we have sampled 10
+rho <- 0.068
+
+### the root age is an independent stochastic node with a lognormal prior
+### the lognormal distribution is off-set by the age of the canid fossil in the genus Hesperocyon
+### the observation time of Hesperocyon is ~ 38 Mya
+tHesperocyon <- 38.0
+### the mean of the lognormal distribution is set to 15 Mya older than the observed fossil
+### when offset by tHesperocyon, this gives a mean root_time of 49 Mya
+mean_ra <- 11.0
+stdv_ra <- 0.25
+### the lognormal distribution is parameterized by mu which is a function of the mean and standard deviation
+mu_ra <- ln(mean_ra) - ((stdv_ra*stdv_ra) * 0.5)
+root_time ~ dnLognormal(mu_ra, stdv_ra, offset=tHesperocyon)
+
+
+### the time tree is a stochastic node modeled by the constant rate birth-death process (dnBDP)
+timetree ~ dnBDP(lambda=birth_rate, mu=death_rate, rho=rho, rootAge=root_time, samplingStrategy="uniform", condition="nTaxa", taxa=taxa)
+
+
+### If you would like to specify a starting tree, simply use the .setValue() method
+#timetree.setValue(T)
+
+####### Montior a node age #######
+
+### We may be particularly interested in the age for a specific node in our tree
+### We can monitor the age of this node by creating a clade for that node and 
+### then a deterministic node for the age. This does not create a monophyletic constraint.
+
+### The clade() function specifies the node that is the MRCA of all listed taxa
+clade_Ursidae <- clade("Ailuropoda_melanoleuca","Tremarctos_ornatus","Helarctos_malayanus","Ursus_americanus","Ursus_thibetanus","Ursus_arctos","Ursus_maritimus","Melursus_ursinus")
+
+
+### A deterministic node for a given "clade" will report the age of that node (even if they are not
+### stritly monophyletic)
+tmrca_Ursidae := tmrca(timetree,clade_Ursidae)
+
+####### Tree Moves #######
+
+### add moves on the tree node times, including the root time, which is outside of the timetree 
+moves.append( mvNodeTimeSlideUniform(timetree, weight=30.0 ) )
+moves.append( mvSlide(root_time, delta=2.0, tune=true, weight=10.0) )
+moves.append( mvScale(root_time, lambda=2.0, tune=true, weight=10.0) )
+moves.append( mvTreeScale(tree=timetree, rootAge=root_time, delta=1.0, tune=true, weight=3.0) )
+
+### and moves for the tree topology
+moves.append( mvNNI(timetree, weight=8.0) )
+moves.append( mvNarrow(timetree, weight=8.0) )
+moves.append( mvFNPR(timetree, weight=8.0) )
+
+
+### load the model from file 
+# (from scripts/m_UCLN_bears.Rev)
+############################################################################################
+#   File: timetree tutorial UCLN relaxed-clock model specification file
+############################################################################################
+
+###################################################
+############ UCLN model on branch rates ###########
+###################################################
+
+
+### get the number of branches in the tree
+n_branches <- 2 * n_taxa - 2
+
+### the rate along each branch is assigned a lognormal prior
+### the expectation of the lognormal is the ucln_mean, and will be given an exponential hyperprior
+ucln_mean ~ dnExponential(2.0)
+### we will also estimate the standard deviation of the lognormal (ucln_sigma) with an exponential hyperprior
+ucln_sigma ~ dnExponential(3.0)
+### we can create deterministic nodes for the variance and mu of the lognormal
+ucln_var := ucln_sigma * ucln_sigma
+ucln_mu := ln(ucln_mean) - (ucln_var * 0.5)
+### both the ucln_mean and ucln_sigma will be operated on by scale moves
+moves.append(mvScale(ucln_mean, lambda=1.0, tune=true, weight=4.0))
+moves.append(mvScale(ucln_sigma, lambda=0.5, tune=true, weight=4.0))
+
+### now we will create a vector of stochastic nodes 
+### each element in the vector represents a branch rate
+### the indices of the vector correspond to branch indices in the tree
+### using a for-lop initialize the branch rates and assign a move to each one
+for(i in 1:n_branches){
+    branch_rates[i] ~ dnLnorm(ucln_mu, ucln_sigma)
+    moves.append(mvScale(branch_rates[i],lambda=1.0,tune=true,weight=2.0))
+}
+### add 2 more moves on the branch rate vector
+moves.append(mvVectorScale(branch_rates,lambda=1.0,tune=true,weight=2.0))
+moves.append(mvVectorSingleElementScale(branch_rates,lambda=30.0,tune=true,weight=1.0))
+
+### a helpful parameter to monitor
+mean_rt := mean(branch_rates) 
+
+### set up the GTR model and instantaneous rate matrix from file
+# (from scripts/m_GTR.Rev)
+############################################################################################
+#   File: timetree tutorial GTR matrix model specification file
+############################################################################################
+
+########################################
+###### GTR model of seq evolution  #####
+########################################
+
+### the stationary base frequencies 
+### with a flat Dirichlet prior
+sf ~ dnDirichlet(v(1,1,1,1))
+
+### the exchangeability rates 
+### with a flat Dirichlet prior
+er ~ dnDirichlet(v(1,1,1,1,1,1))
+
+### a deterministic node for the instantaneous rate matrix
+Q := fnGTR(er,sf)
+
+### simplex moves for er and sf
+moves.append( mvSimplexElementScale(er, alpha=10.0, tune=true, weight=3.0) )
+moves.append( mvSimplexElementScale(sf, alpha=10.0, tune=true, weight=3.0) )
+
+
+### the full phylogenetic CTMC
+phySeq ~ dnPhyloCTMC(tree=timetree, Q=Q, branchRates=branch_rates, nSites=n_sites, type="DNA")
+
+### attach the observed sequence data
+phySeq.clamp(D)
+
+
+
+### workspace model wrapper ###
+mymodel = model(er)
+
+### create a monitor to log the samples to file
+monitors.append( mnModel(filename="output/UCLN_posterior_pp.log",printgen=10, separator = TAB) )
+
+### compute power posterior distributions
+pow_p = powerPosterior(mymodel, moves, monitors, "output/UCLN_bears_powp.out", cats=50, sampleFreq=10) 
+pow_p.burnin(generations=5000,tuningInterval=200)
+pow_p.run(generations=1000)  
+
+### use stepping-stone sampling to calculate marginal likelihoods
+ss = steppingStoneSampler(file="output/UCLN_bears_powp.out", powerColumnName="power", likelihoodColumnName="likelihood")
+ss.marginal() 
+
+### use path sampling to calculate marginal likelihoods
+ps = pathSampler(file="output/UCLN_bears_powp.out", powerColumnName="power", likelihoodColumnName="likelihood")
+ps.marginal() 
+
+#q()

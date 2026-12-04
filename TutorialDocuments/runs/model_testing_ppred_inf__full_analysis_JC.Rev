@@ -1,0 +1,427 @@
+################################################################################
+#
+# RevBayes Example: Bayesian model testing using posterior predictive simulation
+#
+# authors: Lyndon M. Coghill, Sebastian Hoehna and Jeremy M. Brown
+#
+################################################################################
+
+## EMPIRICAL MCMC
+inFile = "data/primates_cytb.nex"
+data <- readDiscreteCharacterData(inFile)
+analysis_name = "pps_example"
+model_name = "JC"
+model_file_name = "scripts/"+model_name+"_Model.Rev"
+# (from scripts/MCMC_Simulation.Rev)
+################################################################################
+#
+# RevBayes Example: Bayesian model testing using posterior predictive simulation
+#
+# authors: Lyndon M. Coghill, Sebastian Hoehna and Jeremy M. Brown
+#
+################################################################################
+
+# (from scripts/JC_Model.Rev)
+################################################################################
+#
+# RevBayes Example: Bayesian inference of phylogeny using a Jukes-Cantor model
+# 
+# This file: Runs the full MCMC on a single gene under the Jukes-Cantor 
+#            subsitution model using an unconstrained (unrooted) tree model.
+#
+# authors: Sebastian Hoehna, Tracy A. Heath, Michael Landis and Brian R. Moore
+#
+################################################################################
+
+#######################
+# Reading in the Data #
+#######################
+
+# Get some useful variables from the data. We need these later on.
+n_species <- data.ntaxa()
+n_sites <- data.nchar()
+names <- data.names()
+n_branches <- 2 * n_species - 3
+
+# set my move index
+mi = 0
+
+
+
+######################
+# Substitution Model #
+######################
+
+#### specify the Jukes-Cantor substitution model applied uniformly to all sites ###
+Q := fnJC(4) 
+
+
+
+
+
+##############
+# Tree model #
+##############
+
+#### Specify a uniform prior on the tree topology #### 
+topology ~ dnUniformTopology(names)
+
+# moves on the tree
+moves[++mi] = mvNNI(topology)
+moves[++mi] = mvSPR(topology)
+
+
+#### Specify a prior and moves on the branch lengths #### 
+# create a random variable for each branch length using a for loop
+for (i in 1:n_branches) {
+  # We use here the exponential distribution with rate 1.0 as the branch length prior
+  br_lens[i] ~ dnExponential(10.0)
+  
+  # Add a move for the branch length. We just take a simple scaling move since the value is a positive real number.
+  moves[++mi] = mvScale(br_lens[i]) 
+}
+
+TL := sum(br_lens)
+
+# Build the tree by combining the topology with the branch length.
+phylogeny := treeAssembly(topology, br_lens)
+
+
+
+
+
+###################
+# PhyloCTMC Model #
+###################
+
+
+# the sequence evolution model
+seq ~ dnPhyloCTMC(tree=phylogeny, Q=Q, type="DNA")
+
+# attach the data
+seq.clamp(data)
+
+
+
+
+#############
+# THE Model #
+#############
+
+# We define our model.
+# We can use any node of our model as a handle, here we chose to use the rate matrix.
+mymodel = model(Q)
+
+## set a monitor counter
+mni = 0
+
+## setup our monitors
+monitors[++mni] = mnModel(filename="output_" + model_name + "/" + analysis_name + "_posterior.log",printgen=100, separator = TAB)
+monitors[++mni] = mnFile(filename="output_" + model_name + "/" + analysis_name + "_posterior.trees",printgen=100, separator = TAB, phylogeny)
+monitors[++mni] = mnScreen(printgen=100, TL)
+monitors[++mni] = mnStochasticVariable(filename="output_" + model_name + "/" + analysis_name + "_posterior.var",printgen=100)
+
+## setup the MCMC object
+mymcmc = mcmc(mymodel, monitors, moves, nruns=2)
+mymcmc.burnin(generations=200,tuningInterval=200)
+
+## start the run
+mymcmc.run(generations=1000)
+
+clear()
+
+## POSTERIOR PREDICTIVE DATA SIMULATION
+inFile = "data/primates_cytb.nex"
+analysis_name = "pps_example"
+data <- readDiscreteCharacterData(inFile)
+model_name = "JC"
+model_file_name = "scripts/"+model_name+"_Model.Rev"
+# (from scripts/PosteriorPredictive_Simulation.Rev)
+################################################################################
+#
+# RevBayes Example: Bayesian model testing using posterior predictive simulation
+#
+# authors: Lyndon M. Coghill, Sebastian Hoehna and Jeremy M. Brown
+#
+################################################################################
+
+# (from scripts/JC_Model.Rev)
+################################################################################
+#
+# RevBayes Example: Bayesian inference of phylogeny using a Jukes-Cantor model
+# 
+# This file: Runs the full MCMC on a single gene under the Jukes-Cantor 
+#            subsitution model using an unconstrained (unrooted) tree model.
+#
+# authors: Sebastian Hoehna, Tracy A. Heath, Michael Landis and Brian R. Moore
+#
+################################################################################
+
+#######################
+# Reading in the Data #
+#######################
+
+# Get some useful variables from the data. We need these later on.
+n_species <- data.ntaxa()
+n_sites <- data.nchar()
+names <- data.names()
+n_branches <- 2 * n_species - 3
+
+# set my move index
+mi = 0
+
+
+
+######################
+# Substitution Model #
+######################
+
+#### specify the Jukes-Cantor substitution model applied uniformly to all sites ###
+Q := fnJC(4) 
+
+
+
+
+
+##############
+# Tree model #
+##############
+
+#### Specify a uniform prior on the tree topology #### 
+topology ~ dnUniformTopology(names)
+
+# moves on the tree
+moves[++mi] = mvNNI(topology)
+moves[++mi] = mvSPR(topology)
+
+
+#### Specify a prior and moves on the branch lengths #### 
+# create a random variable for each branch length using a for loop
+for (i in 1:n_branches) {
+  # We use here the exponential distribution with rate 1.0 as the branch length prior
+  br_lens[i] ~ dnExponential(10.0)
+  
+  # Add a move for the branch length. We just take a simple scaling move since the value is a positive real number.
+  moves[++mi] = mvScale(br_lens[i]) 
+}
+
+TL := sum(br_lens)
+
+# Build the tree by combining the topology with the branch length.
+phylogeny := treeAssembly(topology, br_lens)
+
+
+
+
+
+###################
+# PhyloCTMC Model #
+###################
+
+
+# the sequence evolution model
+seq ~ dnPhyloCTMC(tree=phylogeny, Q=Q, type="DNA")
+
+# attach the data
+seq.clamp(data)
+
+
+
+
+#############
+# THE Model #
+#############
+
+# We define our model.
+# We can use any node of our model as a handle, here we chose to use the rate matrix.
+mymodel = model(Q)
+
+## Reading Trace
+trace = readStochasticVariableTrace("output_" + model_name + "/" + analysis_name + "_posterior.var", delimiter=TAB)
+
+## Creating Posterior Predictive Simulation
+pps = posteriorPredictiveSimulation(mymodel, directory="output_" + model_name + "/" + analysis_name + "_post_sims", trace)
+
+## Running the posterior predictive simulation, here we are thinning the datasets by half
+pps.run(thinning=2)
+clear()
+
+## POSTERIOR PREDICTIVE MCMC
+inFile = "data/primates_cytb.nex"
+analysis_name = "pps_example"
+data <- readDiscreteCharacterData(inFile)
+model_name = "JC"
+model_file_name = "scripts/"+model_name+"_Model.Rev"
+source("scripts/PosteriorPredictive_MCMC.Rev")
+clear()
+
+## CALCULATE INFERENCE SUMMARY STATISTICS
+inFile = "data/primates_cytb.nex"
+analysis_name = "pps_example"
+model_name = "JC"
+model_file_name = "scripts/"+model_name+"_Model.Rev"
+num_post_sims = listFiles(path="output_"+model_name+"/" + analysis_name + "_post_sims").size()
+data <- readDiscreteCharacterData(inFile)
+# (from scripts/PosteriorPredictive_TreeSummary.Rev)
+################################################################################
+#
+# RevBayes Example: Bayesian model testing using posterior predictive simulation
+# This file calculates the Tree Summary Statistics
+#
+# authors: Lyndon M. Coghill, Sebastian Hoehna and Jeremy M. Brown
+#
+################################################################################
+
+outfileName = "results_" + model_name + "/simulated_inference_" + analysis_name + ".csv"
+write(file=outfileName, "simID", "mean_rf", "quantile25", "quantile50", "quantile75", "quantile99", "quantile999", "mean_tl", "var_tl", "entropy", sep=",", append=FALSE)  
+write(file=outfileName, "\n", sep="\t", append=TRUE)  
+
+#num_post_sims = 10
+################### calculate the pps stats here #########################
+
+## Iterate through all of the posterior tree files from the simulation analyses
+for ( i in 1:num_post_sims) {
+
+    inFileName = "output_" + model_name + "/posterior_predictive_sim_" + i + "/" + analysis_name + "_posterior.trees"
+    ## read in the trace
+    sim_tree_trace = readTreeTrace(inFileName,treetype="non-clock")
+    
+    ## Calculate the pairwise RF distances between all trees in a single posterior
+    rf_dists <- sim_tree_trace.computePairwiseRFDistances(credibleTreeSetSize=1.0,verbose=FALSE)
+
+    ## This collects the vector of tree lengths needed for mean tree length and tree length variance
+    tree_length <- sim_tree_trace.computeTreeLengths()
+
+    ## This calculates the entropy statistic
+    entropy <- sim_tree_trace.computeEntropy(credibleTreeSetSize=1.0,verbose=FALSE)
+    
+    
+    ## calculate the stuff we care about for a single pps posterior
+    mean_rf <- mean(rf_dists)
+    quantile25 = quantile(rf_dists, 0.25)
+    quantile50 = quantile(rf_dists, 0.50)
+    quantile75 = quantile(rf_dists, 0.75)
+    quantile99 = quantile(rf_dists, 0.99)
+    quantile999 = quantile(rf_dists, 0.999)
+    mean_tl = mean(tree_length)
+    var_tl = var(tree_length)
+
+    ## write it to a file
+
+    write(file=outfileName, i, mean_rf, quantile25, quantile50, quantile75, quantile99, quantile999, mean_tl, var_tl, entropy, sep=",", append=TRUE)  
+    write(file=outfileName, "\n", sep=",", append=TRUE)  
+
+
+    clear(rf_dists)
+}
+
+################### end of pps calculations ####################################
+
+
+################### calculate the empirical stats here ###################
+
+## set the empirical output file
+outfileName = "results_" + model_name + "/empirical_inference_" + analysis_name + ".csv"
+write(file=outfileName, "mean_rf", "quantile25", "quantile50", "quantile75", "quantile99", "quantile999", "mean_tl", "var_tl", "entropy", sep=",", append=FALSE)  
+write(file=outfileName, "\n", sep="\t", append=TRUE)  
+
+## find the empirical file
+empFileName = "output_" + model_name + "/" + analysis_name + "_posterior.trees"
+
+## read in the trace
+emp_tree_trace = readTreeTrace(empFileName,treetype="non-clock")
+
+## Calculate the pairwise RF distances between all trees in a single posterior
+rf_dists <- emp_tree_trace.computePairwiseRFDistances(credibleTreeSetSize=1.0,verbose=FALSE)
+
+## This collects the vector of tree lengths needed for mean tree length and tree length variance
+tree_length <- emp_tree_trace.computeTreeLengths()
+
+## This calculates the entropy statistic
+entropy <- emp_tree_trace.computeEntropy(credibleTreeSetSize=1.0,verbose=FALSE)
+
+## calculate the stuff we care about for a single posterior
+mean_rf = mean(rf_dists)
+quantile25 = quantile(rf_dists, 0.25)
+quantile50 = quantile(rf_dists, 0.50)
+quantile75 = quantile(rf_dists, 0.75)
+quantile99 = quantile(rf_dists, 0.99)
+quantile999 = quantile(rf_dists, 0.999)
+mean_tl = mean(tree_length)
+var_tl = var(tree_length)
+
+write(file=outfileName, mean_rf, quantile25, quantile50, quantile75, quantile99, quantile999, mean_tl, var_tl, entropy, sep=",", append=TRUE)  
+write(file=outfileName, "\n", sep=",", append=TRUE)  
+
+
+################### end of empirical calculations ##############################
+
+
+clear()
+
+## CALCULATE INFERENCE P-VALUES
+analysis_name = "pps_example"
+model_name = "JC"
+emp_pps_file = "results_" + model_name + "/empirical_inference_" + analysis_name + ".csv"
+sim_pps_file = "results_" + model_name + "/simulated_inference_" + analysis_name + ".csv"
+outfileName = "results_" + model_name + "/inference_pvalues_effectsizes_" + analysis_name + ".csv"
+statID = v("", "mean_rf", "quantile25", "quantile50", "quantile75", "quantile99", "quantile999", "mean_tl", "var_tl", "entropy")
+# (from scripts/PosteriorPredictive_PValues.Rev)
+################################################################################
+#
+# RevBayes Example: Bayesian model testing using posterior predictive simulation
+# This file calculates the Tree Summary Statistics
+#
+# authors: Lyndon M. Coghill, Sebastian Hoehna and Jeremy M. Brown
+#
+################################################################################
+
+
+
+################### start of effect size calculations ########################
+
+empData = readDataDelimitedFile(emp_pps_file,header=TRUE,delimiter=",")
+simData = readDataDelimitedFile(sim_pps_file,header=TRUE,delimiter=",")
+
+## setup the pvalue output file
+write(file=outfileName, "Statistic", "Lower 1-tailed", "Upper 1-tailed", "Two-tailed", "Midpoint", "Effect Size", sep=",", append=FALSE)
+write(file=outfileName, "\n", sep=",", append=TRUE)  
+
+for (x in 2:simData.ncolumns()) {
+
+    ## transform the data for easily manipulation
+    ## we need to retrieve a column
+    numbers <- simData.column(x)
+
+    ## calculate median value of PPD here
+    m = median(numbers)
+
+    ## calculate effect size here
+    empValue = empData[1][x-1]
+    effect_size = abs((m - empValue) / stdev(numbers))
+    
+    ## Calculate and return a vector of lower, equal, and upper pvalues for a given test statistic
+    p_values <- posteriorPredictiveProbability(numbers, empValue)
+    
+    ## 1-tailed
+    lower_p_value <- p_values[1]
+    equal_p_value <- p_values[2]
+    upper_p_value <- p_values[3]
+
+    ## mid-point
+    midpoint_p_value = lower_p_value + 0.5*equal_p_value
+
+    ## 2-tailed
+    two_tail_p_value = 2 * (min(v(lower_p_value+equal_p_value, upper_p_value+equal_p_value)))
+
+    write(file=outfileName, statID[x], lower_p_value+equal_p_value, upper_p_value+equal_p_value, two_tail_p_value, midpoint_p_value, effect_size, sep=",", append=TRUE)
+    write(file=outfileName, "\n", sep=",", append=TRUE)  
+
+}
+################### end of effect size calculations ##########################
+
+
+clear()
+
+# END IT ALL
+q()

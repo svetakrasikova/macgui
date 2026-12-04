@@ -1,0 +1,96 @@
+################################################################################
+#
+# RevBayes Example: Bayesian inference of phylogeny using a Jukes-Cantor model
+# 
+# This file: Runs the full MCMC on a single gene under the Jukes-Cantor 
+#            subsitution model using an unconstrained (unrooted) tree model.
+#
+# authors: Sebastian Hoehna, Tracy A. Heath, Michael Landis and Brian R. Moore
+#
+################################################################################
+
+#######################
+# Reading in the Data #
+#######################
+
+# Get some useful variables from the data. We need these later on.
+n_taxa <- data.ntaxa()
+taxa <- data.taxa()
+n_branches <- 2 * n_taxa - 3
+
+# set my moves vector
+moves = VectorMoves()
+
+
+
+######################
+# Substitution Model #
+######################
+
+#### specify the Jukes-Cantor substitution model applied uniformly to all sites ###
+Q := fnJC(4) 
+
+
+
+
+
+##############
+# Tree model #
+##############
+
+# (from scripts/pps_tree_model.Rev)
+################################################################################
+#
+# RevBayes Example: Bayesian inference of phylogeny using a Jukes-Cantor model
+# 
+# This file: Runs the full MCMC on a single gene under the Jukes-Cantor 
+#            subsitution model using an unconstrained (unrooted) tree model.
+#
+# authors: Sebastian Hoehna, Tracy A. Heath, Michael Landis and Brian R. Moore
+#
+################################################################################
+
+
+
+##############
+# Tree model #
+##############
+
+#### Specify a uniform prior on the tree topology #### 
+topology ~ dnUniformTopologyBranchLength(branchLengthDistribution=dnExponential(10.0), taxa)
+
+# moves on the tree
+moves.append( mvNNI(topology, weight=n_taxa) )
+moves.append( mvSPR(topology, weight=n_taxa/10) )
+moves.append( mvBranchLengthScale(topology, weight=n_taxa) )
+
+
+TL := topology.treeLength()
+
+
+
+
+
+
+
+###################
+# PhyloCTMC Model #
+###################
+
+
+# the sequence evolution model
+seq ~ dnPhyloCTMC(tree=topology, Q=Q, type="DNA")
+
+# attach the data
+seq.clamp(data)
+
+
+
+
+#############
+# THE Model #
+#############
+
+# We define our model.
+# We can use any node of our model as a handle, here we chose to use the rate matrix.
+mymodel = model(Q)

@@ -1,0 +1,263 @@
+#####
+
+
+##################
+# ANALYSIS SETUP #
+##################
+
+# filesystem
+analysis      = "divtime_uncalibrated"
+dat_fp        = "./data/kadua/"
+phy_fn        = dat_fp + "kadua.tre"
+out_fn        = "./output/" + analysis
+
+# MCMC variables
+num_gen = 500         # set to 5000 for full analysis
+print_gen = 20
+moves = VectorMoves()
+monitors = VectorMonitors()
+
+# tree input
+phy          <- readTrees(phy_fn)[1]
+taxa         = phy.taxa()
+num_taxa     = taxa.size()
+num_branches = 2 * num_taxa - 2
+
+# molecular input
+num_loci = 2       # num_loci = 10 for full analysis
+for (i in 1:num_loci) {
+    mol_fn[i] = dat_fp + "kadua_gene_" + i + ".nex"
+    dat_mol[i] = readDiscreteCharacterData(mol_fn[i])
+    num_sites[i] = dat_mol[i].nchar()
+}
+
+# taxon matching
+for (i in 1:num_taxa) {
+    taxa_names[i] = taxa[i].getName()
+}
+for (i in 1:num_loci) {
+    dat_mol[i].excludeTaxa( dat_mol[i].taxa() )
+    dat_mol[i].includeTaxa( taxa_names )
+    dat_mol[i].addMissingTaxa( taxa_names )
+}
+
+##############
+# TREE MODEL #
+##############
+
+# source("./scripts/phylo_bdp.Rev")
+
+diversification ~ dnExp(5)
+turnover ~ dnBeta(2,2)
+birth := diversification / abs(1.0 - turnover)
+death := birth * turnover
+
+moves.append( mvScale(diversification, weight=3) )
+moves.append( mvScale(turnover, weight=3) )
+
+rho <- taxa.size() / 32
+
+root_age ~ dnUniform(0.0, 34)
+root_age.setValue( phy.rootAge() )
+
+# replace flat root_age prior with secondary calibration, here!
+# ...
+
+moves.append( mvScale(root_age, weight=15) )
+
+timetree ~ dnBDP(lambda=birth,
+                 mu=death,
+                 rho=rho,
+                 rootAge=root_age,
+                 samplingStrategy="uniform",
+                 condition="time",
+                 taxa=taxa)
+
+moves.append( mvNodeTimeSlideUniform(timetree, weight=2*num_taxa) )
+
+timetree.setValue(phy)
+
+# moves.append( mvNNI(timetree, weight=2*num_taxa) )
+# moves.append( mvFNPR(timetree, weight=1*num_taxa) )
+
+# clade age monitors
+# (from ./scripts/kadua_clade.Rev)
+taxa_outgroup = v(
+	"Kadua_nukuhivensis___Nuku_Hiva_Wood_6337_ILM229",
+	"Kadua_lichtlei___Ua_Huku_Wood_10514_ILM230",
+	"Kadua_rapensis___Rapa_Perlman_17938_ILM228")
+
+taxa_affinis = v(
+	"Kadua_tryblium___Kauai_Wood_18128_ILM202",
+    "Kadua_affinis___Hawaii_Lorence_5897_ILM247",
+    "Kadua_axillaris___Maui_Perlman_15370_ILM221",
+    "Kadua_fosbergii___Maui_Oppenheimer_H21604_ILM209")
+
+taxa_centrantoides = v(
+	"Kadua_knudsenii___Kauai_Wood_17085_ILM186",
+	"Kadua_formosa___Maui_Wood_13483_ILM185",
+	"Kadua_foggiana___Kauai_Wood_15232_ILM187",
+	"Kadua_centranthoides___Maui_Wood_11309_ILM237")
+
+taxa_flynni = v(
+	"Kadua_flynni___Kauai_Wood_16560_ILM189",
+	"Kadua_cordata_ssp_cordata_Kauai_Wood_18404_ILM197",
+	"Kadua_elatior___Kauai_Wood_18126_ILM200",
+	"Kadua_cookiana___Kauai_Perlman_24732_ILM181",
+	"Kadua_haupuensis___Kauai_Trask_sn_ILM180",
+	"Kadua_cordata_ssp_waimeae_Kauai_Wood_16599_ILM198")
+
+taxa_littoralis = v(
+	"Kadua_cordata_ssp_remyi_Lanai_Oppenheimer_H100731_ILM213",
+	"Kadua_littoralis___Molokai_Perlman_17523_ILM239",
+	"Kadua_laxiflora___Maui_Oppenheimer_H71604_ILM238",
+	"Kadua_cordata_ssp_cordata_Oahu_NT_3119_ILM236",
+	"Kadua_degeneri___Oahu_Welton_556_ILM203",
+	"Kadua_parvula___Oahu_Wood_1933_ILM245")
+
+
+taxa_littoralis_flynni = taxa_littoralis
+taxa_littoralis_flynni.append(taxa_flynni)
+
+k = 1
+for (i in 1:taxa.size()) {
+    if (taxa_outgroup.contains(taxa[i].getSpeciesName()) == false) {
+        taxa_ingroup[k++] = taxa[i]
+    }
+}
+
+clade_ingroup = clade(taxa_ingroup)
+clade_affinis = clade(taxa_affinis)
+clade_flynni = clade(taxa_flynni)
+clade_littoralis = clade(taxa_littoralis)
+clade_littoralis_flynni = clade(taxa_littoralis_flynni)
+clade_centrantoides = clade(taxa_centrantoides)
+
+
+age_ingroup           := tmrca(timetree, clade_ingroup)
+age_affinis           := tmrca(timetree, clade_affinis)
+age_centrantoides     := tmrca(timetree, clade_centrantoides)
+age_flynni            := tmrca(timetree, clade_flynni)
+age_littoralis        := tmrca(timetree, clade_littoralis)
+age_littoralis_flynni := tmrca(timetree, clade_littoralis_flynni)
+diff_age_root_ingroup := root_age - age_ingroup
+
+# add biogeographic calibration to ingroup node here!
+# ...
+
+
+###################
+# MOLECULAR MODEL #
+###################
+
+# source("./scripts/mol_ctmc.Rev")
+
+mu_mol_base ~ dnExp(10)
+moves.append( mvScale(mu_mol_base, weight=5) )
+
+mu_mol_sd <- 0.587405
+for (i in 1:num_branches) {
+    ln_mean := ln(mu_mol_base) - 0.5 * mu_mol_sd * mu_mol_sd
+    mu_mol_branch[i] ~ dnLnorm(ln_mean, mu_mol_sd)
+    moves.append( mvScale(mu_mol_branch[i], weight=2) )
+}
+
+
+for (i in 1:num_loci) {
+    mu_mol_locus_rel[i] <- 1.0
+    if (i > 1) {
+        mu_mol_locus_rel[i] ~ dnLognormal(-1/2, 1)
+        moves.append(mvScale(mu_mol_locus_rel[i], weight=5))
+    }
+    mu_mol[i] := mu_mol_locus_rel[i] * mu_mol_branch
+}
+
+for (i in 1:num_loci) {
+    kappa_mol[i] ~ dnLognormal(-1/2, 1)
+    moves.append(mvScale(kappa_mol[i], weight=3))
+    
+    pi_mol[i] ~ dnDirichlet( [1,1,1,1] )
+    moves.append(mvSimplex(pi_mol[i], alpha=3, offset=0.5, weight=3))
+    
+    Q_mol[i] := fnHKY(kappa=kappa_mol[i], baseFrequencies=pi_mol[i])
+}
+
+for (i in 1:num_loci) {
+    alpha_mol[i] ~ dnExp(0.1)
+    moves.append(mvScale(alpha_mol[i], weight=3))
+    
+    site_rates_mol[i] := fnDiscretizeGamma(shape=alpha_mol[i],
+                                       rate=alpha_mol[i],
+                                       numCats=4)
+}
+
+for (i in 1:num_loci) {
+    x_mol[i] ~ dnPhyloCTMC(
+        Q=Q_mol[i],
+        tree=timetree,
+        branchRates=mu_mol[i],
+        siteRates=site_rates_mol[i],
+        rootFrequencies=pi_mol[i],
+        nSites=num_sites[i],
+        type="DNA" )
+}
+
+for (i in 1:num_loci) {
+    x_mol[i].clamp(dat_mol[i])
+}
+
+
+####################
+# ADDITIONAL MOVES #
+####################
+
+# scales time (up) opposite of rate (down)
+up_down_scale_tree = mvUpDownScale(lambda=1.0, weight=20)
+up_down_scale_tree.addVariable(timetree,       up=true)
+up_down_scale_tree.addVariable(root_age,       up=true)
+up_down_scale_tree.addVariable(mu_mol_branch,  up=false)
+up_down_scale_tree.addVariable(mu_mol_base,    up=false)
+moves.append(up_down_scale_tree)
+
+# scales base (up) and branch (up) rates
+up_down_mol_rate = mvUpDownScale(lambda=1.0, weight=20)
+up_down_mol_rate.addVariable(mu_mol_branch,  up=true)
+up_down_mol_rate.addVariable(mu_mol_base,    up=true)
+moves.append(up_down_mol_rate)
+
+# rebalances rate and age parameters for a node
+rate_age_proposal = mvRateAgeProposal(timetree, weight=20, alpha=5)
+rate_age_proposal.addRates(mu_mol_branch)
+moves.append(rate_age_proposal)
+
+
+###################
+# CREATE MONITORS #
+###################
+
+# screen monitor, so you don't get bored
+monitors.append( mnScreen(root_age, printgen=print_gen) )
+
+# file monitor for all simple model variables
+monitors.append( mnModel(printgen=print_gen, file=out_fn+".model.txt") )
+
+# file monitor for tree
+monitors.append( mnFile(timetree, printgen=print_gen, file=out_fn+".tre") )
+
+
+########
+# MCMC #
+########
+
+# create model object
+mymodel = model(timetree)
+
+# create MCMC object
+mymcmc = mcmc(mymodel, moves, monitors, moveschedule="random")
+
+# run MCMC
+mymcmc.run(num_gen)
+
+# make MCC tree
+tt = readTreeTrace (file=out_fn+".tre", treetype="clock", burnin=0.2)
+mcc_tree = mccTree(trace=tt, file=out_fn+".mcc.tre")

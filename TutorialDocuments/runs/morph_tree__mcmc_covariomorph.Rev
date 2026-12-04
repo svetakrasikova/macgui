@@ -1,0 +1,142 @@
+################################################################################
+#
+# RevBayes Example: Inferring a phylogeny of snakes under the covariomorph
+#                   model, and under the simpler Mk and ACRV models for
+#                   comparison
+#
+# This file: Runs the full MCMC. Set MODEL to "Covariomorph", "ACRV", or "Mk".
+#
+# authors -- Basanta Khakurel and Sebastian Höhna
+#
+################################################################################
+
+# which substitution model to use: "Covariomorph", "ACRV", or "Mk"
+MODEL = "Covariomorph"
+
+# number of hidden rate categories (used by the Covariomorph and ACRV models)
+NUM_CATEGORIES = 3
+
+#######################
+# Reading in the Data #
+#######################
+morpho = readDiscreteCharacterData("data/snakes.nex")
+
+## helpers
+taxa <- morpho.names()
+num_taxa <- taxa.size()
+num_branches <- 2 * num_taxa - 2
+
+moves    = VectorMoves()
+monitors = VectorMonitors()
+
+##############
+# Tree model #
+##############
+
+# (from scripts/model_tree.Rev)
+################################################################################
+#
+# RevBayes: Discrete morphology
+# shared tree model
+################################################################################
+
+# We assume a uniform prior on topology, and exponentially distributed branch lengths.
+phylogeny ~ dnUniformTopologyBranchLength(taxa, branchLengthDistribution=dnExponential(10.0))
+
+# it is often useful to monitor the tree length, the total amount of
+# evolutionary change on the tree
+tree_length := phylogeny.treeLength()
+
+moves.append( mvNNI(phylogeny, weight=num_branches) )
+moves.append( mvSPR(phylogeny, weight=num_branches/5.0) )
+moves.append( mvBranchLengthScale(phylogeny, weight=num_branches) )
+
+
+#####################################################
+# Substitution model, partitioned by the number of  #
+# states per character                              #
+#####################################################
+
+# (from scripts/model_Covariomorph_partition.Rev)
+################################################################################
+#
+# RevBayes: Discrete morphology tutorials -- the covariomorph model,
+#           partitioned by the number of observed states per character
+#
+################################################################################
+
+inverse_sd ~ dnUniform(0, 1E3)
+inverse_sd.setValue(1)
+moves.append( mvScale(inverse_sd, lambda=0.5, weight=4) )
+moves.append( mvScale(inverse_sd, lambda=2.0, weight=4) )
+sd_morpho := 1 / inverse_sd
+rate_scalars := normalize(fnDiscretizeDistribution(dnLognormal(0.0, sd_morpho), NUM_CATEGORIES))
+
+global_switch_rate ~ dnUniform(0, 1E4)
+global_switch_rate.setValue(0.001)
+moves.append( mvScale(global_switch_rate, lambda=0.5, weight=4) )
+moves.append( mvScale(global_switch_rate, lambda=2.0, weight=4) )
+switching_rate := global_switch_rate * (1 / (NUM_CATEGORIES - 1))
+
+for (i in 1:NUM_CATEGORIES) {
+    for (j in 1:NUM_CATEGORIES) {
+        if (i == j) {
+            switch_rates[i][j] := 0
+        } else {
+            switch_rates[i][j] := switching_rate
+        }
+    }
+}
+
+# Partition the data by the number of observed states
+max_states = morpho.getStateDescriptions().size()
+idx = 1
+
+for (i in 1:(max_states-1)) {
+    partition_state[i] = morpho
+    partition_state[i].setNumStatesPartition(i+1)
+
+    # `expandCharacters()` needs a matrix whose state descriptions have been
+    # freshly (re-)computed for exactly this partition's characters, so we
+    # write this partition out and read it back in before expanding it.
+    temp_data <- partition_state[i]
+    temp_data.removeExcludedCharacters()
+    nc = temp_data.nchar()
+
+    if (nc > 0) {
+        writeNexus(filename="output/covariomorph_partition_" + (i+1) + "_states.nexus", temp_data)
+        partition_state[i] = readDiscreteCharacterData("output/covariomorph_partition_" + (i+1) + "_states.nexus")
+
+        for (j in 1:NUM_CATEGORIES) {
+            Q_sub[idx][j] := fnJC(i+1)
+        }
+        Q_morpho[idx] := fnCovarion(Q_sub[idx], RateScalars=rate_scalars, SwitchRates=switch_rates, rescaled=FALSE)
+
+        phyMorpho[idx] ~ dnPhyloCTMC(tree=phylogeny, Q=Q_morpho[idx], nSites=nc, type="NaturalNumbers")
+        expanded_partition_state[idx] = partition_state[i].expandCharacters(NUM_CATEGORIES)
+        phyMorpho[idx].clamp(expanded_partition_state[idx])
+
+        idx = idx + 1
+    }
+}
+
+
+########
+# MCMC #
+########
+
+mymodel = model(phylogeny)
+
+monitors.append( mnModel(filename="output/snakes_" + MODEL + ".log", printgen=10) )
+monitors.append( mnFile(filename="output/snakes_" + MODEL + ".trees", printgen=10, phylogeny) )
+monitors.append( mnScreen(printgen=10, tree_length) )
+
+mymcmc = mcmc(mymodel, monitors, moves, nruns=2, combine="mixed")
+mymcmc.run(generations=20000, tuningInterval=200)
+
+trace = readTreeTrace("output/snakes_" + MODEL + ".trees", treetype="non-clock")
+trace.setBurnin(0.25)
+mapTree(trace, file="output/snakes_" + MODEL + ".map.tre")
+consensusTree(trace, file="output/snakes_" + MODEL + ".majrule.tre")
+
+q()

@@ -1,0 +1,185 @@
+########################################################
+#
+# RevBayes Example: Molecular dating
+# 
+# This file: Runs the full MCMC for exercise 3
+#
+# authors: Rachel C. M. Warnock, Sebastian Hoehna
+#
+########################################################
+
+############################################################
+#
+# Exercise 3: Estimating speciation times using node dating
+#
+############################################################
+
+#######################
+# Reading in the Data #
+#######################
+
+# Import the molecular sequences #
+# this file contains only the taxa for which sequence data are available #
+cytb <- readDiscreteCharacterData("data/bears_cytb.nex")
+
+## helpers
+n_taxa <- cytb.size()
+taxa <- cytb.taxa()
+
+
+# Create some vector for the moves and monitors of this analysis
+moves    = VectorMoves()
+monitors = VectorMonitors()
+
+# Load the model files
+
+# (from scripts/tree_BD_nodedate.Rev)
+##################################################################
+# Birth-Death Process prior on the topology and speciation times #
+##################################################################
+
+# Define exponential priors on the birth rate and death rate #
+speciation_rate ~ dnExponential(10)
+extinction_rate ~ dnExponential(10)
+
+# Specify a scale move on the speciation_rate parameter #
+moves.append( mvScale(speciation_rate, lambda=0.5,tune=true,weight=3.0) )
+
+# Specify a scale move on the extinction_rate parameter #
+moves.append( mvScale(extinction_rate, lambda=0.5,tune=true,weight=3.0) )
+
+# Create deterministic nodes for the diversification and turnover rates to monitor these parameters #
+diversification := speciation_rate - extinction_rate
+turnover := extinction_rate/speciation_rate
+
+# Fix the probability of sampling parameter (rho) to 1 #
+# because all extant bears are represented in our analysis #
+rho <- 1.0
+
+# Define min & max constraints for the root #
+extant_mrca_min <- 1.84
+extant_mrca_max <- 49.0
+
+# Specify the root age as a stochastic node drawn from a uniform distribution #
+extant_mrca ~ dnUniform(extant_mrca_min, extant_mrca_max)
+
+moves.append( mvScale(extant_mrca, lambda=1, tune=true, weight=5.0) )
+
+# Define the tree-prior distribution as the birth-death process #
+tree_dist = dnBDP(lambda=speciation_rate, mu=extinction_rate, rho=rho, rootAge=extant_mrca, samplingStrategy="uniform", condition="nTaxa", taxa=taxa)
+
+# Define clade constraints #
+clade_ursinae = clade("Melursus_ursinus", "Ursus_arctos", "Ursus_maritimus", 
+                  "Helarctos_malayanus", "Ursus_americanus", "Ursus_thibetanus")                      
+constraints = v(clade_ursinae)
+
+# Define a stochastic node for the constrained tree topology #
+timetree ~ dnConstrainedTopology(tree_dist, constraints=constraints)
+
+# Specify moves on the tree and node times #
+moves.append( mvNarrow(timetree, weight=n_taxa) )
+moves.append( mvFNPR(timetree, weight=n_taxa/4) )
+moves.append( mvNodeTimeSlideUniform(timetree, weight=n_taxa) )
+moves.append( mvSubtreeScale(timetree, weight=n_taxa/5.0) )
+
+# Monitor the age of Ursinae #
+age_ursinae := tmrca(timetree, clade_ursinae)
+
+# Specify an exponetial distribution on the age of this node #
+obs_age_ursinae ~ age_ursinae - dnExponential(1.0)
+obs_age_ursinae.clamp(1.84)
+
+
+# (from scripts/clock_relaxed_exponential.Rev)
+############################################################
+# Uncorrelated exponential model on molecular branch rates #
+############################################################
+
+# The rate along each branch is drawn from an exponential prior #
+branch_rates_mean ~ dnExponential(10.0)
+
+# The mean will be operated on by a scale move #
+moves.append( mvScale(branch_rates_mean, lambda=0.5, tune=true, weight=3.0) )
+
+# Get the number of branches in the tree #
+n_branches <- 2 * n_taxa - 2
+
+# Create a vector of stochastic nodes #
+
+# Each element in the vector represents a branch rate #
+# The indices of the vector correspond to branch indices in the tree #
+# Using a for-loop, initialize the branch rates and assign a move to each one #
+for(i in 1:n_branches){
+    branch_rates[i] ~ dnExp(1/branch_rates_mean)
+    moves.append( mvScale(branch_rates[i], lambda=0.5, tune=true, weight=1.0) )
+}
+
+# add a move on the branch rate vector #
+moves.append( mvVectorScale(branch_rates, lambda=0.5, tune=true, weight=4.0) )
+moves.append( mvRateAgeBetaShift(tree=timetree, rates=branch_rates, tune=true, weight=n_taxa) )
+
+
+
+# (from scripts/sub_GTRG.Rev)
+#######################################
+# GTR+G nucleotide substitution model #
+#######################################
+
+# Initialize the parameters of substitution matrix #
+
+# Both the stationary frequencies and exchangeability rates #
+# are drawn from uniform Dirichlet distributions #
+
+# First the stationary frequencies #
+sf_hp <- v(1,1,1,1)
+sf ~ dnDirichlet(sf_hp)
+
+# Then the exchangeability rates #
+er_hp <- v(1,1,1,1,1,1)
+er ~ dnDirichlet(er_hp)
+
+moves.append( mvBetaSimplex(er, alpha=10.0, weight=3.0) )
+moves.append( mvBetaSimplex(sf, alpha=10.0, weight=2.0) )
+
+# Create the matrix #
+Q_cytb := fnGTR(er,sf)
+
+# Create a discretized gamma distribution of rate categories  #
+# the shape parameter is drawn from an uniform prior #
+alpha_cytb ~ dnUniform( 0.0, 1E6 )
+alpha_cytb.setValue( 1.0 )
+
+moves.append( mvScale(alpha_cytb, lambda=0.5,tune=true, weight=2.0) )
+
+rates_cytb := fnDiscretizeGamma( alpha_cytb, alpha_cytb, 4 )
+
+# Create the substitution model and clamp with our observed DNA data #
+phySeq ~ dnPhyloCTMC(tree=timetree, Q=Q_cytb, siteRates=rates_cytb, branchRates=branch_rates, type="DNA")
+phySeq.clamp(cytb)
+
+
+########
+# MCMC #
+########
+
+# initialize the model object #
+mymodel = model(sf)	
+
+# ignore phySeq node to run with fossil data only
+mymodel.ignoreData(phySeq) 		# obs_age_ursinae is retained
+
+# Create a vector of monitors #
+# 1. for the full model #
+monitors.append( mnModel(filename="output/bears_nodedate_only_fossil_data.log", printgen=10)	)
+
+# 2. and a few select parameters to be printed to the screen #
+monitors.append( mnScreen(printgen=10, extant_mrca, diversification) )
+
+# Initialize the MCMC object #
+mymcmc = mcmc(mymodel, monitors, moves, nruns=2, combine="mixed")
+
+# Run the MCMC #
+mymcmc.run(generations=20000, tuningInterval=200)
+
+# Quit RevBayes #
+q()

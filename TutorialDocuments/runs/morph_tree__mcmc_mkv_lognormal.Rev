@@ -1,0 +1,96 @@
+################################################################################
+#
+# RevBayes Example: Inferring a Phylogeny of Fossil Bears Using the Mk Model
+#                   with lognormally-distributed among-character rate variation
+#
+# This file: Runs the full MCMC.
+#
+# authors:  April M. Wright, Michael J. Landis, Sebastian Höhna
+#
+################################################################################
+
+#######################
+# Reading in the Data #
+#######################
+morpho <- readDiscreteCharacterData("data/bears.nex")
+
+## helpers
+taxa <- morpho.names()
+num_taxa <- taxa.size()
+num_branches <- 2 * num_taxa - 2
+
+moves    = VectorMoves()
+monitors = VectorMonitors()
+
+##############
+# Tree model #
+##############
+
+# (from scripts/model_tree.Rev)
+################################################################################
+#
+# RevBayes: Discrete morphology
+# shared tree model
+################################################################################
+
+# We assume a uniform prior on topology, and exponentially distributed branch lengths.
+phylogeny ~ dnUniformTopologyBranchLength(taxa, branchLengthDistribution=dnExponential(10.0))
+
+# it is often useful to monitor the tree length, the total amount of
+# evolutionary change on the tree
+tree_length := phylogeny.treeLength()
+
+moves.append( mvNNI(phylogeny, weight=num_branches) )
+moves.append( mvSPR(phylogeny, weight=num_branches/5.0) )
+moves.append( mvBranchLengthScale(phylogeny, weight=num_branches) )
+
+
+###########################################
+# Binary morphological substitution model #
+###########################################
+
+# (from scripts/model_ACRV_lognormal.Rev)
+################################################################################
+#
+# RevBayes: Discrete morphology tutorials -- among-character rate variation (ACRV)
+#           using a discretized lognormal distribution
+################################################################################
+
+# Create the Q matrix. These data are binary, so we initialize the Jukes-Cantor
+# matrix with two states.
+Q_morpho <- fnJC(2)
+
+# Here we use a lognormal distribution instead of lognormal
+alpha_morpho ~ dnUniform( 0.0, 1E6 )
+alpha_morpho.setValue( 1.0 )
+rates_morpho := fnDiscretizeDistribution( dnLognormal(ln(alpha_morpho), 0.01), 4 )
+
+# Moves on the parameter of the lognormal distribution.
+moves.append( mvScale(alpha_morpho, lambda=1, weight=2.0) )
+
+# Combine all of our elements into a CTMC. Because we have not observed any
+# invariant sites, we specify the coding as 'variable'.
+phyMorpho ~ dnPhyloCTMC(tree=phylogeny, siteRates=rates_morpho, Q=Q_morpho, type="Standard", coding="variable")
+phyMorpho.clamp(morpho)
+
+
+########
+# MCMC #
+########
+
+mymodel = model(phylogeny)
+
+monitors.append( mnModel(filename="output/mkv_lognormal.log", printgen=10) )
+monitors.append( mnFile(filename="output/mkv_lognormal.trees", printgen=10, phylogeny) )
+monitors.append( mnScreen(printgen=100) )
+
+mymcmc = mcmc(mymodel, monitors, moves, nruns=2, combine="mixed")
+mymcmc.run(generations=30000, tuningInterval=200)
+mymcmc.operatorSummary()
+
+trace = readTreeTrace("output/mkv_lognormal.trees", treetype="non-clock")
+trace.setBurnin(0.25)
+mapTree(trace, file="output/mkv_lognormal.map.tre")
+consensusTree(trace, file="output/mkv_lognormal.majrule.tre")
+
+q()
