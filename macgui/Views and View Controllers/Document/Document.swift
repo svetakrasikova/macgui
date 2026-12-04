@@ -160,6 +160,8 @@ class Document: NSDocument {
             }
             self.dataSource = dataSource
             nameAnalysisAfterDocument()
+            // a PAUP* Tool that set the criterion and searched is made into two tools
+            for analysis in dataSource.analyses { analysis.dividePaupToolsOfAnOlderDocument() }
         } else {
             throw NSError(domain: "Document", code: 0, userInfo: nil)
         }

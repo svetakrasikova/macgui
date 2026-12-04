@@ -13,7 +13,9 @@ class BinaryController: NSObject {
     /// Run a program. `environment`, if given, is all the program is told of its surroundings;
     /// `directory` is where it works; and with `outputFile` what it writes to its standard
     /// output goes to that file (a program that writes its result there) and not to the log.
-    func runBinary(binary:String, arguments:[String], environment: [String: String]? = nil, directory: URL? = nil, outputFile: URL? = nil) {
+    /// With `closesInput` the program is given nothing to read from its standard input: one
+    /// that would wait for something to be typed finds there is nothing, and ends.
+    func runBinary(binary:String, arguments:[String], environment: [String: String]? = nil, directory: URL? = nil, outputFile: URL? = nil, closesInput: Bool = false, mergesErrors: Bool = false) {
         
         isRunning = true
         
@@ -45,9 +47,14 @@ class BinaryController: NSObject {
             }
             if let environment = environment { self.task!.environment = environment }
             if let directory = directory { self.task!.currentDirectoryURL = directory }
+            if closesInput { self.task!.standardInput = FileHandle.nullDevice }
             if let outputFile = outputFile {
                 FileManager.default.createFile(atPath: outputFile.path, contents: nil)
-                if let handle = try? FileHandle(forWritingTo: outputFile) { self.task!.standardOutput = handle }
+                if let handle = try? FileHandle(forWritingTo: outputFile) {
+                    self.task!.standardOutput = handle
+                    // (what the program says of its errors goes to the file too, where it is said)
+                    if mergesErrors { self.task!.standardError = handle }
+                }
             } else {
                 self.captureStandardOutput(currentTask:self.task!)
             }

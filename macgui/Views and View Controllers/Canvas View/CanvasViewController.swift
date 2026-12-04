@@ -199,6 +199,12 @@ class CanvasViewController: GenericCanvasViewController {
             if let newTool = createToolFromCenter(center, dimension: toolDimension, name: name, index: nil) {
                 addToolView(tool: newTool)
                 analysis.tools.append(newTool)
+                // a PAUP* Tool is asked what it does, when the drop is over
+                if newTool is Parsimony {
+                    DispatchQueue.main.async { [weak self] in
+                        (self?.children.first { ($0 as? CanvasToolViewController)?.tool === newTool } as? CanvasToolViewController)?.chooseTaskOfPaupTool()
+                    }
+                }
             }
         }
         

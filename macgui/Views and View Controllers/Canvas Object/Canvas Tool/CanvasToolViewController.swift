@@ -24,7 +24,43 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
         guard let tool = self.tool else {
             return NSImage(named: "AppIcon")!
         }
-        return NSImage(named: tool.name)!
+        let plain = NSImage(named: tool.name)!
+        // a PAUP* Tool shows what it does
+        if let search = tool as? Parsimony { return PaupTaskIcon.image(base: plain, tool: search) }
+        return plain
+    }
+
+    /// What is written under a PAUP* Tool: its task, and its criterion.
+    private(set) var taskCaption: NSTextField?
+
+    /// What the tool was last drawn for: its task and its criterion.
+    private var drawnTask: String?
+
+    /// Draw a PAUP* Tool anew if what it does has changed: the mark on its icon, and its caption.
+    func updateTaskOfPaupTool() {
+        guard isViewLoaded, let search = tool as? Parsimony else { return }
+        let caption = PaupTaskIcon.caption(for: search)
+        let task = "\(PaupTaskIcon.symbolName(for: search) ?? "") \(caption)"
+        if taskCaption == nil {
+            let label = NSTextField(labelWithString: "")
+            label.font = NSFont.systemFont(ofSize: 10)
+            label.textColor = .secondaryLabelColor
+            label.alignment = .center
+            label.lineBreakMode = .byTruncatingTail
+            // (the task on one line, the criterion on the next: tools that are side by side stay apart)
+            label.maximumNumberOfLines = 2
+            let width: CGFloat = max(view.bounds.width + 50, 100), height: CGFloat = 26
+            // (under the tool, and wider than it: the view of a tool does not clip what is in it)
+            label.frame = NSRect(x: ((view.bounds.width - width) / 2).rounded(), y: view.isFlipped ? view.bounds.maxY + 1 : -height - 1, width: width, height: height)
+            label.autoresizingMask = [.minXMargin, .maxXMargin]
+            view.addSubview(label)
+            taskCaption = label
+        }
+        guard task != drawnTask else { return }
+        drawnTask = task
+        taskCaption?.stringValue = caption.replacingOccurrences(of: " (", with: "\n(")
+        imageView?.image = image
+        imageView?.toolTip = "PAUP* Tool: " + caption
     }
    
     var frame: NSRect {
@@ -106,6 +142,10 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
             _parsimonyWindowController = NSStoryboard.loadWC(StoryBoardName.paup) as? TablessWindowController
             _parsimonyWindowController?.tool = self.tool as? Parsimony
             _parsimonyWindowController!.toolType = self.tool?.descriptiveName
+            // (the page of what PAUP* printed, after those of the settings)
+            _ = _parsimonyWindowController!.window
+            PaupOutputViewController.add(to: _parsimonyWindowController!, tool: self.tool as? Parsimony)
+            PaupOutputViewController.showPages(of: _parsimonyWindowController!, for: (self.tool as? Parsimony)?.task)
         }
         return _parsimonyWindowController!
     }
@@ -385,6 +425,44 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
         NotificationCenter.default.addObserver(self, selector: #selector(toolStateMayHaveChanged(notification:)), name: .didAddNewArrow, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(toolStateMayHaveChanged(notification:)), name: .analysisRunDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(toolStateMayHaveChanged(notification:)), name: .paupLocationDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(paupTaskDidChange(notification:)), name: .paupTaskDidChange, object: nil)
+    }
+
+    // MARK: - The task of a PAUP* Tool
+
+    /// The task of the tool was chosen: it has the inlets and outlets of that task, and its icon.
+    @objc func paupTaskDidChange(notification: Notification) {
+        guard isViewLoaded, let tool = self.tool, (notification.object as AnyObject?) === tool else { return }
+        inlets.reloadData()
+        outlets.reloadData()
+        updateStateBadge()
+    }
+
+    /// The menu of the tasks a PAUP* Tool can be given.
+    func paupTaskMenu() -> NSMenu {
+        let menu = NSMenu(title: "Task")
+        menu.autoenablesItems = false
+        let heading = NSMenuItem(title: "What the PAUP* Tool does", action: nil, keyEquivalent: "")
+        heading.isEnabled = false
+        menu.addItem(heading)
+        for task in PaupTask.offered {
+            let item = NSMenuItem(title: task.title, action: #selector(paupTaskChosen(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = task.rawValue
+            menu.addItem(item)
+        }
+        return menu
+    }
+
+    /// Let the user choose the task of a PAUP* Tool that has none, from a menu at the tool.
+    func chooseTaskOfPaupTool() {
+        guard isViewLoaded, view.window != nil, let search = tool as? Parsimony, search.task == nil else { return }
+        paupTaskMenu().popUp(positioning: nil, at: NSPoint(x: view.bounds.midX, y: view.bounds.midY), in: view)
+    }
+
+    @objc func paupTaskChosen(_ sender: NSMenuItem) {
+        guard let search = tool as? Parsimony, let task = PaupTask(rawValue: sender.tag) else { return }
+        search.chooseTask(task)
     }
     
     // MARK: - State of the tool
@@ -428,6 +506,7 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
     @objc func updateStateBadge() {
         // (a view that is still about after its analysis has gone has nothing to say)
         guard isViewLoaded, let tool = self.tool, tool.analysisIfStillThere != nil else { return }
+        updateTaskOfPaupTool()
         let showInspector = hasContentsToInspect
         if inspectorButton.isHidden == showInspector {
             inspectorButton.isHidden = !showInspector
@@ -524,6 +603,7 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
     
     func setImage(){
         imageView.image = image
+        updateTaskOfPaupTool()
     }
 
     
@@ -591,8 +671,13 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
                     // selection and act on the model behind the first one's back
                     modelToolWindowController.showWindow(self)
                 case .parsimony?:
-                    resetParsimonyWindowController()
-                    parsimonyWindowController.showWindow(self)
+                    // (a tool without a task has nothing to set yet: its task is chosen first)
+                    if let search = tool as? Parsimony, search.task == nil, !search.isCombined {
+                        chooseTaskOfPaupTool()
+                    } else {
+                        resetParsimonyWindowController()
+                        parsimonyWindowController.showWindow(self)
+                    }
                 case .mcmc?:
                     mcmcWindowController?.showWindow(self)
                 case .numberset?:

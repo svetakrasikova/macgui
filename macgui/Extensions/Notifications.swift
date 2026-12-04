@@ -14,6 +14,8 @@ extension NSNotification.Name {
     static let didSelectCanvasObjectController = Notification.Name("didSelectCanvasObjectController")
     static let didSelectDeleteKey = Notification.Name("didSelectDeleteKey")
     static let didConnectTools = Notification.Name("didConnectTools")
+    /// What PAUP* printed for a PAUP* Tool has changed: the tool was run, or its results were cleared.
+    static let paupOutputDidChange = Notification.Name("paupOutputDidChange")
     static let didConnectNodes = Notification.Name("didConnectNodes")
     static let dismissToolSheet = Notification.Name("dismissToolSheet")
     static let didAddNewArrow = Notification.Name("didAddNewArrow")

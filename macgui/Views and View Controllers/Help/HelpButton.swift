@@ -196,7 +196,8 @@ enum HelpTopics {
         "PaupSearchMethodViewController": ("parsimony", .dialog),
         "PaupSearchOptionsViewController": ("parsimony", .dialog),
         "PaupParsimonyOptionsViewController": ("parsimony", .dialog),
-        "PaupLikelihoodOptionsViewController": ("parsimony", .dialog),
+        "PaupLikelihoodOptionsViewController": ("parsimony-likelihood", .dialog),
+        "PaupOutputViewController": ("parsimony-output", .dialog),
         "PaupDistanceOptionsViewController": ("parsimony", .dialog),
     ]
 

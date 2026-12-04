@@ -117,7 +117,7 @@
                     <tabViewItems>
                         <tabViewItem identifier="Data" id="rg9-a4-Eat"/>
                         <tabViewItem label="Criterion" identifier="PaupCriterion" id="iMK-GV-Cs0"/>
-                        <tabViewItem label="Search" identifier="PaupSearch" id="4t5-LI-MXf"/>
+                        <tabViewItem label="Task" identifier="PaupSearch" id="4t5-LI-MXf"/>
                     </tabViewItems>
                     <tabView key="tabView" id="2Gq-3A-GV8">
                         <rect key="frame" x="0.0" y="0.0" width="437" height="300"/>
@@ -278,7 +278,7 @@
                                         <subviews>
                                             <textField focusRingType="none" horizontalHuggingPriority="251" verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="7jW-PS-Mla">
                                                 <rect key="frame" x="-2" y="11" width="159" height="16"/>
-                                                <textFieldCell key="cell" lineBreakMode="clipping" title="Selected search method: " id="FEt-53-2Mr">
+                                                <textFieldCell key="cell" lineBreakMode="clipping" title="Task: " id="FEt-53-2Mr">
                                                     <font key="font" metaFont="system"/>
                                                     <color key="textColor" name="labelColor" catalog="System" colorSpace="catalog"/>
                                                     <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog"/>
@@ -291,14 +291,17 @@
                                                     <font key="font" metaFont="message"/>
                                                     <menu key="menu" id="yfy-Cs-ydv">
                                                         <items>
-                                                            <menuItem title="Exhaustive" id="479-Uc-Lb4" userLabel="Exhaustive"/>
-                                                            <menuItem title="Branch &amp; Bound" id="5YZ-HH-oYP" userLabel="Branch &amp; Bound"/>
-                                                            <menuItem title="Heuristic" state="on" id="pOT-yO-BGf" userLabel="Heuristic"/>
+                                                            <menuItem title="Exhaustive Search" id="479-Uc-Lb4" userLabel="Exhaustive"/>
+                                                            <menuItem title="Branch &amp; Bound Search" id="5YZ-HH-oYP" userLabel="Branch &amp; Bound"/>
+                                                            <menuItem title="Heuristic Search" state="on" id="pOT-yO-BGf" userLabel="Heuristic"/>
+                                                            <menuItem title="Neighbor-Joining Tree" id="pT1-nJ-tr1" userLabel="Neighbor Joining"/>
+                                                            <menuItem title="Stepwise-Addition Tree" id="pT2-sW-ad2" userLabel="Stepwise Addition"/>
+                                                            <menuItem title="Score the Trees in Memory" id="pT3-sC-or3" userLabel="Score"/>
                                                         </items>
                                                     </menu>
                                                 </popUpButtonCell>
                                                 <constraints>
-                                                    <constraint firstAttribute="width" constant="130" id="4F6-8s-cNH"/>
+                                                    <constraint firstAttribute="width" constant="230" id="4F6-8s-cNH"/>
                                                 </constraints>
                                                 <connections>
                                                     <action selector="selectKeyOption:" target="Zw3-Uh-gTX" id="Lkm-Av-T0r"/>

@@ -49,10 +49,13 @@ class Connection: NSObject, NSCoding {
                 _ = model
                 return
             }
+            // (a PAUP* Tool reads the trees it is given when it is run)
             guard let to = to as? TreeSet, let from = from as? DataTool else { return }
             to.connectTreeData(from: from)
         case .parameterSamples:
             break   // the Number Set is filled when the chain is run
+        case .paupSession:
+            break   // the tools are run as one session of PAUP* when the analysis is run
         case .purple:
             // An MCMC Tool that is as it was made takes up what the script of the model says of the analysis.
             if let sampler = to as? MCMC, let model = from as? Model, let settings = model.scriptAnalysis, sampler.hasDefaultSettings {

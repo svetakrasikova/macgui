@@ -23,6 +23,8 @@ enum SummaryType: Int {
     case likelihood
     case parsimony
     case distance
+    /// A tool that does not search: a tree to start from, or the score of the trees in memory.
+    case task
 }
 
 

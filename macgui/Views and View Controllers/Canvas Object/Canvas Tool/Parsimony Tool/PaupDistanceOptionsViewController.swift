@@ -53,6 +53,39 @@ class PaupDistanceOptionsViewController: NSViewController {
             setRates(options.dsRates)
             setPinvar(isPinvarNone: options.dsPinvar == PaupOptions.DSPinvar.none.rawValue)
         }
+        enableSettingsOfThePart()
+    }
+
+    /// The part of the distance settings that is the tool's to set: the others are shown, and
+    /// cannot be changed here.
+    var part: PaupOptions.DistancePart {
+        return ((view.window?.windowController as? TablessWindowController)?.tool as? Parsimony)?.distancePart ?? .all
+    }
+
+    /// The name of the setting a control shows, as the options hold it.
+    static func settingName(of control: NSControl) -> String? {
+        for binding in [NSBindingName.selectedIndex, .value, .selectedValue, .selectedTag] {
+            if let path = control.infoForBinding(binding)?[.observedKeyPath] as? String, let name = path.components(separatedBy: ".").last, name.hasPrefix("ds") {
+                return name
+            }
+        }
+        return nil
+    }
+
+    func enableSettingsOfThePart() {
+        let part = self.part
+        let own = PaupOptions.distanceKeys(of: part)
+        func visit(_ view: NSView) {
+            if let control = view as? NSControl, !(view is NSTextField) || (view as? NSTextField)?.isEditable == true,
+               let name = PaupDistanceOptionsViewController.settingName(of: control) {
+                control.isEnabled = own.contains(name)
+                control.toolTip = own.contains(name) ? nil
+                    : part == .measure ? "This is set in an Assumptions tool that uses the distance criterion."
+                    : "This is set in the Distance Matrix tool before this one."
+            }
+            for sub in view.subviews { visit(sub) }
+        }
+        visit(view)
     }
     
     @IBAction func selectDistance(_ sender: NSPopUpButton) {

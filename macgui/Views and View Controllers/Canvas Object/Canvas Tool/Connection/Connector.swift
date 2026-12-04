@@ -38,6 +38,7 @@ class Connector: NSObject, NSCoding {
         case .alignedData: return ("aligned data", "green")
         case .unalignedData: return ("unaligned sequences", "blue")
         case .treedata: return ("trees", "red")
+        case .paupSession: return ("the PAUP* session, with its trees and estimates", "yellow")
         case .purple: return ("the model", "purple")
         case .magenta: return ("sampled parameters", "magenta")
         case .orange: return ("sampled trees, to sum up", "orange")
@@ -65,6 +66,7 @@ class Connector: NSObject, NSCoding {
         case .unalignedData: return NSColor.blue
         case .orange: return NSColor.orange
         case .treedata: return NSColor.red
+        case .paupSession: return NSColor.systemYellow
         case .magenta: return NSColor.magenta
         case .purple: return NSColor.purple
         case .modelParameter: return NSColor.black
@@ -93,6 +95,9 @@ enum ConnectorType: String {
     case taxa = "teal"
     /// From a Number Set or Tree Set tool (or the tool that summarizes it) to a Diagnose tool.
     case diagnosis = "gray"
+    /// From a PAUP* Tool to the PAUP* Tool that goes on in the same session of PAUP*: the trees
+    /// and the estimates PAUP* holds in memory are still there for it.
+    case paupSession = "yellow"
     case generic = "clear"
 }
 

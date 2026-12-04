@@ -1423,10 +1423,23 @@ class MCMCToolTests: XCTestCase {
         XCTAssertLessThan(position(mcmc), position(treeSet))
         XCTAssertLessThan(position(mcmc), position(numbers))
 
-        // a move that is switched off leaves its variable without one
+        // a move that is switched off leaves its variable without one: the tool says so, as a
+        // warning, and can still run (RevBayes keeps such a variable at its starting value)
         try XCTUnwrap(mcmc.moves.first { $0.variable == "alpha" }).isEnabled = false
-        XCTAssertEqual(mcmc.unresolvedReasons, ["No move is switched on for alpha."])
+        XCTAssertEqual(mcmc.unresolvedReasons, [])
+        XCTAssertEqual(mcmc.settingsWarnings(), ["No move is switched on for alpha, so it keeps its starting value throughout the run."])
+        let warned = AnalysisCheck(analysis: analysis)
+        XCTAssertTrue(warned.canRun, warned.report)
+        XCTAssertEqual(warned.warnings.filter { $0.tool === mcmc }.map { $0.message }, mcmc.settingsWarnings())
         try XCTUnwrap(mcmc.moves.first { $0.variable == "alpha" }).isEnabled = true
+        XCTAssertEqual(mcmc.settingsWarnings(), [])
+        // with every move off there is nothing to run
+        let enabled = mcmc.moves.filter { $0.isEnabled }
+        for move in enabled { move.isEnabled = false }
+        XCTAssertEqual(mcmc.unresolvedReasons, ["No move is switched on, so nothing would be sampled."])
+        XCTAssertEqual(mcmc.settingsWarnings(), [])
+        for move in enabled { move.isEnabled = true }
+        XCTAssertEqual(mcmc.unresolvedReasons, [])
 
         // tools that cannot be run yet
         let loop = Loop(frameOnCanvas: frame, analysis: analysis, index: "i")
@@ -2363,8 +2376,10 @@ class MCMCToolTests: XCTestCase {
         // a variable moved only by the joint move still counts as having a move
         mcmc.moves = mcmc.moves.filter { $0.variable != "alpha" }
         XCTAssertEqual(mcmc.unresolvedReasons, [])
+        XCTAssertEqual(mcmc.settingsWarnings(), [])
         mcmc.jointMoves = []
-        XCTAssertEqual(mcmc.unresolvedReasons, ["No move is switched on for alpha."])
+        XCTAssertEqual(mcmc.unresolvedReasons, [])
+        XCTAssertEqual(mcmc.settingsWarnings(), ["No move is switched on for alpha, so it keeps its starting value throughout the run."])
     }
 
     func testAMonitorThatNeedsArgumentsAsksForThem() throws {
@@ -2518,7 +2533,7 @@ class MCMCToolTests: XCTestCase {
     func testSimulateDrawsAnAlignmentFromTheModel() throws {
         try buildGTRGamma()
         let simulate = Simulate(frameOnCanvas: frame, analysis: analysis)
-        let treeSearch = Parsimony(frameOnCanvas: frame, analysis: analysis)     // something to receive the alignment
+        let treeSearch = Parsimony.combined(frameOnCanvas: frame, analysis: analysis)     // something to receive the alignment
         analysis.tools += [simulate, treeSearch]
         XCTAssertEqual(simulate.inlets.map { $0.type }, [.purple])
         XCTAssertEqual(simulate.outlets.map { $0.type }, [.alignedData, .treedata, .parameterSamples])
@@ -2562,7 +2577,7 @@ class MCMCToolTests: XCTestCase {
         let simulate = Simulate(frameOnCanvas: frame, analysis: analysis)
         let treeSet = TreeSet(frameOnCanvas: frame, analysis: analysis)
         let numbers = NumberSet(frameOnCanvas: frame, analysis: analysis)
-        let search = Parsimony(frameOnCanvas: frame, analysis: analysis)
+        let search = Parsimony.combined(frameOnCanvas: frame, analysis: analysis)
         analysis.tools += [simulate, treeSet, numbers, search]
         analysis.arrows.append(try XCTUnwrap(Connection(to: simulate, from: model, type: .purple)))
         XCTAssertEqual(simulate.outlets.map { $0.type }, [.alignedData, .treedata, .parameterSamples])

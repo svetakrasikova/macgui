@@ -46,8 +46,48 @@ extension ToolObject {
             let connectable = self as! Connectable
             // (PAUP* is the user's own copy, and has to be chosen before the tool can search)
             let locked = self is Parsimony && !PaupLocation.isAvailable ? ["The tool is locked. " + PaupLocation.advice] : []
+            // a PAUP* Tool does nothing until its task is chosen; and only an Assumptions tool starts a session
+            if let search = self as? Parsimony {
+                if search.task == nil && !search.isCombined {
+                    return ["It has no task. Click its information button, and choose what the tool does."]
+                }
+                if search.task == .neighborJoining {
+                    if !search.earlierTools.contains(where: { $0.task == .distanceMatrix }) {
+                        return locked + ["No Distance Matrix tool is before it. Join the yellow outlet of a Distance Matrix tool to its yellow inlet."]
+                    }
+                } else if let task = search.task, task.makesTrees, search.assumptionsTool == nil {
+                    return locked + ["No PAUP* Tool that sets the assumptions is before it. Join the yellow outlet of an Assumptions tool to its yellow inlet."]
+                }
+            }
             if connectable.connectedInlets.isEmpty { return locked + ["No data is connected to its inlet."] }
+            // (a PAUP* Tool has inlets for trees and for the session too: the first tool of a session needs data)
+            if let search = self as? Parsimony, !search.continuesSession,
+               !search.analysis.arrows.contains(where: { $0.type == .alignedData && $0.to === search }) {
+                return locked + ["No data is connected to its inlet."]
+            }
             if !locked.isEmpty { return locked }
+            // a PAUP* Tool that scores the trees in memory needs a tool before it to have put them there
+            if let search = self as? Parsimony, search.makesTrees, search.options.needsTreesInMemory, !search.hasTreesInMemory {
+                return ["It scores the trees PAUP* holds in memory, and there are none. Join the yellow outlet of another PAUP* Tool to its yellow inlet, or give it trees through its red inlet."]
+            }
+            // a setting of the likelihood model that takes the last estimate needs a tool before it to make one
+            if let search = self as? Parsimony {
+                let missing = search.setsAssumptions ? search.options.likelihoodPreviousWithoutEstimate(after: search.earlierEstimatingOptions) : []
+                if !missing.isEmpty {
+                    return missing.map { "\($0.label) is set to Previous, but no PAUP* Tool before this one in the session estimates it." }
+                }
+            }
+            // a PAUP* Tool that goes on in the session of another uses the data PAUP* has read
+            if let search = self as? Parsimony, search.continuesSession {
+                var reasons: [String] = []
+                if search.analysis.arrows.contains(where: { $0.type == .alignedData && $0.to === search }) {
+                    reasons.append("It goes on in the session of another PAUP* Tool, and uses the data of that tool. It cannot have data of its own.")
+                }
+                if AnalysisCheck.outermostLoop(of: search, in: search.analysis) !== AnalysisCheck.outermostLoop(of: search.sessionHead, in: search.analysis) {
+                    reasons.append("The PAUP* Tools of one session have to be in the same loop, or all outside a loop.")
+                }
+                return reasons
+            }
             // (a method that cannot align the sequences the tool has been given)
             return ((self as? Align)?.methodProblem).map { [$0] } ?? []
         case is TreeSet, is NumberSet:
@@ -224,6 +264,10 @@ struct AnalysisCheck {
         for tool in allTools {
             for reason in tool.unresolvedReasons {
                 issues.append(AnalysisIssue(tool: tool, message: reason, isError: true))
+            }
+            // (what an MCMC Tool says of itself that does not keep it from running)
+            for warning in (tool as? MCMC)?.settingsWarnings() ?? [] {
+                issues.append(AnalysisIssue(tool: tool, message: warning, isError: false))
             }
         }
 
@@ -561,10 +605,15 @@ class AnalysisRunner {
                 completion(.failed(align.methodProblem ?? "\(Align.title(of: align.method)) could not be run."))
             }
         case let parsimony as Parsimony:
+            // (a tool that goes on in the session of another was run with the first tool of the session)
+            if parsimony.continuesSession {
+                completion(.finished)
+                return
+            }
             do {
-                try parsimony.createTreesWithPaup(parsimony.alignedDataMatrices, options: parsimony.options) { [weak self] succeeded in
+                try parsimony.runSession { [weak self] succeeded in
                     if self?.stopRequested == true { completion(.stopped); return }
-                    completion(succeeded ? .finished : .failed("The trees could not be read."))
+                    completion(succeeded ? .finished : .failed(parsimony.sessionProblem ?? "The trees could not be read."))
                 }
             } catch {
                 completion(.failed(PaupLocation.isAvailable ? "PAUP* could not be run." : "The PAUP* Tool is locked. " + PaupLocation.advice))

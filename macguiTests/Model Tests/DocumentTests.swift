@@ -830,11 +830,24 @@ class DocumentTests: XCTestCase {
         }
         XCTAssertEqual(unread, [], "every tutorial is read")
         XCTAssertEqual(holding, [], "no tutorial holds results")
+        // and every one is ready to run as it is opened
+        var notReady: [String] = []
+        for tutorial in tutorials {
+            autoreleasepool {
+                guard let document = try? Tutorials.makeDocument(of: tutorial) else { return }
+                DocumentTests.madeTutorials.append(document)
+                let errors = AnalysisCheck(analysis: document.analysis).errors
+                if !errors.isEmpty { notReady.append("\(tutorial.documentName): \(errors.map { $0.message }.prefix(3).joined(separator: " "))") }
+                document.updateChangeCount(.changeCleared)
+            }
+        }
+        XCTAssertEqual(notReady, [], "every tutorial is ready to run")
     }
 
     /// (What was read from the tutorials is kept until the tests end: the tools of an analysis
     /// are not written to be thrown away while others still stand.)
     static var readTutorials: [DataSource] = []
+    static var madeTutorials: [Document] = []
 
     func testAboutWindowDescribesTheProgram() throws {
         let delegate = try XCTUnwrap(NSApp.delegate as? AppDelegate)
@@ -854,6 +867,154 @@ class DocumentTests: XCTestCase {
         let version = try XCTUnwrap(delegate.coreBridge.coreVersion())
         XCTAssertTrue(text.hasSuffix("RevBayes core " + version))
         XCTAssertNotNil(version.range(of: #"^\d+\.\d+\S* \(.+, .+, \d{4}-\d{2}-\d{2}\)$"#, options: .regularExpression), version)
+    }
+
+    // MARK: - The likelihood model of PAUP*
+
+    /// Every option of the lset command of PAUP* is a setting, once.
+    func testEveryOptionOfTheLikelihoodModelOfPaupIsASetting() {
+        let keys = PaupLikelihoodSetting.all.map { $0.key }
+        XCTAssertEqual(keys.count, 49)
+        XCTAssertEqual(Set(keys).count, keys.count)
+        XCTAssertEqual(PaupLikelihoodSetting.groups.count, 9)
+        for setting in PaupLikelihoodSetting.all {
+            XCTAssertFalse(setting.label.isEmpty, setting.key)
+            if !setting.choices.isEmpty {
+                XCTAssertTrue(setting.choices.contains { $0.value == setting.factory }, "\(setting.key) starts with a value that is not a choice")
+            }
+            if setting.applies != nil { XCTAssertFalse(setting.usedWhen.isEmpty, setting.key) }
+        }
+    }
+
+    /// PAUP* is told only the settings that differ from what it starts with, and only those
+    /// that are used, given the others.
+    func testTheLsetCommandHoldsTheSettingsThatWereChanged() throws {
+        let options = PaupOptions()
+        XCTAssertEqual(options.lsetString(), "")
+        XCTAssertEqual(options.likelihoodSummary(), ["Every setting has its factory value"])
+
+        options.setLikelihood("tratio", to: "estimate")
+        XCTAssertEqual(options.lsetString(), "lset tratio=estimate;")
+        options.setLikelihood("NST", to: "6")
+        // the ratio is not used with six substitution types
+        XCTAssertEqual(options.lsetString(), "lset NST=6;")
+        options.setLikelihood("rmatrix", to: "estimate")
+        options.setLikelihood("rates", to: "gamma")
+        options.setLikelihood("shape", to: "estimate")
+        options.setLikelihood("ncat", to: "8")
+        options.setLikelihood("rclass", to: "abaaba")
+        XCTAssertEqual(options.lsetString(), "lset NST=6 rmatrix=estimate rclass=(abaaba) rates=gamma shape=estimate ncat=8;")
+
+        // a list of numbers is written in parentheses, and a single number is not
+        options.setLikelihood("rmatrix", to: PaupLikelihoodSetting.typed)
+        XCTAssertEqual(options.lsetString(), "lset NST=6 rclass=(abaaba) rates=gamma shape=estimate ncat=8;")
+        options.setLikelihoodTyped("rmatrix", to: "1 2 1 1 2")
+        options.setLikelihoodTyped("pinvar", to: "0.25")
+        XCTAssertEqual(options.lsetString(), "lset NST=6 rmatrix=(1 2 1 1 2) rclass=(abaaba) rates=gamma shape=estimate ncat=8 pinvar=0.25;")
+
+        // a name follows the word, and a list that was not typed yet is not sent
+        options.lsSettings = [:]
+        options.setLikelihood("rates", to: "siteSpec")
+        options.setLikelihood("siteRates", to: "partition")
+        options.setLikelihoodTyped("siteRates", to: "codons")
+        options.setLikelihood("aaFreq", to: PaupLikelihoodSetting.typed)
+        XCTAssertTrue(options.likelihoodIsIncomplete(PaupLikelihoodSetting.byKey["aaFreq"]!))
+        options.setLikelihood("clock", to: "yes")
+        XCTAssertEqual(options.lsetString(), "lset rates=siteSpec siteRates=partition:codons clock=yes;")
+        XCTAssertEqual(options.likelihoodSummary(), ["rates: siteSpec", "siteRates: partition:codons", "clock: yes"])
+        XCTAssertEqual(options.methodsAssumptionsString(), "pset;")
+        options.criterion = PaupOptions.Criteria.likelihood.rawValue
+        XCTAssertEqual(options.methodsAssumptionsString(), options.lsetString())
+
+        // the settings are kept with the document
+        let data = try NSKeyedArchiver.archivedData(withRootObject: options, requiringSecureCoding: false)
+        let read = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: data) as? PaupOptions)
+        XCTAssertEqual(read.lsSettings, options.lsSettings)
+        XCTAssertEqual(read.lsetString(), options.lsetString())
+
+        options.revertLikelihoodToFactorySettings()
+        XCTAssertEqual(options.lsetString(), "")
+
+        // what is typed is checked
+        XCTAssertNil(PaupLikelihoodSetting.byKey["spToler"]!.problem(withTyped: "1e-08"))
+        XCTAssertEqual(PaupLikelihoodSetting.byKey["spToler"]!.problem(withTyped: "small"), "Enter a number.")
+        XCTAssertEqual(PaupLikelihoodSetting.byKey["ncat"]!.problem(withTyped: "4.5"), "Enter a whole number.")
+        XCTAssertEqual(PaupLikelihoodSetting.byKey["rmatrix"]!.problem(withTyped: "1 2 x 1 1"), "Enter a number in each field.")
+    }
+
+    /// The window of the likelihood model shows a group of settings at a time, dims a setting
+    /// that is not used, and shows the command that will be sent.
+    func testTheLikelihoodWindowOfPaupShowsTheSettingsByGroup() throws {
+        // the storyboard makes the window from the class
+        let tabs = try XCTUnwrap(NSStoryboard(name: "PaupCriterion", bundle: nil).instantiateInitialController() as? NSTabViewController)
+        XCTAssertTrue(tabs.tabViewItems.contains { $0.viewController is PaupLikelihoodOptionsViewController })
+
+        let controller = PaupLikelihoodOptionsViewController()
+        let options = PaupOptions()
+        controller.options = options
+        controller.show(group: 0)
+        XCTAssertEqual(controller.groupList.numberOfRows, 9)
+        XCTAssertEqual(controller.rows.map { $0.setting.key }, ["NST", "variant", "tratio", "rmatrix", "rclass", "baseFreq", "showQMatrix"])
+        XCTAssertEqual(controller.commandField.stringValue, PaupLikelihoodOptionsViewController.noCommand)
+        XCTAssertFalse(controller.factoryButton.isEnabled)
+
+        func row(_ key: String) throws -> PaupLikelihoodOptionsViewController.Row {
+            return try XCTUnwrap(controller.rows.first { $0.setting.key == key })
+        }
+        // with two substitution types the ratio is used and the rate matrix is not
+        XCTAssertTrue(try row("tratio").popup!.isEnabled)
+        XCTAssertEqual(try row("tratio").popup!.titleOfSelectedItem, "Value")
+        XCTAssertEqual(try row("tratio").fields[0].stringValue, "2")
+        XCTAssertFalse(try row("rmatrix").popup!.isEnabled)
+        XCTAssertEqual(try row("rmatrix").note.stringValue, "Used with 6 substitution types.")
+        // the base frequencies are a word, so their fields are hidden
+        XCTAssertTrue(try row("baseFreq").fieldHolders.allSatisfy { $0.isHidden })
+
+        // choose six substitution types
+        let nst = try row("NST").popup!
+        nst.selectItem(at: 2)
+        controller.choiceChanged(nst)
+        XCTAssertEqual(options.likelihood("NST"), "6")
+        XCTAssertFalse(try row("tratio").popup!.isEnabled)
+        XCTAssertTrue(try row("rmatrix").popup!.isEnabled)
+        XCTAssertTrue(try row("rmatrix").note.isHidden)
+        XCTAssertEqual(try row("rmatrix").fields.map { $0.stringValue }, ["1", "1", "1", "1", "1"])
+        XCTAssertEqual(controller.commandField.stringValue, "lset NST=6;")
+        XCTAssertEqual(controller.numberChanged(inGroup: 0), 1)
+        XCTAssertTrue(controller.factoryButton.isEnabled)
+
+        // type a rate, then something that is not a number
+        let rate = try row("rmatrix").fields[1]
+        rate.stringValue = "4.5"
+        controller.fieldChanged(rate)
+        XCTAssertEqual(controller.commandField.stringValue, "lset NST=6 rmatrix=(1 4.5 1 1 1);")
+        rate.stringValue = "fast"
+        controller.fieldChanged(rate)
+        XCTAssertEqual(try row("rmatrix").note.stringValue, "Enter a number in each field.")
+        XCTAssertEqual(rate.stringValue, "4.5")
+        XCTAssertEqual(controller.commandField.stringValue, "lset NST=6 rmatrix=(1 4.5 1 1 1);")
+
+        // choose base frequencies that are typed: the fields are shown
+        let frequencies = try row("baseFreq").popup!
+        frequencies.selectItem(withTitle: "Values")
+        controller.choiceChanged(frequencies)
+        XCTAssertTrue(try row("baseFreq").fieldHolders.allSatisfy { !$0.isHidden })
+        XCTAssertEqual(controller.commandField.stringValue, "lset NST=6 rmatrix=(1 4.5 1 1 1) baseFreq=(0.25 0.25 0.25);")
+
+        // another group
+        controller.show(group: 5)
+        XCTAssertEqual(controller.rows.first?.setting.key, "clock")
+        let clock = try row("clock").checkbox!
+        XCTAssertFalse(try row("paramClock").popup!.isEnabled)
+        clock.state = .on
+        controller.flagChanged(clock)
+        XCTAssertTrue(try row("paramClock").popup!.isEnabled)
+        XCTAssertTrue(controller.commandField.stringValue.hasSuffix(" clock=yes;"))
+
+        controller.revertToFactorySettings(nil)
+        XCTAssertEqual(options.lsSettings, [:])
+        XCTAssertEqual(controller.commandField.stringValue, PaupLikelihoodOptionsViewController.noCommand)
+        XCTAssertEqual(clock.state, .off)
     }
 
     // MARK: - Where PAUP* is
@@ -900,7 +1061,7 @@ class DocumentTests: XCTestCase {
 
         // a PAUP* Tool in a document is not ready to run, and a search with it is refused
         let analysis = Analysis()
-        let search = Parsimony(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)
+        let search = Parsimony.combined(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)
         analysis.tools.append(search)
         XCTAssertEqual(search.unresolvedReasons.first, "The tool is locked. Choose your copy of PAUP* in Settings, under the PAUP* tab.")
         XCTAssertThrowsError(try search.createTreesWithPaup([], options: search.options))

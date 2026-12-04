@@ -32,7 +32,7 @@ class ReadTreeTests: XCTestCase {
         let analysis = Analysis()
         keptAnalyses.append(analysis)
         let data = ReadData(frameOnCanvas: frame, analysis: analysis)
-        let search = Parsimony(frameOnCanvas: frame, analysis: analysis)
+        let search = Parsimony.combined(frameOnCanvas: frame, analysis: analysis)
         let treeSet = TreeSet(frameOnCanvas: frame, analysis: analysis)
         analysis.tools = [data, search, treeSet]
         data.alignedDataMatrices = try data.readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
@@ -94,7 +94,7 @@ class ReadTreeTests: XCTestCase {
         keptAnalyses.append(analysis)
         let data = ReadData(frameOnCanvas: frame, analysis: analysis)
         let align = Align(frameOnCanvas: frame, analysis: analysis)
-        let search = Parsimony(frameOnCanvas: frame, analysis: analysis)
+        let search = Parsimony.combined(frameOnCanvas: frame, analysis: analysis)
         analysis.tools = [data, align, search]
         let read = try data.readMatrixDataTask(try file("eight.sequences.fasta", text))
         let sequences = try XCTUnwrap(read.first)
@@ -771,6 +771,1049 @@ class ReadTreeTests: XCTestCase {
         XCTAssertThrowsError(try summary.summaryTree())
     }
 
+    // MARK: - A session of PAUP*
+
+    /// PAUP* Tools joined by yellow arrows are one session: PAUP* is started once, reads the
+    /// data once, and does what each tool asks in turn.
+    func testPaupToolsJoinedByASessionArrowAreOneSession() throws {
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let data = ReadData(frameOnCanvas: frame, analysis: analysis)
+        let first = Parsimony.combined(frameOnCanvas: frame, analysis: analysis)
+        let second = Parsimony.combined(frameOnCanvas: frame, analysis: analysis)
+        let third = Parsimony.combined(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [data, third, second, first]
+        data.alignedDataMatrices = try data.readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: first, from: data, type: .alignedData)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: third, from: second, type: .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: second, from: first, type: .paupSession)))
+        first.alignedDataMatrices = data.alignedDataMatrices
+
+        // a tool has an inlet and an outlet for the session, next to those for data and trees
+        XCTAssertEqual(first.inlets.map { $0.type }, [.alignedData, .paupSession, .treedata])
+        XCTAssertEqual(first.outlets.map { $0.type }, [.treedata, .paupSession])
+        XCTAssertTrue(Connector.toolTip(type: .paupSession, isOutlet: true).contains("PAUP* session"))
+
+        for tool in [first, second, third] {
+            XCTAssertTrue(tool.sessionHead === first)
+            XCTAssertEqual(tool.session.map { ObjectIdentifier($0) }, [first, second, third].map { ObjectIdentifier($0) })
+        }
+        XCTAssertFalse(first.continuesSession)
+        XCTAssertTrue(second.continuesSession)
+        XCTAssertTrue(third.continuesSession)
+        // a tool that is joined to no other is a session of one
+        let alone = Parsimony.combined(frameOnCanvas: frame, analysis: analysis)
+        XCTAssertTrue(alone.session.count == 1 && alone.session[0] === alone)
+
+        // what PAUP* is given: the data once, the commands of each tool in turn, its trees saved after each
+        second.options.criterion = PaupOptions.Criteria.distance.rawValue
+        let paup = RunPaup()
+        let matrix = try XCTUnwrap(first.alignedDataMatrices.first)
+        let script = paup.script(dataMatrix: matrix, steps: first.session.map { $0.options })
+        func count(_ text: String) -> Int { return script.components(separatedBy: text).count - 1 }
+        XCTAssertEqual(count("begin paup;"), 1)
+        XCTAssertEqual(count("execute "), 1)
+        XCTAssertEqual(count("quit;"), 1)
+        XCTAssertEqual(count("Savetrees file="), 3)
+        XCTAssertEqual(count("Criterion=parsimony;"), 2)
+        XCTAssertEqual(count("Criterion=distance;"), 1)
+        let order = ["Criterion=parsimony;", "execute ", "/step1/", "Criterion=distance;", "/step2/", "Criterion=parsimony;", "/step3/", "quit;"]
+        var from = script.startIndex
+        for piece in order {
+            let found = try XCTUnwrap(script.range(of: piece, range: from..<script.endIndex), "\(piece) is out of order in\n\(script)")
+            from = found.upperBound
+        }
+        // a tool by itself is given what it always was
+        let single = paup.script(dataMatrix: matrix, steps: [alone.options])
+        XCTAssertFalse(single.contains("/step1/"))
+        XCTAssertEqual(single.components(separatedBy: "Savetrees file=").count - 1, 1)
+
+        // every tool of the session is in the run, the first before the others
+        let check = AnalysisCheck(analysis: analysis)
+        let positions = [first, second, third].map { tool in check.executionOrder.firstIndex { $0 === tool } }
+        XCTAssertEqual(positions.compactMap { $0 }.count, 3)
+        XCTAssertEqual(positions.compactMap { $0 }, positions.compactMap { $0 }.sorted())
+
+        // a tool that goes on in a session uses the data of the session, and is in the loop the first tool is in
+        let sessionReasons = { second.unresolvedReasons.filter { !$0.contains("locked") } }
+        XCTAssertEqual(sessionReasons(), [])
+        let own = try XCTUnwrap(Connection(to: second, from: data, type: .alignedData))
+        analysis.arrows.append(own)
+        XCTAssertTrue(sessionReasons().contains { $0.contains("cannot have data of its own") })
+        analysis.arrows.removeAll { $0 === own }
+        let loop = Loop(frameOnCanvas: frame, analysis: analysis, index: "i")
+        loop.embeddedNodes = [second]
+        analysis.tools.append(loop)
+        XCTAssertTrue(sessionReasons().contains { $0.contains("same loop") })
+        loop.embeddedNodes = [first, second, third]
+        XCTAssertEqual(sessionReasons(), [])
+    }
+
+    /// A search by the distance criterion is given to PAUP* as one command, and PAUP* makes it.
+    func testASearchByDistanceIsMade() throws {
+        let options = PaupOptions()
+        options.criterion = PaupOptions.Criteria.distance.rawValue
+        let command = options.methodsAssumptionsString()
+        XCTAssertTrue(command.hasPrefix("dset distance="), command)
+        XCTAssertTrue(command.hasSuffix(";"), command)
+        XCTAssertEqual(command.filter { $0 == ";" }.count, 1, command)
+
+        // (PAUP* is not part of the program: the search is made with the copy chosen in Settings)
+        try XCTSkipUnless(PaupLocation.isAvailable, "PAUP* has not been chosen in Settings.")
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let data = ReadData(frameOnCanvas: frame, analysis: analysis)
+        let search = Parsimony.combined(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [data, search]
+        data.alignedDataMatrices = try data.readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: data, type: .alignedData)))
+        search.alignedDataMatrices = data.alignedDataMatrices
+        search.options.criterion = PaupOptions.Criteria.distance.rawValue
+        let done = expectation(description: "PAUP* has searched")
+        try search.runSession { succeeded in
+            XCTAssertTrue(succeeded)
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 60)
+        XCTAssertFalse(search.trees.isEmpty)
+    }
+
+    /// PAUP* that stops at a command it does not know does not wait for one to be typed: the
+    /// run ends, and says it failed. The tools before the one that failed have their trees.
+    func testARunEndsWhenPaupStopsAtAnError() throws {
+        // (PAUP* is not part of the program: the search is made with the copy chosen in Settings)
+        try XCTSkipUnless(PaupLocation.isAvailable, "PAUP* has not been chosen in Settings.")
+        final class Unknown: PaupOptions {
+            override func searchMethodString(treesInMemory: Bool, criterion: Int) -> String { return "NotACommandOfPaup;" }
+        }
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let data = ReadData(frameOnCanvas: frame, analysis: analysis)
+        let first = Parsimony.combined(frameOnCanvas: frame, analysis: analysis)
+        let second = Parsimony.combined(frameOnCanvas: frame, analysis: analysis)
+        let third = Parsimony.combined(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [data, first, second, third]
+        data.alignedDataMatrices = try data.readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: first, from: data, type: .alignedData)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: second, from: first, type: .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: third, from: second, type: .paupSession)))
+        first.alignedDataMatrices = data.alignedDataMatrices
+        second.options = Unknown()
+        XCTAssertEqual(PaupOutputViewController.headlineText(for: first).text, PaupOutputViewController.nothingYet)
+
+        let runner = AnalysisRunner(analysis: analysis)
+        let done = expectation(description: "the run has ended")
+        var outcome: AnalysisRunner.Outcome?
+        let started = Date()
+        runner.start { outcome = $0; done.fulfill() }
+        wait(for: [done], timeout: 30)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 20)
+        guard case .failed(let message)? = outcome else { return XCTFail("the run \(String(describing: outcome))") }
+        XCTAssertFalse(first.isSearching)
+        XCTAssertFalse(first.trees.isEmpty, "the first tool was done before PAUP* stopped")
+        XCTAssertTrue(second.trees.isEmpty)
+        // the run says which tool PAUP* stopped at, and what PAUP* said
+        XCTAssertTrue(message.hasSuffix("PAUP* stopped at tool 2 of the 3 of the session: Command \"NotACommandOfPaup\" is unrecognized. If it is spelled correctly, look for problems in a previous command, such as an unintentional semicolon."), message)
+        // each tool has its part of what PAUP* printed
+        XCTAssertNil(first.paupProblem)
+        XCTAssertTrue(first.paupOutput.contains("Heuristic search completed"))
+        XCTAssertFalse(first.paupOutput.contains("NotACommandOfPaup"))
+        XCTAssertFalse(first.paupOutput.contains("macgui step"))
+        XCTAssertNotNil(second.paupProblem)
+        XCTAssertTrue(PaupOutputViewController.headlineText(for: second).isProblem)
+        XCTAssertTrue(PaupOutputViewController.headlineText(for: first).text.contains("Score of best tree(s) found = 10"))
+        XCTAssertTrue(PaupOutputViewController.headlineText(for: first).text.contains("1 tree passed on"))
+        XCTAssertEqual(third.paupOutput, "")
+        XCTAssertTrue(third.wasNotReached)
+        XCTAssertEqual(PaupOutputViewController.headlineText(for: third).text, PaupOutputViewController.notReached)
+        // the page of the window
+        let window = try XCTUnwrap(NSStoryboard.loadWC(StoryBoardName.paup) as? TablessWindowController)
+        window.tool = second
+        _ = window.window
+        PaupOutputViewController.add(to: window, tool: second)
+        PaupOutputViewController.add(to: window, tool: second)
+        let overview = try XCTUnwrap(window.contentVC?.tabViewItems.first { ($0.identifier as? String) == "Overview" }?.viewController as? NSTabViewController)
+        XCTAssertEqual(overview.tabViewItems.filter { $0.label == "Output" }.count, 1)
+        let page = try XCTUnwrap(overview.tabViewItems.last?.viewController as? PaupOutputViewController)
+        _ = page.view
+        page.refresh()
+        XCTAssertTrue(page.headline.stringValue.hasPrefix("PAUP* stopped: Command \"NotACommandOfPaup\""))
+        XCTAssertTrue(page.textView.string.contains("Error(#152)"))
+        AnalysisCheck.clearResults(in: analysis)
+        XCTAssertEqual(second.paupOutput, "")
+        XCTAssertEqual(page.textView.string, "")
+        XCTAssertEqual(page.headline.stringValue, PaupOutputViewController.nothingYet)
+        window.close()
+    }
+
+    /// What a PAUP* Tool does is not always a search: it can make a tree to start from, or
+    /// score the trees the tool before it left in memory.
+    func testTheTasksOfAPaupToolThatAreNotASearch() throws {
+        let options = PaupOptions()
+        XCTAssertTrue(options.isSearch)
+        XCTAssertEqual(PaupOptions.taskTitles.count, PaupOptions.SearchMethod.score.rawValue + 1)
+
+        options.searchMethod = PaupOptions.SearchMethod.neighborJoining.rawValue
+        XCTAssertEqual(options.searchMethodString(), "NJ;")
+        XCTAssertFalse(options.isSearch)
+        XCTAssertFalse(options.needsTreesInMemory)
+        XCTAssertEqual(options.taskSummary().last, "Command: NJ;")
+
+        options.searchMethod = PaupOptions.SearchMethod.stepwiseAddition.rawValue
+        XCTAssertEqual(options.searchMethodString(), "Hsearch Start=stepwise AddSeq=simple Hold=1 Swap=none NReps=1;")
+
+        options.searchMethod = PaupOptions.SearchMethod.score.rawValue
+        XCTAssertTrue(options.needsTreesInMemory)
+        XCTAssertEqual(options.searchMethodString(), "Pscores all;")
+        options.criterion = PaupOptions.Criteria.likelihood.rawValue
+        XCTAssertEqual(options.searchMethodString(), "Lscores all;")
+        options.criterion = PaupOptions.Criteria.distance.rawValue
+        XCTAssertEqual(options.searchMethodString(), "Dscores all;")
+
+        // the choice is kept with the document
+        let read = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: NSKeyedArchiver.archivedData(withRootObject: options)) as? PaupOptions)
+        XCTAssertEqual(read.searchMethod, PaupOptions.SearchMethod.score.rawValue)
+
+        // a tool that scores the trees in memory has to go on from another
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let data = ReadData(frameOnCanvas: frame, analysis: analysis)
+        let first = Parsimony.combined(frameOnCanvas: frame, analysis: analysis)
+        let second = Parsimony.combined(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [data, first, second]
+        data.alignedDataMatrices = try data.readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: first, from: data, type: .alignedData)))
+        first.options.searchMethod = PaupOptions.SearchMethod.score.rawValue
+        let reasons = { (tool: Parsimony) in tool.unresolvedReasons.filter { !$0.contains("locked") } }
+        XCTAssertTrue(reasons(first).contains { $0.contains("and there are none") })
+        first.options.searchMethod = PaupOptions.SearchMethod.neighborJoining.rawValue
+        second.options.searchMethod = PaupOptions.SearchMethod.score.rawValue
+        analysis.arrows.append(try XCTUnwrap(Connection(to: second, from: first, type: .paupSession)))
+        XCTAssertEqual(reasons(first), [])
+        XCTAssertEqual(reasons(second), [])
+
+        // the window: the menu lists the tasks, and only a search has options to edit
+        let window = try XCTUnwrap(NSStoryboard.loadWC(StoryBoardName.paup) as? TablessWindowController)
+        window.tool = first
+        _ = window.window
+        var controllers: [NSViewController] = []
+        func gather(_ controller: NSViewController?) {
+            guard let controller = controller else { return }
+            _ = controller.view
+            controllers.append(controller)
+            controller.children.forEach(gather)
+            (controller as? NSTabViewController)?.tabViewItems.forEach { gather($0.viewController) }
+        }
+        gather(window.contentViewController)
+        let overview = try XCTUnwrap(controllers.compactMap { $0 as? PaupOverviewViewController }
+            .first { $0.searchMethodPopup != nil && $0.searchMethodPopup !== $0.criterionPopup })
+        XCTAssertEqual(overview.searchMethodPopup.itemTitles, PaupOptions.taskTitles)
+        overview.options = first.options
+        let button = try XCTUnwrap(overview.editOptionsButton)
+        XCTAssertEqual(overview.type, PaupTablessViewItems.PaupSearch.rawValue)
+        overview.showWhetherThereAreOptions()
+        XCTAssertFalse(button.isEnabled)
+        XCTAssertEqual(overview.searchSummaryType(), .task)
+        first.options.searchMethod = PaupOptions.SearchMethod.heuristic.rawValue
+        overview.showWhetherThereAreOptions()
+        XCTAssertTrue(button.isEnabled)
+        XCTAssertEqual(overview.searchSummaryType(), .heuristicSearch)
+        window.close()
+    }
+
+    /// A session of three tools: a neighbor-joining tree, its likelihood, and a search by
+    /// parsimony. Each tool has its trees.
+    func testASessionOfATreeItsScoreAndASearch() throws {
+        // (PAUP* is not part of the program: the search is made with the copy chosen in Settings)
+        try XCTSkipUnless(PaupLocation.isAvailable, "PAUP* has not been chosen in Settings.")
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let data = ReadData(frameOnCanvas: frame, analysis: analysis)
+        let tree = Parsimony.combined(frameOnCanvas: frame, analysis: analysis)
+        let score = Parsimony.combined(frameOnCanvas: frame, analysis: analysis)
+        let stepwise = Parsimony.combined(frameOnCanvas: frame, analysis: analysis)
+        let search = Parsimony.combined(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [data, tree, score, stepwise, search]
+        data.alignedDataMatrices = try data.readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: tree, from: data, type: .alignedData)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: score, from: tree, type: .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: stepwise, from: score, type: .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: stepwise, type: .paupSession)))
+        tree.alignedDataMatrices = data.alignedDataMatrices
+        tree.options.searchMethod = PaupOptions.SearchMethod.neighborJoining.rawValue
+        score.options.searchMethod = PaupOptions.SearchMethod.score.rawValue
+        score.options.criterion = PaupOptions.Criteria.likelihood.rawValue
+        stepwise.options.searchMethod = PaupOptions.SearchMethod.stepwiseAddition.rawValue
+
+        let runner = AnalysisRunner(analysis: analysis)
+        let done = expectation(description: "the analysis has run")
+        runner.start { outcome in
+            XCTAssertEqual(outcome, .finished)
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 120)
+        XCTAssertEqual(tree.trees.count, 1)
+        XCTAssertEqual(score.trees.count, 1, "the tree that was scored is passed on")
+        XCTAssertEqual(stepwise.trees.count, 1)
+        XCTAssertFalse(search.trees.isEmpty)
+    }
+
+    /// A heuristic search that has trees to start from starts from them: those of the tool
+    /// before it in the session, or those a tree tool gives it.
+    func testASearchStartsFromTheTreesInMemory() throws {
+        let options = PaupOptions()
+        XCTAssertTrue(options.searchMethodString().contains(" Start=stepwise NReps=10 "))
+        XCTAssertTrue(options.searchMethodString(treesInMemory: true).hasSuffix(" Start=current;"))
+        options.hsStartFromMemory = false
+        XCTAssertTrue(options.searchMethodString(treesInMemory: true).contains(" Start=stepwise NReps=10 "))
+        let read = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: NSKeyedArchiver.archivedData(withRootObject: options)) as? PaupOptions)
+        XCTAssertFalse(read.hsStartFromMemory)
+        options.revertSearchToFactorySettings()
+        XCTAssertTrue(options.hsStartFromMemory)
+
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let data = ReadData(frameOnCanvas: frame, analysis: analysis)
+        let readTree = ReadTree(frameOnCanvas: frame, analysis: analysis)
+        let first = Parsimony.combined(frameOnCanvas: frame, analysis: analysis)
+        let second = Parsimony.combined(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [data, readTree, first, second]
+        data.alignedDataMatrices = try data.readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
+        readTree.trees = [try Tree(newickString: "((Human,Chimp),Gorilla,(Orangutan,Gibbon));")]
+        analysis.arrows.append(try XCTUnwrap(Connection(to: first, from: data, type: .alignedData)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: second, from: first, type: .paupSession)))
+        first.alignedDataMatrices = data.alignedDataMatrices
+        let matrix = try XCTUnwrap(first.alignedDataMatrices.first)
+        func script() -> String {
+            return RunPaup().script(dataMatrix: matrix, steps: first.session.map { PaupStep(options: $0.options, givenTrees: $0.givenTrees) })
+        }
+        func searches(_ text: String) -> [String] {
+            return text.components(separatedBy: "\n").filter { $0.contains("Hsearch") }
+        }
+
+        // the first tool has nothing to start from; the second has the trees of the first
+        XCTAssertFalse(first.hasTreesInMemory)
+        XCTAssertTrue(second.hasTreesInMemory)
+        XCTAssertFalse(script().contains("GetTrees"))
+        XCTAssertTrue(searches(script())[0].contains("Start=stepwise"))
+        XCTAssertTrue(searches(script())[1].contains("Start=current"))
+        second.options.hsStartFromMemory = false
+        XCTAssertTrue(searches(script())[1].contains("Start=stepwise"))
+
+        // a tree tool gives the first tool a tree: PAUP* reads it after the data, and the search starts from it
+        analysis.arrows.append(try XCTUnwrap(Connection(to: first, from: readTree, type: .treedata)))
+        XCTAssertTrue(first.hasTreesInMemory)
+        XCTAssertEqual(first.givenTrees.count, 1)
+        XCTAssertTrue(readTree.trees.count == 1 && first.trees.isEmpty, "the tree is still that of the Read Tree tool")
+        let given = script()
+        let execute = try XCTUnwrap(given.range(of: "execute "))
+        let getTrees = try XCTUnwrap(given.range(of: "GetTrees file="))
+        let search = try XCTUnwrap(given.range(of: "Hsearch"))
+        XCTAssertTrue(execute.lowerBound < getTrees.lowerBound && getTrees.lowerBound < search.lowerBound)
+        XCTAssertTrue(given.contains(" Mode=3;"))
+        XCTAssertTrue(searches(given)[0].contains("Start=current"))
+        let treesFile = RunPaup.treesFile(first.givenTrees)
+        XCTAssertTrue(treesFile.hasPrefix("#NEXUS\nbegin trees;\n    tree given_1 = [&U] ("), treesFile)
+        XCTAssertTrue(treesFile.hasSuffix(";\nend;\n"))
+        // a tool that is given trees still needs data
+        analysis.arrows.removeAll { $0.type == .alignedData }
+        XCTAssertTrue(first.unresolvedReasons.contains("No data is connected to its inlet."))
+    }
+
+    /// A tree of a Read Tree tool is scored, and a search starts from the tree a tool of the
+    /// session made.
+    func testPaupReadsTheTreesAToolIsGiven() throws {
+        // (PAUP* is not part of the program: the search is made with the copy chosen in Settings)
+        try XCTSkipUnless(PaupLocation.isAvailable, "PAUP* has not been chosen in Settings.")
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let data = ReadData(frameOnCanvas: frame, analysis: analysis)
+        let readTree = ReadTree(frameOnCanvas: frame, analysis: analysis)
+        let score = Parsimony.combined(frameOnCanvas: frame, analysis: analysis)
+        let search = Parsimony.combined(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [data, readTree, score, search]
+        data.alignedDataMatrices = try data.readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
+        // (not a tree a search of these data would stop at)
+        readTree.trees = [try Tree(newickString: "((Human,Gibbon),Chimp,(Orangutan,Gorilla));")]
+        analysis.arrows.append(try XCTUnwrap(Connection(to: score, from: data, type: .alignedData)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: score, from: readTree, type: .treedata)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: score, type: .paupSession)))
+        score.alignedDataMatrices = data.alignedDataMatrices
+        score.options.searchMethod = PaupOptions.SearchMethod.score.rawValue
+        XCTAssertEqual(score.unresolvedReasons, [])
+
+        let runner = AnalysisRunner(analysis: analysis)
+        let done = expectation(description: "the analysis has run")
+        runner.start { outcome in
+            XCTAssertEqual(outcome, .finished)
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 120)
+        // the tree that was given is the tree that was scored, and passed on
+        XCTAssertEqual(score.trees.count, 1)
+        let pairs = { (tree: Tree) in Set(tree.tSequence.filter { $0.descendants.count == 2 && $0.descendants.allSatisfy { $0.isLeaf } }.map { Set($0.descendants.map { $0.name }) }) }
+        let scored = pairs(try XCTUnwrap(score.trees.first))
+        XCTAssertTrue(scored.contains(["Human", "Gibbon"]) || scored.contains(["Orangutan", "Gorilla"]), "\(scored)")
+        XCTAssertFalse(search.trees.isEmpty)
+    }
+
+    /// A setting of the likelihood model can take the value PAUP* estimated last, where a
+    /// tool before it in the session estimates it. And a tool tells PAUP* again what a tool
+    /// before it changed, so that the model PAUP* uses is the one the tool shows.
+    func testALikelihoodSettingTakesTheEstimateOfAnEarlierTool() throws {
+        let shape = try XCTUnwrap(PaupLikelihoodSetting.byKey["shape"])
+        let rmatrix = try XCTUnwrap(PaupLikelihoodSetting.byKey["rmatrix"])
+        XCTAssertEqual(PaupLikelihoodSetting.all.filter { $0.takesPrevious }.map { $0.key },
+                       ["tratio", "rmatrix", "baseFreq", "shape", "pinvar", "gRateScale", "modelRates", "aaFreq", "aaRMatrix", "genFreq", "genRmatrix"])
+
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let data = ReadData(frameOnCanvas: frame, analysis: analysis)
+        let tree = Parsimony.combined(frameOnCanvas: frame, analysis: analysis)
+        let estimate = Parsimony.combined(frameOnCanvas: frame, analysis: analysis)
+        let search = Parsimony.combined(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [data, tree, estimate, search]
+        data.alignedDataMatrices = try data.readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: tree, from: data, type: .alignedData)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: estimate, from: tree, type: .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: estimate, type: .paupSession)))
+        tree.alignedDataMatrices = data.alignedDataMatrices
+        tree.options.searchMethod = PaupOptions.SearchMethod.neighborJoining.rawValue
+        estimate.options.searchMethod = PaupOptions.SearchMethod.score.rawValue
+        for tool in [estimate, search] {
+            tool.options.criterion = PaupOptions.Criteria.likelihood.rawValue
+            tool.options.setLikelihood("NST", to: "6")
+            tool.options.setLikelihood("rates", to: "gamma")
+        }
+        XCTAssertEqual(search.earlierOptions.count, 2)
+        XCTAssertTrue(search.earlierOptions[1] === estimate.options)
+
+        // nothing is estimated yet: Previous cannot be taken
+        XCTAssertFalse(search.options.likelihoodPreviousIsAvailable(shape, after: search.earlierOptions))
+        search.options.setLikelihood("shape", to: PaupLikelihoodSetting.previous)
+        XCTAssertEqual(search.options.likelihoodPreviousWithoutEstimate(after: search.earlierOptions).map { $0.key }, ["shape"])
+        let reasons = { search.unresolvedReasons.filter { !$0.contains("locked") } }
+        XCTAssertEqual(reasons(), ["Gamma shape is set to Previous, but no PAUP* Tool before this one in the session estimates it."])
+
+        // the tool before it estimates the shape and the rates
+        estimate.options.setLikelihood("shape", to: "estimate")
+        estimate.options.setLikelihood("rmatrix", to: "estimate")
+        XCTAssertTrue(estimate.options.likelihoodEstimates(shape))
+        XCTAssertTrue(search.options.likelihoodPreviousIsAvailable(shape, after: search.earlierOptions))
+        XCTAssertTrue(search.options.likelihoodPreviousIsAvailable(rmatrix, after: search.earlierOptions))
+        XCTAssertFalse(estimate.options.likelihoodPreviousIsAvailable(shape, after: estimate.earlierOptions), "not of the tool itself")
+        XCTAssertEqual(reasons(), [])
+        search.options.setLikelihood("rmatrix", to: PaupLikelihoodSetting.previous)
+        XCTAssertEqual(search.options.lsetString(after: search.earlierOptions), "lset NST=6 rmatrix=previous rates=gamma shape=previous;")
+        // (a tool that makes a tree by neighbor joining estimates nothing, whatever its settings)
+        tree.options.criterion = PaupOptions.Criteria.likelihood.rawValue
+        tree.options.setLikelihood("pinvar", to: "estimate")
+        XCTAssertFalse(tree.evaluatesTrees)
+        XCTAssertFalse(search.earlierEstimatingOptions.contains { $0 === tree.options })
+        tree.options.criterion = PaupOptions.Criteria.parsimony.rawValue
+
+        // a tool tells PAUP* again what a tool before it changed
+        let plain = PaupOptions()
+        plain.criterion = PaupOptions.Criteria.likelihood.rawValue
+        XCTAssertEqual(plain.lsetString(), "")
+        XCTAssertEqual(plain.lsetString(after: [estimate.options]), "lset NST=2 rates=equal;")
+        // (but not what a tool by another criterion has in its settings, which PAUP* was never told)
+        let other = PaupOptions()
+        other.setLikelihood("NST", to: "6")
+        XCTAssertEqual(plain.lsetString(after: [other]), "")
+
+        // the commands of the session
+        let matrix = try XCTUnwrap(tree.alignedDataMatrices.first)
+        let script = RunPaup().script(dataMatrix: matrix, steps: tree.session.map { PaupStep(options: $0.options) })
+        XCTAssertTrue(script.contains("lset NST=6 rmatrix=estimate rates=gamma shape=estimate;\n    Lscores all;"), script)
+        XCTAssertTrue(script.contains("lset NST=6 rmatrix=previous rates=gamma shape=previous;\n    Hsearch"), script)
+
+        // the window: Previous can be chosen where there is an estimate
+        let controller = PaupLikelihoodOptionsViewController()
+        controller.tool = search
+        controller.options = search.options
+        _ = controller.view
+        controller.show(group: 1)
+        let row = try XCTUnwrap(controller.rows.first { $0.setting.key == "shape" })
+        let previous = try XCTUnwrap(row.popup?.item(withTitle: "Previous"))
+        XCTAssertTrue(previous.isEnabled)
+        XCTAssertEqual(row.popup?.titleOfSelectedItem, "Previous")
+        XCTAssertTrue(row.note.isHidden)
+        estimate.options.setLikelihood("shape", to: "#")
+        controller.refresh()
+        XCTAssertFalse(previous.isEnabled)
+        XCTAssertEqual(row.note.stringValue, "No PAUP* Tool before this one in the session estimates it.")
+    }
+
+    /// The whole of it: a neighbor-joining tree, the parameters of GTR+Gamma estimated on it,
+    /// and a search by likelihood from that tree with the parameters held at their estimates.
+    func testASearchByLikelihoodWithTheParametersOfAnEarlierTool() throws {
+        // (PAUP* is not part of the program: the search is made with the copy chosen in Settings)
+        try XCTSkipUnless(PaupLocation.isAvailable, "PAUP* has not been chosen in Settings.")
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let data = ReadData(frameOnCanvas: frame, analysis: analysis)
+        let tree = Parsimony.combined(frameOnCanvas: frame, analysis: analysis)
+        let estimate = Parsimony.combined(frameOnCanvas: frame, analysis: analysis)
+        let search = Parsimony.combined(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [data, tree, estimate, search]
+        data.alignedDataMatrices = try data.readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: tree, from: data, type: .alignedData)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: estimate, from: tree, type: .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: estimate, type: .paupSession)))
+        tree.alignedDataMatrices = data.alignedDataMatrices
+        tree.options.searchMethod = PaupOptions.SearchMethod.neighborJoining.rawValue
+        estimate.options.searchMethod = PaupOptions.SearchMethod.score.rawValue
+        for (tool, value) in [(estimate, "estimate"), (search, PaupLikelihoodSetting.previous)] {
+            tool.options.criterion = PaupOptions.Criteria.likelihood.rawValue
+            tool.options.setLikelihood("NST", to: "6")
+            tool.options.setLikelihood("rates", to: "gamma")
+            tool.options.setLikelihood("rmatrix", to: value)
+            tool.options.setLikelihood("shape", to: value)
+        }
+        XCTAssertEqual(search.unresolvedReasons, [])
+
+        // one tool at a time shows that PAUP* is working for it, each in its turn
+        var shown: [[Bool]] = []
+        let watch = Timer.scheduledTimer(withTimeInterval: 0.02, repeats: true) { _ in
+            let now = [tree, estimate, search].map { $0.showsWorking }
+            if shown.last != now { shown.append(now) }
+        }
+        let runner = AnalysisRunner(analysis: analysis)
+        let done = expectation(description: "the analysis has run")
+        runner.start { outcome in
+            XCTAssertEqual(outcome, .finished)
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 300)
+        watch.invalidate()
+        XCTAssertFalse(shown.contains { $0.filter { $0 }.count > 1 }, "\(shown)")
+        XCTAssertEqual(shown.first, [true, false, false], "\(shown)")
+        XCTAssertEqual([tree, estimate, search].map { $0.showsWorking }, [false, false, false])
+        XCTAssertEqual(tree.trees.count, 1)
+        XCTAssertEqual(estimate.trees.count, 1)
+        XCTAssertFalse(search.trees.isEmpty)
+        // what PAUP* printed for each: the tree, the estimates, the search
+        XCTAssertTrue(tree.paupOutput.contains("Neighbor-joining"), tree.paupOutput)
+        XCTAssertFalse(tree.paupOutput.contains("-ln L"))
+        XCTAssertTrue(estimate.paupOutput.contains("-ln L"), estimate.paupOutput)
+        XCTAssertTrue(estimate.paupOutput.contains("Shape"), estimate.paupOutput)
+        XCTAssertTrue(PaupOutput.results(in: estimate.paupOutput).contains { $0.hasPrefix("-ln L") })
+        XCTAssertTrue(search.paupOutput.contains("Heuristic search completed"), search.paupOutput)
+        XCTAssertNil(search.sessionProblem)
+    }
+
+    /// What PAUP* printed is divided among the tools of a session, and what came of each is
+    /// read from it.
+    func testWhatPaupPrintedIsDividedAmongTheTools() {
+        let printed = """
+        P A U P *
+        Data matrix has 5 taxa, 40 characters
+        \(PaupOutput.marker(ofStep: 0))
+        Neighbor-joining search settings:
+        1 tree saved to file "/tmp/paup/step1/primates"
+        \(PaupOutput.marker(ofStep: 1))
+        Tree             1
+        ------------------------
+        -ln L       98.650
+        1 tree saved to file "/tmp/paup/step2/primates"
+        \(PaupOutput.marker(ofStep: 2))
+
+        Error(#152): Command "Nonsense" is unrecognized.
+                         If it is spelled correctly, look elsewhere.
+
+        Error occurred while processing line 9 of file execute_primates
+        """
+        let parts = PaupOutput.split(printed, steps: 4)
+        XCTAssertEqual(parts.count, 4)
+        XCTAssertTrue(parts[0].hasPrefix("P A U P *") && parts[0].hasSuffix("step1/primates\""))
+        XCTAssertTrue(parts[1].hasPrefix("Tree             1"))
+        XCTAssertTrue(parts[2].hasPrefix("Error(#152)"))
+        XCTAssertEqual(parts[3], "")
+        XCTAssertFalse(parts.joined().contains("macgui step"))
+        XCTAssertNil(PaupOutput.problem(in: parts[1]))
+        XCTAssertEqual(PaupOutput.problem(in: parts[2]), "Command \"Nonsense\" is unrecognized. If it is spelled correctly, look elsewhere.")
+        XCTAssertEqual(PaupOutput.results(in: parts[1]), ["-ln L  98.650", "1 tree passed on"])
+        // a session of one tool: all of it is of that tool
+        XCTAssertEqual(PaupOutput.split("a\nb", steps: 1), ["a\nb"])
+
+        // how far PAUP* has got is seen from the trees it saves at the end of each tool's part
+        let paup = RunPaup()
+        XCTAssertEqual(paup.stepsDone(of: 3), 0)
+        for step in 0..<3 {
+            try? FileManager.default.createDirectory(at: paup.treesURL(ofStep: step, of: 3), withIntermediateDirectories: true)
+        }
+        XCTAssertEqual(paup.stepsDone(of: 3), 0)
+        FileManager.default.createFile(atPath: paup.treesURL(ofStep: 0, of: 3).appendingPathComponent("primates").path, contents: Data())
+        XCTAssertEqual(paup.stepsDone(of: 3), 1)
+        // (not the third before the second)
+        FileManager.default.createFile(atPath: paup.treesURL(ofStep: 2, of: 3).appendingPathComponent("primates").path, contents: Data())
+        XCTAssertEqual(paup.stepsDone(of: 3), 1)
+        FileManager.default.createFile(atPath: paup.treesURL(ofStep: 1, of: 3).appendingPathComponent("primates").path, contents: Data())
+        XCTAssertEqual(paup.stepsDone(of: 3), 3)
+        XCTAssertEqual(paup.stepsDone(of: 1), 0, "a tool by itself has no part before it")
+        for step in 0..<3 { try? FileManager.default.removeItem(at: paup.treesURL(ofStep: step, of: 3)) }
+    }
+
+    /// A PAUP* Tool in the workspace shows what it does: a mark for its task on its icon, and
+    /// a caption with the task and the criterion.
+    func testAPaupToolIsDrawnWithItsTask() throws {
+        let options = PaupOptions()
+        XCTAssertEqual(PaupTaskIcon.caption(for: options), "Heuristic (parsimony)")
+        var captions: [String] = [], symbols: [String] = []
+        for task in 0...PaupOptions.SearchMethod.score.rawValue {
+            options.searchMethod = task
+            captions.append(PaupTaskIcon.caption(for: options))
+            symbols.append(PaupTaskIcon.symbolName(for: options))
+            XCTAssertNotNil(NSImage(systemSymbolName: symbols[task], accessibilityDescription: nil), symbols[task])
+        }
+        XCTAssertEqual(captions, ["Exhaustive (parsimony)", "B&B (parsimony)", "Heuristic (parsimony)", "NJ tree", "Stepwise tree (parsimony)", "Score (parsimony)"])
+        XCTAssertEqual(Set(symbols).count, symbols.count, "a mark of its own for each task")
+        options.criterion = PaupOptions.Criteria.likelihood.rawValue
+        XCTAssertEqual(PaupTaskIcon.caption(for: options), "Score (likelihood)")
+        options.criterion = PaupOptions.Criteria.distance.rawValue
+        XCTAssertEqual(PaupTaskIcon.caption(for: options), "Score (distance)")
+        let base = try XCTUnwrap(NSImage(named: "parsimony"))
+        let drawn = PaupTaskIcon.image(base: base, options: options)
+        XCTAssertNotNil(drawn.tiffRepresentation)
+        XCTAssertNotEqual(drawn.tiffRepresentation, base.tiffRepresentation)
+    }
+
+    /// A PAUP* Tool of a document that was saved when one tool set the criterion and searched
+    /// is read as such a tool, with what PAUP* printed for it.
+    func testAPaupToolOfAnOlderDocumentIsReadAsOne() throws {
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let search = Parsimony.combined(frameOnCanvas: frame, analysis: analysis)
+        search.paupOutput = "what PAUP* printed"
+        let data = try NSKeyedArchiver.archivedData(withRootObject: search, requiringSecureCoding: false)
+        let unarchiver = try NSKeyedUnarchiver(forReadingFrom: data)
+        unarchiver.requiresSecureCoding = false
+        let read = try XCTUnwrap(unarchiver.decodeObject(forKey: NSKeyedArchiveRootObjectKey) as? Parsimony)
+        keptAnalyses.append(read.analysis)
+        XCTAssertTrue(read.isCombined)
+        XCTAssertNil(read.task)
+        XCTAssertEqual(read.paupOutput, "what PAUP* printed")
+    }
+
+    // MARK: - A PAUP* Tool and its task
+
+    private func reread(_ tool: Parsimony) throws -> Parsimony {
+        let data = try NSKeyedArchiver.archivedData(withRootObject: tool, requiringSecureCoding: false)
+        let unarchiver = try NSKeyedUnarchiver(forReadingFrom: data)
+        unarchiver.requiresSecureCoding = false
+        let read = try XCTUnwrap(unarchiver.decodeObject(forKey: NSKeyedArchiveRootObjectKey) as? Parsimony)
+        keptAnalyses.append(read.analysis)
+        return read
+    }
+
+    /// The PAUP* Tool that is dragged into the workspace has no task, and no inlets or
+    /// outlets. It gets them when its task is chosen.
+    func testAPaupToolHasNoInletsOrOutletsUntilItsTaskIsChosen() throws {
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let tool = Parsimony(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [tool]
+        XCTAssertNil(tool.task)
+        XCTAssertFalse(tool.isCombined)
+        XCTAssertTrue(tool.inlets.isEmpty)
+        XCTAssertTrue(tool.outlets.isEmpty)
+        XCTAssertEqual(PaupTaskIcon.caption(for: tool), "Choose a task")
+        XCTAssertNil(PaupTaskIcon.symbolName(for: tool))
+        XCTAssertEqual(tool.unresolvedReasons, ["It has no task. Click its information button, and choose what the tool does."])
+        XCTAssertEqual(PaupTask.offered.map { $0.title }, ["Assumptions", "Tree Search", "Distance Matrix", "Neighbor Joining", "Evaluate Trees"])
+        // (a tool without a task is still one when its document is read again)
+        let unchosen = try reread(tool)
+        XCTAssertNil(unchosen.task)
+        XCTAssertFalse(unchosen.isCombined)
+        XCTAssertTrue(unchosen.inlets.isEmpty)
+
+        var told = 0
+        let watch = NotificationCenter.default.addObserver(forName: .paupTaskDidChange, object: tool, queue: nil) { _ in told += 1 }
+        defer { NotificationCenter.default.removeObserver(watch) }
+        tool.chooseTask(.assumptions)
+        XCTAssertEqual(told, 1)
+        XCTAssertEqual(tool.inlets.map { $0.type }, [.alignedData, .paupSession])
+        XCTAssertEqual(tool.outlets.map { $0.type }, [.paupSession])
+        XCTAssertEqual(PaupTaskIcon.caption(for: tool), "Assumptions (parsimony)")
+        // (while no arrow goes to or from it, the task can be changed)
+        tool.chooseTask(.search)
+        XCTAssertEqual(tool.inlets.map { $0.type }, [.paupSession, .treedata])
+        XCTAssertEqual(tool.outlets.map { $0.type }, [.treedata, .paupSession])
+        XCTAssertEqual(PaupTaskIcon.caption(for: tool), "Heuristic", "no criterion until an Assumptions tool is before it")
+        let read = try reread(tool)
+        XCTAssertEqual(read.task, .search)
+        XCTAssertEqual(read.inlets.map { $0.type }, [.paupSession, .treedata])
+
+        let trees = TreeSet(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools.append(trees)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: trees, from: tool, type: .treedata)))
+        XCTAssertFalse(tool.canChooseTask)
+        tool.chooseTask(.assumptions)
+        XCTAssertEqual(tool.task, .search)
+        XCTAssertTrue(tool.unresolvedReasons.contains { $0.hasPrefix("No PAUP* Tool that sets the assumptions is before it.") }, "\(tool.unresolvedReasons)")
+    }
+
+    /// A Tree Search tool works by the criterion and the model of the Assumptions tool
+    /// before it: that tool sets them, and the search tool sends the search only.
+    func testATreeSearchWorksByTheAssumptionsOfTheToolBeforeIt() throws {
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let data = ReadData(frameOnCanvas: frame, analysis: analysis)
+        let assumptions = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .assumptions)
+        let search = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .search)
+        analysis.tools = [data, assumptions, search]
+        data.alignedDataMatrices = try data.readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: assumptions, from: data, type: .alignedData)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: assumptions, type: .paupSession)))
+        assumptions.options.criterion = PaupOptions.Criteria.likelihood.rawValue
+        assumptions.options.setLikelihood("NST", to: "6")
+        // (the criterion the search tool was left with is of no account)
+        search.options.criterion = PaupOptions.Criteria.distance.rawValue
+
+        XCTAssertTrue(search.assumptionsTool === assumptions)
+        XCTAssertEqual(search.criterion, PaupOptions.Criteria.likelihood.rawValue)
+        XCTAssertEqual(PaupTaskIcon.caption(for: assumptions), "Assumptions (likelihood)")
+        XCTAssertEqual(PaupTaskIcon.caption(for: search), "Heuristic (likelihood)")
+        XCTAssertEqual(PaupOverviewViewController.criterionText(for: search), "Criterion: likelihood, as the Assumptions tool before this one sets it.")
+        XCTAssertEqual(PaupOverviewViewController.criterionText(for: assumptions), "")
+        XCTAssertTrue(search.session.elementsEqual([assumptions, search]) { $0 === $1 })
+        XCTAssertFalse(assumptions.hasTreesInMemory)
+        XCTAssertFalse(search.hasTreesInMemory, "a tool that sets assumptions makes no trees")
+        let reasons = (assumptions.unresolvedReasons + search.unresolvedReasons).filter { !$0.hasPrefix("The tool is locked.") }
+        XCTAssertEqual(reasons, [])
+
+        let script = RunPaup().script(dataMatrix: try XCTUnwrap(data.alignedDataMatrices.first), steps: search.session.map { $0.step })
+        let lines = script.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        func place(_ start: String) throws -> Int { return try XCTUnwrap(lines.firstIndex { $0.hasPrefix(start) }, start + "\n" + script) }
+        let criterion = try XCTUnwrap(lines.firstIndex { $0.hasPrefix("set ") && $0.hasSuffix("Criterion=likelihood;") }, script)
+        XCTAssertLessThan(criterion, try place("execute "))
+        XCTAssertLessThan(try place("execute "), try place("lset NST=6;"))
+        XCTAssertLessThan(try place("lset NST=6;"), try place("[!" + PaupOutput.marker(ofStep: 1)))
+        XCTAssertLessThan(try place("[!" + PaupOutput.marker(ofStep: 1)), try place("Hsearch "))
+        XCTAssertTrue(lines[try place("Hsearch ")].contains(" Start=stepwise "), script)
+        XCTAssertEqual(lines.filter { $0.hasPrefix("set ") }.count, 1, script)
+        XCTAssertEqual(lines.filter { $0.hasPrefix("Savetrees ") }.count, 1, "only the search passes trees on\n" + script)
+        XCTAssertTrue(lines[try place("Savetrees ")].contains("/step2/"), script)
+        XCTAssertFalse(script.contains("dset"), script)
+        XCTAssertFalse(script.contains("pset"), script)
+
+        // (PAUP* is past a tool that saves no trees as soon as it comes to it)
+        let paup = RunPaup()
+        XCTAssertEqual(paup.stepsDone(of: search.session.map { $0.step }), 1)
+    }
+
+    /// A setting of the likelihood model can take the last estimate where an Assumptions tool
+    /// before it set it to be estimated, and PAUP* has judged trees by that model since.
+    func testPreviousNeedsTreesToHaveBeenJudgedByTheEarlierAssumptions() throws {
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let data = ReadData(frameOnCanvas: frame, analysis: analysis)
+        let estimate = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .assumptions)
+        let fixed = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .assumptions)
+        let search = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .search)
+        analysis.tools = [data, estimate, fixed, search]
+        data.alignedDataMatrices = try data.readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: estimate, from: data, type: .alignedData)))
+        let direct = try XCTUnwrap(Connection(to: fixed, from: estimate, type: .paupSession))
+        analysis.arrows.append(direct)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: fixed, type: .paupSession)))
+        for (tool, value) in [(estimate, "estimate"), (fixed, PaupLikelihoodSetting.previous)] {
+            tool.options.criterion = PaupOptions.Criteria.likelihood.rawValue
+            tool.options.setLikelihood("rates", to: "gamma")
+            tool.options.setLikelihood("shape", to: value)
+        }
+        let shape = try XCTUnwrap(PaupLikelihoodSetting.byKey["shape"])
+        // nothing between the two Assumptions tools: PAUP* has estimated nothing
+        XCTAssertTrue(fixed.earlierEstimatingOptions.isEmpty)
+        XCTAssertFalse(fixed.options.likelihoodPreviousIsAvailable(shape, after: fixed.earlierEstimatingOptions))
+        XCTAssertTrue(fixed.unresolvedReasons.contains { $0.contains("is set to Previous") }, "\(fixed.unresolvedReasons)")
+
+        // a tool that scores trees between them: the estimate is there
+        analysis.arrows.removeAll { $0 === direct }
+        estimate.removeNeighbor(connectionType: .paupSession, linkType: .outlet)
+        fixed.removeNeighbor(connectionType: .paupSession, linkType: .inlet)
+        let score = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .evaluate)
+        let given = ReadTree(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools += [score, given]
+        analysis.arrows.append(try XCTUnwrap(Connection(to: score, from: estimate, type: .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: fixed, from: score, type: .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: score, from: given, type: .treedata)))
+        XCTAssertTrue(search.session.elementsEqual([estimate, score, fixed, search]) { $0 === $1 })
+        XCTAssertEqual(fixed.earlierEstimatingOptions.count, 1)
+        XCTAssertTrue(fixed.earlierEstimatingOptions.first === estimate.options)
+        XCTAssertTrue(fixed.options.likelihoodPreviousIsAvailable(shape, after: fixed.earlierEstimatingOptions))
+        XCTAssertFalse(fixed.unresolvedReasons.contains { $0.contains("is set to Previous") }, "\(fixed.unresolvedReasons)")
+        XCTAssertEqual(score.step.options.searchMethodString(treesInMemory: true, criterion: try XCTUnwrap(score.criterion)), "Lscores all;")
+        XCTAssertEqual(fixed.options.lsetString(after: fixed.earlierOptions), "lset rates=gamma shape=previous;")
+        XCTAssertEqual(PaupTaskIcon.caption(for: score), "Score (likelihood)")
+        XCTAssertTrue(search.assumptionsTool === fixed)
+    }
+
+    /// The PAUP* Tool of an older document, which set the criterion and searched, is made
+    /// into an Assumptions tool followed by a tool that does what its search was.
+    func testThePaupToolOfAnOlderDocumentIsMadeIntoTwoTools() throws {
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let data = ReadData(frameOnCanvas: frame, analysis: analysis)
+        let tree = Parsimony.combined(frameOnCanvas: NSRect(x: 200, y: 100, width: 50, height: 50), analysis: analysis)
+        let search = Parsimony.combined(frameOnCanvas: NSRect(x: 400, y: 100, width: 50, height: 50), analysis: analysis)
+        let trees = TreeSet(frameOnCanvas: NSRect(x: 600, y: 100, width: 50, height: 50), analysis: analysis)
+        analysis.tools = [data, tree, search, trees]
+        data.alignedDataMatrices = try data.readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: tree, from: data, type: .alignedData)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: tree, type: .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: trees, from: search, type: .treedata)))
+        tree.options.criterion = PaupOptions.Criteria.distance.rawValue
+        tree.options.searchMethod = PaupOptions.SearchMethod.neighborJoining.rawValue
+        search.options.criterion = PaupOptions.Criteria.likelihood.rawValue
+        search.options.setLikelihood("NST", to: "6")
+        let matrices = tree.alignedDataMatrices.count
+        XCTAssertGreaterThan(matrices, 0)
+
+        XCTAssertTrue(analysis.dividePaupToolsOfAnOlderDocument())
+        XCTAssertFalse(analysis.dividePaupToolsOfAnOlderDocument(), "once")
+        XCTAssertEqual(analysis.tools.count, 6)
+        XCTAssertEqual(tree.task, .neighborJoining)
+        XCTAssertEqual(search.task, .search)
+        let session = search.session
+        XCTAssertEqual(session.map { $0.task }, [.distanceMatrix, .neighborJoining, .assumptions, .search])
+        XCTAssertTrue(session[1] === tree)
+        XCTAssertTrue(session[3] === search)
+        XCTAssertEqual(session[0].options.criterion, PaupOptions.Criteria.distance.rawValue)
+        XCTAssertEqual(session[2].options.criterion, PaupOptions.Criteria.likelihood.rawValue)
+        XCTAssertEqual(session[2].options.likelihood("NST"), "6")
+        XCTAssertFalse(session[2].options === search.options)
+        XCTAssertEqual(search.criterion, PaupOptions.Criteria.likelihood.rawValue)
+        // the data goes to the first Assumptions tool, which has the matrices
+        XCTAssertTrue(analysis.arrows.contains { $0.type == .alignedData && $0.from === data && $0.to === session[0] })
+        XCTAssertFalse(analysis.arrows.contains { $0.type == .alignedData && $0.to === tree })
+        XCTAssertEqual(session[0].alignedDataMatrices.count, matrices)
+        XCTAssertTrue(analysis.arrows.contains { $0.type == .treedata && $0.from === search && $0.to === trees })
+        // the connectors the arrows use are taken
+        XCTAssertEqual(session[0].unconnectedInlets.map { $0.type }, [.paupSession])
+        XCTAssertTrue(session[0].unconnectedOutlets.isEmpty)
+        XCTAssertEqual(search.unconnectedInlets.map { $0.type }, [.treedata])
+        XCTAssertEqual(search.unconnectedOutlets.map { $0.type }, [.paupSession])
+        XCTAssertEqual(tree.unconnectedInlets.map { $0.type }, [.treedata])
+        XCTAssertEqual(tree.unconnectedOutlets.map { $0.type }, [.treedata])
+        // no tool is on another
+        let frames = analysis.tools.map { $0.frameOnCanvas }
+        for (index, frame) in frames.enumerated() {
+            for other in frames[(index + 1)...] { XCTAssertFalse(frame.intersects(other), "\(frames)") }
+        }
+        let reasons = session.flatMap { $0.unresolvedReasons }.filter { !$0.hasPrefix("The tool is locked.") }
+        XCTAssertEqual(reasons, [])
+    }
+
+    /// A Distance Matrix tool sets how the distances are calculated, and has PAUP* show them.
+    /// A Neighbor Joining tool after it makes its tree from them. An Assumptions tool after
+    /// it sets only how a tree is judged by the distances.
+    func testADistanceMatrixToolSetsTheDistancesOfTheToolsAfterIt() throws {
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let data = ReadData(frameOnCanvas: frame, analysis: analysis)
+        let distances = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .distanceMatrix)
+        let joining = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .neighborJoining)
+        let assumptions = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .assumptions)
+        let search = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .search)
+        analysis.tools = [data, distances, joining, assumptions, search]
+        data.alignedDataMatrices = try data.readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
+        XCTAssertEqual(distances.inlets.map { $0.type }, [.alignedData, .paupSession])
+        XCTAssertEqual(distances.outlets.map { $0.type }, [.paupSession])
+        XCTAssertEqual(distances.options.criterion, PaupOptions.Criteria.distance.rawValue)
+        // a Neighbor Joining tool needs a Distance Matrix tool before it
+        XCTAssertTrue(joining.unresolvedReasons.contains { $0.hasPrefix("No Distance Matrix tool is before it.") }, "\(joining.unresolvedReasons)")
+        analysis.arrows.append(try XCTUnwrap(Connection(to: distances, from: data, type: .alignedData)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: joining, from: distances, type: .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: assumptions, from: joining, type: .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: assumptions, type: .paupSession)))
+        distances.options.dsDistance = PaupOptions.DSDistance.HKY85.rawValue
+        assumptions.options.criterion = PaupOptions.Criteria.distance.rawValue
+        // (what the Assumptions tool was left with for the measure is of no account)
+        assumptions.options.dsDistance = PaupOptions.DSDistance.JC.rawValue
+
+        XCTAssertEqual(distances.distancePart, .measure)
+        XCTAssertEqual(assumptions.distancePart, .tree)
+        XCTAssertEqual(PaupTaskIcon.caption(for: distances), "Distances (HKY85)")
+        XCTAssertEqual(PaupTaskIcon.symbolName(for: distances), "tablecells")
+        XCTAssertNotNil(NSImage(systemSymbolName: "tablecells", accessibilityDescription: nil))
+        XCTAssertNil(joining.assumptionsTool, "a Distance Matrix tool sets no criterion")
+        XCTAssertTrue(search.assumptionsTool === assumptions)
+        XCTAssertTrue(search.hasTreesInMemory)
+        let reasons = search.session.flatMap { $0.unresolvedReasons }.filter { !$0.hasPrefix("The tool is locked.") }
+        XCTAssertEqual(reasons, [])
+        XCTAssertFalse(distances.options.distanceSummary(part: .measure).contains { $0.hasPrefix("Objective") })
+        XCTAssertEqual(assumptions.options.distanceSummary(part: .tree).count, distances.options.distanceSummary().count - distances.options.distanceSummary(part: .measure).count)
+
+        let script = RunPaup().script(dataMatrix: try XCTUnwrap(data.alignedDataMatrices.first), steps: search.session.map { $0.step })
+        let lines = script.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        let dsets = lines.filter { $0.hasPrefix("dset ") }
+        XCTAssertEqual(dsets.count, 2, script)
+        XCTAssertTrue(dsets[0].hasPrefix("dset distance=HKY85 "), script)
+        XCTAssertFalse(dsets[0].contains("objective"), script)
+        XCTAssertFalse(dsets[0].contains("negBrLen"), script)
+        XCTAssertTrue(dsets[1].hasPrefix("dset objective="), script)
+        XCTAssertFalse(dsets[1].contains("distance="), script)
+        func place(_ start: String) throws -> Int { return try XCTUnwrap(lines.firstIndex { $0.hasPrefix(start) }, start + "\n" + script) }
+        XCTAssertLessThan(try place("execute "), try place("dset distance="))
+        XCTAssertEqual(try place("ShowDist;"), try place("dset distance=") + 1)
+        XCTAssertLessThan(try place("ShowDist;"), try place("NJ;"))
+        XCTAssertLessThan(try place("NJ;"), try place("dset objective="))
+        XCTAssertLessThan(try place("dset objective="), try place("Hsearch "))
+        XCTAssertTrue(lines[try place("Hsearch ")].contains(" Start=current"), script)
+        XCTAssertEqual(lines.filter { $0.hasPrefix("set ") }.map { $0.hasSuffix("Criterion=distance;") }, [false, true], script)
+        XCTAssertEqual(lines.filter { $0.hasPrefix("Savetrees ") }.count, 2, script)
+
+        // an Assumptions tool with no Distance Matrix tool before it sets all of the distance settings
+        let alone = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .assumptions)
+        alone.options.criterion = PaupOptions.Criteria.distance.rawValue
+        XCTAssertEqual(alone.distancePart, .all)
+        XCTAssertEqual(alone.options.methodsAssumptionsString(after: [], distancePart: alone.distancePart), alone.options.dsetString())
+    }
+
+    /// Read Data, Distance Matrix, Neighbor Joining, Tree Set: the analysis is run. The
+    /// Distance Matrix tool shows the distances, and the Neighbor Joining tool gets the tree.
+    func testAnAnalysisOfADistanceMatrixAndNeighborJoiningIsRun() throws {
+        // (PAUP* is not part of the program: it is run with the copy chosen in Settings)
+        try XCTSkipUnless(PaupLocation.isAvailable, "PAUP* has not been chosen in Settings.")
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let data = ReadData(frameOnCanvas: frame, analysis: analysis)
+        let distances = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .distanceMatrix)
+        let joining = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .neighborJoining)
+        let trees = TreeSet(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [data, distances, joining, trees]
+        data.alignedDataMatrices = try data.readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: distances, from: data, type: .alignedData)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: joining, from: distances, type: .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: trees, from: joining, type: .treedata)))
+        distances.alignedDataMatrices = data.alignedDataMatrices
+        distances.options.dsDistance = PaupOptions.DSDistance.JC.rawValue
+        XCTAssertEqual(distances.unresolvedReasons + joining.unresolvedReasons, [])
+
+        let runner = AnalysisRunner(analysis: analysis)
+        let done = expectation(description: "the analysis has run")
+        runner.start { outcome in
+            XCTAssertEqual(outcome, .finished)
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 300)
+        XCTAssertNil(joining.sessionProblem)
+        XCTAssertTrue(distances.trees.isEmpty)
+        XCTAssertEqual(joining.trees.count, 1)
+        XCTAssertEqual(trees.trees.count, 1)
+        // the distances are shown with the tool that set them
+        XCTAssertTrue(distances.paupOutput.contains("Jukes-Cantor"), distances.paupOutput)
+        XCTAssertTrue(distances.paupOutput.contains("distance matrix"), distances.paupOutput)
+        XCTAssertFalse(joining.paupOutput.contains("distance matrix"), joining.paupOutput)
+        XCTAssertTrue(joining.paupOutput.contains("Neighbor-joining"), joining.paupOutput)
+    }
+
+    /// The window of a PAUP* Tool has the pages of its task: the criterion for a tool that
+    /// sets the assumptions, and the search for a tool that searches.
+    func testTheWindowOfAPaupToolHasThePagesOfItsTask() throws {
+        func pages(_ task: PaupTask?) throws -> [String] {
+            let analysis = Analysis()
+            keptAnalyses.append(analysis)
+            let tool = task.map { Parsimony(frameOnCanvas: frame, analysis: analysis, task: $0) } ?? Parsimony.combined(frameOnCanvas: frame, analysis: analysis)
+            let window = try XCTUnwrap(NSStoryboard.loadWC(StoryBoardName.paup) as? TablessWindowController)
+            window.tool = tool
+            _ = window.window
+            PaupOutputViewController.add(to: window, tool: tool)
+            PaupOutputViewController.showPages(of: window, for: tool.task)
+            let overview = try XCTUnwrap(window.contentVC?.tabViewItems.first { ($0.identifier as? String) == PaupTablessViewItems.Overview.rawValue }?.viewController as? NSTabViewController)
+            defer { window.close() }
+            return overview.tabViewItems.map { ($0.identifier as? String) ?? "" }
+        }
+        XCTAssertEqual(try pages(.assumptions), ["Data", "PaupCriterion", "PaupOutput"])
+        XCTAssertEqual(try pages(.search), ["PaupSearch", "PaupOutput"])
+        XCTAssertEqual(try pages(nil), ["Data", "PaupCriterion", "PaupSearch", "PaupOutput"])
+    }
+
+    /// Read Data, Assumptions, Tree Search, Tree Set: the analysis is run, the search tool
+    /// gets the trees, and each tool what PAUP* printed for it.
+    func testAnAnalysisOfAnAssumptionsToolAndATreeSearchIsRun() throws {
+        // (PAUP* is not part of the program: the search is made with the copy chosen in Settings)
+        try XCTSkipUnless(PaupLocation.isAvailable, "PAUP* has not been chosen in Settings.")
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let data = ReadData(frameOnCanvas: frame, analysis: analysis)
+        let assumptions = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .assumptions)
+        let search = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .search)
+        let trees = TreeSet(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [data, assumptions, search, trees]
+        data.alignedDataMatrices = try data.readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: assumptions, from: data, type: .alignedData)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: assumptions, type: .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: trees, from: search, type: .treedata)))
+        assumptions.alignedDataMatrices = data.alignedDataMatrices
+        assumptions.options.criterion = PaupOptions.Criteria.likelihood.rawValue
+        assumptions.options.setLikelihood("NST", to: "6")
+        XCTAssertEqual(assumptions.unresolvedReasons + search.unresolvedReasons, [])
+
+        let runner = AnalysisRunner(analysis: analysis)
+        let done = expectation(description: "the analysis has run")
+        runner.start { outcome in
+            XCTAssertEqual(outcome, .finished)
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 300)
+        XCTAssertTrue(assumptions.trees.isEmpty)
+        XCTAssertFalse(search.trees.isEmpty)
+        XCTAssertEqual(trees.trees.count, search.trees.count)
+        XCTAssertNil(search.sessionProblem)
+        XCTAssertFalse(assumptions.paupOutput.isEmpty)
+        XCTAssertFalse(assumptions.paupOutput.contains("Heuristic search"), assumptions.paupOutput)
+        // the search was by likelihood, as the Assumptions tool set it
+        XCTAssertTrue(search.paupOutput.contains("Heuristic search"), search.paupOutput)
+        XCTAssertTrue(search.paupOutput.contains("likelihood"), search.paupOutput)
+        XCTAssertTrue(PaupOutput.results(in: search.paupOutput).contains { $0.hasPrefix("Score of best tree") || $0.hasPrefix("-ln L") }, search.paupOutput)
+        XCTAssertFalse([assumptions, search].contains { $0.showsWorking })
+    }
+
+    /// A session of two tools is run when the analysis is: each tool gets the trees PAUP*
+    /// held when its part was done, though only the first has data.
+    func testEachToolOfASessionGetsItsTrees() throws {
+        // (PAUP* is not part of the program: the search is made with the copy chosen in Settings)
+        try XCTSkipUnless(PaupLocation.isAvailable, "PAUP* has not been chosen in Settings.")
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let data = ReadData(frameOnCanvas: frame, analysis: analysis)
+        let first = Parsimony.combined(frameOnCanvas: frame, analysis: analysis)
+        let second = Parsimony.combined(frameOnCanvas: frame, analysis: analysis)
+        let firstTrees = TreeSet(frameOnCanvas: frame, analysis: analysis)
+        let secondTrees = TreeSet(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [data, first, second, firstTrees, secondTrees]
+        data.alignedDataMatrices = try data.readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: first, from: data, type: .alignedData)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: second, from: first, type: .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: firstTrees, from: first, type: .treedata)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: secondTrees, from: second, type: .treedata)))
+        first.alignedDataMatrices = data.alignedDataMatrices
+        first.options.searchMethod = PaupOptions.SearchMethod.branchAndBound.rawValue
+        second.options.searchMethod = PaupOptions.SearchMethod.heuristic.rawValue
+        XCTAssertTrue(second.alignedDataMatrices.isEmpty)
+
+        for turn in 1...2 {
+            let done = expectation(description: "the analysis has run (\(turn))")
+            let runner = AnalysisRunner(analysis: analysis)
+            runner.start { outcome in
+                XCTAssertEqual(outcome, .finished)
+                done.fulfill()
+            }
+            wait(for: [done], timeout: 120)
+            XCTAssertFalse(runner.isRunning)
+            XCTAssertFalse(first.trees.isEmpty)
+            XCTAssertFalse(second.trees.isEmpty)
+            XCTAssertFalse(first.isSearching || second.isSearching)
+            XCTAssertEqual(firstTrees.trees.count, first.trees.count, "run \(turn): the trees of the first tool")
+            XCTAssertEqual(secondTrees.trees.count, second.trees.count, "run \(turn): the trees of the second tool")
+            XCTAssertEqual(second.trees.reduce(0) { $0 + $1.weight }, 1, accuracy: 1e-9)
+            XCTAssertEqual(Set(try XCTUnwrap(second.trees.first).taxonNames), ["Human", "Chimp", "Gorilla", "Orangutan", "Gibbon"])
+        }
+    }
+
     /// Stop ends PAUP*: a search that would take very long (branch and bound, of random
     /// sequences) is over a moment after the run is stopped, and gives no trees.
     func testStoppingARunEndsPaup() throws {
@@ -785,7 +1828,7 @@ class ReadTreeTests: XCTestCase {
         let analysis = Analysis()
         keptAnalyses.append(analysis)
         let data = ReadData(frameOnCanvas: frame, analysis: analysis)
-        let search = Parsimony(frameOnCanvas: frame, analysis: analysis)
+        let search = Parsimony.combined(frameOnCanvas: frame, analysis: analysis)
         let treeSet = TreeSet(frameOnCanvas: frame, analysis: analysis)
         analysis.tools = [data, search, treeSet]
         data.alignedDataMatrices = try data.readMatrixDataTask(try file("random.nex", text))
@@ -870,7 +1913,7 @@ class ReadTreeTests: XCTestCase {
         keptAnalyses.append(analysis)
         let data = ReadData(frameOnCanvas: frame, analysis: analysis)
         let bootstrap = Bootstrap(frameOnCanvas: frame, analysis: analysis)
-        let search = Parsimony(frameOnCanvas: frame, analysis: analysis)
+        let search = Parsimony.combined(frameOnCanvas: frame, analysis: analysis)
         let treeSet = TreeSet(frameOnCanvas: frame, analysis: analysis)
         let loop = Loop(frameOnCanvas: frame, analysis: analysis, index: "i")
         loop.upperRange = 3

@@ -37,22 +37,7 @@ class PaupOptions: NSObject, NSCoding {
         
         case exKeep
 
-        case lsNst
-        case lsTRatio
-        case lsTRatioVal
-        case lsRMatrix
-        case lsRMatrixVal
-        case lsBasefreq
-        case lsBasefreqVal
-        case lsRates
-        case lsShape
-        case lsShapeVal
-        case lsNCat
-        case lsNCatVal
-        case lsReprate
-        case lsPinvar
-        case lsPinvarVal
-        case lsClock
+        case lsSettings
         
         case dsDistance
         case dsRates
@@ -85,7 +70,35 @@ class PaupOptions: NSObject, NSCoding {
     // MARK: - PAUP* Command Options
     
     enum Criteria     : Int, CaseIterable { case parsimony, distance, likelihood }
-    enum SearchMethod : Int { case exhaustive, branchAndBound, heuristic }
+    /// What the tool has PAUP* do. The first three look for the best tree. The others are the
+    /// steps of a session that are not a search: a tree to start from (by neighbor joining, or
+    /// by adding the taxa one at a time), and the score of the trees PAUP* holds in memory,
+    /// with the estimates of the parameters that go with it.
+    enum SearchMethod : Int { case exhaustive, branchAndBound, heuristic, neighborJoining, stepwiseAddition, score }
+
+    /// What the tool does, as the menu of its window says it, in the order of `SearchMethod`.
+    static let taskTitles = ["Exhaustive Search", "Branch & Bound Search", "Heuristic Search", "Neighbor-Joining Tree", "Stepwise-Addition Tree", "Score the Trees in Memory"]
+
+    /// Whether the tool looks for the best tree, and so has options of a search to edit.
+    var isSearch: Bool { return searchMethod <= SearchMethod.heuristic.rawValue }
+
+    /// Whether the tool works on the trees PAUP* holds in memory: those of the PAUP* Tool
+    /// before it in the session.
+    var needsTreesInMemory: Bool { return searchMethod == SearchMethod.score.rawValue }
+
+    /// What is shown of a tool that does not search, in place of the options of a search.
+    func taskSummary() -> [String] {
+        switch SearchMethod(rawValue: searchMethod) {
+        case .neighborJoining?:
+            return ["Makes one tree by neighbor joining.", "The distances are those of the distance criterion.", "Command: \(searchMethodString())"]
+        case .stepwiseAddition?:
+            return ["Makes a tree by adding the taxa one at a time.", "The branches are not swapped.", "Command: \(searchMethodString())"]
+        case .score?:
+            return ["Scores the trees PAUP* holds in memory:", "those of the PAUP* Tool before this one.", "The parameters set to be estimated are estimated.", "Command: \(searchMethodString())"]
+        default:
+            return []
+        }
+    }
     enum HSSwap       : Int { case none, nni, spr, tbr }
     enum HSKeep       : String { case no }
     enum HSMulTrees   : Int { case no, yes }
@@ -112,16 +125,6 @@ class PaupOptions: NSObject, NSCoding {
     
     enum EXKeep       : String { case no }
     
-    enum LSNst        : Int { case one, two, six }
-    enum LSTRatio     : String { case estimate }
-    enum LSRMatrix    : Int { case estimate, vectorValues }
-    enum LSBasefreq   : Int { case empirical = 0, equal = 1, estimate = 2, vectorValues = 3 }
-    enum LSRates      : Int { case equal = 0, gamma = 1}
-    enum LSShape      : String { case estimate }
-    enum LSNCat       : String { case defaultValue = "4"}
-    enum LSReprate    : Int { case mean, median }
-    enum LSPinvar     : String { case estimate }
-    enum LSClock      : Int { case no, yes }
     
     enum DSDistance: Int { case total, mean, abs, P, JC, F81, TajNei, K2P, F84, HKY85,
                                   K3P, TamNei, GTR, logDet, NG86, Upholt, NeiLiSite, NeiLiFrag }
@@ -149,33 +152,6 @@ class PaupOptions: NSObject, NSCoding {
         return criteria
     }
     
-    func transformNstValue() -> Int {
-        switch self.lsNst {
-        case LSNst.one.rawValue: return 1
-        case LSNst.two.rawValue: return 2
-        case LSNst.six.rawValue: return 6
-        default: return 2
-        }
-        
-    }
-    
-    func transformRMatrixValue() -> String {
-        if lsRMatrix == LSRMatrix.estimate.rawValue {
-            return String(describing: LSRMatrix(rawValue: lsRMatrix)!)
-        } else {
-            return lsRMatrixVal.stringRepresentation()
-        }
-    }
-    
-    
-    func transformBaseFreqValue() -> String {
-        if lsBasefreq != LSBasefreq.vectorValues.rawValue {
-            return String(describing: LSBasefreq(rawValue: lsBasefreq)!)
-        } else {
-            return lsBasefreqVal.stringRepresentation()
-        }
-    }
-    
     func transformObjectiveFunctionValue() -> String {
         switch dsObjective {
         case DSObjective.me.rawValue: return String(describing: DSObjective(rawValue: dsObjective)!)
@@ -187,6 +163,10 @@ class PaupOptions: NSObject, NSCoding {
 
     var criterion       = Criteria.parsimony.rawValue
     var searchMethod    = SearchMethod.heuristic.rawValue
+    /// Whether a heuristic search starts from the trees PAUP* holds in memory, when there are
+    /// some: those of the PAUP* Tool before it in the session, or of a tool that gives it trees.
+    /// A search that has none to start from makes its own by stepwise addition.
+    var hsStartFromMemory = true
     var hsSwap          = HSSwap.tbr.rawValue
     var hsKeep          = HSKeep.no.rawValue
     var hsMulTrees      = HSMulTrees.yes.rawValue
@@ -213,18 +193,9 @@ class PaupOptions: NSObject, NSCoding {
     
     var exKeep          = EXKeep.no.rawValue
     
-    var lsNst           = LSNst.two.rawValue
-    var lsTRatio        = LSTRatio.estimate.rawValue
-    var lsRMatrix       = LSRMatrix.estimate.rawValue
-    var lsRMatrixVal    = RMatrix(vectorVal: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0])
-    var lsBasefreq      = LSBasefreq.estimate.rawValue
-    var lsBasefreqVal   = BaseFreq(vectorVal: [0.25, 0.25, 0.25, 0.25])
-    var lsRates         = LSRates.equal.rawValue
-    var lsShape         = LSShape.estimate.rawValue
-    var lsNCat          = LSNCat.defaultValue.rawValue
-    var lsReprate       = LSReprate.mean.rawValue
-    var lsPinvar        = LSPinvar.estimate.rawValue
-    var lsClock         = LSClock.no.rawValue
+    /// The settings of the likelihood model that were given a value, each under the keyword
+    /// of PAUP* (see PaupLikelihoodSetting). A setting that is not here has its factory value.
+    var lsSettings: [String: String] = [:]
     
     var dsDistance      = DSDistance.P.rawValue
     var dsRates         = DSRates.equal.rawValue
@@ -264,6 +235,7 @@ class PaupOptions: NSObject, NSCoding {
         
         coder.encode(criterion, forKey: CodingKeys.criterion.rawValue)
         coder.encode(searchMethod, forKey: CodingKeys.searchMethod.rawValue)
+        coder.encode(hsStartFromMemory, forKey: "hsStartFromMemory")
         coder.encode(hsSwap, forKey: CodingKeys.hsSwap.rawValue)
         coder.encode(hsKeep, forKey: CodingKeys.hsKeep.rawValue)
         coder.encode(hsMulTrees, forKey: CodingKeys.hsMulTrees.rawValue)
@@ -290,18 +262,7 @@ class PaupOptions: NSObject, NSCoding {
         
         coder.encode(exKeep, forKey: CodingKeys.exKeep.rawValue)
 
-        coder.encode(lsNst, forKey: CodingKeys.lsNst.rawValue)
-        coder.encode(lsTRatio, forKey: CodingKeys.lsTRatio.rawValue)
-        coder.encode(lsRMatrix, forKey: CodingKeys.lsRMatrix.rawValue)
-        coder.encode(lsRMatrixVal, forKey: CodingKeys.lsRMatrixVal.rawValue)
-        coder.encode(lsBasefreq, forKey: CodingKeys.lsBasefreq.rawValue)
-        coder.encode(lsBasefreqVal, forKey: CodingKeys.lsBasefreqVal.rawValue)
-        coder.encode(lsRates, forKey: CodingKeys.lsRates.rawValue)
-        coder.encode(lsShape, forKey: CodingKeys.lsShape.rawValue)
-        coder.encode(lsNCat, forKey: CodingKeys.lsNCat.rawValue)
-        coder.encode(lsReprate, forKey: CodingKeys.lsReprate.rawValue)
-        coder.encode(lsPinvar, forKey: CodingKeys.lsPinvarVal.rawValue)
-        coder.encode(lsClock, forKey: CodingKeys.lsClock.rawValue)
+        coder.encode(lsSettings as NSDictionary, forKey: CodingKeys.lsSettings.rawValue)
         
         coder.encode(dsDistance, forKey: CodingKeys.dsDistance.rawValue)
         coder.encode(dsRates, forKey: CodingKeys.dsRates.rawValue)
@@ -322,6 +283,8 @@ class PaupOptions: NSObject, NSCoding {
         
         criterion =  coder.decodeInteger(forKey: CodingKeys.criterion.rawValue)
         searchMethod =  coder.decodeInteger(forKey: CodingKeys.searchMethod.rawValue)
+        // (a document saved before a search could start from the trees in memory: it does when it can)
+        hsStartFromMemory = coder.containsValue(forKey: "hsStartFromMemory") ? coder.decodeBool(forKey: "hsStartFromMemory") : true
         hsSwap =  coder.decodeInteger(forKey: CodingKeys.hsSwap.rawValue)
         hsKeep =  coder.decodeObject(forKey: CodingKeys.hsKeep.rawValue) as? String ?? HSKeep.no.rawValue
         hsMulTrees =  coder.decodeInteger(forKey: CodingKeys.hsMulTrees.rawValue)
@@ -346,18 +309,7 @@ class PaupOptions: NSObject, NSCoding {
         bbAddSeq =  coder.decodeInteger(forKey: CodingKeys.bbAddSeq.rawValue)
         
         exKeep =  coder.decodeObject(forKey: CodingKeys.exKeep.rawValue) as? String ?? EXKeep.no.rawValue
-        lsNst = coder.decodeInteger(forKey: CodingKeys.lsNst.rawValue)
-        lsTRatio =  coder.decodeObject(forKey: CodingKeys.lsTRatio.rawValue) as? String ?? LSTRatio.estimate.rawValue
-        lsRMatrix =  coder.decodeInteger(forKey: CodingKeys.lsRMatrix.rawValue)
-        lsRMatrixVal =  coder.decodeObject(forKey: CodingKeys.lsRMatrixVal.rawValue) as? RMatrix ?? RMatrix(vectorVal: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0])
-        lsBasefreq  =  coder.decodeInteger(forKey: CodingKeys.lsBasefreq.rawValue)
-        lsBasefreqVal =  coder.decodeObject(forKey: CodingKeys.lsBasefreqVal.rawValue) as? BaseFreq ?? BaseFreq(vectorVal: [0.25, 0.25, 0.25, 0.25])
-        lsRates  =  coder.decodeInteger(forKey: CodingKeys.lsRates.rawValue)
-        lsShape  = coder.decodeObject(forKey: CodingKeys.lsShape.rawValue) as? String ?? LSShape.estimate.rawValue
-        lsNCat  =  coder.decodeObject(forKey: CodingKeys.lsNCat.rawValue) as? String ?? LSNCat.defaultValue.rawValue
-        lsReprate  = coder.decodeInteger(forKey: CodingKeys.lsReprate.rawValue)
-        lsPinvar  =  coder.decodeObject(forKey: CodingKeys.lsPinvar.rawValue) as? String ?? LSPinvar.estimate.rawValue
-        lsClock  =  coder.decodeInteger(forKey: CodingKeys.lsClock.rawValue)
+        lsSettings = coder.decodeObject(forKey: CodingKeys.lsSettings.rawValue) as? [String: String] ?? [:]
         
         dsDistance = coder.decodeInteger(forKey: CodingKeys.dsDistance.rawValue)
         dsRates = coder.decodeInteger(forKey: CodingKeys.dsRates.rawValue)
@@ -387,6 +339,7 @@ class PaupOptions: NSObject, NSCoding {
     func revertSearchToFactorySettings() {
         
         searchMethod    = SearchMethod.heuristic.rawValue
+        hsStartFromMemory = true
         hsSwap          = HSSwap.tbr.rawValue
         hsKeep          = HSKeep.no.rawValue
         hsMulTrees      = HSMulTrees.yes.rawValue
@@ -430,18 +383,7 @@ class PaupOptions: NSObject, NSCoding {
     
     func revertLikelihoodToFactorySettings() {
         
-        lsNst           = LSNst.two.rawValue
-        lsTRatio        = LSTRatio.estimate.rawValue
-        lsRMatrix       = LSRMatrix.estimate.rawValue
-        lsRMatrixVal    = RMatrix(vectorVal: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0])
-        lsBasefreq      = LSBasefreq.estimate.rawValue
-        lsBasefreqVal   = BaseFreq(vectorVal: [0.25, 0.25, 0.25, 0.25])
-        lsRates         = LSRates.equal.rawValue
-        lsShape         = LSShape.estimate.rawValue
-        lsNCat          = LSNCat.defaultValue.rawValue
-        lsReprate       = LSReprate.mean.rawValue
-        lsPinvar        = LSPinvar.estimate.rawValue
-        lsClock         = LSClock.no.rawValue
+        lsSettings = [:]
     }
     
     func revertDistanceToFactorySetting() {
@@ -460,20 +402,31 @@ class PaupOptions: NSObject, NSCoding {
         dsDCollapse     = DSDCollapse.no.rawValue
     }
     
+    /// The settings of how PAUP* behaves when it is run by the program, without a criterion.
+    static func generalSetString() -> String {
+        return "set AutoClose=yes WarnReset=no Increase=auto NotifyBeep=no ErrorBeep=no WarnTSave=no"
+    }
+
     func setString() -> String {
     
-        var str : String = "set AutoClose=yes WarnReset=no Increase=auto NotifyBeep=no ErrorBeep=no WarnTSave=no"
+        var str : String = PaupOptions.generalSetString()
         str += " Criterion=\(String(describing: Criteria(rawValue: criterion)!));"
         return str
     }
     
-    func methodsAssumptionsString() -> String {
+    /// The command that sets what the criterion needs. `earlier` are the settings of the PAUP*
+    /// Tools before this one in the session, in order: PAUP* still has the model they set.
+    func methodsAssumptionsString(after earlier: [PaupOptions] = []) -> String {
+        return methodsAssumptionsString(after: earlier, distancePart: .all)
+    }
+
+    func methodsAssumptionsString(after earlier: [PaupOptions], distancePart: DistancePart) -> String {
     
         var str : String = ""
         if criterion == Criteria.likelihood.rawValue {
-            str += lsetString()
+            str += lsetString(after: earlier)
         } else if criterion == Criteria.distance.rawValue {
-            str += dsetString()
+            str += dsetString(part: distancePart)
         } else {
             str += psetString()
         }
@@ -493,9 +446,27 @@ class PaupOptions: NSObject, NSCoding {
     }
 
  
-    func dsetString() -> String {
+    /// The parts of the distance settings: how the distances between the taxa are calculated
+    /// (the measure), and how a tree is judged by them.
+    enum DistancePart { case all, measure, tree }
+
+    /// The names of the settings of a part, as the options hold them.
+    static func distanceKeys(of part: DistancePart) -> Set<String> {
+        let measure: Set<String> = ["dsDistance", "dsRates", "dsShape", "dsPinvar", "dsRemoveFreq", "dsEstFreq", "dsAllSitesMean", "dsSubst", "dsMissDist"]
+        let tree: Set<String> = ["dsObjective", "dsPower", "dsNegBrLen", "dsDCollapse"]
+        switch part {
+        case .all: return measure.union(tree)
+        case .measure: return measure
+        case .tree: return tree
+        }
+    }
+
+    func dsetString() -> String { return dsetString(part: .all) }
+
+    func dsetString(part: DistancePart) -> String {
     
-        var str : String = "dset;"
+        var str : String = "dset"
+        if part != .tree {
         str += " distance=\(String(describing: DSDistance(rawValue: dsDistance)!))"
         str += " rates=\(String(describing: DSRates(rawValue: dsRates)!))"
         if dsRates == DSRates.gamma.rawValue {
@@ -507,34 +478,24 @@ class PaupOptions: NSObject, NSCoding {
             str += " estFreq=\(String(describing: DSEstFreq(rawValue: dsEstFreq)!))"
         }
         str += " allSitesMean=\(String(describing: DSAllSitesMean(rawValue: dsAllSitesMean)!))"
+        }
+        if part != .measure {
         str += " objective=\(transformObjectiveFunctionValue())"
         if let dsPower = dsPower {
             str += " power=\(String(describing: dsPower))"
         }
+        }
+        if part != .tree {
         str += " subst=\(String(describing: DSSubst(rawValue: dsSubst)!))"
         str += " missDist=\(String(describing: DSMissDist(rawValue: dsMissDist)!))"
+        }
+        if part != .measure {
         str += " negBrLen=\(String(describing: DSNegBrLen(rawValue: dsNegBrLen)!))"
         str += " dCollapse=\(String(describing: DSDCollapse(rawValue: dsDCollapse)!))"
-        
-        return str
-    }
-
-    func lsetString() -> String {
-    
-        var str : String = "lset"
-        str += " Nst=\(transformNstValue())"
-        str += " TRatio=\(String(describing: lsTRatio))"
-        str += " RMatrix=\(lsRMatrix)"
-        str += " Basefreq=\(String(describing: LSBasefreq(rawValue: lsBasefreq)!))"
-        str += " Rates=\(String(describing: LSRates(rawValue: lsRates)!))"
-        str += " Shape=\(lsShape)"
-        str += " Ncat=\(lsNCat)"
-        str += " Reprate=\(String(describing: LSReprate(rawValue: lsReprate)!))"
-        str += " Pinvar=\(lsPinvar)"
-        str += " Clock=\(String(describing: LSClock(rawValue: lsClock)!))"
+        }
         str += ";"
+
         return str
-        
     }
 
     func psetString() -> String {
@@ -543,11 +504,37 @@ class PaupOptions: NSObject, NSCoding {
         return str
     }
 
-    func searchMethodString() -> String {
+    /// The command of what the tool does. `treesInMemory` says whether PAUP* holds trees when
+    /// it comes to it: a heuristic search then starts from them, if it is set to.
+    func searchMethodString(treesInMemory: Bool = false) -> String {
+        return searchMethodString(treesInMemory: treesInMemory, criterion: criterion)
+    }
+
+    /// (`criterion` is the one PAUP* works by: that of the tool itself, or of the Assumptions
+    /// tool before it in the session.)
+    func searchMethodString(treesInMemory: Bool, criterion: Int) -> String {
     
         var str : String = ""
         
-        if searchMethod == SearchMethod.exhaustive.rawValue {
+        if searchMethod == SearchMethod.neighborJoining.rawValue {
+
+            str += "NJ;"
+
+        } else if searchMethod == SearchMethod.stepwiseAddition.rawValue {
+
+            str += "Hsearch Start=stepwise"
+            str += " AddSeq=\(String(describing: HSAddSeq(rawValue: hsAddSeq)!))"
+            str += " Hold=\(String(describing: hsHold))"
+            str += " Swap=none NReps=1;"
+
+        } else if searchMethod == SearchMethod.score.rawValue {
+
+            // (the score by the criterion of the tool)
+            if criterion == Criteria.likelihood.rawValue { str += "Lscores all;" }
+            else if criterion == Criteria.distance.rawValue { str += "Dscores all;" }
+            else { str += "Pscores all;" }
+
+        } else if searchMethod == SearchMethod.exhaustive.rawValue {
         
             str += "Alltrees"
             str +=  " Keep=\(exKeep)"
@@ -578,10 +565,16 @@ class PaupOptions: NSObject, NSCoding {
             str += " NChuck=\(hsNChuck)"
             str += " ChuckScore=\(hsChuckScore)"
             str += " AbortRep=\(String(describing: HSAbortRep(rawValue: hsAbortRep)!))"
-            str += " NReps=\(hsNreps)"
-            str += " Randomize=\(String(describing: HSRandomize(rawValue: hsRandomize)!))"
-            str += " AddSeq=\(String(describing: HSAddSeq(rawValue: hsAddSeq)!))"
-            str += " Hold=\(String(describing: hsHold))"
+            if treesInMemory && hsStartFromMemory {
+                // (the trees to start from are there: none are made by adding taxa, once or many times)
+                str += " Start=current"
+            } else {
+                str += " Start=stepwise"
+                str += " NReps=\(hsNreps)"
+                str += " Randomize=\(String(describing: HSRandomize(rawValue: hsRandomize)!))"
+                str += " AddSeq=\(String(describing: HSAddSeq(rawValue: hsAddSeq)!))"
+                str += " Hold=\(String(describing: hsHold))"
+            }
             str += ";"
         }
         
@@ -634,21 +627,13 @@ class PaupOptions: NSObject, NSCoding {
     }
     
     
-    func likelihoodSummary() -> [String] {
-        var options: [String] = []
-        options.append("Nst: \(transformNstValue())")
-        options.append("TRatio: \(String(describing: lsTRatio))")
-        options.append("RMatrix: \(lsRMatrix)")
-        options.append("Basefreq: \(String(describing: LSBasefreq(rawValue: lsBasefreq)!))")
-        options.append("Rates: \(String(describing: LSRates(rawValue: lsRates)!))")
-        options.append("Shape: \(lsShape)")
-        options.append("Ncat: \(lsNCat)")
-        options.append("Reprate: \(String(describing: LSReprate(rawValue: lsReprate)!))")
-        options.append("Pinvar: \(lsPinvar)")
-        options.append("Clock: \(String(describing: LSClock(rawValue: lsClock)!))")
-        return options
+    func distanceSummary(part: DistancePart) -> [String] {
+        let all = distanceSummary()
+        if part == .all { return all }
+        let ofTheTree = ["Objective:", "Power:", "NegBrLen:", "DCollapse:"]
+        return all.filter { line in ofTheTree.contains { line.hasPrefix($0) } == (part == .tree) }
     }
-    
+
     func distanceSummary() -> [String] {
         var options: [String] = []
         options.append("Distance: \(String(describing: DSDistance(rawValue: dsDistance)!))")
@@ -720,7 +705,9 @@ class RMatrix: NSObject, NSCoding {
 
 
     func stringRepresentation() -> String {
-        return "( \(ac) \(ag) \(at) \(cg) \(ct) \(gt) )"
+        // PAUP* takes five rates, each as many times the rate of G to T
+        let unit = gt > 0 ? gt : 1
+        return "(\(ac / unit) \(ag / unit) \(at / unit) \(cg / unit) \(ct / unit))"
     }
 }
 
@@ -761,7 +748,8 @@ class BaseFreq: NSObject, NSCoding {
 
 
     func stringRepresentation() -> String {
-        return "( \(a) \(c) \(g) \(t) )"
+        // PAUP* takes the frequencies of A, C and G: that of T is what is left
+        return "(\(a) \(c) \(g))"
     }
 
 }
@@ -925,3 +913,316 @@ extension PaupOptions {
 }
 
 
+
+
+// MARK: - The likelihood model
+
+/// One setting of the likelihood model of PAUP*: an option of its `lset` command.
+///
+/// Every setting is a keyword and a value. The value is kept in `PaupOptions.lsSettings` under
+/// the keyword. A setting that takes either a word or something typed (a number, a list of
+/// numbers, a name) keeps the word under the keyword and what was typed under the keyword
+/// followed by "#"; the word is "#" when what was typed is the value.
+struct PaupLikelihoodSetting {
+
+    enum Kind {
+        /// one of a list of words
+        case choice
+        /// yes or no
+        case flag
+        /// a number that is typed
+        case number
+        /// text that is typed
+        case text
+        /// one of a list of words, or something typed
+        case choiceOrValue
+        /// one of a list of words, some of which are followed by a name
+        case choiceOrName
+    }
+
+    /// The word that stands for "what was typed" in a setting that takes a word or a value.
+    static let typed = "#"
+
+    /// The keyword, as PAUP* spells it.
+    let key: String
+    /// What the setting is, in plain words.
+    let label: String
+    let kind: Kind
+    /// The words to choose from: what PAUP* is told, and what the user reads.
+    var choices: [(value: String, title: String)] = []
+    /// The value PAUP* starts with.
+    let factory: String
+    /// What is typed, when PAUP* starts with a typed value.
+    var factoryTyped = ""
+    /// The names of the numbers, when a list of a fixed length is typed.
+    var elements: [String] = []
+    /// Whether a list of any length is typed into one field.
+    var isList = false
+    /// Whether the value is written in parentheses although it is not a list of numbers.
+    var isParenthesized = false
+    /// Whether what is typed is something other than numbers.
+    var isFree = false
+    /// Whether the number is a whole number.
+    var isWhole = false
+    /// The choices that are followed by a name.
+    var named: [String] = []
+    /// Whether the setting is used, given the others. Nil means always.
+    var applies: ((PaupOptions) -> Bool)? = nil
+    /// When the setting is used, for a setting that is not always.
+    var usedWhen = ""
+
+    var typedKey: String { return key + PaupLikelihoodSetting.typed }
+
+    /// The settings, in the groups they are shown in.
+    ///
+    /// The value "previous", which PAUP* takes for several settings, is left out: it means
+    /// the value of the last estimate, and a search is a run of PAUP* of its own, which has
+    /// none. ("acctran" is how PAUP* 4a168 wants acctranRog spelled.)
+    static let groups: [(title: String, settings: [PaupLikelihoodSetting])] = [
+        ("Substitution Model", [
+            PaupLikelihoodSetting(key: "NST", label: "Substitution types", kind: .choice,
+                                  choices: words("1:1, all rates equal", "2:2, transitions and transversions", "6:6, general time reversible"), factory: "2"),
+            PaupLikelihoodSetting(key: "variant", label: "Two-type variant", kind: .choice, choices: words("HKY", "F84"), factory: "HKY",
+                                  applies: { $0.likelihood("NST") == "2" }, usedWhen: "Used with 2 substitution types."),
+            PaupLikelihoodSetting(key: "tratio", label: "Transition/transversion ratio", kind: .choiceOrValue, choices: estimatePreviousOrValue, factory: typed, factoryTyped: "2",
+                                  applies: { $0.likelihood("NST") == "2" }, usedWhen: "Used with 2 substitution types."),
+            PaupLikelihoodSetting(key: "rmatrix", label: "Rate matrix", kind: .choiceOrValue, choices: words("estimate:Estimate", "previous:Previous", "#:Values"), factory: typed, factoryTyped: "1 1 1 1 1",
+                                  elements: ["AC", "AG", "AT", "CG", "CT"],
+                                  applies: { $0.likelihood("NST") == "6" }, usedWhen: "Used with 6 substitution types."),
+            PaupLikelihoodSetting(key: "rclass", label: "Rate classes", kind: .text, factory: "abcdef", isParenthesized: true, isFree: true,
+                                  applies: { $0.likelihood("NST") == "6" }, usedWhen: "Used with 6 substitution types."),
+            PaupLikelihoodSetting(key: "baseFreq", label: "Base frequencies", kind: .choiceOrValue,
+                                  choices: words("empirical:Empirical", "equal:Equal", "estimate:Estimate", "previous:Previous", "#:Values"), factory: "empirical", factoryTyped: "0.25 0.25 0.25",
+                                  elements: ["A", "C", "G"]),
+            PaupLikelihoodSetting(key: "showQMatrix", label: "Show the Q matrix", kind: .flag, factory: "no"),
+        ]),
+        ("Rate Variation", [
+            PaupLikelihoodSetting(key: "rates", label: "Rates among sites", kind: .choice, choices: words("equal:Equal", "gamma:Gamma", "siteSpec:Site specific"), factory: "equal"),
+            PaupLikelihoodSetting(key: "shape", label: "Gamma shape", kind: .choiceOrValue, choices: estimatePreviousOrValue, factory: typed, factoryTyped: "0.5",
+                                  applies: { $0.likelihood("rates") == "gamma" }, usedWhen: "Used with gamma rates."),
+            PaupLikelihoodSetting(key: "ncat", label: "Rate categories", kind: .number, factory: "4", isWhole: true,
+                                  applies: { $0.likelihood("rates") == "gamma" }, usedWhen: "Used with gamma rates."),
+            PaupLikelihoodSetting(key: "repRate", label: "Rate of a category", kind: .choice, choices: words("mean:Mean", "median:Median"), factory: "mean",
+                                  applies: { $0.likelihood("rates") == "gamma" }, usedWhen: "Used with gamma rates."),
+            PaupLikelihoodSetting(key: "pinvar", label: "Proportion of invariable sites", kind: .choiceOrValue, choices: estimatePreviousOrValue, factory: typed, factoryTyped: "0"),
+            PaupLikelihoodSetting(key: "siteRates", label: "Site-specific rates from", kind: .choiceOrName,
+                                  choices: words("none:None", "partition:Character partition", "rateset:Rate set"), factory: "none", isFree: true,
+                                  named: ["partition", "rateset"],
+                                  applies: { $0.likelihood("rates") == "siteSpec" }, usedWhen: "Used with site-specific rates."),
+            PaupLikelihoodSetting(key: "gRateScale", label: "Gamma rate scale", kind: .choiceOrValue, choices: estimatePreviousOrValue, factory: typed, factoryTyped: "1"),
+        ]),
+        ("Model Partition", [
+            PaupLikelihoodSetting(key: "mpartition", label: "Model partition", kind: .text, factory: "", isFree: true),
+            PaupLikelihoodSetting(key: "modelRates", label: "Rates of the subsets", kind: .choice,
+                                  choices: words("none:None", "estimate:Estimate", "previous:Previous", "equal:Equal"), factory: "none",
+                                  applies: { $0.likelihood("mpartition") != "" }, usedWhen: "Used when a model partition is named."),
+        ]),
+        ("Amino Acid Data", [
+            PaupLikelihoodSetting(key: "aaFreq", label: "Amino acid frequencies", kind: .choiceOrValue,
+                                  choices: words("empirical:Empirical", "equal:Equal", "estimate:Estimate", "previous:Previous", "Intrinsic:Intrinsic to the matrix", "#:Values"),
+                                  factory: "empirical", isList: true),
+            PaupLikelihoodSetting(key: "aaRMatrix", label: "Amino acid rate matrix", kind: .choiceOrValue,
+                                  choices: words("JTT", "JTTPAML", "PAM", "MTrev24", "WAG", "WAGstar", "LG", "oneST:One rate", "estimate:Estimate", "previous:Previous", "#:Values"),
+                                  factory: "JTT", isList: true),
+        ]),
+        ("Standard Data", [
+            PaupLikelihoodSetting(key: "mkStateSpace", label: "State space", kind: .choice, choices: words("variable:Variable", "fixed:Fixed"), factory: "variable"),
+            PaupLikelihoodSetting(key: "genFreq", label: "State frequencies", kind: .choiceOrValue,
+                                  choices: words("empirical:Empirical", "equal:Equal", "estimate:Estimate", "previous:Previous", "#:Values"), factory: "empirical", isList: true),
+            PaupLikelihoodSetting(key: "genRmatrix", label: "Rate matrix", kind: .choiceOrValue,
+                                  choices: words("oneST:One rate", "estimate:Estimate", "previous:Previous", "#:Values"), factory: "oneST", isList: true),
+            PaupLikelihoodSetting(key: "genRclass", label: "Rate classes", kind: .text, factory: "", isParenthesized: true, isFree: true),
+            PaupLikelihoodSetting(key: "condVar", label: "Condition on variable characters", kind: .choice, choices: words("auto:Automatic", "no:No", "yes:Yes"), factory: "auto"),
+        ]),
+        ("Branch Lengths and Clock", [
+            PaupLikelihoodSetting(key: "clock", label: "Enforce a molecular clock", kind: .flag, factory: "no"),
+            PaupLikelihoodSetting(key: "paramClock", label: "Clock parameterization", kind: .choice, choices: words("Thorne", "relAge:Relative ages", "Rambaut"), factory: "Thorne",
+                                  applies: { $0.likelihood("clock") == "yes" }, usedWhen: "Used with a molecular clock."),
+            PaupLikelihoodSetting(key: "userBrLens", label: "Use the branch lengths of the tree", kind: .flag, factory: "no"),
+            PaupLikelihoodSetting(key: "initBrLen", label: "Initial branch lengths", kind: .choiceOrValue,
+                                  choices: words("rogers:Rogers", "acctran:Acctran and Rogers", "LS:Least squares", "#:Value"), factory: "rogers", factoryTyped: "0.1"),
+            PaupLikelihoodSetting(key: "startVals", label: "Starting values", kind: .choice, choices: words("parsApprox:Parsimony approximation", "arbitrary:Arbitrary"), factory: "parsApprox"),
+            PaupLikelihoodSetting(key: "mlDistforLS", label: "Likelihood distances for least squares", kind: .flag, factory: "no"),
+            PaupLikelihoodSetting(key: "lCollapse", label: "Collapse zero-length branches", kind: .flag, factory: "yes"),
+            PaupLikelihoodSetting(key: "zeroLenTest", label: "Test for zero-length branches", kind: .choice, choices: words("no:No", "full:Full", "crude:Crude"), factory: "no"),
+        ]),
+        ("Optimization", [
+            PaupLikelihoodSetting(key: "optimizer", label: "Optimizer", kind: .choice, choices: words("Praxis", "LBFGS"), factory: "Praxis"),
+            PaupLikelihoodSetting(key: "blopt", label: "Branch-length optimizer", kind: .choice,
+                                  choices: words("newton1D:Newton, one at a time", "brent1D:Brent, one at a time", "multiDim:All at once"), factory: "newton1D"),
+            PaupLikelihoodSetting(key: "maxPass", label: "Maximum passes", kind: .number, factory: "20", isWhole: true),
+            PaupLikelihoodSetting(key: "spToler", label: "Single-precision tolerance", kind: .number, factory: "1e-07"),
+            PaupLikelihoodSetting(key: "dpToler", label: "Double-precision tolerance", kind: .number, factory: "1e-10"),
+            PaupLikelihoodSetting(key: "approxLim", label: "Approximation limit", kind: .choiceOrValue, choices: words("none:None", "#:Value"), factory: typed, factoryTyped: "5"),
+            PaupLikelihoodSetting(key: "adjustAppLim", label: "Adjust the approximation limit", kind: .flag, factory: "yes"),
+            PaupLikelihoodSetting(key: "fastStep", label: "Fast stepwise addition", kind: .flag, factory: "yes"),
+            PaupLikelihoodSetting(key: "logIter", label: "Log the iterations", kind: .flag, factory: "no"),
+        ]),
+        ("Ancestral States and Output", [
+            PaupLikelihoodSetting(key: "recon", label: "Reconstruction", kind: .choice, choices: words("marginal:Marginal", "joint:Joint"), factory: "marginal"),
+            PaupLikelihoodSetting(key: "allProbs", label: "Show all state probabilities", kind: .flag, factory: "no"),
+            PaupLikelihoodSetting(key: "scoreDigits", label: "Digits in the score", kind: .choiceOrValue, choices: words("auto:Automatic", "#:Value"), factory: "auto", factoryTyped: "5", isWhole: true),
+        ]),
+        ("Computation", [
+            PaupLikelihoodSetting(key: "precision", label: "Precision", kind: .choice, choices: words("single:Single", "double:Double"), factory: "single"),
+            PaupLikelihoodSetting(key: "vectorize", label: "Vectorize", kind: .flag, factory: "yes"),
+            PaupLikelihoodSetting(key: "nthreads", label: "Threads", kind: .choiceOrValue, choices: words("auto:Automatic", "#:Value"), factory: typed, factoryTyped: "1", isWhole: true),
+            PaupLikelihoodSetting(key: "clRescale", label: "Rescaling threshold", kind: .number, factory: "1e-20"),
+            PaupLikelihoodSetting(key: "useBeagle", label: "Use BEAGLE", kind: .choiceOrValue, choices: words("no:No", "CPU", "GPU", "#:Resource number"), factory: "no", factoryTyped: "0", isWhole: true),
+            PaupLikelihoodSetting(key: "invarSiteMem", label: "Invariable-site memory", kind: .choice, choices: words("compact:Compact", "fullStore:Full store"), factory: "compact",
+                                  applies: { $0.likelihood("useBeagle") != "no" }, usedWhen: "Used with BEAGLE."),
+        ]),
+    ]
+
+    /// Every setting, in the order of the groups.
+    static let all: [PaupLikelihoodSetting] = groups.flatMap { $0.settings }
+
+    /// The setting with a keyword.
+    static let byKey: [String: PaupLikelihoodSetting] = Dictionary(uniqueKeysWithValues: all.map { ($0.key, $0) })
+
+    private static let estimateOrValue = words("estimate:Estimate", "#:Value")
+    private static let estimatePreviousOrValue = words("estimate:Estimate", "previous:Previous", "#:Value")
+
+    /// The choice that takes the value PAUP* estimated last: the estimate of a PAUP* Tool
+    /// earlier in the session.
+    static let previous = "previous"
+
+    /// Whether the setting can be given the value PAUP* estimated last.
+    var takesPrevious: Bool { return choices.contains { $0.value == PaupLikelihoodSetting.previous } }
+
+    /// Choices from "value:Title"; a word without a colon is its own title.
+    private static func words(_ items: String...) -> [(value: String, title: String)] {
+        return items.map { item in
+            guard let colon = item.firstIndex(of: ":") else { return (item, item) }
+            return (String(item[..<colon]), String(item[item.index(after: colon)...]))
+        }
+    }
+
+    /// What is wrong with something typed for this setting, or nil.
+    func problem(withTyped text: String) -> String? {
+        if isFree || isList { return nil }
+        let isNumber: (String) -> Bool = { self.isWhole ? Int($0) != nil : (Double($0) != nil && Double($0)!.isFinite) }
+        if !elements.isEmpty {
+            let parts = text.split(separator: " ").map(String.init)
+            return parts.count == elements.count && parts.allSatisfy(isNumber) ? nil : "Enter a number in each field."
+        }
+        if isNumber(text) { return nil }
+        return isWhole ? "Enter a whole number." : "Enter a number."
+    }
+}
+
+extension PaupOptions {
+
+    /// The value of a setting of the likelihood model: the word, the number or the text.
+    func likelihood(_ key: String) -> String {
+        return lsSettings[key] ?? PaupLikelihoodSetting.byKey[key]?.factory ?? ""
+    }
+
+    /// What was typed for a setting that takes a word or something typed.
+    func likelihoodTyped(_ key: String) -> String {
+        return lsSettings[key + PaupLikelihoodSetting.typed] ?? PaupLikelihoodSetting.byKey[key]?.factoryTyped ?? ""
+    }
+
+    /// Give a setting a value. A factory value is not kept.
+    func setLikelihood(_ key: String, to value: String) {
+        guard let setting = PaupLikelihoodSetting.byKey[key] else { return }
+        lsSettings[key] = value == setting.factory ? nil : value
+    }
+
+    /// Keep what was typed for a setting that takes a word or something typed.
+    func setLikelihoodTyped(_ key: String, to text: String) {
+        guard let setting = PaupLikelihoodSetting.byKey[key] else { return }
+        lsSettings[setting.typedKey] = text == setting.factoryTyped ? nil : text
+    }
+
+    /// Whether a setting is used, given the others.
+    func likelihoodApplies(_ setting: PaupLikelihoodSetting) -> Bool {
+        return setting.applies?(self) ?? true
+    }
+
+    /// Whether what is typed is waited for: the setting says it is typed, and nothing is.
+    func likelihoodIsIncomplete(_ setting: PaupLikelihoodSetting) -> Bool {
+        guard likelihoodApplies(setting), setting.kind == .choiceOrValue, likelihood(setting.key) == PaupLikelihoodSetting.typed else { return false }
+        return likelihoodTyped(setting.key).trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    /// Whether a setting is used and differs from the value PAUP* starts with.
+    func likelihoodIsChanged(_ setting: PaupLikelihoodSetting) -> Bool {
+        guard likelihoodApplies(setting), !likelihoodIsIncomplete(setting) else { return false }
+        let value = likelihood(setting.key)
+        if value != setting.factory { return true }
+        if setting.kind == .choiceOrValue && value == PaupLikelihoodSetting.typed { return likelihoodTyped(setting.key) != setting.factoryTyped }
+        return false
+    }
+
+    /// The value of a setting as PAUP* reads it.
+    func likelihoodWritten(_ setting: PaupLikelihoodSetting) -> String {
+        let value = likelihood(setting.key)
+        let typed = likelihoodTyped(setting.key).trimmingCharacters(in: .whitespaces)
+        switch setting.kind {
+        case .choiceOrValue where value == PaupLikelihoodSetting.typed:
+            return setting.isList || !setting.elements.isEmpty ? "(\(typed))" : typed
+        case .choiceOrName where setting.named.contains(value) && !typed.isEmpty:
+            return "\(value):\(typed)"
+        default:
+            return setting.isParenthesized ? "(\(value))" : value
+        }
+    }
+
+    /// The settings that are told to PAUP*: those that differ from what it starts with.
+    var likelihoodChanges: [PaupLikelihoodSetting] {
+        return PaupLikelihoodSetting.all.filter { likelihoodIsChanged($0) }
+    }
+
+    /// The command that sets the likelihood model, or nothing if every setting has the value
+    /// PAUP* starts with.
+    ///
+    /// `earlier` are the settings of the PAUP* Tools before this one in the session. PAUP* keeps
+    /// the model from one tool to the next, so a setting one of them changed is told to PAUP*
+    /// again, with the value it has here: the model PAUP* uses is the one this tool shows.
+    func lsetString(after earlier: [PaupOptions] = []) -> String {
+        let told = likelihoodTold(after: earlier)
+        if told.isEmpty { return "" }
+        return "lset " + told.map { "\($0.key)=\(likelihoodWritten($0))" }.joined(separator: " ") + ";"
+    }
+
+    /// The settings that are told to PAUP* by a tool of a session: those that differ from what
+    /// PAUP* starts with, here or in a tool before this one that set the likelihood model.
+    func likelihoodTold(after earlier: [PaupOptions]) -> [PaupLikelihoodSetting] {
+        let before = earlier.filter { $0.criterion == Criteria.likelihood.rawValue }
+        return PaupLikelihoodSetting.all.filter { setting in
+            guard likelihoodApplies(setting), !likelihoodIsIncomplete(setting) else { return false }
+            return likelihoodIsChanged(setting) || before.contains { $0.likelihoodIsChanged(setting) }
+        }
+    }
+
+    /// Whether the tool has PAUP* estimate a parameter of the likelihood model, so that a tool
+    /// after it in the session can take the estimate: it works by the likelihood criterion, on
+    /// trees, with the setting at Estimate (or at Previous, which keeps an earlier estimate).
+    func likelihoodEstimates(_ setting: PaupLikelihoodSetting) -> Bool {
+        guard criterion == Criteria.likelihood.rawValue, likelihoodApplies(setting) else { return false }
+        return ["estimate", PaupLikelihoodSetting.previous].contains(likelihood(setting.key))
+    }
+
+    /// Whether a setting can be given the value PAUP* estimated last: a tool before this one
+    /// in the session estimates it.
+    func likelihoodPreviousIsAvailable(_ setting: PaupLikelihoodSetting, after earlier: [PaupOptions]) -> Bool {
+        return earlier.contains { $0.likelihoodEstimates(setting) }
+    }
+
+    /// The settings that ask for the value PAUP* estimated last, where there is none: no tool
+    /// before this one in the session estimates them.
+    func likelihoodPreviousWithoutEstimate(after earlier: [PaupOptions]) -> [PaupLikelihoodSetting] {
+        guard criterion == Criteria.likelihood.rawValue else { return [] }
+        return PaupLikelihoodSetting.all.filter { setting in
+            likelihoodApplies(setting) && likelihood(setting.key) == PaupLikelihoodSetting.previous
+                && !likelihoodPreviousIsAvailable(setting, after: earlier)
+        }
+    }
+
+    func likelihoodSummary() -> [String] {
+        let changes = likelihoodChanges
+        if changes.isEmpty { return ["Every setting has its factory value"] }
+        return changes.map { "\($0.key): \(likelihoodWritten($0))" }
+    }
+}
