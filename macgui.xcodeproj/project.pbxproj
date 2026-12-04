@@ -209,6 +209,7 @@
 		C0FFEE000000000000000092 /* AnalysisRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000091 /* AnalysisRunner.swift */; };
 		C0FFEE0000000000000000A2 /* NotebookTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE0000000000000000A1 /* NotebookTests.swift */; };
 		C0FFEE0000000000000000B2 /* AnalysisIssuesWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE0000000000000000B1 /* AnalysisIssuesWindowController.swift */; };
+		A11CE0B22EC0000100A11CE0 /* Tutorials.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11CE0B12EC0000100A11CE0 /* Tutorials.swift */; };
 		C0FFEE0000000000000000C2 /* MCMCEditors.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE0000000000000000C1 /* MCMCEditors.swift */; };
 		C0FFEE0000000000000000D2 /* NumberSetSummary.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE0000000000000000D1 /* NumberSetSummary.swift */; };
 		C0FFEE0000000000000000D4 /* TreeSetSummary.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE0000000000000000D3 /* TreeSetSummary.swift */; };
@@ -459,6 +460,7 @@
 		C0FFEE000000000000000091 /* AnalysisRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AnalysisRunner.swift; path = "macgui/Views and View Controllers/Document/AnalysisRunner.swift"; sourceTree = SOURCE_ROOT; };
 		C0FFEE0000000000000000A1 /* NotebookTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotebookTests.swift; sourceTree = "<group>"; };
 		C0FFEE0000000000000000B1 /* AnalysisIssuesWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AnalysisIssuesWindowController.swift; path = "macgui/Views and View Controllers/Document/AnalysisIssuesWindowController.swift"; sourceTree = SOURCE_ROOT; };
+		A11CE0B12EC0000100A11CE0 /* Tutorials.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Tutorials.swift; path = "macgui/Views and View Controllers/Document/Tutorials.swift"; sourceTree = SOURCE_ROOT; };
 		C0FFEE0000000000000000C1 /* MCMCEditors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MCMCEditors.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/MCMC Tool/MCMCEditors.swift"; sourceTree = SOURCE_ROOT; };
 		C0FFEE0000000000000000D1 /* NumberSetSummary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NumberSetSummary.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/NumberSetSummary.swift"; sourceTree = SOURCE_ROOT; };
 		C0FFEE0000000000000000D3 /* TreeSetSummary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TreeSetSummary.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/TreeSetSummary.swift"; sourceTree = SOURCE_ROOT; };
@@ -548,6 +550,7 @@
 				C0FFEE0000000000000000D3 /* TreeSetSummary.swift */,
 				C0FFEE0000000000000000C1 /* MCMCEditors.swift */,
 				C0FFEE0000000000000000B1 /* AnalysisIssuesWindowController.swift */,
+				A11CE0B12EC0000100A11CE0 /* Tutorials.swift */,
 				C0FFEE000000000000000091 /* AnalysisRunner.swift */,
 				C0FFEE000000000000000081 /* TreeCloseUpWindowController.swift */,
 				C0FFEE000000000000000071 /* MCMCSettings.swift */,
@@ -1090,6 +1093,7 @@
 				1411BE892203D8FB009BEE1D /* Frameworks */,
 				1411BE8A2203D8FB009BEE1D /* Resources */,
 				C0FFEE000000000000000003 /* Bundle TensorPhylo */,
+				C0FFEE000000000000000004 /* Bundle Tutorials */,
 			);
 			buildRules = (
 			);
@@ -1251,6 +1255,22 @@
 			shellPath = /bin/sh;
 			shellScript = "\"$SRCROOT/scripts/build-tensorphylo.sh\"\n";
 		};
+		C0FFEE000000000000000004 /* Bundle Tutorials */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "Bundle Tutorials";
+			outputPaths = (
+				"$(BUILT_PRODUCTS_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Tutorials/index.tsv",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"$SRCROOT/scripts/bundle-tutorials.sh\"\n";
+		};
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -1334,6 +1354,7 @@
 				C0FFEE0000000000000000D4 /* TreeSetSummary.swift in Sources */,
 				C0FFEE0000000000000000C2 /* MCMCEditors.swift in Sources */,
 				C0FFEE0000000000000000B2 /* AnalysisIssuesWindowController.swift in Sources */,
+				A11CE0B22EC0000100A11CE0 /* Tutorials.swift in Sources */,
 				C0FFEE000000000000000092 /* AnalysisRunner.swift in Sources */,
 				C0FFEE000000000000000082 /* TreeCloseUpWindowController.swift in Sources */,
 				C0FFEE000000000000000072 /* MCMCSettings.swift in Sources */,

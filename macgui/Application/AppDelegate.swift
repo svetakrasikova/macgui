@@ -57,6 +57,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         HelpButton.takeOverHelpMenu()
         HelpButton.watchWindows()
         addAnalysisMenu()
+        addOpenTutorialItem()
         watchWindowsForTheFormatMenu()
         coreBridge.startCore()
         // read what RevBayes offers for building models now, so that the first
@@ -88,6 +89,23 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             view.insertItem(NSMenuItem(title: "Home", action: #selector(MainWindowController.goHome(_:)), keyEquivalent: ""), at: 0)
             view.insertItem(NSMenuItem.separator(), at: 1)
         }
+    }
+
+    // MARK: - The tutorials
+
+    /// Open Tutorial is in the File menu, below Open Recent.
+    func addOpenTutorialItem() {
+        guard let file = NSApp.mainMenu?.item(withTitle: "File")?.submenu,
+              !file.items.contains(where: { $0.action == #selector(openTutorial(_:)) }) else { return }
+        let item = NSMenuItem(title: "Open Tutorial\u{2026}", action: #selector(openTutorial(_:)), keyEquivalent: "")
+        item.target = self
+        let recent = file.items.firstIndex { $0.submenu?.title == "Open Recent" } ?? file.items.firstIndex { $0.action == #selector(NSDocumentController.openDocument(_:)) } ?? 0
+        file.insertItem(item, at: min(recent + 1, file.numberOfItems))
+    }
+
+    /// Shows the list of the tutorials, to open one of them.
+    @IBAction func openTutorial(_ sender: Any?) {
+        TutorialsWindowController.shared.show()
     }
 
     // MARK: - The Format menu

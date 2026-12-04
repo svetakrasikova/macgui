@@ -734,6 +734,108 @@ class DocumentTests: XCTestCase {
         }
     }
 
+    /// The tutorials in a folder are listed by topic (the part of a file's name before "__"), each
+    /// with the files it reads, which a list in the folder says.
+    func testTheTutorialsOfAFolderAreListedByTopic() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("tutorials-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        for name in ["ctmc__mcmc_JC.revgui", "ctmc__mcmc_GTR.revgui", "clocks__m_GTR.revgui", "alone.revgui", "notes.txt", "ctmc__mcmc_JC.Rev"] {
+            try Data().write(to: folder.appendingPathComponent(name))
+        }
+        try "ctmc__mcmc_JC.revgui\tdata primates.nex (DNA)\nclocks__m_GTR.revgui\t data bears.nex (DNA), taxa bears.tsv \n".write(to: folder.appendingPathComponent("index.tsv"), atomically: true, encoding: .utf8)
+        let tutorials = Tutorials.tutorials(in: folder)
+        XCTAssertEqual(tutorials.map { $0.documentName }, ["alone", "clocks__m_GTR", "ctmc__mcmc_GTR", "ctmc__mcmc_JC"], "only the documents, in the order of their names")
+        XCTAssertEqual(tutorials.map { $0.topic }, ["alone", "clocks", "ctmc", "ctmc"])
+        XCTAssertEqual(tutorials.map { $0.name }, ["alone", "m_GTR", "mcmc_GTR", "mcmc_JC"])
+        XCTAssertEqual(tutorials.map { $0.reads }, ["", "data bears.nex (DNA), taxa bears.tsv", "", "data primates.nex (DNA)"])
+        let topics = Tutorials.byTopic(tutorials)
+        XCTAssertEqual(topics.map { $0.topic }, ["alone", "clocks", "ctmc"])
+        XCTAssertEqual(topics.map { $0.tutorials.count }, [1, 1, 2])
+        XCTAssertEqual(Tutorials.title(ofTopic: "model_selection_bayes_factors"), "model selection bayes factors")
+        XCTAssertEqual(Tutorials.tutorials(in: folder.appendingPathComponent("none")), [], "a folder that is not there has none")
+        XCTAssertEqual(Tutorials.tutorials(in: nil), [])
+
+        // the window: topics, and under each its tutorials; Open is for a tutorial, not for a topic
+        let controller = TutorialsWindowController(tutorials: tutorials)
+        XCTAssertEqual(controller.outline.numberOfRows, 3, "the topics, closed")
+        XCTAssertFalse(controller.openButton.isEnabled)
+        controller.outline.expandItem(controller.topics[2])
+        XCTAssertEqual(controller.outline.numberOfRows, 5)
+        controller.outline.selectRowIndexes([2], byExtendingSelection: false)
+        XCTAssertNil(controller.selectedTutorial, "a topic")
+        XCTAssertFalse(controller.openButton.isEnabled)
+        controller.outline.selectRowIndexes([4], byExtendingSelection: false)
+        XCTAssertEqual(controller.selectedTutorial?.documentName, "ctmc__mcmc_JC")
+        XCTAssertTrue(controller.openButton.isEnabled)
+        XCTAssertEqual(HelpTopics.ofWindowControllers["TutorialsWindowController"]?.anchor, "workspace-tutorials")
+        XCTAssertTrue(HelpButton.anchorsInBook.contains("workspace-tutorials"))
+    }
+
+    /// The application has the tutorials in it, and Open Tutorial is in the File menu. A tutorial
+    /// is opened as a new document without a file, called what the tutorial is called, and with
+    /// nothing to save yet.
+    func testATutorialOpensAsANewDocumentWithoutAFile() throws {
+        (NSApp.delegate as? AppDelegate)?.addOpenTutorialItem()
+        let file = try XCTUnwrap(NSApp.mainMenu?.item(withTitle: "File")?.submenu)
+        let titles = file.items.map { $0.title }
+        let item = try XCTUnwrap(file.items.first { $0.action == #selector(AppDelegate.openTutorial(_:)) })
+        XCTAssertEqual(item.title, "Open Tutorial\u{2026}")
+        XCTAssertEqual(titles.firstIndex(of: "Open Tutorial\u{2026}"), (titles.firstIndex(of: "Open Recent") ?? -2) + 1, "below Open Recent")
+        (NSApp.delegate as? AppDelegate)?.addOpenTutorialItem()
+        XCTAssertEqual(file.items.filter { $0.action == #selector(AppDelegate.openTutorial(_:)) }.count, 1, "added once")
+
+        let tutorials = Tutorials.tutorials(in: Tutorials.folder)
+        XCTAssertGreaterThan(tutorials.count, 100, "the tutorials are in the application")
+        // (a few read no files at all)
+        XCTAssertGreaterThan(tutorials.filter { !$0.reads.isEmpty }.count, tutorials.count * 9 / 10, "what a tutorial reads is known")
+        let tutorial = try XCTUnwrap(tutorials.first { $0.documentName == "ctmc__mcmc_JC" })
+        XCTAssertEqual(tutorial.topic, "ctmc")
+        XCTAssertEqual(tutorial.name, "mcmc_JC")
+
+        let before = NSDocumentController.shared.documents.count
+        let document = try Tutorials.open(tutorial)
+        defer {
+            document.updateChangeCount(.changeCleared)
+            document.close()
+        }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertEqual(NSDocumentController.shared.documents.count, before + 1)
+        XCTAssertNil(document.fileURL, "it has no file: the tutorial in the application is not written to")
+        XCTAssertEqual(document.displayName, "ctmc__mcmc_JC")
+        XCTAssertEqual(document.analysis.name, "ctmc__mcmc_JC")
+        XCTAssertFalse(document.analysis.tools.isEmpty)
+        XCTAssertTrue(document.analysis.tools.contains { $0 is MCMC })
+        XCTAssertFalse(document.isDocumentEdited, "opening it is not an edit")
+        XCTAssertNotNil(document.windowControllers.first?.window)
+        XCTAssertEqual(document.windowControllers.first?.window?.title, "ctmc__mcmc_JC")
+    }
+
+    /// The tutorials in the application are ready to run and hold no results of an earlier run,
+    /// so that running one does not begin with a warning that tools will be emptied.
+    func testTheTutorialsInTheApplicationHoldNoResults() throws {
+        let tutorials = Tutorials.tutorials(in: Tutorials.folder)
+        try XCTSkipIf(tutorials.isEmpty, "The tutorials are not in this build.")
+        var holding: [String] = [], unread: [String] = []
+        for tutorial in tutorials {
+            autoreleasepool {
+                guard let data = try? Data(contentsOf: tutorial.file), let source = NSKeyedUnarchiver.unarchiveObject(with: data) as? DataSource else {
+                    unread.append(tutorial.documentName)
+                    return
+                }
+                DocumentTests.readTutorials.append(source)
+                let held = source.analyses.flatMap { AnalysisCheck.resultsToClear(in: $0).map { "\($0.tool.name): \($0.holds)" } }
+                if !held.isEmpty { holding.append("\(tutorial.documentName) (\(held.joined(separator: "; ")))") }
+            }
+        }
+        XCTAssertEqual(unread, [], "every tutorial is read")
+        XCTAssertEqual(holding, [], "no tutorial holds results")
+    }
+
+    /// (What was read from the tutorials is kept until the tests end: the tools of an analysis
+    /// are not written to be thrown away while others still stand.)
+    static var readTutorials: [DataSource] = []
+
     func testAboutWindowDescribesTheProgram() throws {
         let delegate = try XCTUnwrap(NSApp.delegate as? AppDelegate)
         let credits = delegate.aboutCredits()

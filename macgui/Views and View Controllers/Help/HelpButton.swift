@@ -171,6 +171,7 @@ enum HelpTopics {
         "ComparisonWindowController": ("parameter-plots", .strip),
         "NumberTablesWindowController": ("read-numbers", .strip),
         "TablessWindowController": ("parsimony", .strip),
+        "TutorialsWindowController": ("workspace-tutorials", .strip),
     ]
 
     /// By the class of the view controller that fills the window (or of one inside it): the
