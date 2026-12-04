@@ -1710,6 +1710,53 @@ class ReadTreeTests: XCTestCase {
         XCTAssertTrue(joining.paupOutput.contains("Neighbor-joining"), joining.paupOutput)
     }
 
+    /// The whole session: a distance matrix, a neighbor-joining tree, the estimates of the
+    /// likelihood model on that tree, and a search with the parameters held at them. The
+    /// Assumptions tools in the middle of the session leave nothing in what PAUP* printed,
+    /// and the run is none the worse for it.
+    func testASessionOfSixToolsIsRun() throws {
+        // (PAUP* is not part of the program: it is run with the copy chosen in Settings)
+        try XCTSkipUnless(PaupLocation.isAvailable, "PAUP* has not been chosen in Settings.")
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let data = ReadData(frameOnCanvas: frame, analysis: analysis)
+        let tasks: [PaupTask] = [.distanceMatrix, .neighborJoining, .assumptions, .evaluate, .assumptions, .search]
+        let tools = tasks.map { Parsimony(frameOnCanvas: frame, analysis: analysis, task: $0) }
+        analysis.tools = [data] + tools
+        data.alignedDataMatrices = try data.readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: tools[0], from: data, type: .alignedData)))
+        for (from, to) in zip(tools, tools.dropFirst()) {
+            analysis.arrows.append(try XCTUnwrap(Connection(to: to, from: from, type: .paupSession)))
+        }
+        tools[0].alignedDataMatrices = data.alignedDataMatrices
+        for (tool, value) in [(tools[2], "estimate"), (tools[4], PaupLikelihoodSetting.previous)] {
+            tool.options.criterion = PaupOptions.Criteria.likelihood.rawValue
+            tool.options.setLikelihood("NST", to: "6")
+            tool.options.setLikelihood("rmatrix", to: value)
+            tool.options.setLikelihood("rates", to: "gamma")
+            tool.options.setLikelihood("shape", to: value)
+        }
+        XCTAssertEqual(tools.flatMap { $0.unresolvedReasons }, [])
+
+        let runner = AnalysisRunner(analysis: analysis)
+        let done = expectation(description: "the analysis has run")
+        runner.start { outcome in
+            XCTAssertEqual(outcome, .finished)
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 300)
+        XCTAssertNil(tools[5].sessionProblem)
+        XCTAssertEqual(tools.map { $0.wasReached }, [true, true, true, true, true, true])
+        XCTAssertEqual(tools.map { $0.wasNotReached }, [false, false, false, false, false, false])
+        XCTAssertEqual(tools.map { $0.trees.isEmpty }, [true, false, true, false, true, false])
+        XCTAssertTrue(tools[3].paupOutput.contains("-ln L"), tools[3].paupOutput)
+        XCTAssertTrue(tools[5].paupOutput.contains("Heuristic search"), tools[5].paupOutput)
+        // (a tool PAUP* printed nothing for says that it was done, not that it was not run)
+        for tool in tools where tool.paupOutput.isEmpty {
+            XCTAssertEqual(PaupOutputViewController.headlineText(for: tool).text, "PAUP* did what the tool asks. It printed nothing for it.")
+        }
+    }
+
     /// The window of a PAUP* Tool has the pages of its task: the criterion for a tool that
     /// sets the assumptions, and the search for a tool that searches.
     func testTheWindowOfAPaupToolHasThePagesOfItsTask() throws {

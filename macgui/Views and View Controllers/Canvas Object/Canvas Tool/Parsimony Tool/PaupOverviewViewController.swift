@@ -322,6 +322,7 @@ class PaupOutputViewController: NSViewController {
     /// the tool's part.
     static func headlineText(for tool: Parsimony) -> (text: String, isProblem: Bool) {
         if let problem = tool.paupProblem { return ("PAUP* stopped: " + problem, true) }
+        if tool.paupOutput.isEmpty && tool.wasReached { return ("PAUP* did what the tool asks. It printed nothing for it.", false) }
         if tool.paupOutput.isEmpty { return (tool.wasNotReached ? notReached : nothingYet, tool.wasNotReached) }
         let results = PaupOutput.results(in: tool.paupOutput)
         return (results.isEmpty ? "PAUP* did what the tool asks." : results.joined(separator: "\n"), false)

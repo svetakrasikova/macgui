@@ -201,6 +201,12 @@ enum PaupOutput {
         return parts
     }
 
+    /// Which steps PAUP* came to: those whose mark it printed. (A step that only sets
+    /// something can leave nothing else in what PAUP* printed.)
+    static func reached(_ text: String, steps count: Int) -> [Bool] {
+        return (0..<count).map { text.contains(marker(ofStep: $0)) }
+    }
+
     /// The error PAUP* stopped at, if it stopped at one: what it said of it.
     static func problem(in text: String) -> String? {
         let lines = text.components(separatedBy: "\n")
@@ -369,6 +375,17 @@ class RunPaup {
             }
         }
         return parts
+    }
+
+    /// Which steps of a session of `count` steps PAUP* came to, for every matrix.
+    func reached(ofSteps count: Int) -> [Bool] {
+        var all = [Bool](repeating: !outputURLs.isEmpty, count: count)
+        for url in outputURLs {
+            let data = (try? Data(contentsOf: url)) ?? Data()
+            let text = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
+            for (index, was) in PaupOutput.reached(text, steps: count).enumerated() where !was { all[index] = false }
+        }
+        return all
     }
 
     /// Whether the search was stopped before PAUP* finished it.

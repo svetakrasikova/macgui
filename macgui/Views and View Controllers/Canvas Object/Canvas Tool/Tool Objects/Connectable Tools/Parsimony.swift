@@ -190,6 +190,10 @@ class Parsimony: DataTool, ResolveStateOnExecution {
     /// Whether the tool has been run, and PAUP* did not get to it: a tool before it failed.
     private(set) var wasNotReached = false
 
+    /// Whether PAUP* came to the tool when it was last run. (It can have printed nothing for
+    /// a tool that only sets something.)
+    private(set) var wasReached = false
+
     /// The error PAUP* stopped at when it did what this tool asks.
     var paupProblem: String? { return PaupOutput.problem(in: paupOutput) }
         
@@ -411,16 +415,18 @@ class Parsimony: DataTool, ResolveStateOnExecution {
                     wasStopped ? [] : ((try? TreeFileReader.trees(at: paup.treesURL(ofStep: step, of: tools.count))) ?? [])
                 }
                 let printed = paup.output(ofSteps: tools.count)
+                let reached = paup.reached(ofSteps: tools.count)
                 DispatchQueue.main.async {
                     for (index, (tool, trees)) in zip(tools, found).enumerated() {
                         if !trees.isEmpty { tool.take(trees) }
-                        tool.wasNotReached = printed[index].isEmpty && !wasStopped
+                        tool.wasNotReached = !reached[index] && !wasStopped
+                        tool.wasReached = reached[index]
                         tool.paupOutput = printed[index]
                         tool.showWorking(false)
                     }
                     // (a tool that only sets assumptions passes on no trees: it is done if PAUP* got past it)
                     let succeeded = !zip(steps, found).contains { $0.0.savesTrees && $0.1.isEmpty }
-                        && !tools.contains { $0.paupProblem != nil } && !printed.contains { $0.isEmpty }
+                        && !tools.contains { $0.paupProblem != nil } && !reached.contains(false)
                     if !succeeded, finished == nil, !wasStopped {
                         self.runReadDataAlert(informativeText: "Tree data output from paup could not be read")
                     }
@@ -490,8 +496,10 @@ class Parsimony: DataTool, ResolveStateOnExecution {
 
     /// Forget the trees of an earlier run, here and in the Tree Sets the tool gives them to.
     func clearResults() {
-        paupOutput = ""
+        // (before what PAUP* printed is cleared: the page that shows it is then drawn anew)
         wasNotReached = false
+        wasReached = false
+        paupOutput = ""
         trees = []
         searchSizes = []
         addsToEarlierSearches = false
