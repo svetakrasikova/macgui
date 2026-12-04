@@ -10,8 +10,6 @@ Where the script sums up the states of a character on the tree after the chain (
 
 Where the script estimates the marginal likelihood (powerPosterior, with steppingStoneSampler and pathSampler), the MCMC Tool has that switched on in its Model Testing tab, with the script's number of stones, generations and burn-in; "in place of the chain" means the script samples no chain of its own. "marginal likelihood estimated" means a trial with three short stones gave an estimate.
 
-`runs/ctmc__mcmc_GTR (your saved run).revgui` is the copy of that document you ran and saved, kept beside the regenerated one.
-
 Where the script simulates data from the posterior after the chain (posteriorPredictiveSimulation), the MCMC Tool has that switched on in its Model Testing tab, with the script's thinning. "N data sets simulated from the posterior" is what a ten-generation trial gave. The simulated data sets are written into the folder `posterior_predictive` of the files of the run. For an alignment of nucleotides, the observed data are then compared with the simulated data in 36 statistics (those of the RevBayes tutorial); the table of p-values and effect sizes is shown in the Model Testing tab.
 
 Variables a script records to files of their own (mnFile with something other than the tree) are further monitors of the MCMC Tool, listed in its Monitors tab; each writes `samples_mnFile_N.txt` among the files of the run.
