@@ -1732,11 +1732,32 @@ class MCMC: DataTool {
             problems.append("The model has no random variable to sample.")
         }
         if let problem = stateRecordingProblem() { problems.append(problem) }
-        let jointlyMoved = Set(jointMoves.filter { $0.isEnabled && $0.weight > 0 && $0.variables.count >= 2 }.flatMap { $0.variables })
-        for variable in variables where !jointlyMoved.contains(variable.name) && !moves.contains(where: { $0.variable == variable.name && $0.isEnabled && $0.weight > 0 }) {
-            problems.append("No move is switched on for \(variable.name).")
+        // A variable without a move is allowed, as it is in RevBayes: it keeps the value it
+        // starts with (see `settingsWarnings`). With no move at all there is nothing to run.
+        if !variables.isEmpty, variablesWithoutMoves(among: variables).count == variables.count {
+            problems.append("No move is switched on, so nothing would be sampled.")
         }
         return problems
+    }
+
+    /// The sampled variables that no move is switched on for, by name: neither a move of
+    /// their own nor a move on several variables.
+    private func variablesWithoutMoves(among variables: [SampledVariable]) -> [String] {
+        let jointlyMoved = Set(jointMoves.filter { $0.isEnabled && $0.weight > 0 && $0.variables.count >= 2 }.flatMap { $0.variables })
+        return variables.filter { variable in
+            !jointlyMoved.contains(variable.name) && !moves.contains(where: { $0.variable == variable.name && $0.isEnabled && $0.weight > 0 })
+        }.map { $0.name }
+    }
+
+    /// What the user should know before the tool is run, though it can run: a variable that
+    /// has no move stays at the value it starts with. Empty if there is nothing to say, and
+    /// while the tool has problems that keep the moves from being judged.
+    func settingsWarnings() -> [String] {
+        guard let model = self.model, model.isResolved, !model.awaitsTreesOfARun else { return [] }
+        let variables = updateMoves()
+        let without = variablesWithoutMoves(among: variables)
+        guard without.count < variables.count else { return [] }
+        return without.map { "No move is switched on for \($0), so it keeps its starting value throughout the run." }
     }
 
     /// What is wrong with how the states of a character are recorded, if the tree they are of is

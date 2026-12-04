@@ -966,6 +966,58 @@ class RevImportTests: XCTestCase {
         XCTAssertFalse(try model.revScript().text.contains("seed("))
     }
 
+    /// Alignments read in a loop, beside one that is read on its own; and a loop that says what
+    /// the elements of a variable are observed to be, where an earlier loop (read pass by pass,
+    /// for a condition on its index) made each element a variable of its own. Each element is
+    /// observed to be the alignment of its pass, and the alignment read on its own is not taken
+    /// for one of those of the loop.
+    func testElementsDefinedOneByOneAreObservedToBeTheAlignmentOfTheirPass() throws {
+        var all = [matrix!]
+        for name in ["gene_1", "gene_2"] {
+            let file = directory.appendingPathComponent(name + ".nex")
+            try MCMCToolTests.alignment.write(to: file, atomically: true, encoding: .utf8)
+            all.append(try XCTUnwrap(try ReadData(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis).readMatrixDataTask(file).first))
+        }
+        model.alignedDataMatrices = all
+        let first = try XCTUnwrap(all.first?.matrixName)
+        let script = """
+        dat_fp = "data/"
+        alone = readDiscreteCharacterData(dat_fp + "\(first).nex")
+        num_loci = 2
+        for (i in 1:num_loci) {
+            mol_fn[i] = dat_fp + "gene_" + i + ".nex"
+            dat_mol[i] = readDiscreteCharacterData(mol_fn[i])
+        }
+        taxa <- alone.taxa()
+        psi ~ dnUniformTopologyBranchLength(taxa, branchLengthDistribution=dnExponential(10.0))
+        for (i in 1:num_loci) {
+            if (i == 1) {
+                rate[i] <- 1.0
+            } else {
+                rate[i] ~ dnGamma(2,2)
+            }
+            kappa[i] ~ dnExponential(1.0)
+            Q[i] := fnK80(kappa[i])
+            x_mol[i] ~ dnPhyloCTMC(tree=psi, Q=Q[i], branchRates=rate[i], type="DNA")
+        }
+        for (i in 1:num_loci) {
+            x_mol[i].clamp(dat_mol[i])
+        }
+        """
+        let imported = model.readRev(script)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        XCTAssertNil(model.nodes.first { $0.parameterName == "x_mol" }, "each element is a variable of its own")
+        for pass in 1...2 {
+            let observed = (try node("x_mol[\(pass)]").observedValue as? TypeBundle)?.value as? DataMatrix
+            XCTAssertNotNil(observed, "x_mol[\(pass)] is observed")
+            XCTAssertTrue(observed === all[pass], "x_mol[\(pass)] is observed to be gene_\(pass), not \(observed?.matrixName ?? "nothing")")
+        }
+        let written = try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate()
+        XCTAssertTrue(written.text.contains("x_mol[1].clamp(data_2)"), written.text)
+        XCTAssertTrue(written.text.contains("x_mol[2].clamp(data_3)"), written.text)
+        XCTAssertFalse(written.sampledVariables.contains { $0.name.hasPrefix("x_mol") }, "what is observed is not sampled")
+    }
+
     func testAPartOfTheDataCanBeSeveralAlignmentsPutTogether() throws {
         // three alignments of the same taxa; the second and third make one part
         var all = [matrix!]

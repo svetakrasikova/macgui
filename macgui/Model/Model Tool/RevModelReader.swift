@@ -582,6 +582,17 @@ class RevModelReader {
             files = words
         }
         var unused = matrices
+        // A matrix the script has read on its own, under a name of its own (the ranges of the taxa,
+        // beside the genes that are read in the loop), is not one of the parts: unless there would
+        // then be too few for the parts.
+        let readAlone = values.values.compactMap { value -> DataMatrix? in
+            switch value {
+            case .data(let matrix?), .modifiedData(let matrix?, _): return matrix
+            default: return nil
+            }
+        }
+        let others = unused.filter { matrix in !readAlone.contains { $0 === matrix } }
+        if others.count >= parts.count, others.count < unused.count { unused = others }
         // by the name of the file, where the script gives it
         for (index, file) in files.enumerated() where index < parts.count {
             let stem = URL(fileURLWithPath: file).deletingPathExtension().lastPathComponent.lowercased()
@@ -1143,6 +1154,24 @@ class RevModelReader {
             values[index] = before
             return
         }
+        // A loop that only says something of the elements of a variable (x[i].clamp(data[i])), where an
+        // earlier loop that was read pass by pass made each element a variable of its own (x[1], x[2], ...):
+        // followed pass by pass too, so that each statement finds its element. (Read as a plate, the
+        // statements would find no variable called x, and what the elements are observed to be would be lost.)
+        if frames.isEmpty, branchesLater == nil, case .binary(":", let low, let high) = range,
+           case .number(let first, _)? = evaluate(low), case .number(let last, _)? = evaluate(high),
+           first == first.rounded(), last == last.rounded(), first >= 1, last >= first, last - first < 5000,
+           saysOnlyOfElementsThatAreVariables(body, index: index, first: Int(first)) {
+            let before = values[index]
+            passDepth += 1
+            for pass in Int(first)...Int(last) {
+                values[index] = .number(Double(pass), isInteger: true)
+                process(body)
+            }
+            passDepth -= 1
+            values[index] = before
+            return
+        }
         // A loop that fills a variable element by element, with conditions on the indices, from
         // variables of the model (a matrix of rates put together from other matrices): kept as it is written.
         if upper == nil, keepAsWritten(body) { return }
@@ -1192,6 +1221,18 @@ class RevModelReader {
         process(body)
         joinVariablesThatGoOnFromOneAnother(in: frame)
         frames.removeLast()
+    }
+
+    /// Whether every statement of the body of a loop is a method asked of the element of a variable
+    /// that goes with the pass (x[i].clamp(...)), where the graph has no variable called x but has
+    /// the elements as variables of their own (x[1] for the first pass).
+    private func saysOnlyOfElementsThatAreVariables(_ body: [RevStatement], index: String, first: Int) -> Bool {
+        guard !body.isEmpty else { return false }
+        return body.allSatisfy { statement in
+            guard case .expression(.call(.member(.index(.name(let whole), .name(let used)), let method), _)) = statement.kind,
+                  used == index, ["clamp", "setValue"].contains(method) else { return false }
+            return nodes[whole] == nil && nodes["\(whole)[\(first)]"] != nil
+        }
     }
 
     // MARK: - Conditions

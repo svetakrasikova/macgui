@@ -75,6 +75,7 @@
 <a name="mcmc-moves"></a>
 <h2>Moves</h2>
 <p>A move is a way of proposing a new value for a parameter. Every random variable in the model that is not observed needs at least one move, or its value will never change. The program picks suitable moves for each variable, and they are listed here. You can turn a move off, remove it, or add another one.</p>
+<p>If a variable has no move, the analysis still runs, and the variable keeps its starting value for the whole run. This is sometimes what you want, for example to hold a parameter at a fixed value. Because it is easy to do by accident, the program warns you about each such variable when you press Check. (Remember that at least one variable must have a move, or there is nothing to sample.)</p>
 <p>The weight of a move determines how often it is tried. For example, a move with a weight of 2 is tried twice as often as a move with a weight of 1. If a variable is on a plate, there is one line in the list for all of its elements. Press Reset to Defaults to go back to the moves that the program picked. Add Move on Several Variables makes a move that changes more than one variable at the same time, which can help when parameters are strongly correlated.</p>
 
 <a name="mcmc-monitors"></a>
