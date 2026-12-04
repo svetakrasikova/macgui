@@ -697,6 +697,43 @@ class DocumentTests: XCTestCase {
 
     /// The About window says what the program is, where its web site is, what its license is,
     /// which paper to cite, and which RevBayes core it was built with.
+    /// The bits of an alignment are written to a document as a block of bytes. A document that
+    /// was written before, with the bits as an array of numbers, is read as it was; and what is
+    /// read is the same whichever way it was written.
+    func testAnAlignmentIsWrittenCompactlyAndTheOldFormIsStillRead() throws {
+        let words: [UInt] = [0, 1, UInt.max, UInt(1) << 63, 0x0123_4567_89AB_CDEF, 255, 256]
+        XCTAssertEqual(Bitvector.uints(of: Bitvector.bytes(of: words)), words)
+        XCTAssertEqual(Bitvector.bytes(of: words).count, words.count * 8)
+        XCTAssertEqual(Array(Bitvector.bytes(of: [0x0102])), [2, 1, 0, 0, 0, 0, 0, 0], "the low byte first")
+        XCTAssertEqual(Bitvector.uints(of: Data()), [])
+
+        let sequence = String(repeating: "ACGTRYMKSWHBVDN?-ACGTTGCAAC", count: 80)
+        let taxon = try TaxonDataDNA(taxonName: "Human", nucleotideString: sequence)
+        let bits = Bitvector(numElements: 131)
+        for index in [0, 5, 63, 64, 100, 130] { bits[index] = true }
+
+        func oldForm(_ object: Any) -> Data {
+            let archiver = BitsAsNumbersArchiver(requiringSecureCoding: false)
+            archiver.encode(object, forKey: NSKeyedArchiveRootObjectKey)
+            archiver.finishEncoding()
+            return archiver.encodedData
+        }
+        let new = NSKeyedArchiver.archivedData(withRootObject: taxon), old = oldForm(taxon)
+        XCTAssertLessThan(new.count * 2, old.count, "the new form takes less than half the room")
+        for (data, form) in [(new, "new"), (old, "old")] {
+            let read = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: data) as? TaxonDataDNA, form)
+            XCTAssertEqual(read.characterDataString(), taxon.characterDataString(), form)
+            XCTAssertEqual(read.taxonName, "Human", form)
+            // written again, it is what the original is when written
+            XCTAssertEqual(NSKeyedArchiver.archivedData(withRootObject: read), new, form)
+            XCTAssertEqual(oldForm(read), old, form)
+        }
+        for (data, form) in [(NSKeyedArchiver.archivedData(withRootObject: bits), "new"), (oldForm(bits), "old")] {
+            let read = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: data) as? Bitvector, form)
+            XCTAssertEqual((0..<131).filter { read[$0] }, [0, 5, 63, 64, 100, 130], form)
+        }
+    }
+
     func testAboutWindowDescribesTheProgram() throws {
         let delegate = try XCTUnwrap(NSApp.delegate as? AppDelegate)
         let credits = delegate.aboutCredits()
@@ -817,5 +854,17 @@ class DocumentTests: XCTestCase {
         try FileManager.default.removeItem(at: program)
         XCTAssertNil(PaupLocation.chosen)
         XCTAssertFalse(PaupLocation.isAvailable)
+    }
+}
+
+/// Writes the bits of an alignment as documents once had them, an array of numbers: for the
+/// tests of reading such documents.
+final class BitsAsNumbersArchiver: NSKeyedArchiver {
+    override func encode(_ object: Any?, forKey key: String) {
+        if key == Bitvector.vectorBytesKey, let bytes = object as? Data {
+            super.encode(Bitvector.uints(of: bytes), forKey: "vector")
+        } else {
+            super.encode(object, forKey: key)
+        }
     }
 }

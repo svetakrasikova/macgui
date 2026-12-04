@@ -36,15 +36,51 @@ class Bitvector :  NSObject, Codable, NSCoding {
     func encode(with coder: NSCoder) {
         coder.encode(numElements, forKey: CodingKeys.numElements.rawValue)
         coder.encode(numInts, forKey: CodingKeys.numInts.rawValue)
-        coder.encode(vector, forKey: CodingKeys.vector.rawValue)
+        // The Uints are written as one block of bytes, eight to a Uint, the low byte first.
+        // (They were once written as an array of numbers, which took several times the room
+        // in a document: a document written that way is still read, below.)
+        coder.encode(Bitvector.bytes(of: vector), forKey: Bitvector.vectorBytesKey)
         coder.encode(mask, forKey: CodingKeys.mask.rawValue)
     }
     
     required init?(coder: NSCoder) {
         numElements = coder.decodeInteger(forKey: CodingKeys.numElements.rawValue)
         numInts = coder.decodeInteger(forKey: CodingKeys.numInts.rawValue)
-        vector = coder.decodeObject(forKey: CodingKeys.vector.rawValue) as! [UInt]
+        if let bytes = coder.decodeObject(forKey: Bitvector.vectorBytesKey) as? Data {
+            vector = Bitvector.uints(of: bytes)
+        } else {
+            vector = coder.decodeObject(forKey: CodingKeys.vector.rawValue) as! [UInt]
+        }
         mask = coder.decodeObject(forKey: CodingKeys.mask.rawValue) as! UInt
+    }
+
+    /// The key the Uints are written under as a block of bytes.
+    static let vectorBytesKey = "vectorBytes"
+
+    /// The Uints as bytes: eight for each, the low byte first.
+    static func bytes(of uints: [UInt]) -> Data {
+        var data = Data(capacity: uints.count * 8)
+        for value in uints {
+            withUnsafeBytes(of: UInt64(value).littleEndian) { data.append(contentsOf: $0) }
+        }
+        return data
+    }
+
+    /// The Uints that were written as bytes by `bytes(of:)`.
+    static func uints(of data: Data) -> [UInt] {
+        var uints: [UInt] = []
+        uints.reserveCapacity(data.count / 8)
+        var value: UInt64 = 0, shift: UInt64 = 0
+        for byte in data {
+            value |= UInt64(byte) << shift
+            shift += 8
+            if shift == 64 {
+                uints.append(UInt(value))
+                value = 0
+                shift = 0
+            }
+        }
+        return uints
     }
     
 
