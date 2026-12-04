@@ -128,6 +128,11 @@ class ReadData: DataTool {
                 try readMatrices = urls.count == 1 ? self.readMatrixDataTask(fileURL) : self.readMatrixData(from: urls)
                 if !readMatrices.isEmpty {
                     DispatchQueue.main.async {
+                        // What is read takes the place of everything the tool had. (A tool of a
+                        // tutorial, and one whose data were set by an analysis that was read, has
+                        // its data as alignments: those would otherwise stay, be shown in place
+                        // of what was read, and be passed on with it.)
+                        self.alignedDataMatrices = []
                         self.unalignedDataMatrices = readMatrices
                         self.propagateData()
                     }

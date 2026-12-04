@@ -54,6 +54,43 @@ class MCMCToolTests: XCTestCase {
         ]
     }
 
+    /// Reading files into a Read Data Tool that has alignments already (as the tools of the
+    /// tutorials have) replaces them: the tool shows what was read, and only that is passed on.
+    func testReadingDataReplacesTheAlignmentsATutorialHas() throws {
+        XCTAssertEqual(readData.dataMatrices.first?.numTaxa, 5)
+        XCTAssertTrue(readData.unalignedDataMatrices.isEmpty, "as in a tutorial: the data are alignments")
+        readData.propagateData()
+        XCTAssertEqual(model.dataMatrices.first?.matrixName, readData.dataMatrices.first?.matrixName)
+
+        let other = directory.appendingPathComponent("lizards.nex")
+        try """
+        #NEXUS
+        begin data;
+           dimensions ntax=3 nchar=12;
+           format datatype=dna missing=? gap=-;
+           matrix
+           Anolis_a   ACGTACGTAAGG
+           Anolis_b   ACGTACGAAAGG
+           Anolis_c   ACGAACGTAAGC
+           ;
+        end;
+        """.write(to: other, atomically: true, encoding: .utf8)
+        try readData.readFromFileURLs([other])
+        let read = expectation(description: "the file is read")
+        func wait(_ tries: Int) {
+            if readData.dataMatrices.first?.numTaxa == 3 || tries == 0 { read.fulfill(); return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { wait(tries - 1) }
+        }
+        wait(100)
+        self.wait(for: [read], timeout: 15)
+        XCTAssertEqual(readData.dataMatrices.count, 1)
+        XCTAssertEqual(readData.dataMatrices.first?.numTaxa, 3, "the tool shows what was read")
+        XCTAssertEqual(readData.dataMatrices.first?.getTaxaNames().sorted(), ["Anolis_a", "Anolis_b", "Anolis_c"])
+        XCTAssertTrue(readData.alignedDataMatrices.isEmpty, "the alignments it had are gone")
+        XCTAssertEqual(model.dataMatrices.count, 1, "and only what was read is passed on")
+        XCTAssertEqual(model.dataMatrices.first?.numTaxa, 3)
+    }
+
     override func tearDownWithError() throws {
         try? FileManager.default.removeItem(at: directory)
         if let output = mcmc.outputDirectory {
