@@ -305,6 +305,12 @@ class RunPaup {
             throw RunBinaryError.writeError
         }
         matrixCount = dataMatrices.count
+        matrixFileNames = dataMatrices.map { $0.matrixName.fileName() }
+        // (the distances of an earlier session are not those of this one)
+        for (index, step) in steps.enumerated() {
+            guard case .distances = step.kind else { continue }
+            for fileName in matrixFileNames { try? FileManager.default.removeItem(at: distancesURL(ofStep: index, fileName: fileName)) }
+        }
         if steps.count > 1 {
             for step in steps.indices {
                 // (emptied of the trees of an earlier session)
@@ -333,6 +339,9 @@ class RunPaup {
         }
     }
     
+    /// The names of the files of the matrices PAUP* was started on.
+    private(set) var matrixFileNames: [String] = []
+
     /// How many matrices PAUP* was started on.
     private(set) var matrixCount = 0
 
@@ -443,6 +452,20 @@ class RunPaup {
         return URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("paup-given-\(step + 1)-\(fileName).tre")
     }
 
+    /// The file PAUP* saves the distances of a step in, for a matrix.
+    func distancesURL(ofStep step: Int, fileName: String) -> URL {
+        return URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("paup-distances-\(step + 1)-\(fileName).txt")
+    }
+
+    /// The distances PAUP* saved for a step: a table for each matrix it was started on that
+    /// it saved one for, in the order of the matrices.
+    func distances(ofStep step: Int) -> [PaupDistanceMatrix] {
+        return matrixFileNames.compactMap { fileName in
+            guard let text = try? String(contentsOf: distancesURL(ofStep: step, fileName: fileName), encoding: .utf8) else { return nil }
+            return PaupDistanceMatrix(tabText: text, title: fileName)
+        }
+    }
+
     /// The trees a step was given, as a file PAUP* reads.
     static func treesFile(_ trees: [Tree]) -> String {
         var text = "#NEXUS\nbegin trees;\n"
@@ -478,6 +501,8 @@ class RunPaup {
             if case .distances = step.kind {
                 commands.append(options.dsetString(part: .measure))
                 commands.append("ShowDist;")
+                // (and saved as a table, for the tool to keep: what is printed is in pieces, for reading)
+                commands.append("SaveDist file=\(distancesURL(ofStep: index, fileName: fileName).path) format=tabText triangle=both diagonal=yes undefined=asterisk replace=yes;")
             }
             if step.savesTrees {
                 var criterion = options.criterion
@@ -525,4 +550,48 @@ class RunPaup {
         return exeFileURL.path
     }
     
+}
+
+
+// MARK: - Distances
+
+/// The distances between the taxa of a matrix, as PAUP* worked them out for a Distance Matrix
+/// tool. It is read from, and kept as, the table PAUP* saves: the names of the taxa across the
+/// top, and a row for each taxon, with tabs between.
+struct PaupDistanceMatrix {
+
+    /// What the distances are of: the name of the matrix.
+    var title: String
+    var names: [String] = []
+    /// The distance between each two taxa. Nil where PAUP* could give none (the two share no sites).
+    var values: [[Double?]] = []
+
+    init?(tabText text: String, title: String) {
+        self.title = title
+        let lines = text.components(separatedBy: .newlines).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        guard lines.count >= 2 else { return nil }
+        names = Array(lines[0].components(separatedBy: "\t").dropFirst())
+        for line in lines.dropFirst() {
+            let fields = line.components(separatedBy: "\t")
+            guard fields.count == names.count + 1 else { return nil }
+            // (PAUP* writes a distance it could not work out as a zero with a minus sign)
+            values.append(fields.dropFirst().map { $0.hasPrefix("-") ? nil : Double($0) })
+        }
+        guard !names.isEmpty, values.count == names.count else { return nil }
+    }
+
+    var hasUndefined: Bool { return values.contains { $0.contains { $0 == nil } } }
+
+    static func text(_ value: Double?) -> String {
+        return value.map { String(format: "%.5f", $0) } ?? "–"
+    }
+
+    /// The table as text, with tabs between its columns: as it is kept, copied and exported.
+    var tabText: String {
+        var rows = [([""] + names).joined(separator: "\t")]
+        for (name, row) in zip(names, values) {
+            rows.append(([name] + row.map { $0.map { String(format: "%.8f", $0) } ?? "-0.00000000" }).joined(separator: "\t"))
+        }
+        return rows.joined(separator: "\n") + "\n"
+    }
 }

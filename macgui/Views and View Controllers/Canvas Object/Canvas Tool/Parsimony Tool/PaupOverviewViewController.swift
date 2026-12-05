@@ -253,6 +253,15 @@ class PaupOutputViewController: NSViewController {
         guard let overview = window.contentVC?.tabViewItems.first(where: { ($0.identifier as? String) == PaupTablessViewItems.Overview.rawValue })?
                 .viewController as? NSTabViewController,
               !overview.tabViewItems.contains(where: { ($0.identifier as? String) == tabIdentifier }) else { return }
+        // (a Distance Matrix tool has the distances as a table, before what PAUP* printed)
+        if tool?.task == .distanceMatrix {
+            let distances = PaupDistancesViewController()
+            distances.tool = tool
+            let item = NSTabViewItem(viewController: distances)
+            item.identifier = PaupDistancesViewController.tabIdentifier
+            item.label = "Distances"
+            overview.addTabViewItem(item)
+        }
         let page = PaupOutputViewController()
         page.tool = tool
         let item = NSTabViewItem(viewController: page)
@@ -388,4 +397,170 @@ extension PaupOverviewViewController: SummaryViewControllerDelegate {
     }
     
     
+}
+
+
+/// The page of a Distance Matrix tool's window that shows the distances PAUP* worked out when
+/// the tool was last run, as a table: a row and a column for each taxon.
+class PaupDistancesViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate {
+
+    static let tabIdentifier = "PaupDistances"
+    static let nothingYet = "The tool has not been run. Run the analysis to see the distances."
+
+    weak var tool: Parsimony?
+
+    let headline = NSTextField(wrappingLabelWithString: "")
+    /// Which matrix of data the table is of, when the tool has more than one.
+    let matrixPopUp = NSPopUpButton(frame: .zero, pullsDown: false)
+    let table = NSTableView()
+    let copyButton = NSButton(title: "Copy", target: nil, action: nil)
+    let exportButton = NSButton(title: "Export…", target: nil, action: nil)
+    private(set) var shown: PaupDistanceMatrix?
+
+    override func loadView() {
+        table.columnAutoresizingStyle = .noColumnAutoresizing
+        table.usesAlternatingRowBackgroundColors = true
+        table.dataSource = self
+        table.delegate = self
+        table.allowsMultipleSelection = true
+        table.setAccessibilityLabel("Distances between the taxa")
+        let scroll = NSScrollView()
+        scroll.documentView = table
+        scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = true
+        scroll.borderType = .bezelBorder
+        headline.isSelectable = true
+        matrixPopUp.target = self
+        matrixPopUp.action = #selector(matrixChosen(_:))
+        copyButton.target = self
+        copyButton.action = #selector(copyDistances(_:))
+        copyButton.toolTip = "Copy the table, to paste into a spreadsheet or a document"
+        exportButton.target = self
+        exportButton.action = #selector(exportDistances(_:))
+        exportButton.toolTip = "Save the table as a text file with tabs between its columns"
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        let buttons = NSStackView(views: [matrixPopUp, spacer, copyButton, exportButton])
+        buttons.orientation = .horizontal
+        buttons.spacing = 8
+        let rows = NSStackView(views: [headline, scroll, buttons])
+        rows.orientation = .vertical
+        rows.alignment = .leading
+        rows.spacing = 10
+        rows.edgeInsets = NSEdgeInsets(top: 16, left: 20, bottom: 20, right: 20)
+        scroll.widthAnchor.constraint(equalTo: rows.widthAnchor, constant: -40).isActive = true
+        buttons.widthAnchor.constraint(equalTo: rows.widthAnchor, constant: -40).isActive = true
+        scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 240).isActive = true
+        rows.frame = NSRect(x: 0, y: 0, width: 640, height: 420)
+        view = rows
+        preferredContentSize = NSSize(width: 640, height: 420)
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        NotificationCenter.default.addObserver(self, selector: #selector(distancesChanged(_:)), name: .paupOutputDidChange, object: nil)
+        reload()
+    }
+
+    override func viewWillAppear() {
+        super.viewWillAppear()
+        reload()
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    @objc private func distancesChanged(_ notification: Notification) {
+        guard (notification.object as AnyObject?) === tool else { return }
+        reload()
+    }
+
+    @objc func matrixChosen(_ sender: Any?) {
+        show(matrixPopUp.indexOfSelectedItem)
+    }
+
+    /// Show the distances of the tool as they are now.
+    func reload() {
+        let matrices = tool?.distanceMatrices ?? []
+        let chosen = min(max(matrixPopUp.indexOfSelectedItem, 0), max(matrices.count - 1, 0))
+        matrixPopUp.removeAllItems()
+        matrixPopUp.addItems(withTitles: matrices.map { $0.title })
+        matrixPopUp.isHidden = matrices.count < 2
+        show(chosen)
+    }
+
+    private func show(_ index: Int) {
+        let matrices = tool?.distanceMatrices ?? []
+        shown = index < matrices.count ? matrices[index] : nil
+        if index < matrices.count { matrixPopUp.selectItem(at: index) }
+        let wanted = shown.map { ["taxon"] + $0.names.indices.map { String($0) } } ?? []
+        if table.tableColumns.map({ $0.identifier.rawValue }) != wanted {
+            for column in table.tableColumns { table.removeTableColumn(column) }
+            for id in wanted {
+                let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
+                column.title = id == "taxon" ? "Taxon" : String((Int(id) ?? 0) + 1)
+                column.width = id == "taxon" ? 180 : 66
+                column.minWidth = id == "taxon" ? 60 : 40
+                if id != "taxon" { column.headerCell.alignment = .right }
+                table.addTableColumn(column)
+            }
+        }
+        for column in table.tableColumns {
+            if let number = Int(column.identifier.rawValue), let names = shown?.names, number < names.count { column.headerToolTip = names[number] }
+        }
+        table.reloadData()
+        if let matrix = shown {
+            let measure = tool.map { String(describing: PaupOptions.DSDistance(rawValue: $0.options.dsDistance) ?? .JC) } ?? ""
+            headline.stringValue = "\(measure) distances between the \(matrix.names.count) taxa of \(matrix.title)."
+                + (matrix.hasUndefined ? " A dash is a distance PAUP* could not work out: the two sequences have no sites in common." : "")
+        } else {
+            headline.stringValue = PaupDistancesViewController.nothingYet
+        }
+        copyButton.isEnabled = shown != nil
+        exportButton.isEnabled = shown != nil
+    }
+
+    func numberOfRows(in tableView: NSTableView) -> Int {
+        return shown?.names.count ?? 0
+    }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        guard let matrix = shown, let id = tableColumn?.identifier.rawValue, row < matrix.names.count else { return nil }
+        guard let column = Int(id) else {
+            let field = NSTextField(labelWithString: "\(row + 1)  \(matrix.names[row])")
+            field.lineBreakMode = .byTruncatingTail
+            field.toolTip = matrix.names[row]
+            return field
+        }
+        guard column < matrix.names.count else { return nil }
+        let value = matrix.values[row][column]
+        let field = NSTextField(labelWithString: row == column ? "–" : PaupDistanceMatrix.text(value))
+        field.alignment = .right
+        field.font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+        if row == column || value == nil { field.textColor = .tertiaryLabelColor }
+        field.toolTip = "\(matrix.names[row]) and \(matrix.names[column])"
+        return field
+    }
+
+    @objc func copyDistances(_ sender: Any?) {
+        guard let text = shown?.tabText else { return }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+    }
+
+    @objc func exportDistances(_ sender: Any?) {
+        guard let window = view.window, let text = shown?.tabText else { return }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "distances.tsv"
+        panel.beginSheetModal(for: window) { response in
+            guard response == .OK, let url = panel.url else { return }
+            do {
+                try text.write(to: url, atomically: true, encoding: .utf8)
+            } catch {
+                NSAlert.runInfoAlert(message: "The table could not be saved.", infoText: error.localizedDescription)
+            }
+        }
+    }
 }

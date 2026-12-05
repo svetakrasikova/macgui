@@ -1673,6 +1673,7 @@ class ReadTreeTests: XCTestCase {
         func place(_ start: String) throws -> Int { return try XCTUnwrap(lines.firstIndex { $0.hasPrefix(start) }, start + "\n" + script) }
         XCTAssertLessThan(try place("execute "), try place("dset distance="))
         XCTAssertEqual(try place("ShowDist;"), try place("dset distance=") + 1)
+        XCTAssertEqual(try place("SaveDist file="), try place("ShowDist;") + 1)
         XCTAssertLessThan(try place("ShowDist;"), try place("NJ;"))
         XCTAssertLessThan(try place("NJ;"), try place("dset objective="))
         XCTAssertLessThan(try place("dset objective="), try place("Hsearch "))
@@ -1723,6 +1724,80 @@ class ReadTreeTests: XCTestCase {
         XCTAssertTrue(distances.paupOutput.contains("distance matrix"), distances.paupOutput)
         XCTAssertFalse(joining.paupOutput.contains("distance matrix"), joining.paupOutput)
         XCTAssertTrue(joining.paupOutput.contains("Neighbor-joining"), joining.paupOutput)
+
+        // and kept as a table: a row and a column for each taxon
+        let matrix = try XCTUnwrap(distances.distanceMatrices.first)
+        XCTAssertEqual(distances.distanceMatrices.count, 1)
+        XCTAssertEqual(matrix.names.count, data.alignedDataMatrices[0].numTaxa)
+        XCTAssertEqual(matrix.values.count, matrix.names.count)
+        XCTAssertEqual(matrix.values[0][0], 0)
+        XCTAssertGreaterThan(try XCTUnwrap(matrix.values[0][1]), 0)
+        XCTAssertEqual(matrix.values[0][1], matrix.values[1][0])
+        XCTAssertTrue(joining.distanceMatrices.isEmpty)
+        // it is saved with the tool, and cleared when the results are
+        let saved = try NSKeyedArchiver.archivedData(withRootObject: distances, requiringSecureCoding: false)
+        let unarchiver = try NSKeyedUnarchiver(forReadingFrom: saved)
+        unarchiver.requiresSecureCoding = false
+        let read = try XCTUnwrap(unarchiver.decodeObject(forKey: NSKeyedArchiveRootObjectKey) as? Parsimony)
+        keptAnalyses.append(read.analysis)
+        XCTAssertEqual(read.distanceMatrices.first?.names, matrix.names)
+        XCTAssertEqual(read.distanceMatrices.first?.values[0][1], matrix.values[0][1])
+        distances.clearResults()
+        XCTAssertTrue(distances.distanceMatrices.isEmpty)
+    }
+
+    /// The table PAUP* saves is read: the names of the taxa, and the distances; a distance it
+    /// could not work out is none. The window of a Distance Matrix tool shows the table.
+    func testTheDistancesOfADistanceMatrixToolAreShownAsATable() throws {
+        let text = "\tHuman\tHylobates lar\tt3\nHuman\t0.00000000\t0.07001912\t-0.00000000\nHylobates lar\t0.07001912\t0.00000000\t-0.00000000\nt3\t-0.00000000\t-0.00000000\t0.00000000\n"
+        let matrix = try XCTUnwrap(PaupDistanceMatrix(tabText: text, title: "primates"))
+        XCTAssertEqual(matrix.names, ["Human", "Hylobates lar", "t3"])
+        XCTAssertEqual(matrix.values[0][1], 0.07001912)
+        XCTAssertNil(matrix.values[0][2])
+        XCTAssertTrue(matrix.hasUndefined)
+        XCTAssertEqual(matrix.tabText, text)
+        XCTAssertNil(PaupDistanceMatrix(tabText: "", title: "x"))
+        XCTAssertNil(PaupDistanceMatrix(tabText: "\tA\tB\nA\t0\n", title: "x"), "a row that is short")
+
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let tool = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .distanceMatrix)
+        let window = try XCTUnwrap(NSStoryboard.loadWC(StoryBoardName.paup) as? TablessWindowController)
+        window.tool = tool
+        _ = window.window
+        defer { window.close() }
+        PaupOutputViewController.add(to: window, tool: tool)
+        PaupOutputViewController.showPages(of: window, for: tool.task)
+        let overview = try XCTUnwrap(window.contentVC?.tabViewItems.first { ($0.identifier as? String) == PaupTablessViewItems.Overview.rawValue }?.viewController as? NSTabViewController)
+        XCTAssertEqual(overview.tabViewItems.map { ($0.identifier as? String) ?? "" }, ["Data", "PaupCriterion", "PaupDistances", "PaupOutput"])
+        let page = try XCTUnwrap(overview.tabViewItems.first { ($0.identifier as? String) == "PaupDistances" }?.viewController as? PaupDistancesViewController)
+        _ = page.view
+        XCTAssertEqual(page.headline.stringValue, PaupDistancesViewController.nothingYet)
+        XCTAssertEqual(page.table.numberOfRows, 0)
+        XCTAssertFalse(page.copyButton.isEnabled)
+        tool.distanceMatrices = [matrix]
+        XCTAssertEqual(page.table.numberOfRows, 3)
+        XCTAssertEqual(page.table.tableColumns.map { $0.title }, ["Taxon", "1", "2", "3"])
+        XCTAssertTrue(page.headline.stringValue.hasPrefix("P distances between the 3 taxa of primates."), page.headline.stringValue)
+        XCTAssertTrue(page.headline.stringValue.contains("A dash is"), page.headline.stringValue)
+        XCTAssertTrue(page.matrixPopUp.isHidden)
+        XCTAssertTrue(page.copyButton.isEnabled)
+        let cell = try XCTUnwrap(page.tableView(page.table, viewFor: page.table.tableColumns[2], row: 0) as? NSTextField)
+        XCTAssertEqual(cell.stringValue, "0.07002")
+        let none = try XCTUnwrap(page.tableView(page.table, viewFor: page.table.tableColumns[3], row: 0) as? NSTextField)
+        XCTAssertEqual(none.stringValue, "–")
+
+        // a tool with another task has no such page
+        XCTAssertFalse(try { () -> Bool in
+            let other = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .assumptions)
+            let window = try XCTUnwrap(NSStoryboard.loadWC(StoryBoardName.paup) as? TablessWindowController)
+            _ = window.window
+            defer { window.close() }
+            PaupOutputViewController.add(to: window, tool: other)
+            return window.contentVC?.tabViewItems.contains { item in
+                (item.viewController as? NSTabViewController)?.tabViewItems.contains { ($0.identifier as? String) == "PaupDistances" } ?? false
+            } ?? false
+        }())
     }
 
     /// The whole session: a distance matrix, a neighbor-joining tree, the estimates of the

@@ -190,6 +190,15 @@ class Parsimony: DataTool, ResolveStateOnExecution {
         }
     }
 
+    /// The distances PAUP* worked out for a Distance Matrix tool when it was last run: a table
+    /// for each matrix of data. They are saved with the document.
+    var distanceMatrices: [PaupDistanceMatrix] = [] {
+        didSet {
+            NotificationCenter.default.post(name: .paupOutputDidChange, object: self)
+            NotificationCenter.default.post(name: .didUpdateDocument, object: self)
+        }
+    }
+
     /// Whether the tool has been run, and PAUP* did not get to it: a tool before it failed.
     private(set) var wasNotReached = false
 
@@ -217,6 +226,10 @@ class Parsimony: DataTool, ResolveStateOnExecution {
         super.init(coder: aDecoder)
         options = aDecoder.decodeObject(forKey: Key.options.rawValue) as? PaupOptions ?? PaupOptions()
         paupOutput = aDecoder.decodeObject(forKey: Key.paupOutput.rawValue) as? String ?? ""
+        if let tables = aDecoder.decodeObject(forKey: "paupDistanceTables") as? [String],
+           let titles = aDecoder.decodeObject(forKey: "paupDistanceTitles") as? [String], tables.count == titles.count {
+            distanceMatrices = zip(tables, titles).compactMap { PaupDistanceMatrix(tabText: $0, title: $1) }
+        }
         if aDecoder.containsValue(forKey: Key.task.rawValue) {
             task = PaupTask(rawValue: aDecoder.decodeInteger(forKey: Key.task.rawValue))
         } else {
@@ -370,6 +383,8 @@ class Parsimony: DataTool, ResolveStateOnExecution {
         super.encode(with: coder)
         coder.encode(options, forKey: Key.options.rawValue)
         coder.encode(paupOutput, forKey: Key.paupOutput.rawValue)
+        coder.encode(distanceMatrices.map { $0.tabText }, forKey: "paupDistanceTables")
+        coder.encode(distanceMatrices.map { $0.title }, forKey: "paupDistanceTitles")
         if let task = task { coder.encode(task.rawValue, forKey: Key.task.rawValue) }
         else if !isCombined { coder.encode(-1, forKey: Key.task.rawValue) }
     }
@@ -418,6 +433,9 @@ class Parsimony: DataTool, ResolveStateOnExecution {
                 let found: [[Tree]] = tools.indices.map { step in
                     wasStopped ? [] : ((try? TreeFileReader.trees(at: paup.treesURL(ofStep: step, of: tools.count))) ?? [])
                 }
+                let distances: [[PaupDistanceMatrix]] = tools.indices.map { step in
+                    tools[step].task == .distanceMatrix && !wasStopped ? paup.distances(ofStep: step) : []
+                }
                 let printed = paup.output(ofSteps: tools.count)
                 let reached = paup.reached(ofSteps: tools.count)
                 DispatchQueue.main.async {
@@ -426,6 +444,7 @@ class Parsimony: DataTool, ResolveStateOnExecution {
                         tool.wasNotReached = !reached[index] && !wasStopped
                         tool.wasReached = reached[index]
                         tool.paupOutput = printed[index]
+                        if tool.task == .distanceMatrix { tool.distanceMatrices = distances[index] }
                         tool.showWorking(false)
                     }
                     // (a tool that only sets assumptions passes on no trees: it is done if PAUP* got past it)
@@ -504,6 +523,7 @@ class Parsimony: DataTool, ResolveStateOnExecution {
         wasNotReached = false
         wasReached = false
         paupOutput = ""
+        if !distanceMatrices.isEmpty { distanceMatrices = [] }
         trees = []
         searchSizes = []
         addsToEarlierSearches = false
