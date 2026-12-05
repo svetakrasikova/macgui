@@ -29,7 +29,7 @@ enum PaupTask: Int, CaseIterable {
 
     var title: String {
         switch self {
-        case .assumptions: return "Assumptions"
+        case .assumptions: return "Criterion"
         case .search: return "Tree Search"
         case .neighborJoining: return "Neighbor Joining"
         case .evaluate: return "Evaluate Trees"
@@ -569,7 +569,7 @@ enum PaupTaskIcon {
         let criterion = tool.criterion.map { " (" + names[min(max($0, 0), 2)] + ")" } ?? ""
         switch tool.task {
         case nil: return tool.isCombined ? caption(for: tool.options) : "Choose a task"
-        case .assumptions?: return "Assumptions" + criterion
+        case .assumptions?: return "Criterion" + criterion
         case .distanceMatrix?: return "Distances (" + String(describing: PaupOptions.DSDistance(rawValue: tool.options.dsDistance) ?? .JC) + ")"
         case .neighborJoining?: return "NJ tree"
         case .evaluate?: return "Score" + criterion
@@ -592,7 +592,7 @@ enum PaupTaskIcon {
             if tool.isCombined { return "PAUP* Tool: " + caption(for: tool.options) }
             return "PAUP* Tool: no task\nPress the i button to choose what the tool does."
         case .assumptions?:
-            return "PAUP* Tool: Assumptions\nSets the criterion\(criterion.map { " (\($0))" } ?? "") and its settings\nfor the PAUP* tools after it."
+            return "PAUP* Tool: Criterion\nSets the criterion\(criterion.map { " (\($0))" } ?? "") and its settings\nfor the PAUP* tools after it."
         case .distanceMatrix?:
             let measure = String(describing: PaupOptions.DSDistance(rawValue: tool.options.dsDistance) ?? .JC)
             return "PAUP* Tool: Distance Matrix\nCalculates the \(measure) distances between the sequences,\nfor the PAUP* tools after it."

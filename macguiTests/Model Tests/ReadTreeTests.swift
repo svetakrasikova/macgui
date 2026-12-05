@@ -1436,7 +1436,7 @@ class ReadTreeTests: XCTestCase {
             XCTAssertNotNil(NSImage(named: name), name)
         }
         XCTAssertEqual(tool.unresolvedReasons, ["It has no task. Click its information button, and choose what the tool does."])
-        XCTAssertEqual(PaupTask.offered.map { $0.title }, ["Assumptions", "Tree Search", "Distance Matrix", "Neighbor Joining", "Evaluate Trees"])
+        XCTAssertEqual(PaupTask.offered.map { $0.title }, ["Criterion", "Tree Search", "Distance Matrix", "Neighbor Joining", "Evaluate Trees"])
         // (a tool without a task is still one when its document is read again)
         let unchosen = try reread(tool)
         XCTAssertNil(unchosen.task)
@@ -1450,7 +1450,7 @@ class ReadTreeTests: XCTestCase {
         XCTAssertEqual(told, 1)
         XCTAssertEqual(tool.inlets.map { $0.type }, [.alignedData, .paupSession])
         XCTAssertEqual(tool.outlets.map { $0.type }, [.paupSession])
-        XCTAssertEqual(PaupTaskIcon.caption(for: tool), "Assumptions (parsimony)")
+        XCTAssertEqual(PaupTaskIcon.caption(for: tool), "Criterion (parsimony)")
         // (while no arrow goes to or from it, the task can be changed)
         tool.chooseTask(.search)
         XCTAssertEqual(tool.inlets.map { $0.type }, [.paupSession, .treedata])
@@ -1466,7 +1466,7 @@ class ReadTreeTests: XCTestCase {
         XCTAssertFalse(tool.canChooseTask)
         tool.chooseTask(.assumptions)
         XCTAssertEqual(tool.task, .search)
-        XCTAssertTrue(tool.unresolvedReasons.contains { $0.hasPrefix("No PAUP* Tool that sets the assumptions is before it.") }, "\(tool.unresolvedReasons)")
+        XCTAssertTrue(tool.unresolvedReasons.contains { $0.hasPrefix("No PAUP* Tool that sets the criterion is before it.") }, "\(tool.unresolvedReasons)")
     }
 
     /// A Tree Search tool works by the criterion and the model of the Assumptions tool
@@ -1488,9 +1488,9 @@ class ReadTreeTests: XCTestCase {
 
         XCTAssertTrue(search.assumptionsTool === assumptions)
         XCTAssertEqual(search.criterion, PaupOptions.Criteria.likelihood.rawValue)
-        XCTAssertEqual(PaupTaskIcon.caption(for: assumptions), "Assumptions (likelihood)")
+        XCTAssertEqual(PaupTaskIcon.caption(for: assumptions), "Criterion (likelihood)")
         XCTAssertEqual(PaupTaskIcon.caption(for: search), "Heuristic (likelihood)")
-        XCTAssertEqual(PaupOverviewViewController.criterionText(for: search), "Criterion: likelihood, as the Assumptions tool before this one sets it.")
+        XCTAssertEqual(PaupOverviewViewController.criterionText(for: search), "Criterion: likelihood, as the Criterion tool before this one sets it.")
         XCTAssertEqual(PaupOverviewViewController.criterionText(for: assumptions), "")
         XCTAssertTrue(search.session.elementsEqual([assumptions, search]) { $0 === $1 })
         XCTAssertFalse(assumptions.hasTreesInMemory)
@@ -1886,7 +1886,7 @@ class ReadTreeTests: XCTestCase {
         XCTAssertTrue(controller.imageView.menu === menu, "a click on the icon itself gives the menu")
         controller.menuNeedsUpdate(menu)
         XCTAssertEqual(menu.items.map { $0.title }, ["Change Task"] + PaupTask.offered.map { $0.title })
-        XCTAssertEqual(menu.items.filter { $0.state == .on }.map { $0.title }, ["Assumptions"])
+        XCTAssertEqual(menu.items.filter { $0.state == .on }.map { $0.title }, ["Criterion"])
         let search = try XCTUnwrap(menu.items.first { $0.title == "Tree Search" })
         XCTAssertTrue(search.isEnabled)
         controller.paupTaskChosen(search)
@@ -1897,7 +1897,7 @@ class ReadTreeTests: XCTestCase {
         XCTAssertTrue(tool.options.lsetString().contains("6"), tool.options.lsetString())
 
         // with an arrow at the tool, the tasks cannot be chosen, and the menu says why
-        controller.paupTaskChosen(try XCTUnwrap(menu.items.first { $0.title == "Assumptions" }))
+        controller.paupTaskChosen(try XCTUnwrap(menu.items.first { $0.title == "Criterion" }))
         XCTAssertEqual(tool.task, .assumptions)
         analysis.arrows.append(try XCTUnwrap(Connection(to: tool, from: data, type: .alignedData)))
         controller.menuNeedsUpdate(menu)
@@ -2012,6 +2012,53 @@ class ReadTreeTests: XCTestCase {
         XCTAssertEqual(read.inlets.map { $0.type }, [.treedata])
         XCTAssertEqual(read.descriptiveName, "Compare Trees Tool")
         XCTAssertNotNil(NSImage(named: read.name))
+    }
+
+    /// A Criterion tool that comes after a Distance Matrix tool does not show the settings of how
+    /// the distances are worked out, and a Distance Matrix tool not those of how a tree is judged.
+    func testATooLShowsOnlyTheDistanceSettingsThatAreItsToSet() throws {
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let distances = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .distanceMatrix)
+        let criterion = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .assumptions)
+        let alone = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .assumptions)
+        analysis.tools = [distances, criterion, alone]
+        analysis.arrows.append(try XCTUnwrap(Connection(to: criterion, from: distances, type: .paupSession)))
+        for tool in [criterion, alone] { tool.options.criterion = PaupOptions.Criteria.distance.rawValue }
+
+        func settings(of tool: Parsimony) throws -> (shown: Set<String>, title: String) {
+            let window = try XCTUnwrap(NSStoryboard.loadWC(StoryBoardName.paup) as? TablessWindowController)
+            window.tool = tool
+            _ = window.window
+            defer { window.close() }
+            var waiting: [NSViewController] = window.contentViewController.map { [$0] } ?? []
+            var page: PaupDistanceOptionsViewController?
+            while !waiting.isEmpty, page == nil {
+                let controller = waiting.removeFirst()
+                _ = controller.view
+                page = controller as? PaupDistanceOptionsViewController
+                waiting += controller.children + ((controller as? NSTabViewController)?.tabViewItems.compactMap { $0.viewController } ?? [])
+            }
+            let found = try XCTUnwrap(page, "the page of the distance settings")
+            // (the page is in the window, where it finds its tool)
+            window.window?.contentView?.addSubview(found.view)
+            found.options = tool.options
+            found.viewDidAppear()
+            return (found.visibleSettings, found.DistanceOptionsBox.title)
+        }
+        let measure = PaupOptions.distanceKeys(of: .measure), tree = PaupOptions.distanceKeys(of: .tree)
+        let afterDistances = try settings(of: criterion)
+        XCTAssertEqual(afterDistances.shown.intersection(measure), [], "the distances are those of the Distance Matrix tool")
+        XCTAssertFalse(afterDistances.shown.intersection(tree).isEmpty)
+        XCTAssertTrue(afterDistances.title.contains("Distance Matrix tool"), afterDistances.title)
+        let ofDistances = try settings(of: distances)
+        XCTAssertEqual(ofDistances.shown.intersection(tree), [])
+        XCTAssertTrue(ofDistances.shown.contains("dsDistance"))
+        let ofBoth = try settings(of: alone)
+        XCTAssertTrue(ofBoth.shown.contains("dsDistance"))
+        XCTAssertTrue(ofBoth.shown.contains("dsObjective"))
+        XCTAssertEqual(ofBoth.title, "Distance Options")
+        XCTAssertTrue(Connector.toolTip(type: .paupSession, isOutlet: true).contains("the criterion and its settings"))
     }
 
     /// The button that goes back to the overview is there only while a page of settings is open.

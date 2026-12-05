@@ -38,7 +38,7 @@ class Connector: NSObject, NSCoding {
         case .alignedData: return ("aligned data", "green")
         case .unalignedData: return ("unaligned sequences", "blue")
         case .treedata: return ("trees", "red")
-        case .paupSession: return ("the PAUP* session, with its trees and estimates", "yellow")
+        case .paupSession: return ("the PAUP* session: all that PAUP* holds (the data, the distances, the criterion and its settings, the trees and the estimates)", "yellow")
         case .purple: return ("the model", "purple")
         case .magenta: return ("sampled parameters", "magenta")
         case .orange: return ("sampled trees, to sum up", "orange")

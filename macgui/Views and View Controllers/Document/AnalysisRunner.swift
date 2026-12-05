@@ -58,7 +58,7 @@ extension ToolObject {
                         return locked + ["No Distance Matrix tool is before it. Join the yellow outlet of a Distance Matrix tool to its yellow inlet."]
                     }
                 } else if let task = search.task, task.makesTrees, search.assumptionsTool == nil {
-                    return locked + ["No PAUP* Tool that sets the assumptions is before it. Join the yellow outlet of an Assumptions tool to its yellow inlet."]
+                    return locked + ["No PAUP* Tool that sets the criterion is before it. Join the yellow outlet of a Criterion tool to its yellow inlet."]
                 }
             }
             if connectable.connectedInlets.isEmpty { return locked + ["No data is connected to its inlet."] }

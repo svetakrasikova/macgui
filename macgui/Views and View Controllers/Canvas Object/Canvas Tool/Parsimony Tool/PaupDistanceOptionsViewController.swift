@@ -56,8 +56,7 @@ class PaupDistanceOptionsViewController: NSViewController {
         enableSettingsOfThePart()
     }
 
-    /// The part of the distance settings that is the tool's to set: the others are shown, and
-    /// cannot be changed here.
+    /// The part of the distance settings that is the tool's to set: the others are not shown.
     var part: PaupOptions.DistancePart {
         return ((view.window?.windowController as? TablessWindowController)?.tool as? Parsimony)?.distancePart ?? .all
     }
@@ -72,22 +71,64 @@ class PaupDistanceOptionsViewController: NSViewController {
         return nil
     }
 
+    /// The row a control is in: the view, among those of the box, that holds it and its label.
+    private func row(of control: NSView) -> NSView? {
+        guard let content = DistanceOptionsBox.contentView else { return nil }
+        var view: NSView? = control
+        while let current = view, current.superview !== content { view = current.superview }
+        return view
+    }
+
+    /// Show only the settings that are the tool's to set. A Distance Matrix tool sets how the
+    /// distances are worked out; a Criterion tool that comes after one sets how a tree is judged
+    /// by them, and has no settings for the distances themselves. (A row that is hidden is
+    /// given no room: the rows are one under the other, each a fixed way below the last.)
     func enableSettingsOfThePart() {
         let part = self.part
         let own = PaupOptions.distanceKeys(of: part)
+        guard part != .all, let content = DistanceOptionsBox.contentView else { return }
         func visit(_ view: NSView) {
             if let control = view as? NSControl, !(view is NSTextField) || (view as? NSTextField)?.isEditable == true,
-               let name = PaupDistanceOptionsViewController.settingName(of: control) {
-                control.isEnabled = own.contains(name)
-                control.toolTip = own.contains(name) ? nil
-                    : part == .measure ? "This is set in an Assumptions tool that uses the distance criterion."
-                    : "This is set in the Distance Matrix tool before this one."
+               let name = PaupDistanceOptionsViewController.settingName(of: control), !own.contains(name),
+               let row = row(of: control), !row.isHidden || hiddenForPart.contains(ObjectIdentifier(row)) {
+                hide(row, in: content)
             }
             for sub in view.subviews { visit(sub) }
         }
-        visit(view)
+        // (rows the settings themselves hide, such as the shape of equal rates, are hidden already)
+        for row in content.subviews where row.isHidden { hide(row, in: content) }
+        visit(content)
+        DistanceOptionsBox.title = part == .tree ? "Distance Criterion Options (the distances are set in the Distance Matrix tool)"
+                                                 : "Distance Options (how a tree is judged is set in a Criterion tool)"
+        DistanceOptionsBox.removeConstraint(BoxHeightConstraint)
+        addHeightConstraintToBox()
+        preferredContentSize = NSSize(width: 450, height: view.fittingSize.height)
     }
-    
+
+    /// The rows that are hidden because their settings are not the tool's to set.
+    private(set) var hiddenForPart = Set<ObjectIdentifier>()
+
+    private func hide(_ row: NSView, in content: NSView) {
+        hiddenForPart.insert(ObjectIdentifier(row))
+        row.isHidden = true
+        let height = row.frame.height > 0 ? row.frame.height : row.fittingSize.height
+        for constraint in content.constraints where constraint.firstItem === row && constraint.firstAttribute == .top {
+            constraint.constant = -height
+        }
+    }
+
+    /// The names of the settings that can be seen and set.
+    var visibleSettings: Set<String> {
+        var names = Set<String>()
+        func visit(_ view: NSView) {
+            guard !view.isHidden else { return }
+            if let control = view as? NSControl, let name = PaupDistanceOptionsViewController.settingName(of: control) { names.insert(name) }
+            for sub in view.subviews { visit(sub) }
+        }
+        visit(view)
+        return names
+    }
+
     @IBAction func selectDistance(_ sender: NSPopUpButton) {
         let isGammaRates = options?.dsRates == PaupOptions.DSRates.gamma.rawValue
         switch sender.indexOfSelectedItem {

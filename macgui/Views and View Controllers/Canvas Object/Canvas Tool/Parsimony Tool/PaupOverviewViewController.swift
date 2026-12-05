@@ -134,9 +134,9 @@ class PaupOverviewViewController: NSViewController {
                 : "No Distance Matrix tool is before this one. Join the yellow outlet of one to the yellow inlet of this tool."
         }
         guard let criterion = tool.criterion else {
-            return "No Assumptions tool is before this one. Join the yellow outlet of one to the yellow inlet of this tool."
+            return "No Criterion tool is before this one. Join the yellow outlet of one to the yellow inlet of this tool."
         }
-        return "Criterion: \(PaupOptions.getCriteria()[min(max(criterion, 0), 2)]), as the Assumptions tool before this one sets it."
+        return "Criterion: \(PaupOptions.getCriteria()[min(max(criterion, 0), 2)]), as the Criterion tool before this one sets it."
     }
 
     /// A Tree Search tool chooses among the three searches. A tool of another task does the
