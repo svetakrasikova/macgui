@@ -43,6 +43,9 @@ class PaupDistanceOptionsViewController: NSViewController {
     
     override func viewWillAppear() {
         super.viewWillAppear()
+        // (before the page is seen: the settings that are not the tool's are never shown)
+        if options == nil { options = paupToolOfWindow?.options }
+        enableSettingsOfThePart()
         let fittingSize =  self.view.fittingSize
         preferredContentSize =  NSSize(width: 450, height: fittingSize.height)
     }
@@ -58,7 +61,7 @@ class PaupDistanceOptionsViewController: NSViewController {
 
     /// The part of the distance settings that is the tool's to set: the others are not shown.
     var part: PaupOptions.DistancePart {
-        return ((view.window?.windowController as? TablessWindowController)?.tool as? Parsimony)?.distancePart ?? .all
+        return paupToolOfWindow?.distancePart ?? .all
     }
 
     /// The name of the setting a control shows, as the options hold it.
@@ -201,4 +204,16 @@ class PaupDistanceOptionsViewController: NSViewController {
     }
     
     
+}
+
+extension NSViewController {
+
+    /// The PAUP* Tool whose window this page is in. (A page that is about to be shown is not
+    /// in the window yet: the window is then that of the page at the top, which holds it.)
+    var paupToolOfWindow: Parsimony? {
+        var top: NSViewController = self
+        while let parent = top.parent { top = parent }
+        let window = (isViewLoaded ? view.window : nil) ?? (top.isViewLoaded ? top.view.window : nil)
+        return (window?.windowController as? TablessWindowController)?.tool as? Parsimony
+    }
 }

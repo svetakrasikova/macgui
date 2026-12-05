@@ -57,6 +57,8 @@ extension ToolObject {
                     if !search.earlierTools.contains(where: { $0.task == .distanceMatrix }) {
                         return locked + ["No Distance Matrix tool is before it. Join the yellow outlet of a Distance Matrix tool to its yellow inlet."]
                     }
+                } else if search.lacksDistances {
+                    return locked + ["The distance criterion judges trees by the distances of a Distance Matrix tool, and none is before this tool. Join the yellow outlet of a Distance Matrix tool to its yellow inlet."]
                 } else if let task = search.task, task.makesTrees, search.assumptionsTool == nil {
                     return locked + ["No PAUP* Tool that sets the criterion is before it. Join the yellow outlet of a Criterion tool to its yellow inlet."]
                 }

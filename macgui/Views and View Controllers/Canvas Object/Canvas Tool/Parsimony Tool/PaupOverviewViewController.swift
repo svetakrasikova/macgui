@@ -389,7 +389,15 @@ extension PaupOverviewViewController: SummaryViewControllerDelegate {
     }
     
     func distancePart() -> PaupOptions.DistancePart {
-        return ((view.window?.windowController as? TablessWindowController)?.tool as? Parsimony)?.distancePart ?? .all
+        return paupToolOfWindow?.distancePart ?? .all
+    }
+
+    /// A Criterion tool that comes after a Distance Matrix tool says whose the distances are.
+    func distanceNote() -> String? {
+        guard let tool = paupToolOfWindow, tool.distancePart == .tree else { return nil }
+        guard let distances = tool.distanceMatrixTool else { return "Distances: those of a Distance Matrix tool (none is before this tool)" }
+        let measure = String(describing: PaupOptions.DSDistance(rawValue: distances.options.dsDistance) ?? .JC)
+        return "Distances: \(measure) (set in the Distance Matrix tool)"
     }
 
     func getSummaryData() -> Any? {

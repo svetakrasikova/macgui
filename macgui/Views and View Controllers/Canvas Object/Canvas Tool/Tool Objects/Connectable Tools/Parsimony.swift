@@ -177,6 +177,27 @@ class Parsimony: DataTool, ResolveStateOnExecution {
         }
         setTask(method == .neighborJoining ? .neighborJoining : method == .score ? .evaluate : .search)
         if let joined = Connection(to: self, from: assumptions, type: .paupSession) { analysis.arrows.append(joined) }
+
+        // The distance criterion judges trees by the distances of a Distance Matrix tool: a tool
+        // that used that criterion gets one before its Criterion tool, with its distance settings.
+        if assumptions.task == .assumptions && options.criterion == PaupOptions.Criteria.distance.rawValue {
+            let distances = Parsimony(frameOnCanvas: assumptions.frameOnCanvas.offsetBy(dx: -size.width * 1.6, dy: 0), analysis: analysis)
+            if let copy = try? NSKeyedArchiver.archivedData(withRootObject: options, requiringSecureCoding: false),
+               let copied = try? NSKeyedUnarchiver.unarchiveTopLevelObjectWithData(copy) as? PaupOptions {
+                distances.options = copied
+            }
+            for arrow in analysis.arrows where arrow.to === assumptions && (arrow.type == .alignedData || arrow.type == .paupSession) {
+                arrow.to = distances
+            }
+            if let place = analysis.tools.firstIndex(where: { $0 === assumptions }) { analysis.tools.insert(distances, at: place) }
+            distances.alignedDataMatrices = assumptions.alignedDataMatrices
+            distances.unalignedDataMatrices = assumptions.unalignedDataMatrices
+            assumptions.alignedDataMatrices = []
+            assumptions.unalignedDataMatrices = []
+            distances.setTask(.distanceMatrix)
+            assumptions.setTask(.assumptions)       // (its connectors, by the arrows it now has)
+            if let joined = Connection(to: assumptions, from: distances, type: .paupSession) { analysis.arrows.append(joined) }
+        }
         return assumptions
     }
 
@@ -343,12 +364,23 @@ class Parsimony: DataTool, ResolveStateOnExecution {
     }
 
     /// The part of the distance settings that is this tool's to set. A Distance Matrix tool
-    /// sets how the distances are calculated. An Assumptions tool sets how a tree is judged by
-    /// them, and how they are calculated too, unless a Distance Matrix tool before it does.
+    /// sets how the distances are calculated, and no other tool does. A Criterion tool sets
+    /// how a tree is judged by them. (The tool of an older document that was not divided sets both.)
     var distancePart: PaupOptions.DistancePart {
         if task == .distanceMatrix { return .measure }
-        if task == .assumptions && earlierTools.contains(where: { $0.task == .distanceMatrix }) { return .tree }
+        if task == .assumptions { return .tree }
         return .all
+    }
+
+    /// The Distance Matrix tool whose distances PAUP* holds when it comes to this tool.
+    var distanceMatrixTool: Parsimony? {
+        return earlierTools.last { $0.task == .distanceMatrix }
+    }
+
+    /// Whether the tool sets the distance criterion with no distances to judge trees by: the
+    /// distances are those of a Distance Matrix tool before it in the session.
+    var lacksDistances: Bool {
+        return task == .assumptions && options.criterion == PaupOptions.Criteria.distance.rawValue && distanceMatrixTool == nil
     }
 
     /// The criterion PAUP* works by when it does what this tool asks, if one is set.

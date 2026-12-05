@@ -1681,11 +1681,43 @@ class ReadTreeTests: XCTestCase {
         XCTAssertEqual(lines.filter { $0.hasPrefix("set ") }.map { $0.hasSuffix("Criterion=distance;") }, [false, true], script)
         XCTAssertEqual(lines.filter { $0.hasPrefix("Savetrees ") }.count, 2, script)
 
-        // an Assumptions tool with no Distance Matrix tool before it sets all of the distance settings
+        // a Criterion tool never sets how the distances are calculated: with the distance criterion
+        // and no Distance Matrix tool before it, it is not ready
         let alone = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .assumptions)
+        analysis.tools.append(alone)
+        XCTAssertFalse(alone.lacksDistances, "parsimony needs no distances")
         alone.options.criterion = PaupOptions.Criteria.distance.rawValue
-        XCTAssertEqual(alone.distancePart, .all)
-        XCTAssertEqual(alone.options.methodsAssumptionsString(after: [], distancePart: alone.distancePart), alone.options.dsetString())
+        XCTAssertEqual(alone.distancePart, .tree)
+        XCTAssertFalse(alone.options.methodsAssumptionsString(after: [], distancePart: alone.distancePart).contains("distance="))
+        XCTAssertTrue(alone.lacksDistances)
+        XCTAssertTrue(alone.unresolvedReasons.contains { $0.contains("the distances of a Distance Matrix tool") }, "\(alone.unresolvedReasons)")
+        XCTAssertFalse(assumptions.lacksDistances)
+    }
+
+    /// The tool of an older document that searched with the distance criterion is divided into
+    /// a Distance Matrix tool, a Criterion tool and a Tree Search tool.
+    func testAnOlderToolOfTheDistanceCriterionGetsADistanceMatrixTool() throws {
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let data = ReadData(frameOnCanvas: frame, analysis: analysis)
+        let search = Parsimony.combined(frameOnCanvas: NSRect(x: 400, y: 100, width: 50, height: 50), analysis: analysis)
+        analysis.tools = [data, search]
+        data.alignedDataMatrices = try data.readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: data, type: .alignedData)))
+        search.options.criterion = PaupOptions.Criteria.distance.rawValue
+        search.options.dsDistance = PaupOptions.DSDistance.HKY85.rawValue
+
+        XCTAssertTrue(analysis.dividePaupToolsOfAnOlderDocument())
+        let session = search.session
+        XCTAssertEqual(session.map { $0.task }, [.distanceMatrix, .assumptions, .search])
+        XCTAssertEqual(session[0].options.dsDistance, PaupOptions.DSDistance.HKY85.rawValue)
+        XCTAssertEqual(session[1].options.criterion, PaupOptions.Criteria.distance.rawValue)
+        XCTAssertEqual(session[1].distancePart, .tree)
+        XCTAssertFalse(session[1].lacksDistances)
+        XCTAssertTrue(analysis.arrows.contains { $0.from === data && $0.to === session[0] && $0.type == .alignedData })
+        XCTAssertFalse(analysis.arrows.contains { $0.from === data && $0.to !== session[0] })
+        XCTAssertGreaterThan(session[0].alignedDataMatrices.count, 0)
+        XCTAssertEqual(session.flatMap { $0.unresolvedReasons }.filter { !$0.hasPrefix("The tool is locked.") }, [])
     }
 
     /// Read Data, Distance Matrix, Neighbor Joining, Tree Set: the analysis is run. The
@@ -2054,11 +2086,52 @@ class ReadTreeTests: XCTestCase {
         let ofDistances = try settings(of: distances)
         XCTAssertEqual(ofDistances.shown.intersection(tree), [])
         XCTAssertTrue(ofDistances.shown.contains("dsDistance"))
-        let ofBoth = try settings(of: alone)
-        XCTAssertTrue(ofBoth.shown.contains("dsDistance"))
-        XCTAssertTrue(ofBoth.shown.contains("dsObjective"))
-        XCTAssertEqual(ofBoth.title, "Distance Options")
+        // a Criterion tool that no Distance Matrix tool is before shows the same: never the distances
+        let ofAlone = try settings(of: alone)
+        XCTAssertEqual(ofAlone.shown.intersection(measure), [])
+        XCTAssertTrue(ofAlone.shown.contains("dsObjective"))
+        XCTAssertEqual(ofAlone.title, afterDistances.title)
         XCTAssertTrue(Connector.toolTip(type: .paupSession, isOutlet: true).contains("the criterion and its settings"))
+    }
+
+    /// The summary of the settings of a Criterion tool that comes after a Distance Matrix tool
+    /// has only what is the tool's to set: not the distances, which are the other tool's.
+    func testTheSummaryOfACriterionToolLeavesOutTheDistancesOfTheDistanceMatrixTool() throws {
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let distances = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .distanceMatrix)
+        let criterion = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .assumptions)
+        let search = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .search)
+        analysis.tools = [distances, criterion, search]
+        analysis.arrows.append(try XCTUnwrap(Connection(to: criterion, from: distances, type: .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: criterion, type: .paupSession)))
+        distances.options.dsDistance = PaupOptions.DSDistance.JC.rawValue
+        criterion.options.criterion = PaupOptions.Criteria.distance.rawValue
+        XCTAssertEqual(criterion.distancePart, .tree)
+
+        // the window, as the information button of the tool opens it
+        let controller = try XCTUnwrap(NSStoryboard.loadVC(.canvasTool) as? CanvasToolViewController)
+        controller.tool = criterion
+        _ = controller.view
+        let window = controller.parsimonyWindowController
+        window.showWindow(nil)
+        defer { window.close() }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        var waiting: [NSViewController] = window.contentViewController.map { [$0] } ?? []
+        var summaries: [SummaryViewConroller] = []
+        while !waiting.isEmpty {
+            let page = waiting.removeFirst()
+            if let summary = page as? SummaryViewConroller, summary.isViewLoaded, summary.view.window != nil { summaries.append(summary) }
+            waiting += page.children
+        }
+        func labels(_ view: NSView) -> [String] {
+            return ((view as? NSTextField).map { [$0.stringValue] } ?? []) + view.subviews.flatMap { labels($0) }
+        }
+        let shown = summaries.flatMap { labels($0.view) }.filter { !$0.isEmpty }
+        XCTAssertTrue(shown.contains { $0.hasPrefix("Objective:") }, "\(shown)")
+        XCTAssertFalse(shown.contains { $0.hasPrefix("Distance:") }, "\(shown)")
+        XCTAssertFalse(shown.contains { $0.hasPrefix("Rates:") }, "\(shown)")
+        XCTAssertTrue(shown.contains { $0.contains("JC") && $0.contains("Distance Matrix tool") }, "the distances are said to be those of the other tool: \(shown)")
     }
 
     /// The button that goes back to the overview is there only while a page of settings is open.

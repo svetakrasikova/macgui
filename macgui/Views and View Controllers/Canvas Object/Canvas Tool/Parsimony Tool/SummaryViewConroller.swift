@@ -53,7 +53,7 @@ class SummaryViewConroller: NSViewController {
             case .branchAndBoundSearch: return options.branchAndBoundSearchSummary()
             case .exhaustiveSearch: return options.exhaustiveSearchSummary()
             case .likelihood: return options.likelihoodSummary()
-            case .distance: return options.distanceSummary(part: delegate?.distancePart() ?? .all)
+            case .distance: return options.distanceSummary(part: delegate?.distancePart() ?? .all) + (delegate?.distanceNote().map { [$0] } ?? [])
             case .parsimony: return options.parsimonySummary()
             case .task: return options.taskSummary()
             default: break
@@ -150,9 +150,15 @@ extension SummaryViewConroller {
 protocol SummaryViewControllerDelegate: AnyObject {
     func summaryType() -> SummaryType
     func getSummaryData() -> Any?
+    // (requirements of the protocol, so that what the delegate says is what is used: a method
+    // that is only in the extension below is not looked up in the delegate)
+    func distancePart() -> PaupOptions.DistancePart
+    func distanceNote() -> String?
 }
 
 extension SummaryViewControllerDelegate {
     /// The part of the distance settings that is shown: all of them, unless the tool sets a part.
     func distancePart() -> PaupOptions.DistancePart { return .all }
+    /// What is said of the distance settings that are another tool's, under those that are shown.
+    func distanceNote() -> String? { return nil }
 }
