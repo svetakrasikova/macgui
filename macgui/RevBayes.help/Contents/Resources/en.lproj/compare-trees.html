@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Compare Trees Tool</title>
+<meta name="robots" content="index, anchors">
+<meta name="description" content="The Compare Trees Tool measures how different trees are from one another.">
+<meta name="keywords" content="compare trees, tree distance, Robinson-Foulds, RF distance, symmetric difference, topology, partition metric">
+<link rel="stylesheet" href="help.css">
+</head>
+<body>
+<a name="compare-trees"></a>
+<div class="nav"><a href="index.html">RevBayes Help</a> &rsaquo; Compare Trees Tool</div>
+<h1>Compare Trees Tool</h1>
+<p class="lead">This tool tells you how different trees are from one another. For example, you can compare the neighbor-joining tree with the maximum likelihood tree for the same data, or the trees found by two different programs.</p>
+<p>Connect the red outlet of any tool that has trees to the red inlet of this tool. You can connect as many tools as you like to the one inlet. The Read Tree, Tree Set, Tree Set Summary and PAUP* tools all have red outlets. Press the <b>i</b> button or the magnifying glass on the tool to open its window. The tool does not need PAUP* or RevBayes, and the analysis does not have to be run again to see the distances.</p>
+
+<h2>The window</h2>
+<p>The settings are at the top of the window. Choose the kind of distance from the <b>Distance</b> menu. A short description of that distance is written under the menu.</p>
+<p>The table has one row and one column for each tree. The trees are numbered, and the name next to the number tells you which tool the tree came from. The number where a row and a column meet is the distance between those two trees. Rest the pointer on a number to see which two trees it is for, and the largest distance that two trees with those taxa can have.</p>
+<p>To see where two trees differ, select the two trees in the table. (Hold down the Command key when you click the second tree.) The groups of taxa that are in one tree but not in the other are listed under the table.</p>
+<p>Press <b>Copy</b> to copy the table, or <b>Export</b> to save it as a text file with tabs between the columns.</p>
+
+<h2>The distances</h2>
+<dl>
+<dt>Robinson&ndash;Foulds</dt>
+<dd>Every branch inside a tree divides the taxa into two groups. The Robinson&ndash;Foulds distance is the number of such groups that are in one tree but not in the other. Two trees with the same branching pattern have a distance of 0. The branch lengths are not used.</dd>
+</dl>
+
+<h2>Rooted trees</h2>
+<p>Normally the trees are compared as unrooted trees, and the position of the root makes no difference to the distance. Check <b>Take the trees as rooted</b> if the position of the root matters, as it does for trees with a clock. The groups are then the taxa that descend from each branch.</p>
+
+<h2>Things to remember</h2>
+<ul>
+<li>Two trees can only be compared if they have the same taxa. A dash is shown instead of a distance for two trees that have different taxa.</li>
+<li>A Tree Set tool gives every tree it holds. No more than 200 trees are compared. If more are connected, only the first 200 are used, and the window tells you how many were left out.</li>
+<li>A Tree Set Summary tool gives its one summary tree.</li>
+</ul>
+</body>
+</html>

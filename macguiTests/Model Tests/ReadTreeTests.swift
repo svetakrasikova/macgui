@@ -1808,6 +1808,7 @@ class ReadTreeTests: XCTestCase {
         _ = controller.view
         controller.updateTaskOfPaupTool()
         let menu = try XCTUnwrap(controller.view.menu)
+        XCTAssertTrue(controller.imageView.menu === menu, "a click on the icon itself gives the menu")
         controller.menuNeedsUpdate(menu)
         XCTAssertEqual(menu.items.map { $0.title }, ["Change Task"] + PaupTask.offered.map { $0.title })
         XCTAssertEqual(menu.items.filter { $0.state == .on }.map { $0.title }, ["Assumptions"])
@@ -1829,6 +1830,89 @@ class ReadTreeTests: XCTestCase {
         XCTAssertEqual(menu.items.last?.title, "Remove the arrows of the tool to change its task")
         controller.paupTaskChosen(try XCTUnwrap(menu.items.first { $0.title == "Tree Search" }))
         XCTAssertEqual(tool.task, .assumptions)
+    }
+
+    // MARK: - Compare Trees
+
+    /// The Robinson-Foulds distance is the number of groups in one tree and not in the other.
+    func testTheRobinsonFouldsDistanceCountsTheGroupsThatDiffer() throws {
+        func entry(_ label: String, _ newick: String) throws -> TreeComparison.Entry {
+            return TreeComparison.Entry(label: label, tree: try XCTUnwrap(TreeFileReader.trees(in: newick).first, newick))
+        }
+        let first = try entry("first", "(((A,B),C),(D,E),F);")
+        let same = try entry("same", "(F,(E,D),(C,(B,A)));")              // the same tree, written another way
+        let near = try entry("near", "(((A,C),B),(D,E),F);")              // AB is now AC
+        let far = try entry("far", "(((A,D),E),(B,F),C);")
+        let other = try entry("other", "((A,B),(C,D));")                   // on other taxa
+        let comparison = TreeComparison(entries: [first, same, near, far, other], measure: .robinsonFoulds, rooted: false)
+        XCTAssertEqual(comparison.distances[0][0], 0)
+        XCTAssertEqual(comparison.distances[0][1], 0, "how a tree is written makes no difference")
+        XCTAssertEqual(comparison.distances[0][2], 2)
+        XCTAssertEqual(comparison.distances[2][0], 2)
+        XCTAssertEqual(comparison.distances[0][3], 6, "no group in common: three of each")
+        XCTAssertEqual(comparison.largest[0], 6)
+        XCTAssertNil(comparison.distances[0][4])
+        XCTAssertTrue(comparison.lines.contains { $0.contains("different taxa") })
+        XCTAssertEqual(comparison.headline, "5 trees, compared by the Robinson–Foulds distance.")
+        let difference = comparison.disagreement(0, 2)
+        XCTAssertTrue(difference.contains("Groups of first that near has not:\n    (A, B)"), difference)
+        XCTAssertTrue(difference.contains("Groups of near that first has not:\n    (A, C)"), difference)
+        XCTAssertEqual(comparison.disagreement(0, 1), "first and same have the same groups of taxa.")
+        XCTAssertTrue(comparison.text.contains("first\t0\t0\t2\t6\t\n"), comparison.text)
+
+        // as rooted trees, where the root is counts
+        let rootedOne = try entry("one", "((A,B),(C,D));"), rootedTwo = try entry("two", "(A,(B,(C,D)));")
+        XCTAssertEqual(TreeComparison(entries: [rootedOne, rootedTwo], measure: .robinsonFoulds, rooted: false).distances[0][1], 0)
+        XCTAssertEqual(TreeComparison(entries: [rootedOne, rootedTwo], measure: .robinsonFoulds, rooted: true).distances[0][1], 2)
+    }
+
+    /// The tool compares the trees of every tool joined to its inlet, and is saved with its settings.
+    func testTheCompareTreesToolComparesTheTreesOfTheToolsJoinedToIt() throws {
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let one = ReadTree(frameOnCanvas: frame, analysis: analysis)
+        let two = ReadTree(frameOnCanvas: frame, analysis: analysis)
+        try one.read(try file("one.nex", ReadTreeTests.nexus))
+        try two.read(try file("two.tre", "(((Human,Gorilla),Chimp),Orangutan,'Hylobates lar');"))
+        let compare = CompareTrees(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [one, two, compare]
+        XCTAssertEqual(compare.unresolvedReasons, ["No tool with trees is connected to its inlet."])
+        XCTAssertFalse(compare.hasTrees)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: compare, from: one, type: .treedata)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: compare, from: two, type: .treedata)))
+        XCTAssertEqual(compare.unresolvedReasons, [])
+        XCTAssertTrue(compare.hasTrees)
+        let comparison = compare.compare()
+        XCTAssertEqual(comparison.labels, ["Read Tree 1, tree 1", "Read Tree 1, tree 2", "Read Tree 2"])
+        XCTAssertEqual(comparison.distances.count, 3)
+        XCTAssertNotNil(comparison.distances[0][2], "\(compare.entries().entries.map { $0.tree.tSequence.filter { $0.isLeaf }.map { $0.name }.sorted() })")
+
+        // the window: the measures in a menu, a column for each tree, and where two trees differ
+        let window = CompareTreesWindowController(tool: compare)
+        defer { window.close() }
+        XCTAssertEqual(window.measurePopUp.itemTitles, TreeDistanceMeasure.allCases.map { $0.title })
+        XCTAssertEqual(window.table.tableColumns.map { $0.title }, ["Tree", "1", "2", "3"])
+        XCTAssertEqual(window.table.numberOfRows, 3)
+        XCTAssertEqual(window.differenceLabel.stringValue, CompareTreesWindowController.selectTwo)
+        window.table.selectRowIndexes([0, 2], byExtendingSelection: false)
+        window.tableViewSelectionDidChange(Notification(name: NSTableView.selectionDidChangeNotification))
+        XCTAssertEqual(window.differenceLabel.stringValue, comparison.disagreement(0, 2))
+        window.rootedCheckbox.state = .on
+        window.settingChanged(nil)
+        XCTAssertTrue(compare.rooted)
+        XCTAssertTrue(window.headlineLabel.stringValue.hasSuffix("as rooted trees."), window.headlineLabel.stringValue)
+
+        // saved and read again
+        let data = try NSKeyedArchiver.archivedData(withRootObject: compare, requiringSecureCoding: false)
+        let unarchiver = try NSKeyedUnarchiver(forReadingFrom: data)
+        unarchiver.requiresSecureCoding = false
+        let read = try XCTUnwrap(unarchiver.decodeObject(forKey: NSKeyedArchiveRootObjectKey) as? CompareTrees)
+        keptAnalyses.append(read.analysis)
+        XCTAssertTrue(read.rooted)
+        XCTAssertEqual(read.measure, .robinsonFoulds)
+        XCTAssertEqual(read.inlets.map { $0.type }, [.treedata])
+        XCTAssertEqual(read.descriptiveName, "Compare Trees Tool")
+        XCTAssertNotNil(NSImage(named: read.name))
     }
 
     /// The button that goes back to the overview is there only while a page of settings is open.

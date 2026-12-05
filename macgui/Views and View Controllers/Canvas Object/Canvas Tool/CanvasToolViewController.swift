@@ -43,6 +43,9 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
             menu.autoenablesItems = false
             menu.delegate = self
             view.menu = menu
+            // (the icon covers the tool: the menu is its menu too, so that a click on it need
+            // not be passed on to the view under it)
+            imageView?.menu = menu
         }
         let task = "\(PaupTaskIcon.imageName(for: search) ?? PaupTaskIcon.symbolName(for: search) ?? "") \(PaupTaskIcon.caption(for: search))"
         guard task != drawnTask else { return }
@@ -187,6 +190,16 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
             _diagnosisWindowController = DiagnosisWindowController(tool: diagnose)
         }
         return _diagnosisWindowController
+    }
+
+    private var _compareTreesWindowController: CompareTreesWindowController? = nil
+
+    /// The window of a Compare Trees tool: the distances between its trees.
+    var compareTreesWindowController: CompareTreesWindowController? {
+        if _compareTreesWindowController == nil, let compare = self.tool as? CompareTrees {
+            _compareTreesWindowController = CompareTreesWindowController(tool: compare)
+        }
+        return _compareTreesWindowController
     }
 
     /// The window that shows the consensus tree of a Tree Set Summary tool.
@@ -510,6 +523,8 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
             return !summary.trees.isEmpty || summary.kind.isOfStates
         case let diagnose as Diagnose:
             return diagnose.hasSamples
+        case let compare as CompareTrees:
+            return compare.hasTrees
         case let taxa as ReadTaxa:
             return !taxa.taxa.isEmpty
         case let tool as DataTool:
@@ -713,6 +728,9 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
                     (tool as? Concatenate)?.editSettings(in: view.window)
                 case .numbersetdiagnose?, .treesetdiagnose?:
                     (tool as? Diagnose)?.editSettings(in: view.window)
+                case .treecompare?:
+                    // (the settings of the tool are in its window, above the distances)
+                    compareTreesWindowController?.showWindow(self)
                 case .simulate?:
                     (tool as? Simulate)?.editSettings(in: view.window)
                 default:
@@ -746,6 +764,10 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
         }
         if self.tool is Diagnose {
             diagnosisWindowController?.showWindow(self)
+            return
+        }
+        if self.tool is CompareTrees {
+            compareTreesWindowController?.showWindow(self)
             return
         }
         if let taxa = self.tool as? ReadTaxa {
