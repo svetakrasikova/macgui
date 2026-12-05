@@ -59,6 +59,10 @@ class ToolTipViewController: NSViewController {
                                                selector: #selector(checkConnectionStatus(notification:)),
                                                name: .didConnectTools,
                                                object: nil)
+        // (the name of a PAUP* Tool has what the tool does on the lines under it)
+        self.toolNameLabel.maximumNumberOfLines = 0
+        self.toolNameLabel.cell?.wraps = true
+        self.toolNameLabel.cell?.usesSingleLineMode = false
         self.toolNameLabel.stringValue = delegate?.getDescriptiveToolName() ?? "Unnamed Tool"
         setDataObserver()
         setDataCountLabel()
@@ -66,6 +70,16 @@ class ToolTipViewController: NSViewController {
         preferredContentSize = view.fittingSize
     }
     
+    /// What a PAUP* Tool does can change after the tool tip is made: it is written anew each
+    /// time the tool tip is shown.
+    override func viewWillAppear() {
+        super.viewWillAppear()
+        let name = delegate?.getDescriptiveToolName() ?? "Unnamed Tool"
+        guard name != toolNameLabel.stringValue else { return }
+        toolNameLabel.stringValue = name
+        preferredContentSize = view.fittingSize
+    }
+
     @objc func checkConnectionStatus(notification: Notification) {
         guard let delegate = delegate as? CanvasObjectViewController else { return }
         if let connectable = delegate.tool as? Connectable {

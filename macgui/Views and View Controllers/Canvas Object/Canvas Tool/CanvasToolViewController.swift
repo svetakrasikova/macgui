@@ -30,39 +30,25 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
         return plain
     }
 
-    /// What is written under a PAUP* Tool: its task, and its criterion.
-    private(set) var taskCaption: NSTextField?
-
     /// What the tool was last drawn for: its task and its criterion.
     private var drawnTask: String?
 
-    /// Draw a PAUP* Tool anew if what it does has changed: the mark on its icon, and its caption.
+    /// Draw a PAUP* Tool anew if what it does has changed. (What the tool does is said in its
+    /// tool tip: see `PaupTaskIcon.toolTip(for:)`.)
     func updateTaskOfPaupTool() {
         guard isViewLoaded, let search = tool as? Parsimony else { return }
-        let caption = PaupTaskIcon.caption(for: search)
-        let task = "\(PaupTaskIcon.imageName(for: search) ?? PaupTaskIcon.symbolName(for: search) ?? "") \(caption)"
-        if taskCaption == nil {
-            let label = NSTextField(labelWithString: "")
-            label.font = NSFont.systemFont(ofSize: 10)
-            label.textColor = .secondaryLabelColor
-            label.alignment = .center
-            label.lineBreakMode = .byTruncatingTail
-            // (the task on one line, the criterion on the next: tools that are side by side stay apart)
-            label.maximumNumberOfLines = 2
-            let width: CGFloat = max(view.bounds.width + 50, 100), height: CGFloat = 26
-            // (under the tool, and wider than it: the view of a tool does not clip what is in it)
-            label.frame = NSRect(x: ((view.bounds.width - width) / 2).rounded(), y: view.isFlipped ? view.bounds.maxY + 1 : -height - 1, width: width, height: height)
-            label.autoresizingMask = [.minXMargin, .maxXMargin]
-            view.addSubview(label)
-            taskCaption = label
-        }
+        let task = "\(PaupTaskIcon.imageName(for: search) ?? PaupTaskIcon.symbolName(for: search) ?? "") \(PaupTaskIcon.caption(for: search))"
         guard task != drawnTask else { return }
         drawnTask = task
-        taskCaption?.stringValue = caption.replacingOccurrences(of: " (", with: "\n(")
         imageView?.image = image
-        imageView?.toolTip = "PAUP* Tool: " + caption
     }
-   
+
+    /// The tool tip of a PAUP* Tool says what the tool does.
+    override func getDescriptiveToolName() -> String {
+        if let search = tool as? Parsimony { return PaupTaskIcon.toolTip(for: search) }
+        return super.getDescriptiveToolName()
+    }
+
     var frame: NSRect {
         guard let tool = self.tool else {
                    return NSZeroRect

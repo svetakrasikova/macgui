@@ -558,15 +558,52 @@ enum PaupTaskIcon {
         }
     }
 
+    /// The tool tip of a tool: its task, and under it what the tool does in the session.
+    static func toolTip(for tool: Parsimony) -> String {
+        let names = ["parsimony", "distance", "likelihood"]
+        let criterion = tool.criterion.map { names[min(max($0, 0), 2)] }
+        let by = criterion.map { " by the \($0) criterion" } ?? ""
+        switch tool.task {
+        case nil:
+            if tool.isCombined { return "PAUP* Tool: " + caption(for: tool.options) }
+            return "PAUP* Tool: no task\nPress the i button to choose what the tool does."
+        case .assumptions?:
+            return "PAUP* Tool: Assumptions\nSets the criterion\(criterion.map { " (\($0))" } ?? "") and its settings\nfor the PAUP* tools after it."
+        case .distanceMatrix?:
+            let measure = String(describing: PaupOptions.DSDistance(rawValue: tool.options.dsDistance) ?? .JC)
+            return "PAUP* Tool: Distance Matrix\nCalculates the \(measure) distances between the sequences,\nfor the PAUP* tools after it."
+        case .neighborJoining?:
+            return "PAUP* Tool: Neighbor Joining\nMakes a tree by neighbor joining from the distances\nof the Distance Matrix tool before it."
+        case .evaluate?:
+            return "PAUP* Tool: Evaluate Trees\nScores the trees PAUP* holds\(by),\nand estimates the parameters that are set to Estimate."
+        case .search?:
+            let how: String
+            switch PaupOptions.SearchMethod(rawValue: tool.options.searchMethod) {
+            case .exhaustive?: how = "Looks at every tree for the best one"
+            case .branchAndBound?: how = "Finds the best tree by branch and bound"
+            default: how = "Looks for the best tree with a heuristic search"
+            }
+            return "PAUP* Tool: Tree Search\n\(how)\(by)."
+        }
+    }
+
     /// The name of the image that is the whole icon of a tool, for the tasks that have an image
-    /// of their own: Neighbor Joining, Distance Matrix, and Assumptions when the criterion is
-    /// parsimony. The other tasks have the icon of PAUP* with a mark on it.
+    /// of their own. A tool with no task has the icon of PAUP*, and a tool of an older document
+    /// that was not divided has that icon with a mark on it.
     static func imageName(for tool: Parsimony) -> String? {
         switch tool.task {
         case .neighborJoining?: return "paupneighborjoining"
         case .distanceMatrix?: return "paupdistance"
-        // (the assumptions of parsimony: the image that was the image of the PAUP* Tool)
-        case .assumptions? where tool.options.criterion == PaupOptions.Criteria.parsimony.rawValue: return "paupparsimony"
+        case .search?: return "paupsearch"
+        case .evaluate?: return "paupevaluate"
+        // (an Assumptions tool has the image of its criterion; that of parsimony is the image
+        // that was the image of the PAUP* Tool)
+        case .assumptions?:
+            switch PaupOptions.Criteria(rawValue: tool.options.criterion) {
+            case .distance?: return "paupdistancemethod"
+            case .likelihood?: return "paupml"
+            default: return "paupparsimony"
+            }
         default: return nil
         }
     }

@@ -1421,21 +1421,20 @@ class ReadTreeTests: XCTestCase {
         XCTAssertEqual(PaupTaskIcon.caption(for: tool), "Choose a task")
         XCTAssertNil(PaupTaskIcon.symbolName(for: tool))
         XCTAssertNil(PaupTaskIcon.imageName(for: tool))
-        // (Neighbor Joining and Distance Matrix have images of their own)
-        for (task, name) in [(PaupTask.neighborJoining, "paupneighborjoining"), (.distanceMatrix, "paupdistance")] {
+        // (each task has an image of its own)
+        for (task, name) in [(PaupTask.neighborJoining, "paupneighborjoining"), (.distanceMatrix, "paupdistance"), (.search, "paupsearch"), (.evaluate, "paupevaluate")] {
             let own = Parsimony(frameOnCanvas: frame, analysis: analysis, task: task)
             XCTAssertEqual(PaupTaskIcon.imageName(for: own), name)
             let image = try XCTUnwrap(NSImage(named: name), "the image \(name) is in the app")
             XCTAssertTrue(PaupTaskIcon.image(base: NSImage(size: NSSize(width: 8, height: 8)), tool: own) === image)
         }
-        XCTAssertNil(PaupTaskIcon.imageName(for: Parsimony(frameOnCanvas: frame, analysis: analysis, task: .search)))
-        // (Assumptions has the image that was the image of the PAUP* Tool, when the criterion is parsimony)
+        // (an Assumptions tool has the image of its criterion)
         let assumptions = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .assumptions)
-        assumptions.options.criterion = PaupOptions.Criteria.parsimony.rawValue
-        XCTAssertEqual(PaupTaskIcon.imageName(for: assumptions), "paupparsimony")
-        XCTAssertNotNil(NSImage(named: "paupparsimony"))
-        assumptions.options.criterion = PaupOptions.Criteria.likelihood.rawValue
-        XCTAssertNil(PaupTaskIcon.imageName(for: assumptions))
+        for (criterion, name) in [(PaupOptions.Criteria.parsimony, "paupparsimony"), (.distance, "paupdistancemethod"), (.likelihood, "paupml")] {
+            assumptions.options.criterion = criterion.rawValue
+            XCTAssertEqual(PaupTaskIcon.imageName(for: assumptions), name)
+            XCTAssertNotNil(NSImage(named: name), name)
+        }
         XCTAssertEqual(tool.unresolvedReasons, ["It has no task. Click its information button, and choose what the tool does."])
         XCTAssertEqual(PaupTask.offered.map { $0.title }, ["Assumptions", "Tree Search", "Distance Matrix", "Neighbor Joining", "Evaluate Trees"])
         // (a tool without a task is still one when its document is read again)
@@ -1792,6 +1791,27 @@ class ReadTreeTests: XCTestCase {
         XCTAssertEqual(try pages(.assumptions), ["Data", "PaupCriterion", "PaupOutput"])
         XCTAssertEqual(try pages(.search), ["PaupSearch", "PaupOutput"])
         XCTAssertEqual(try pages(nil), ["Data", "PaupCriterion", "PaupSearch", "PaupOutput"])
+    }
+
+    /// The button that goes back to the overview is there only while a page of settings is open.
+    func testTheBackButtonOfAPaupWindowIsOnlyOnThePagesOfSettings() throws {
+        let window = try XCTUnwrap(NSStoryboard.loadWC(StoryBoardName.paup) as? TablessWindowController)
+        _ = window.window
+        defer { window.close() }
+        let pages = try XCTUnwrap(window.contentVC)
+        let overview = try XCTUnwrap(pages.findTabIndexBy(identifierString: "Overview"))
+        pages.selectedTabViewItemIndex = overview
+        // (as the window is first shown, on the overview)
+        window.showWindow(nil)
+        let button = try XCTUnwrap(window.backButton)
+        XCTAssertEqual(button.toolTip, "Back to the overview")
+        XCTAssertTrue(button.isHidden, "nowhere to go back to on the overview")
+        let settings = try XCTUnwrap(pages.tabViewItems.indices.first { $0 != overview })
+        pages.selectedTabViewItemIndex = settings
+        XCTAssertFalse(button.isHidden)
+        window.switchToOverview(button)
+        XCTAssertEqual(pages.selectedTabViewItemIndex, overview)
+        XCTAssertTrue(button.isHidden)
     }
 
     /// Read Data, Assumptions, Tree Search, Tree Set: the analysis is run, the search tool
@@ -3813,6 +3833,26 @@ class ReadTreeTests: XCTestCase {
         XCTAssertTrue(mcmc.dataCountLabel.isHidden)
         XCTAssertFalse(mcmc.dataCountLabel.stringValue.contains("Trees"), mcmc.dataCountLabel.stringValue)
         XCTAssertEqual(mcmc.toolNameLabel.stringValue, "MCMC Tool")
+
+        // a PAUP* Tool says what its task is, and what the tool does; nothing is written under it
+        let paup = Parsimony(frameOnCanvas: frame, analysis: analysis)
+        let controller = try XCTUnwrap(NSStoryboard.loadVC(.canvasTool) as? CanvasToolViewController)
+        controller.tool = paup
+        _ = controller.view
+        let paupTip = try XCTUnwrap(NSStoryboard.loadVC(StoryBoardName.toolTip) as? ToolTipViewController)
+        paupTip.delegate = controller
+        _ = paupTip.view
+        XCTAssertEqual(paupTip.toolNameLabel.stringValue, "PAUP* Tool: no task\nPress the i button to choose what the tool does.")
+        paup.chooseTask(.distanceMatrix)
+        paupTip.viewWillAppear()
+        XCTAssertTrue(paupTip.toolNameLabel.stringValue.hasPrefix("PAUP* Tool: Distance Matrix\nCalculates the "), paupTip.toolNameLabel.stringValue)
+        XCTAssertGreaterThan(paupTip.preferredContentSize.height, mcmc.preferredContentSize.height, "the lines under the name are seen")
+        XCTAssertNil(controller.imageView.toolTip)
+        XCTAssertFalse(controller.view.subviews.contains { ($0 as? NSTextField)?.stringValue.contains("Distances") ?? false })
+        for task in PaupTask.offered {
+            let tool = Parsimony(frameOnCanvas: frame, analysis: analysis, task: task)
+            XCTAssertTrue(PaupTaskIcon.toolTip(for: tool).hasPrefix("PAUP* Tool: \(task.title)\n"), PaupTaskIcon.toolTip(for: tool))
+        }
 
         // a Read Tree tool and a Tree Set do keep them
         let reader = ReadTree(frameOnCanvas: frame, analysis: analysis)
