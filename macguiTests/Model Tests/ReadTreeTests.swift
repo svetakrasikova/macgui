@@ -1748,7 +1748,7 @@ class ReadTreeTests: XCTestCase {
         // with the distance criterion, the data of the tool are the distance matrix
         criterion.options.criterion = PaupOptions.Criteria.distance.rawValue
         distances.options.dsDistance = PaupOptions.DSDistance.JC.rawValue
-        XCTAssertEqual(PaupDataViewController.text(for: criterion), "The trees are judged by the distance matrix (JC distances between the taxa of \(line)) of the Distance Matrix tool found upstream of this tool.")
+        XCTAssertEqual(PaupDataViewController.text(for: criterion), "The score for each tree is calculated from the distance matrix contained in the upstream Distance Matrix Tool.")
         let lone = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .assumptions)
         lone.options.criterion = PaupOptions.Criteria.distance.rawValue
         XCTAssertTrue(PaupDataViewController.text(for: lone).contains("no Distance Matrix tool is upstream of this tool"))

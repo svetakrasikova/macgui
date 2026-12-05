@@ -445,12 +445,10 @@ class PaupDataViewController: NSViewController {
         let isFirst = tool.session.first === tool
         // the distance criterion works on distances: its data are the distance matrix, not the alignment
         if tool.task == .assumptions && tool.options.criterion == PaupOptions.Criteria.distance.rawValue {
-            guard let distances = tool.distanceMatrixTool else {
+            guard tool.distanceMatrixTool != nil else {
                 return "The distance criterion judges trees by a distance matrix, and no Distance Matrix tool is upstream of this tool. Join the yellow outlet of a Distance Matrix tool to the yellow inlet of this tool."
             }
-            let measure = String(describing: PaupOptions.DSDistance(rawValue: distances.options.dsDistance) ?? .JC)
-            let of = lines.count == 1 ? " between the taxa of \(lines[0])" : ""
-            return "The trees are judged by the distance matrix (\(measure) distances\(of)) of the Distance Matrix tool found upstream of this tool."
+            return "The score for each tree is calculated from the distance matrix contained in the upstream Distance Matrix Tool."
         }
         if lines.isEmpty {
             return isFirst
