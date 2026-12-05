@@ -558,8 +558,22 @@ enum PaupTaskIcon {
         }
     }
 
+    /// The name of the image that is the whole icon of a tool, for the tasks that have an image
+    /// of their own: Neighbor Joining, Distance Matrix, and Assumptions when the criterion is
+    /// parsimony. The other tasks have the icon of PAUP* with a mark on it.
+    static func imageName(for tool: Parsimony) -> String? {
+        switch tool.task {
+        case .neighborJoining?: return "paupneighborjoining"
+        case .distanceMatrix?: return "paupdistance"
+        // (the assumptions of parsimony: the image that was the image of the PAUP* Tool)
+        case .assumptions? where tool.options.criterion == PaupOptions.Criteria.parsimony.rawValue: return "paupparsimony"
+        default: return nil
+        }
+    }
+
     /// The icon of a tool: the plain icon of PAUP* until its task is chosen.
     static func image(base: NSImage, tool: Parsimony) -> NSImage {
+        if let name = imageName(for: tool), let own = NSImage(named: name) { return own }
         guard let symbol = symbolName(for: tool) else { return base }
         return image(base: base, symbolName: symbol)
     }

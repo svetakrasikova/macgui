@@ -1420,6 +1420,22 @@ class ReadTreeTests: XCTestCase {
         XCTAssertTrue(tool.outlets.isEmpty)
         XCTAssertEqual(PaupTaskIcon.caption(for: tool), "Choose a task")
         XCTAssertNil(PaupTaskIcon.symbolName(for: tool))
+        XCTAssertNil(PaupTaskIcon.imageName(for: tool))
+        // (Neighbor Joining and Distance Matrix have images of their own)
+        for (task, name) in [(PaupTask.neighborJoining, "paupneighborjoining"), (.distanceMatrix, "paupdistance")] {
+            let own = Parsimony(frameOnCanvas: frame, analysis: analysis, task: task)
+            XCTAssertEqual(PaupTaskIcon.imageName(for: own), name)
+            let image = try XCTUnwrap(NSImage(named: name), "the image \(name) is in the app")
+            XCTAssertTrue(PaupTaskIcon.image(base: NSImage(size: NSSize(width: 8, height: 8)), tool: own) === image)
+        }
+        XCTAssertNil(PaupTaskIcon.imageName(for: Parsimony(frameOnCanvas: frame, analysis: analysis, task: .search)))
+        // (Assumptions has the image that was the image of the PAUP* Tool, when the criterion is parsimony)
+        let assumptions = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .assumptions)
+        assumptions.options.criterion = PaupOptions.Criteria.parsimony.rawValue
+        XCTAssertEqual(PaupTaskIcon.imageName(for: assumptions), "paupparsimony")
+        XCTAssertNotNil(NSImage(named: "paupparsimony"))
+        assumptions.options.criterion = PaupOptions.Criteria.likelihood.rawValue
+        XCTAssertNil(PaupTaskIcon.imageName(for: assumptions))
         XCTAssertEqual(tool.unresolvedReasons, ["It has no task. Click its information button, and choose what the tool does."])
         XCTAssertEqual(PaupTask.offered.map { $0.title }, ["Assumptions", "Tree Search", "Distance Matrix", "Neighbor Joining", "Evaluate Trees"])
         // (a tool without a task is still one when its document is read again)

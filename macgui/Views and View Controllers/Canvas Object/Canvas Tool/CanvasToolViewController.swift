@@ -40,7 +40,7 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
     func updateTaskOfPaupTool() {
         guard isViewLoaded, let search = tool as? Parsimony else { return }
         let caption = PaupTaskIcon.caption(for: search)
-        let task = "\(PaupTaskIcon.symbolName(for: search) ?? "") \(caption)"
+        let task = "\(PaupTaskIcon.imageName(for: search) ?? PaupTaskIcon.symbolName(for: search) ?? "") \(caption)"
         if taskCaption == nil {
             let label = NSTextField(labelWithString: "")
             label.font = NSFont.systemFont(ofSize: 10)
