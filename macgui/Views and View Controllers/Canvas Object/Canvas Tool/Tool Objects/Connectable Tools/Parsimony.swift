@@ -109,6 +109,9 @@ class Parsimony: DataTool, ResolveStateOnExecution {
     /// Give the tool its task, and the inlets and outlets of that task.
     func chooseTask(_ newTask: PaupTask) {
         guard newTask != task || isCombined, canChooseTask else { return }
+        // (what PAUP* did for the task the tool had is not a result of the new one; the
+        // settings are kept)
+        if task != nil { clearResults() }
         setTask(newTask)
     }
 

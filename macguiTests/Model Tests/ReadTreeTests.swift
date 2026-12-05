@@ -1793,6 +1793,44 @@ class ReadTreeTests: XCTestCase {
         XCTAssertEqual(try pages(nil), ["Data", "PaupCriterion", "PaupSearch", "PaupOutput"])
     }
 
+    /// The menu of a PAUP* Tool changes its task: the settings are kept, and the tool gets the
+    /// image and the inlets and outlets of the new task. Not while an arrow is at the tool.
+    func testTheTaskOfAPaupToolIsChangedFromItsMenu() throws {
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let tool = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .assumptions)
+        let data = ReadData(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [data, tool]
+        tool.options.criterion = PaupOptions.Criteria.likelihood.rawValue
+        tool.options.setLikelihood("NST", to: "6")
+        let controller = try XCTUnwrap(NSStoryboard.loadVC(.canvasTool) as? CanvasToolViewController)
+        controller.tool = tool
+        _ = controller.view
+        controller.updateTaskOfPaupTool()
+        let menu = try XCTUnwrap(controller.view.menu)
+        controller.menuNeedsUpdate(menu)
+        XCTAssertEqual(menu.items.map { $0.title }, ["Change Task"] + PaupTask.offered.map { $0.title })
+        XCTAssertEqual(menu.items.filter { $0.state == .on }.map { $0.title }, ["Assumptions"])
+        let search = try XCTUnwrap(menu.items.first { $0.title == "Tree Search" })
+        XCTAssertTrue(search.isEnabled)
+        controller.paupTaskChosen(search)
+        XCTAssertEqual(tool.task, .search)
+        XCTAssertEqual(tool.outlets.map { $0.type }, [.treedata, .paupSession])
+        XCTAssertEqual(PaupTaskIcon.imageName(for: tool), "paupsearch")
+        XCTAssertEqual(tool.options.criterion, PaupOptions.Criteria.likelihood.rawValue, "the settings are kept")
+        XCTAssertTrue(tool.options.lsetString().contains("6"), tool.options.lsetString())
+
+        // with an arrow at the tool, the tasks cannot be chosen, and the menu says why
+        controller.paupTaskChosen(try XCTUnwrap(menu.items.first { $0.title == "Assumptions" }))
+        XCTAssertEqual(tool.task, .assumptions)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: tool, from: data, type: .alignedData)))
+        controller.menuNeedsUpdate(menu)
+        XCTAssertFalse(menu.items.contains { $0.isEnabled && $0.action != nil })
+        XCTAssertEqual(menu.items.last?.title, "Remove the arrows of the tool to change its task")
+        controller.paupTaskChosen(try XCTUnwrap(menu.items.first { $0.title == "Tree Search" }))
+        XCTAssertEqual(tool.task, .assumptions)
+    }
+
     /// The button that goes back to the overview is there only while a page of settings is open.
     func testTheBackButtonOfAPaupWindowIsOnlyOnThePagesOfSettings() throws {
         let window = try XCTUnwrap(NSStoryboard.loadWC(StoryBoardName.paup) as? TablessWindowController)

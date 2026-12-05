@@ -37,6 +37,13 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
     /// tool tip: see `PaupTaskIcon.toolTip(for:)`.)
     func updateTaskOfPaupTool() {
         guard isViewLoaded, let search = tool as? Parsimony else { return }
+        // (the menu of a PAUP* Tool, on a click with the right button: its task can be changed)
+        if view.menu == nil {
+            let menu = NSMenu(title: "PAUP* Tool")
+            menu.autoenablesItems = false
+            menu.delegate = self
+            view.menu = menu
+        }
         let task = "\(PaupTaskIcon.imageName(for: search) ?? PaupTaskIcon.symbolName(for: search) ?? "") \(PaupTaskIcon.caption(for: search))"
         guard task != drawnTask else { return }
         drawnTask = task
@@ -447,8 +454,37 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
     }
 
     @objc func paupTaskChosen(_ sender: NSMenuItem) {
-        guard let search = tool as? Parsimony, let task = PaupTask(rawValue: sender.tag) else { return }
+        guard let search = tool as? Parsimony, let task = PaupTask(rawValue: sender.tag), task != search.task else { return }
+        // (the window of the tool has the pages of the task it had: it is made anew when next opened)
+        _parsimonyWindowController?.close()
+        resetParsimonyWindowController()
         search.chooseTask(task)
+    }
+
+    /// The items of the menu of a PAUP* Tool: the tasks, with a mark at the one the tool has.
+    /// The task can be changed only while no arrow goes to or from the tool; the menu says so.
+    func fillPaupToolMenu(_ menu: NSMenu) {
+        menu.removeAllItems()
+        guard let search = tool as? Parsimony else { return }
+        let can = search.canChooseTask
+        let heading = NSMenuItem(title: search.task == nil ? "Choose Task" : "Change Task", action: nil, keyEquivalent: "")
+        heading.isEnabled = false
+        menu.addItem(heading)
+        for task in PaupTask.offered {
+            let item = NSMenuItem(title: task.title, action: #selector(paupTaskChosen(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = task.rawValue
+            item.indentationLevel = 1
+            item.state = task == search.task ? .on : .off
+            item.isEnabled = can
+            menu.addItem(item)
+        }
+        if !can {
+            menu.addItem(.separator())
+            let why = NSMenuItem(title: "Remove the arrows of the tool to change its task", action: nil, keyEquivalent: "")
+            why.isEnabled = false
+            menu.addItem(why)
+        }
     }
     
     // MARK: - State of the tool
@@ -818,4 +854,11 @@ extension CanvasToolViewController: NSCollectionViewDataSource {
         return item
     }
     
+}
+
+extension CanvasToolViewController: NSMenuDelegate {
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        if menu === view.menu { fillPaupToolMenu(menu) }
+    }
 }
