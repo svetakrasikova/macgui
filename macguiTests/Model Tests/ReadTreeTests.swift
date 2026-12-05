@@ -1832,6 +1832,30 @@ class ReadTreeTests: XCTestCase {
         XCTAssertEqual(tool.task, .assumptions)
     }
 
+    /// A PAUP* Tool is given the tree of a Tree Set Summary tool joined to its red inlet.
+    func testAPaupToolIsGivenTheTreeOfATreeSetSummary() throws {
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let reader = ReadTree(frameOnCanvas: frame, analysis: analysis)
+        try reader.read(try file("primates.nex", ReadTreeTests.nexus))
+        let treeSet = TreeSet(frameOnCanvas: frame, analysis: analysis)
+        let summary = TreeSetSummary(frameOnCanvas: frame, analysis: analysis)
+        let score = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .evaluate)
+        analysis.tools = [reader, treeSet, summary, score]
+        analysis.arrows.append(try XCTUnwrap(Connection(to: treeSet, from: reader, type: .treedata)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: summary, from: treeSet, type: .treeSummary)))
+        treeSet.burninFraction = 0
+        XCTAssertFalse(score.hasTreesInMemory)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: score, from: summary, type: .treedata)))
+        XCTAssertEqual(score.treeSources.count, 1)
+        XCTAssertTrue(score.hasTreesInMemory)
+        XCTAssertEqual(score.givenTrees.count, 1, "the consensus tree of the summary")
+        XCTAssertEqual(score.step.givenTrees.count, 1)
+        // and the trees of a tool that holds trees, as before
+        analysis.arrows.append(try XCTUnwrap(Connection(to: score, from: reader, type: .treedata)))
+        XCTAssertEqual(score.givenTrees.count, 3)
+    }
+
     // MARK: - Compare Trees
 
     /// The Robinson-Foulds distance is the number of groups in one tree and not in the other.

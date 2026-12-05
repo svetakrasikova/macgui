@@ -229,8 +229,9 @@ class Parsimony: DataTool, ResolveStateOnExecution {
 
     /// The tools that give this one trees, through its red inlet: a Read Tree tool, a Tree
     /// Set, a tool that sums up a Tree Set, or a PAUP* Tool of another session.
-    var treeSources: [DataTool] {
-        return analysis.arrows.filter { $0.type == .treedata && $0.to === self }.compactMap { $0.from as? DataTool }
+    var treeSources: [Connectable] {
+        // (a tool that sums up a Tree Set holds no trees of its own, and is not a DataTool)
+        return analysis.arrows.filter { $0.type == .treedata && $0.to === self }.map { $0.from }
     }
 
     /// The trees the tool is given, as they are now. PAUP* reads them before it does what the
@@ -241,7 +242,7 @@ class Parsimony: DataTool, ResolveStateOnExecution {
                 summary.makeGivenTree()
                 return summary.givenTree.map { [$0] } ?? []
             }
-            return source.trees
+            return (source as? DataTool)?.trees ?? []
         }
     }
 
