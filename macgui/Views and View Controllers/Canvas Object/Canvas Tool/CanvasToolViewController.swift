@@ -192,6 +192,24 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
         return _diagnosisWindowController
     }
 
+    /// The window of the distances of a Distance Matrix tool, opened with its magnifying glass.
+    private(set) var paupDistancesWindowController: NSWindowController?
+
+    func showDistancesOfPaupTool() {
+        guard let tool = self.tool as? Parsimony else { return }
+        if paupDistancesWindowController == nil {
+            let page = PaupDistancesViewController()
+            page.tool = tool
+            let window = NSWindow(contentViewController: page)
+            window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+            window.title = "Distances"
+            window.isReleasedWhenClosed = false
+            window.setContentSize(NSSize(width: 640, height: 420))
+            paupDistancesWindowController = NSWindowController(window: window)
+        }
+        paupDistancesWindowController?.showWindow(self)
+    }
+
     private var _compareTreesWindowController: CompareTreesWindowController? = nil
 
     /// The window of a Compare Trees tool: the distances between its trees.
@@ -527,6 +545,8 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
             return compare.hasTrees
         case let taxa as ReadTaxa:
             return !taxa.taxa.isEmpty
+        case let paup as Parsimony where paup.task == .distanceMatrix:
+            return !paup.distanceMatrices.isEmpty    // the distances, once they are calculated
         case let tool as DataTool:
             switch tool.dataToolType {
             case .matrixData: return isDisplayDataTool() && !tool.dataMatrices.isEmpty
@@ -768,6 +788,10 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
         }
         if self.tool is CompareTrees {
             compareTreesWindowController?.showWindow(self)
+            return
+        }
+        if let paup = self.tool as? Parsimony, paup.task == .distanceMatrix {
+            showDistancesOfPaupTool()
             return
         }
         if let taxa = self.tool as? ReadTaxa {

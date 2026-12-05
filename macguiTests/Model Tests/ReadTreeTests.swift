@@ -933,8 +933,11 @@ class ReadTreeTests: XCTestCase {
         PaupOutputViewController.add(to: window, tool: second)
         PaupOutputViewController.add(to: window, tool: second)
         let overview = try XCTUnwrap(window.contentVC?.tabViewItems.first { ($0.identifier as? String) == "Overview" }?.viewController as? NSTabViewController)
-        XCTAssertEqual(overview.tabViewItems.filter { $0.label == "Output" }.count, 1)
-        let page = try XCTUnwrap(overview.tabViewItems.last?.viewController as? PaupOutputViewController)
+        // (what PAUP* printed is kept with the tool, and is not a page of the window)
+        XCTAssertEqual(overview.tabViewItems.filter { $0.label == "Output" }.count, 0)
+        XCTAssertEqual(overview.tabViewItems.filter { $0.label == "Data" }.count, 1)
+        let page = PaupOutputViewController()
+        page.tool = second
         _ = page.view
         page.refresh()
         XCTAssertTrue(page.headline.stringValue.hasPrefix("PAUP* stopped: Command \"NotACommandOfPaup\""))
@@ -1722,6 +1725,67 @@ class ReadTreeTests: XCTestCase {
 
     /// Read Data, Distance Matrix, Neighbor Joining, Tree Set: the analysis is run. The
     /// Distance Matrix tool shows the distances, and the Neighbor Joining tool gets the tree.
+    /// The window of a Distance Matrix tool: the Data page names the alignment, there is no
+    /// criterion to choose, and the page of its settings is called Model.
+    func testTheWindowOfADistanceMatrixToolHasItsDataAndNoCriterionToChoose() throws {
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let data = ReadData(frameOnCanvas: frame, analysis: analysis)
+        let distances = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .distanceMatrix)
+        let criterion = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .assumptions)
+        analysis.tools = [data, distances, criterion]
+        XCTAssertTrue(PaupDataViewController.text(for: distances).hasPrefix("No alignment is joined to the tool."))
+        data.alignedDataMatrices = try data.readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: distances, from: data, type: .alignedData)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: criterion, from: distances, type: .paupSession)))
+        data.propagateData()
+        let matrix = try XCTUnwrap(data.alignedDataMatrices.first)
+        let line = try XCTUnwrap(PaupDataViewController.lines(for: distances).first)
+        XCTAssertTrue(line.contains("\(matrix.numTaxa) taxa") && line.contains("\(matrix.getNumCharacters().1) characters"), line)
+        XCTAssertTrue(PaupDataViewController.text(for: distances).hasPrefix("The distances are calculated from the alignment, "))
+        XCTAssertTrue(PaupDataViewController.text(for: distances).hasSuffix(", found upstream of this tool."))
+        XCTAssertEqual(PaupDataViewController.text(for: criterion), "The tool works on the alignment, \(line), given to PAUP* at the start of the session, upstream of this tool.")
+        // with the distance criterion, the data of the tool are the distance matrix
+        criterion.options.criterion = PaupOptions.Criteria.distance.rawValue
+        distances.options.dsDistance = PaupOptions.DSDistance.JC.rawValue
+        XCTAssertEqual(PaupDataViewController.text(for: criterion), "The trees are judged by the distance matrix (JC distances between the taxa of \(line)) of the Distance Matrix tool found upstream of this tool.")
+        let lone = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .assumptions)
+        lone.options.criterion = PaupOptions.Criteria.distance.rawValue
+        XCTAssertTrue(PaupDataViewController.text(for: lone).contains("no Distance Matrix tool is upstream of this tool"))
+        XCTAssertFalse(PaupDataViewController.text(for: lone).contains("alignment"))
+        criterion.options.criterion = PaupOptions.Criteria.parsimony.rawValue
+
+        func pages(of tool: Parsimony) throws -> (window: TablessWindowController, overview: NSTabViewController) {
+            let window = try XCTUnwrap(NSStoryboard.loadWC(StoryBoardName.paup) as? TablessWindowController)
+            window.tool = tool
+            _ = window.window
+            PaupOutputViewController.add(to: window, tool: tool)
+            PaupOutputViewController.showPages(of: window, for: tool.task)
+            let overview = try XCTUnwrap(window.contentVC?.tabViewItems.first { ($0.identifier as? String) == PaupTablessViewItems.Overview.rawValue }?.viewController as? NSTabViewController)
+            return (window, overview)
+        }
+        func choice(in overview: NSTabViewController) throws -> NSView {
+            let page = try XCTUnwrap(overview.tabViewItems.first { ($0.identifier as? String) == PaupTablessViewItems.PaupCriterion.rawValue }?.viewController as? PaupOverviewViewController)
+            _ = page.view
+            overview.selectedTabViewItemIndex = try XCTUnwrap(overview.tabViewItems.firstIndex { $0.viewController === page })
+            page.viewWillAppear()
+            return try XCTUnwrap(page.criterionPopup.superview)
+        }
+        let ofDistances = try pages(of: distances)
+        defer { ofDistances.window.close() }
+        XCTAssertEqual(ofDistances.overview.tabViewItems.map { $0.label }, ["Data", "Model"])
+        let dataPage = try XCTUnwrap(ofDistances.overview.tabViewItems[0].viewController as? PaupDataViewController)
+        _ = dataPage.view
+        dataPage.viewWillAppear()
+        XCTAssertTrue(dataPage.text.stringValue.contains(line))
+        XCTAssertTrue(try choice(in: ofDistances.overview).isHidden, "a Distance Matrix tool has no criterion to choose")
+
+        let ofCriterion = try pages(of: criterion)
+        defer { ofCriterion.window.close() }
+        XCTAssertEqual(ofCriterion.overview.tabViewItems.map { $0.label }, ["Data", "Criterion"])
+        XCTAssertFalse(try choice(in: ofCriterion.overview).isHidden)
+    }
+
     func testAnAnalysisOfADistanceMatrixAndNeighborJoiningIsRun() throws {
         // (PAUP* is not part of the program: it is run with the copy chosen in Settings)
         try XCTSkipUnless(PaupLocation.isAvailable, "PAUP* has not been chosen in Settings.")
@@ -1801,8 +1865,23 @@ class ReadTreeTests: XCTestCase {
         PaupOutputViewController.add(to: window, tool: tool)
         PaupOutputViewController.showPages(of: window, for: tool.task)
         let overview = try XCTUnwrap(window.contentVC?.tabViewItems.first { ($0.identifier as? String) == PaupTablessViewItems.Overview.rawValue }?.viewController as? NSTabViewController)
-        XCTAssertEqual(overview.tabViewItems.map { ($0.identifier as? String) ?? "" }, ["Data", "PaupCriterion", "PaupDistances", "PaupOutput"])
-        let page = try XCTUnwrap(overview.tabViewItems.first { ($0.identifier as? String) == "PaupDistances" }?.viewController as? PaupDistancesViewController)
+        // (the distances are not a page of the settings: the magnifying glass of the tool shows them)
+        XCTAssertEqual(overview.tabViewItems.map { ($0.identifier as? String) ?? "" }, ["Data", "PaupCriterion"])
+        let controller = try XCTUnwrap(NSStoryboard.loadVC(.canvasTool) as? CanvasToolViewController)
+        controller.tool = tool
+        _ = controller.view
+        XCTAssertFalse(controller.hasContentsToInspect, "no distances yet")
+        tool.distanceMatrices = [matrix]
+        XCTAssertTrue(controller.hasContentsToInspect)
+        controller.inspectorButtonClicked()
+        let shownWindow = try XCTUnwrap(controller.paupDistancesWindowController?.window)
+        defer { shownWindow.close() }
+        XCTAssertEqual(shownWindow.title, "Distances")
+        XCTAssertEqual((shownWindow.contentViewController as? PaupDistancesViewController)?.table.numberOfRows, 3)
+        tool.distanceMatrices = []
+        XCTAssertFalse(controller.hasContentsToInspect)
+        let page = PaupDistancesViewController()
+        page.tool = tool
         _ = page.view
         XCTAssertEqual(page.headline.stringValue, PaupDistancesViewController.nothingYet)
         XCTAssertEqual(page.table.numberOfRows, 0)
@@ -1819,17 +1898,11 @@ class ReadTreeTests: XCTestCase {
         let none = try XCTUnwrap(page.tableView(page.table, viewFor: page.table.tableColumns[3], row: 0) as? NSTextField)
         XCTAssertEqual(none.stringValue, "–")
 
-        // a tool with another task has no such page
-        XCTAssertFalse(try { () -> Bool in
-            let other = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .assumptions)
-            let window = try XCTUnwrap(NSStoryboard.loadWC(StoryBoardName.paup) as? TablessWindowController)
-            _ = window.window
-            defer { window.close() }
-            PaupOutputViewController.add(to: window, tool: other)
-            return window.contentVC?.tabViewItems.contains { item in
-                (item.viewController as? NSTabViewController)?.tabViewItems.contains { ($0.identifier as? String) == "PaupDistances" } ?? false
-            } ?? false
-        }())
+        // a tool with another task has nothing of the kind to inspect
+        let other = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .assumptions)
+        other.distanceMatrices = [matrix]
+        controller.tool = other
+        XCTAssertFalse(controller.hasContentsToInspect)
     }
 
     /// The whole session: a distance matrix, a neighbor-joining tree, the estimates of the
@@ -1875,7 +1948,7 @@ class ReadTreeTests: XCTestCase {
         XCTAssertTrue(tools[5].paupOutput.contains("Heuristic search"), tools[5].paupOutput)
         // (a tool PAUP* printed nothing for says that it was done, not that it was not run)
         for tool in tools where tool.paupOutput.isEmpty {
-            XCTAssertEqual(PaupOutputViewController.headlineText(for: tool).text, "PAUP* did what the tool asks. It printed nothing for it.")
+            XCTAssertEqual(PaupOutputViewController.headlineText(for: tool).text, "PAUP* output: nothing was printed for this tool.")
         }
     }
 
@@ -1895,9 +1968,9 @@ class ReadTreeTests: XCTestCase {
             defer { window.close() }
             return overview.tabViewItems.map { ($0.identifier as? String) ?? "" }
         }
-        XCTAssertEqual(try pages(.assumptions), ["Data", "PaupCriterion", "PaupOutput"])
-        XCTAssertEqual(try pages(.search), ["PaupSearch", "PaupOutput"])
-        XCTAssertEqual(try pages(nil), ["Data", "PaupCriterion", "PaupSearch", "PaupOutput"])
+        XCTAssertEqual(try pages(.assumptions), ["Data", "PaupCriterion"])
+        XCTAssertEqual(try pages(.search), ["PaupSearch"])
+        XCTAssertEqual(try pages(nil), ["Data", "PaupCriterion", "PaupSearch"])
     }
 
     /// The menu of a PAUP* Tool changes its task: the settings are kept, and the tool gets the

@@ -216,16 +216,26 @@ class PaupOverviewViewController: NSViewController {
         
     }
     
+    /// A Distance Matrix tool is of the distance criterion, and of no other: its page has no
+    /// criterion to choose. (Before the page is seen, so that the menu is never shown.)
+    func hideCriterionChoiceOfADistanceMatrixTool() {
+        // (only the page of the criterion has the menu of the criteria)
+        guard paupToolOfWindow?.task == .distanceMatrix, isViewLoaded, let popup = criterionPopup else { return }
+        popup.superview?.isHidden = true
+    }
+
+    override func viewWillAppear() {
+        super.viewWillAppear()
+        hideCriterionChoiceOfADistanceMatrixTool()
+    }
+
     override func viewDidAppear() {
         super.viewDidAppear()
         self.summaryViewController?.delegate = self
         if let tablessWindowController = view.window?.windowController as? TablessWindowController, let parsimony = tablessWindowController.tool as? Parsimony {
             self.options = parsimony.options
         }
-        // (a Distance Matrix tool is of the distance criterion, and of no other)
-        if let tool = (view.window?.windowController as? TablessWindowController)?.tool as? Parsimony, tool.task == .distanceMatrix, criterionPopup !== searchMethodPopup {
-            criterionPopup?.isEnabled = false
-        }
+        hideCriterionChoiceOfADistanceMatrixTool()
         self.summaryViewController?.updateSummary()
         fitMenuToTask()
         showWhetherThereAreOptions()
@@ -252,22 +262,19 @@ class PaupOutputViewController: NSViewController {
     static func add(to window: TablessWindowController, tool: Parsimony?) {
         guard let overview = window.contentVC?.tabViewItems.first(where: { ($0.identifier as? String) == PaupTablessViewItems.Overview.rawValue })?
                 .viewController as? NSTabViewController,
-              !overview.tabViewItems.contains(where: { ($0.identifier as? String) == tabIdentifier }) else { return }
-        // (a Distance Matrix tool has the distances as a table, before what PAUP* printed)
-        if tool?.task == .distanceMatrix {
-            let distances = PaupDistancesViewController()
-            distances.tool = tool
-            let item = NSTabViewItem(viewController: distances)
-            item.identifier = PaupDistancesViewController.tabIdentifier
-            item.label = "Distances"
-            overview.addTabViewItem(item)
+              !overview.tabViewItems.contains(where: { $0.viewController is PaupDataViewController }) else { return }
+        // (the distances of a Distance Matrix tool are looked at with its magnifying glass)
+        // (the page of the data says which alignment the tool is given)
+        if let place = overview.tabViewItems.firstIndex(where: { ($0.identifier as? String) == PaupDataViewController.tabIdentifier }) {
+            let data = PaupDataViewController()
+            data.tool = tool
+            let item = NSTabViewItem(viewController: data)
+            item.identifier = PaupDataViewController.tabIdentifier
+            item.label = "Data"
+            overview.removeTabViewItem(overview.tabViewItems[place])
+            overview.insertTabViewItem(item, at: place)
         }
-        let page = PaupOutputViewController()
-        page.tool = tool
-        let item = NSTabViewItem(viewController: page)
-        item.identifier = tabIdentifier
-        item.label = "Output"
-        overview.addTabViewItem(item)
+        // (what PAUP* printed is not shown in the window: a tool shows what came of its task)
     }
 
     /// Leave the window of a tool with the pages of its task: the criterion for a tool that
@@ -280,6 +287,10 @@ class PaupOutputViewController: NSViewController {
         let unwanted = task.takesData ? [PaupTablessViewItems.PaupSearch.rawValue] : [PaupTablessViewItems.PaupCriterion.rawValue, "Data"]
         for item in overview.tabViewItems where unwanted.contains((item.identifier as? String) ?? "") {
             overview.removeTabViewItem(item)
+        }
+        // (a Distance Matrix tool chooses no criterion: its settings are the model of the distances)
+        if task == .distanceMatrix {
+            overview.tabViewItems.first { ($0.identifier as? String) == PaupTablessViewItems.PaupCriterion.rawValue }?.label = "Model"
         }
     }
 
@@ -331,10 +342,10 @@ class PaupOutputViewController: NSViewController {
     /// the tool's part.
     static func headlineText(for tool: Parsimony) -> (text: String, isProblem: Bool) {
         if let problem = tool.paupProblem { return ("PAUP* stopped: " + problem, true) }
-        if tool.paupOutput.isEmpty && tool.wasReached { return ("PAUP* did what the tool asks. It printed nothing for it.", false) }
+        if tool.paupOutput.isEmpty && tool.wasReached { return ("PAUP* output: nothing was printed for this tool.", false) }
         if tool.paupOutput.isEmpty { return (tool.wasNotReached ? notReached : nothingYet, tool.wasNotReached) }
         let results = PaupOutput.results(in: tool.paupOutput)
-        return (results.isEmpty ? "PAUP* did what the tool asks." : results.joined(separator: "\n"), false)
+        return (results.isEmpty ? "PAUP* output" : results.joined(separator: "\n"), false)
     }
 
     func refresh() {
@@ -408,12 +419,89 @@ extension PaupOverviewViewController: SummaryViewControllerDelegate {
 }
 
 
+/// The page of a PAUP* Tool's window that says which data the tool works on: the alignment
+/// joined to it, or the alignment PAUP* was given at the start of the session.
+class PaupDataViewController: NSViewController {
+
+    static let tabIdentifier = "Data"
+
+    weak var tool: Parsimony?
+
+    let text = NSTextField(wrappingLabelWithString: "")
+
+    /// A line for each alignment: its name, and how many taxa and characters it has.
+    static func lines(for tool: Parsimony) -> [String] {
+        guard let first = tool.session.first else { return [] }
+        return first.alignedDataMatrices.map { matrix in
+            let (_, characters) = matrix.getNumCharacters()
+            let name = matrix.matrixName.isEmpty ? matrix.dataFileName : matrix.matrixName
+            return "\(name) (\(matrix.numTaxa) taxa, \(characters) characters, \(matrix.getDataType()))"
+        }
+    }
+
+    /// What the page says of the data of the tool.
+    static func text(for tool: Parsimony) -> String {
+        let lines = PaupDataViewController.lines(for: tool)
+        let isFirst = tool.session.first === tool
+        // the distance criterion works on distances: its data are the distance matrix, not the alignment
+        if tool.task == .assumptions && tool.options.criterion == PaupOptions.Criteria.distance.rawValue {
+            guard let distances = tool.distanceMatrixTool else {
+                return "The distance criterion judges trees by a distance matrix, and no Distance Matrix tool is upstream of this tool. Join the yellow outlet of a Distance Matrix tool to the yellow inlet of this tool."
+            }
+            let measure = String(describing: PaupOptions.DSDistance(rawValue: distances.options.dsDistance) ?? .JC)
+            let of = lines.count == 1 ? " between the taxa of \(lines[0])" : ""
+            return "The trees are judged by the distance matrix (\(measure) distances\(of)) of the Distance Matrix tool found upstream of this tool."
+        }
+        if lines.isEmpty {
+            return isFirst
+                ? "No alignment is joined to the tool. Join the outlet of a tool that has an alignment (a Read Data tool, for one) to the inlet of this tool."
+                : "No alignment is joined to the first tool of the session. PAUP* is given the data there, and this tool works on the same data."
+        }
+        // what the tool does with the data, and where the data are
+        let use = tool.task == .distanceMatrix ? "The distances are calculated from" : "The tool works on"
+        let place = isFirst ? "found upstream of this tool" : "given to PAUP* at the start of the session, upstream of this tool"
+        if lines.count == 1 { return "\(use) the alignment, \(lines[0]), \(place)." }
+        return "\(use) each of the alignments \(place):\n\n" + lines.joined(separator: "\n")
+    }
+
+    override func loadView() {
+        text.isSelectable = true
+        let rows = NSStackView(views: [text])
+        rows.orientation = .vertical
+        rows.alignment = .leading
+        rows.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20)
+        text.widthAnchor.constraint(equalTo: rows.widthAnchor, constant: -40).isActive = true
+        rows.frame = NSRect(x: 0, y: 0, width: 450, height: 300)
+        view = rows
+        preferredContentSize = NSSize(width: 450, height: 300)
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        NotificationCenter.default.addObserver(self, selector: #selector(documentChanged(_:)), name: .didUpdateDocument, object: nil)
+    }
+
+    override func viewWillAppear() {
+        super.viewWillAppear()
+        if tool == nil { tool = paupToolOfWindow }
+        refresh()
+    }
+
+    @objc private func documentChanged(_ notification: Notification) { refresh() }
+
+    func refresh() {
+        guard isViewLoaded, let tool = tool else { return }
+        text.stringValue = PaupDataViewController.text(for: tool)
+    }
+}
+
+
 /// The page of a Distance Matrix tool's window that shows the distances PAUP* worked out when
 /// the tool was last run, as a table: a row and a column for each taxon.
 class PaupDistancesViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate {
 
     static let tabIdentifier = "PaupDistances"
-    static let nothingYet = "The tool has not been run. Run the analysis to see the distances."
+    static let nothingYet = "The tool has no distances. Run the analysis to calculate them."
 
     weak var tool: Parsimony?
 
