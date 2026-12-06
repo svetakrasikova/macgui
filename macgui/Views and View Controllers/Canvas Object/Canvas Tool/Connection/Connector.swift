@@ -38,7 +38,8 @@ class Connector: NSObject, NSCoding {
         case .alignedData: return ("aligned data", "green")
         case .unalignedData: return ("unaligned sequences", "blue")
         case .treedata: return ("trees", "red")
-        case .paupSession: return ("the PAUP* session: all that PAUP* holds (the data, the distances, the criterion and its settings, the trees and the estimates)", "yellow")
+        case .paupDistances: return ("a distance matrix", "yellow")
+        case .paupSession: return ("the criterion and its settings, with the trees and the estimates PAUP* holds", "indigo")
         case .purple: return ("the model", "purple")
         case .magenta: return ("sampled parameters", "magenta")
         case .orange: return ("sampled trees, to sum up", "orange")
@@ -66,7 +67,8 @@ class Connector: NSObject, NSCoding {
         case .unalignedData: return NSColor.blue
         case .orange: return NSColor.orange
         case .treedata: return NSColor.red
-        case .paupSession: return NSColor.systemYellow
+        case .paupDistances: return NSColor.systemYellow
+        case .paupSession: return NSColor.systemIndigo
         case .magenta: return NSColor.magenta
         case .purple: return NSColor.purple
         case .modelParameter: return NSColor.black
@@ -95,9 +97,12 @@ enum ConnectorType: String {
     case taxa = "teal"
     /// From a Number Set or Tree Set tool (or the tool that summarizes it) to a Diagnose tool.
     case diagnosis = "gray"
-    /// From a PAUP* Tool to the PAUP* Tool that goes on in the same session of PAUP*: the trees
-    /// and the estimates PAUP* holds in memory are still there for it.
+    /// From a PAUP* Tool to the PAUP* Tool that goes on in the same session of PAUP*: the
+    /// criterion, and the trees and the estimates PAUP* holds in memory, are still there for it.
+    /// (It is saved by the name of the colour it had when it also carried the distances.)
     case paupSession = "yellow"
+    /// From a Distance Matrix tool to a tool that works on distances: the distance matrix.
+    case paupDistances = "distances"
     case generic = "clear"
 }
 

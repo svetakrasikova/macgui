@@ -53,14 +53,28 @@ extension ToolObject {
                 if search.task == nil && !search.isCombined {
                     return ["It has no task. Click its information button, and choose what the tool does."]
                 }
-                if search.task == .neighborJoining {
-                    if !search.earlierTools.contains(where: { $0.task == .distanceMatrix }) {
-                        return locked + ["No Distance Matrix tool is before it. Join the yellow outlet of a Distance Matrix tool to its yellow inlet."]
-                    }
-                } else if search.lacksDistances {
-                    return locked + ["The distance criterion judges trees by the distances of a Distance Matrix tool, and none is before this tool. Join the yellow outlet of a Distance Matrix tool to its yellow inlet."]
-                } else if let task = search.task, task.makesTrees, search.assumptionsTool == nil {
-                    return locked + ["No PAUP* Tool that sets the criterion is before it. Join the yellow outlet of a Criterion tool to its yellow inlet."]
+                // a tool works on an alignment or on a distance matrix, and is given the one it works on
+                let arrowsIn = search.analysis.arrows.filter { $0.to === search }
+                if search.task != nil, !search.takesDistances, arrowsIn.contains(where: { $0.type == .paupDistances }) {
+                    return locked + ["A distance matrix is joined to it, and it does not work on one. Remove the yellow arrow" + (search.task == .assumptions ? ", or set its criterion to distance." : ".")]
+                }
+                if search.task != nil, !search.takesAlignment, arrowsIn.contains(where: { $0.type == .alignedData }) {
+                    return locked + [search.takesDistances
+                        ? "An alignment is joined to it, and it works on a distance matrix. Remove the green arrow, and join the yellow outlet of a Distance Matrix tool to its yellow inlet."
+                        : "An alignment is joined to it, and it does not work on one. Remove the green arrow."]
+                }
+                if search.lacksDistances {
+                    return locked + [(search.task == .neighborJoining ? "Neighbor joining makes its tree from a distance matrix" : "The distance criterion judges trees by a distance matrix")
+                        + ", and none is joined to this tool. Join the yellow outlet of a Distance Matrix tool to its yellow inlet."]
+                }
+                if search.takesAlignment, search.alignmentSource == nil {
+                    return locked + ["No alignment is joined to it. Join the green outlet of a tool that has an alignment to its green inlet."]
+                }
+                if let task = search.task, task.evaluatesTrees, search.assumptionsTool == nil {
+                    return locked + ["No PAUP* Tool that sets the criterion is before it. Join the indigo outlet of a Criterion tool to its indigo inlet."]
+                }
+                if search.isLeftOutOfSession {
+                    return locked + ["Another tool already goes on from the tool before this one. PAUP* does the tools of a session one after another: join this tool after the last of them."]
                 }
             }
             if connectable.connectedInlets.isEmpty { return locked + ["No data is connected to its inlet."] }
@@ -72,7 +86,7 @@ extension ToolObject {
             if !locked.isEmpty { return locked }
             // a PAUP* Tool that scores the trees in memory needs a tool before it to have put them there
             if let search = self as? Parsimony, search.makesTrees, search.options.needsTreesInMemory, !search.hasTreesInMemory {
-                return ["It scores the trees PAUP* holds in memory, and there are none. Join the yellow outlet of another PAUP* Tool to its yellow inlet, or give it trees through its red inlet."]
+                return ["It scores the trees PAUP* holds in memory, and there are none. Join the indigo outlet of another PAUP* Tool to its indigo inlet, or give it trees through its red inlet."]
             }
             // a setting of the likelihood model that takes the last estimate needs a tool before it to make one
             if let search = self as? Parsimony {
@@ -84,8 +98,12 @@ extension ToolObject {
             // a PAUP* Tool that goes on in the session of another uses the data PAUP* has read
             if let search = self as? Parsimony, search.continuesSession {
                 var reasons: [String] = []
-                if search.analysis.arrows.contains(where: { $0.type == .alignedData && $0.to === search }) {
-                    reasons.append("It goes on in the session of another PAUP* Tool, and uses the data of that tool. It cannot have data of its own.")
+                // (PAUP* holds one alignment in a session, and the distances are those of that session)
+                if search.takesAlignment, let own = search.alignmentSource, let first = search.sessionHead.alignmentSource, own !== first {
+                    reasons.append("Its alignment is not the one PAUP* was given at the start of the session. Join it to the tool the first PAUP* Tool of the session takes its alignment from.")
+                }
+                if let distances = search.distancesSource, !search.earlierTools.contains(where: { $0 === distances }) {
+                    reasons.append("The Distance Matrix tool it takes its distances from is not before it in the session.")
                 }
                 if AnalysisCheck.outermostLoop(of: search, in: search.analysis) !== AnalysisCheck.outermostLoop(of: search.sessionHead, in: search.analysis) {
                     reasons.append("The PAUP* Tools of one session have to be in the same loop, or all outside a loop.")

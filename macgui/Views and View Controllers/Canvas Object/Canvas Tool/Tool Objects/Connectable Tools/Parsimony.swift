@@ -115,23 +115,38 @@ class Parsimony: DataTool, ResolveStateOnExecution {
         setTask(newTask)
     }
 
+    /// The inlets and outlets of a tool with a task. A tool has an inlet for what it works on:
+    /// an alignment (green) or a distance matrix (yellow). The indigo inlet is for a tool that
+    /// goes on from another, with the criterion and the trees PAUP* then holds.
+    static func connectorTypes(of tool: Parsimony) -> (inlets: [ConnectorType], outlets: [ConnectorType]) {
+        switch tool.task {
+        case .distanceMatrix?: return ([.alignedData, .paupSession], [.paupDistances])
+        case .assumptions?: return ([tool.takesDistances ? .paupDistances : .alignedData, .paupSession], [.paupSession])
+        case .neighborJoining?: return ([.paupDistances, .paupSession], [.treedata, .paupSession])
+        case .search?, .evaluate?: return ([.paupSession, .treedata], [.treedata, .paupSession])
+        case nil: return (tool.inlets.map { $0.type }, tool.outlets.map { $0.type })
+        }
+    }
+
+    /// Make the connectors of the tool anew, and mark those the arrows of the tool use.
+    func remakeConnectors(announce: Bool = true) {
+        guard task != nil else { return }
+        let types = Parsimony.connectorTypes(of: self)
+        inlets = types.inlets.map { Connector(type: $0) }
+        outlets = types.outlets.map { Connector(type: $0) }
+        for arrow in analysis.arrows {
+            if arrow.to === self { addNeighbor(connectionType: arrow.type, linkType: .inlet) }
+            if arrow.from === self { addNeighbor(connectionType: arrow.type, linkType: .outlet) }
+        }
+        if announce { NotificationCenter.default.post(name: .paupTaskDidChange, object: self) }
+    }
+
     /// (The connectors are made anew. The arrows that go to and from the tool are counted,
     /// so that the connectors they use are marked as taken.)
     private func setTask(_ newTask: PaupTask) {
         task = newTask
         isCombined = false
-        switch newTask {
-        case .assumptions, .distanceMatrix:
-            inlets = [Connector(type: .alignedData), Connector(type: .paupSession)]
-            outlets = [Connector(type: .paupSession)]
-        case .search, .neighborJoining, .evaluate:
-            inlets = [Connector(type: .paupSession), Connector(type: .treedata)]
-            outlets = [Connector(type: .treedata), Connector(type: .paupSession)]
-        }
-        for arrow in analysis.arrows {
-            if arrow.to === self { addNeighbor(connectionType: arrow.type, linkType: .inlet) }
-            if arrow.from === self { addNeighbor(connectionType: arrow.type, linkType: .outlet) }
-        }
+        remakeConnectors(announce: false)
         // what the tool has PAUP* do is one of the things its task allows
         switch newTask {
         case .assumptions: break
@@ -142,6 +157,50 @@ class Parsimony: DataTool, ResolveStateOnExecution {
         }
         NotificationCenter.default.post(name: .paupTaskDidChange, object: self)
         NotificationCenter.default.post(name: .didUpdateDocument, object: self)
+    }
+
+    // MARK: - What the tool works on
+
+    /// Whether the tool works on a distance matrix: a Neighbor Joining tool, and a Criterion
+    /// tool of the distance criterion.
+    var takesDistances: Bool {
+        return task == .neighborJoining || (task == .assumptions && options.criterion == PaupOptions.Criteria.distance.rawValue)
+    }
+
+    /// Whether the tool works on an alignment: a Distance Matrix tool, and a Criterion tool of
+    /// the parsimony or the likelihood criterion.
+    var takesAlignment: Bool {
+        return task == .distanceMatrix || (task == .assumptions && options.criterion != PaupOptions.Criteria.distance.rawValue)
+    }
+
+    /// The tool whose alignment is joined to this one.
+    var alignmentSource: Connectable? {
+        return analysis.arrows.first { $0.type == .alignedData && $0.to === self }?.from
+    }
+
+    /// The Distance Matrix tool whose distance matrix is joined to this one.
+    var distancesSource: Parsimony? {
+        return analysis.arrows.first { $0.type == .paupDistances && $0.to === self }?.from as? Parsimony
+    }
+
+    /// Whether an arrow brings the tool what it works on (an alignment or a distance matrix).
+    var hasInputArrow: Bool {
+        return analysis.arrows.contains { $0.to === self && ($0.type == .alignedData || $0.type == .paupDistances) }
+    }
+
+    /// Whether the criterion of a Criterion tool can be set to another. The distance criterion
+    /// works on a distance matrix and the others on an alignment: while an arrow brings the
+    /// tool the one, it cannot be changed to a criterion that works on the other.
+    func canSetCriterion(_ criterion: Int) -> Bool {
+        guard task == .assumptions, hasInputArrow else { return true }
+        let distance = PaupOptions.Criteria.distance.rawValue
+        return (criterion == distance) == (options.criterion == distance)
+    }
+
+    /// Give a Criterion tool the inlet of its criterion, when the criterion was changed.
+    func fitInletToCriterion() {
+        guard task == .assumptions, inlets.first?.type != (takesDistances ? ConnectorType.paupDistances : .alignedData) else { return }
+        setTask(.assumptions)
     }
 
     /// Make a tool of an older document, which set the criterion and searched, into two: a new
@@ -298,12 +357,21 @@ class Parsimony: DataTool, ResolveStateOnExecution {
 
     /// The PAUP* Tool this one goes on from, in the same session.
     var sessionSource: Parsimony? {
-        return analysis.arrows.first { $0.type == .paupSession && $0.to === self }?.from as? Parsimony
+        // (the tool it goes on from; or, for a tool that only takes a distance matrix, the
+        // Distance Matrix tool: PAUP* has to have calculated the distances)
+        if let before = analysis.arrows.first(where: { $0.type == .paupSession && $0.to === self })?.from as? Parsimony { return before }
+        return distancesSource
     }
 
     /// The PAUP* Tool that goes on from this one, in the same session.
     var sessionNext: Parsimony? {
-        return analysis.arrows.first { $0.type == .paupSession && $0.from === self }?.to as? Parsimony
+        return analysis.tools.lazy.compactMap { $0 as? Parsimony }.first { $0 !== self && $0.sessionSource === self }
+    }
+
+    /// Whether the tool is left out of its session: another tool already goes on from the
+    /// tool before it. (PAUP* does the tools of a session one after another.)
+    var isLeftOutOfSession: Bool {
+        return !session.contains { $0 === self }
     }
 
     /// Whether the tool goes on in the session of another: it is run when the first tool of
@@ -374,13 +442,13 @@ class Parsimony: DataTool, ResolveStateOnExecution {
 
     /// The Distance Matrix tool whose distances PAUP* holds when it comes to this tool.
     var distanceMatrixTool: Parsimony? {
-        return earlierTools.last { $0.task == .distanceMatrix }
+        return distancesSource ?? earlierTools.last { $0.task == .distanceMatrix }
     }
 
-    /// Whether the tool sets the distance criterion with no distances to judge trees by: the
-    /// distances are those of a Distance Matrix tool before it in the session.
+    /// Whether the tool works on a distance matrix and is given none: no yellow arrow comes
+    /// to it from a Distance Matrix tool.
     var lacksDistances: Bool {
-        return task == .assumptions && options.criterion == PaupOptions.Criteria.distance.rawValue && distanceMatrixTool == nil
+        return takesDistances && distancesSource == nil
     }
 
     /// The criterion PAUP* works by when it does what this tool asks, if one is set.
@@ -738,9 +806,52 @@ extension Analysis {
     @discardableResult
     func dividePaupToolsOfAnOlderDocument() -> Bool {
         let combined = tools.compactMap { $0 as? Parsimony }.filter { $0.isCombined }
-        guard !combined.isEmpty else { return false }
         for tool in combined { tool.divideCombinedTool() }
+        let fitted = fitPaupArrowsToWhatTheyCarry()
+        guard !combined.isEmpty else { return fitted }
         for (tool, frame) in tidyToolFrames() { tool.frameOnCanvas = frame }
+        return true
+    }
+
+    /// In a document that was saved when one kind of arrow joined the PAUP* Tools of a session
+    /// and carried everything, the arrows are made to say what they carry. The arrow out of a
+    /// Distance Matrix tool carries the distance matrix. A tool that works on a distance matrix
+    /// gets an arrow from the Distance Matrix tool of its session, and a tool that works on an
+    /// alignment gets one from the tool that gave the session its alignment. Returns whether
+    /// anything was changed.
+    @discardableResult
+    func fitPaupArrowsToWhatTheyCarry() -> Bool {
+        let paupTools = tools.compactMap { $0 as? Parsimony }.filter { $0.task != nil }
+        guard !paupTools.isEmpty else { return false }
+        var changed = false
+        for arrow in arrows where arrow.type == .paupSession && (arrow.from as? Parsimony)?.task == .distanceMatrix {
+            arrow.type = .paupDistances
+            changed = true
+        }
+        // (the tools as they are joined now, before arrows are added)
+        let sessions = paupTools.map { (tool: $0, earlier: $0.earlierTools) }
+        var added: [Connection] = []
+        for (tool, earlier) in sessions {
+            if tool.takesDistances, tool.distancesSource == nil, let distances = earlier.last(where: { $0.task == .distanceMatrix }) {
+                added.append(Connection(to: tool, from: distances, type: .paupDistances, checked: false))
+            }
+            if tool.takesAlignment, tool.alignmentSource == nil, let source = earlier.first?.alignmentSource {
+                added.append(Connection(to: tool, from: source, type: .alignedData, checked: false))
+                if let head = earlier.first {
+                    tool.alignedDataMatrices = head.alignedDataMatrices
+                    tool.unalignedDataMatrices = head.unalignedDataMatrices
+                }
+            }
+        }
+        arrows.append(contentsOf: added)
+        // the inlets and outlets of the tools as they are now, with those the arrows use marked
+        let stale = paupTools.filter { tool in
+            let now = (tool.inlets.map { $0.type }, tool.outlets.map { $0.type })
+            let wanted = Parsimony.connectorTypes(of: tool)
+            return now.0 != wanted.inlets || now.1 != wanted.outlets
+        }
+        guard changed || !added.isEmpty || !stale.isEmpty else { return false }
+        for tool in paupTools { tool.remakeConnectors() }
         return true
     }
 }

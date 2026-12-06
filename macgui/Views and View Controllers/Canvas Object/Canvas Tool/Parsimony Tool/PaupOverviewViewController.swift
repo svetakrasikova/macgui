@@ -76,6 +76,8 @@ class PaupOverviewViewController: NSViewController {
     
     
     @IBAction func selectKeyOption(_ sender: NSPopUpButton) {
+        // (a Criterion tool has the inlet of its criterion: for an alignment, or for a distance matrix)
+        if sender === criterionPopup { paupToolOfWindow?.fitInletToCriterion() }
         summaryViewController?.updateSummary()
         showWhetherThereAreOptions()
         if let tool = (view.window?.windowController as? TablessWindowController)?.tool {
@@ -129,12 +131,12 @@ class PaupOverviewViewController: NSViewController {
     static func criterionText(for tool: Parsimony) -> String {
         guard let task = tool.task, task.makesTrees else { return "" }
         if task == .neighborJoining {
-            return tool.earlierTools.contains { $0.task == .distanceMatrix }
-                ? "The distances are those of the Distance Matrix tool before this one."
-                : "No Distance Matrix tool is before this one. Join the yellow outlet of one to the yellow inlet of this tool."
+            return tool.distancesSource != nil
+                ? "The tree is made from the distance matrix of the Distance Matrix tool joined to this one."
+                : "No distance matrix is joined to this tool. Join the yellow outlet of a Distance Matrix tool to the yellow inlet of this tool."
         }
         guard let criterion = tool.criterion else {
-            return "No Criterion tool is before this one. Join the yellow outlet of one to the yellow inlet of this tool."
+            return "No Criterion tool is before this one. Join the indigo outlet of one to the indigo inlet of this tool."
         }
         return "Criterion: \(PaupOptions.getCriteria()[min(max(criterion, 0), 2)]), as the Criterion tool before this one sets it."
     }
@@ -198,8 +200,16 @@ class PaupOverviewViewController: NSViewController {
                 parsimony.options.revertSearchToFactorySettings()
                 searchMethodPopup.selectItem(at: options.searchMethod)
             } else {
+                // (the settings go back to what they were at first; the criterion too, where it can be changed)
+                let criterion = parsimony.options.criterion
                 parsimony.options.revertCriterionToFactorySettings()
                 if parsimony.task == .distanceMatrix { parsimony.options.criterion = PaupOptions.Criteria.distance.rawValue }
+                if parsimony.task == .assumptions {
+                    let now = parsimony.options.criterion
+                    parsimony.options.criterion = criterion
+                    if parsimony.canSetCriterion(now) { parsimony.options.criterion = now }
+                    parsimony.fitInletToCriterion()
+                }
                 criterionPopup.selectItem(at: options.criterion)
             }
             
@@ -212,6 +222,8 @@ class PaupOverviewViewController: NSViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         addStartFromMemoryCheckbox()
+        // (an arrow that is added or removed changes which criteria can be chosen)
+        NotificationCenter.default.addObserver(self, selector: #selector(arrowsMayHaveChanged(_:)), name: .didUpdateDocument, object: nil)
         preferredContentSize =  NSSize(width: 450, height: view.fittingSize.height)
         
     }
@@ -224,9 +236,41 @@ class PaupOverviewViewController: NSViewController {
         popup.superview?.isHidden = true
     }
 
+    @objc private func arrowsMayHaveChanged(_ notification: Notification) {
+        showWhichCriteriaCanBeChosen()
+    }
+
+    /// What is said under the menu of the criteria when some cannot be chosen.
+    private(set) var criterionLockLabel: NSTextField?
+
+    /// The distance criterion works on a distance matrix, and parsimony and likelihood on an
+    /// alignment. While an arrow brings a Criterion tool the one, the criteria that work on
+    /// the other cannot be chosen.
+    func showWhichCriteriaCanBeChosen() {
+        guard isViewLoaded, let popup = criterionPopup, let tool = paupToolOfWindow, tool.task == .assumptions else { return }
+        popup.autoenablesItems = false
+        var locked = false
+        for (index, item) in popup.itemArray.enumerated() {
+            item.isEnabled = tool.canSetCriterion(index)
+            locked = locked || !item.isEnabled
+        }
+        if criterionLockLabel == nil, let rows = popup.superview?.superview as? NSStackView {
+            let label = NSTextField(wrappingLabelWithString: "")
+            label.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+            label.textColor = .secondaryLabelColor
+            rows.insertArrangedSubview(label, at: 1)
+            criterionLockLabel = label
+        }
+        criterionLockLabel?.stringValue = !locked ? "" : tool.takesDistances
+            ? "A distance matrix is joined to the tool. Remove the yellow arrow into the tool to change to parsimony or likelihood, which work on an alignment."
+            : "An alignment is joined to the tool. Remove the green arrow into the tool to change to the distance criterion, which works on a distance matrix."
+        criterionLockLabel?.isHidden = !locked
+    }
+
     override func viewWillAppear() {
         super.viewWillAppear()
         hideCriterionChoiceOfADistanceMatrixTool()
+        showWhichCriteriaCanBeChosen()
     }
 
     override func viewDidAppear() {
@@ -237,6 +281,7 @@ class PaupOverviewViewController: NSViewController {
         }
         hideCriterionChoiceOfADistanceMatrixTool()
         self.summaryViewController?.updateSummary()
+        showWhichCriteriaCanBeChosen()
         fitMenuToTask()
         showWhetherThereAreOptions()
 
@@ -431,8 +476,11 @@ class PaupDataViewController: NSViewController {
 
     /// A line for each alignment: its name, and how many taxa and characters it has.
     static func lines(for tool: Parsimony) -> [String] {
+        // (the alignment joined to the tool; or, for a tool that has none of its own, the one
+        // PAUP* was given at the start of the session)
         guard let first = tool.session.first else { return [] }
-        return first.alignedDataMatrices.map { matrix in
+        let matrices = tool.takesAlignment && !tool.alignedDataMatrices.isEmpty ? tool.alignedDataMatrices : first.alignedDataMatrices
+        return matrices.map { matrix in
             let (_, characters) = matrix.getNumCharacters()
             let name = matrix.matrixName.isEmpty ? matrix.dataFileName : matrix.matrixName
             return "\(name) (\(matrix.numTaxa) taxa, \(characters) characters, \(matrix.getDataType()))"
@@ -442,11 +490,11 @@ class PaupDataViewController: NSViewController {
     /// What the page says of the data of the tool.
     static func text(for tool: Parsimony) -> String {
         let lines = PaupDataViewController.lines(for: tool)
-        let isFirst = tool.session.first === tool
+        let isFirst = tool.session.first === tool || (tool.takesAlignment && tool.alignmentSource != nil)
         // the distance criterion works on distances: its data are the distance matrix, not the alignment
         if tool.task == .assumptions && tool.options.criterion == PaupOptions.Criteria.distance.rawValue {
             guard tool.distanceMatrixTool != nil else {
-                return "The distance criterion judges trees by a distance matrix, and no Distance Matrix tool is upstream of this tool. Join the yellow outlet of a Distance Matrix tool to the yellow inlet of this tool."
+                return "The distance criterion judges trees by a distance matrix, and no distance matrix is joined to this tool. Join the yellow outlet of a Distance Matrix tool to the yellow inlet of this tool."
             }
             return "The score for each tree is calculated from the distance matrix contained in the upstream Distance Matrix Tool."
         }

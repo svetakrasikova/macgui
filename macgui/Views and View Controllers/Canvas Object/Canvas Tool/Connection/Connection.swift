@@ -54,7 +54,7 @@ class Connection: NSObject, NSCoding {
             to.connectTreeData(from: from)
         case .parameterSamples:
             break   // the Number Set is filled when the chain is run
-        case .paupSession:
+        case .paupSession, .paupDistances:
             break   // the tools are run as one session of PAUP* when the analysis is run
         case .purple:
             // An MCMC Tool that is as it was made takes up what the script of the model says of the analysis.
@@ -85,6 +85,15 @@ class Connection: NSObject, NSCoding {
         }
     }
     
+    /// An arrow that is put where the tools already have what it carries: nothing is passed on,
+    /// and nothing is asked. (For the arrows a document of an older version is given.)
+    init(to: Connectable, from: Connectable, type: ConnectorType, checked: Bool) {
+        self.to = to
+        self.from = from
+        self.type = type
+        super.init()
+    }
+
     class func runConnectionErrorAlert(message: String) {
         let alert = NSAlert()
         alert.messageText = "The tools could not be connected."

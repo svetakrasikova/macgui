@@ -792,7 +792,7 @@ class ReadTreeTests: XCTestCase {
         // a tool has an inlet and an outlet for the session, next to those for data and trees
         XCTAssertEqual(first.inlets.map { $0.type }, [.alignedData, .paupSession, .treedata])
         XCTAssertEqual(first.outlets.map { $0.type }, [.treedata, .paupSession])
-        XCTAssertTrue(Connector.toolTip(type: .paupSession, isOutlet: true).contains("PAUP* session"))
+        XCTAssertTrue(Connector.toolTip(type: .paupSession, isOutlet: true).contains("the criterion and its settings"))
 
         for tool in [first, second, third] {
             XCTAssertTrue(tool.sessionHead === first)
@@ -839,7 +839,8 @@ class ReadTreeTests: XCTestCase {
         XCTAssertEqual(sessionReasons(), [])
         let own = try XCTUnwrap(Connection(to: second, from: data, type: .alignedData))
         analysis.arrows.append(own)
-        XCTAssertTrue(sessionReasons().contains { $0.contains("cannot have data of its own") })
+        // (the tool of an older document, with no task, is given no alignment of its own to check)
+        XCTAssertEqual(sessionReasons(), [])
         analysis.arrows.removeAll { $0 === own }
         let loop = Loop(frameOnCanvas: frame, analysis: analysis, index: "i")
         loop.embeddedNodes = [second]
@@ -1533,6 +1534,7 @@ class ReadTreeTests: XCTestCase {
         analysis.tools = [data, estimate, fixed, search]
         data.alignedDataMatrices = try data.readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
         analysis.arrows.append(try XCTUnwrap(Connection(to: estimate, from: data, type: .alignedData)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: fixed, from: data, type: .alignedData)))
         let direct = try XCTUnwrap(Connection(to: fixed, from: estimate, type: .paupSession))
         analysis.arrows.append(direct)
         analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: fixed, type: .paupSession)))
@@ -1613,8 +1615,14 @@ class ReadTreeTests: XCTestCase {
         XCTAssertTrue(session[0].unconnectedOutlets.isEmpty)
         XCTAssertEqual(search.unconnectedInlets.map { $0.type }, [.treedata])
         XCTAssertEqual(search.unconnectedOutlets.map { $0.type }, [.paupSession])
-        XCTAssertEqual(tree.unconnectedInlets.map { $0.type }, [.treedata])
+        XCTAssertEqual(tree.unconnectedInlets.map { $0.type }, [.paupSession])
         XCTAssertEqual(tree.unconnectedOutlets.map { $0.type }, [.treedata])
+        // the arrows say what they carry: the distance matrix to the tool that makes the tree
+        // from it, and the alignment to the Criterion tool of the likelihood criterion
+        XCTAssertTrue(analysis.arrows.contains { $0.type == .paupDistances && $0.from === session[0] && $0.to === tree })
+        XCTAssertTrue(analysis.arrows.contains { $0.type == .paupSession && $0.from === tree && $0.to === session[2] })
+        XCTAssertTrue(analysis.arrows.contains { $0.type == .alignedData && $0.from === data && $0.to === session[2] })
+        XCTAssertEqual(session.flatMap { $0.unresolvedReasons }.filter { !$0.hasPrefix("The tool is locked.") }, [])
         // no tool is on another
         let frames = analysis.tools.map { $0.frameOnCanvas }
         for (index, frame) in frames.enumerated() {
@@ -1638,16 +1646,26 @@ class ReadTreeTests: XCTestCase {
         analysis.tools = [data, distances, joining, assumptions, search]
         data.alignedDataMatrices = try data.readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
         XCTAssertEqual(distances.inlets.map { $0.type }, [.alignedData, .paupSession])
-        XCTAssertEqual(distances.outlets.map { $0.type }, [.paupSession])
+        XCTAssertEqual(distances.outlets.map { $0.type }, [.paupDistances], "a Distance Matrix tool gives a distance matrix")
+        XCTAssertEqual(joining.inlets.map { $0.type }, [.paupDistances, .paupSession])
         XCTAssertEqual(distances.options.criterion, PaupOptions.Criteria.distance.rawValue)
-        // a Neighbor Joining tool needs a Distance Matrix tool before it
-        XCTAssertTrue(joining.unresolvedReasons.contains { $0.hasPrefix("No Distance Matrix tool is before it.") }, "\(joining.unresolvedReasons)")
+        // a Neighbor Joining tool needs the distance matrix of a Distance Matrix tool
+        XCTAssertTrue(joining.unresolvedReasons.contains { $0.hasPrefix("Neighbor joining makes its tree from a distance matrix, and none is joined") }, "\(joining.unresolvedReasons)")
+        // a Criterion tool has the inlet of its criterion: for an alignment, or for a distance matrix
+        XCTAssertEqual(assumptions.inlets.map { $0.type }, [.alignedData, .paupSession])
+        assumptions.options.criterion = PaupOptions.Criteria.distance.rawValue
+        assumptions.fitInletToCriterion()
+        XCTAssertEqual(assumptions.inlets.map { $0.type }, [.paupDistances, .paupSession])
         analysis.arrows.append(try XCTUnwrap(Connection(to: distances, from: data, type: .alignedData)))
-        analysis.arrows.append(try XCTUnwrap(Connection(to: joining, from: distances, type: .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: joining, from: distances, type: .paupDistances)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: assumptions, from: distances, type: .paupDistances)))
         analysis.arrows.append(try XCTUnwrap(Connection(to: assumptions, from: joining, type: .paupSession)))
         analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: assumptions, type: .paupSession)))
+        XCTAssertTrue(search.session.elementsEqual([distances, joining, assumptions, search]) { $0 === $1 })
+        XCTAssertEqual(Connector.getColor(type: .paupDistances), NSColor.systemYellow)
+        XCTAssertNotEqual(Connector.getColor(type: .paupSession), NSColor.systemYellow)
+        XCTAssertTrue(Connector.toolTip(type: .paupDistances, isOutlet: true).contains("a distance matrix"))
         distances.options.dsDistance = PaupOptions.DSDistance.HKY85.rawValue
-        assumptions.options.criterion = PaupOptions.Criteria.distance.rawValue
         // (what the Assumptions tool was left with for the measure is of no account)
         assumptions.options.dsDistance = PaupOptions.DSDistance.JC.rawValue
 
@@ -1693,8 +1711,82 @@ class ReadTreeTests: XCTestCase {
         XCTAssertEqual(alone.distancePart, .tree)
         XCTAssertFalse(alone.options.methodsAssumptionsString(after: [], distancePart: alone.distancePart).contains("distance="))
         XCTAssertTrue(alone.lacksDistances)
-        XCTAssertTrue(alone.unresolvedReasons.contains { $0.contains("the distances of a Distance Matrix tool") }, "\(alone.unresolvedReasons)")
+        XCTAssertTrue(alone.unresolvedReasons.contains { $0.contains("judges trees by a distance matrix, and none is joined") }, "\(alone.unresolvedReasons)")
         XCTAssertFalse(assumptions.lacksDistances)
+
+        // The distance criterion works on a distance matrix, and the others on an alignment:
+        // while an arrow brings the tool the one, it cannot be changed to work on the other.
+        let distance = PaupOptions.Criteria.distance.rawValue, parsimony = PaupOptions.Criteria.parsimony.rawValue, likelihood = PaupOptions.Criteria.likelihood.rawValue
+        XCTAssertEqual([parsimony, distance, likelihood].map { assumptions.canSetCriterion($0) }, [false, true, false])
+        XCTAssertEqual([parsimony, distance, likelihood].map { alone.canSetCriterion($0) }, [true, true, true], "no arrow comes to it")
+        let byAlignment = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .assumptions)
+        analysis.tools.append(byAlignment)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: byAlignment, from: data, type: .alignedData)))
+        XCTAssertEqual([parsimony, distance, likelihood].map { byAlignment.canSetCriterion($0) }, [true, false, true])
+        XCTAssertEqual(byAlignment.unresolvedReasons.filter { !$0.hasPrefix("The tool is locked.") }, [])
+        // parsimony cannot take a distance matrix: as in a document saved when it could be joined so
+        let wrong = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .assumptions)
+        analysis.tools.append(wrong)
+        analysis.arrows.append(Connection(to: wrong, from: distances, type: .paupDistances, checked: false))
+        XCTAssertTrue(wrong.unresolvedReasons.contains { $0.hasPrefix("A distance matrix is joined to it, and it does not work on one.") }, "\(wrong.unresolvedReasons)")
+        // the alignment of a tool later in a session is the one the session was given
+        let other = ReadData(frameOnCanvas: frame, analysis: analysis)
+        other.alignedDataMatrices = data.alignedDataMatrices
+        let later = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .assumptions)
+        analysis.tools += [other, later]
+        analysis.arrows.append(try XCTUnwrap(Connection(to: later, from: search, type: .paupSession)))
+        XCTAssertTrue(later.unresolvedReasons.contains { $0.hasPrefix("No alignment is joined to it.") }, "\(later.unresolvedReasons)")
+        let mismatched = try XCTUnwrap(Connection(to: later, from: other, type: .alignedData))
+        analysis.arrows.append(mismatched)
+        XCTAssertTrue(later.unresolvedReasons.contains { $0.hasPrefix("Its alignment is not the one PAUP* was given at the start of the session.") }, "\(later.unresolvedReasons)")
+        analysis.arrows.removeAll { $0 === mismatched }
+        analysis.arrows.append(try XCTUnwrap(Connection(to: later, from: data, type: .alignedData)))
+        XCTAssertEqual(later.unresolvedReasons.filter { !$0.hasPrefix("The tool is locked.") }, [])
+    }
+
+    /// A document that was saved when one arrow joined the PAUP* Tools and carried everything:
+    /// the arrow out of the Distance Matrix tool becomes that of the distance matrix, and the
+    /// Criterion tool of the likelihood criterion gets the alignment by an arrow of its own.
+    func testTheArrowsOfAnOlderSessionAreMadeToSayWhatTheyCarry() throws {
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let data = ReadData(frameOnCanvas: frame, analysis: analysis)
+        let tasks: [PaupTask] = [.distanceMatrix, .neighborJoining, .assumptions, .search]
+        let tools = tasks.map { Parsimony(frameOnCanvas: frame, analysis: analysis, task: $0) }
+        analysis.tools = [data] + tools
+        data.alignedDataMatrices = try data.readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
+        tools[2].options.criterion = PaupOptions.Criteria.likelihood.rawValue
+        analysis.arrows.append(try XCTUnwrap(Connection(to: tools[0], from: data, type: .alignedData)))
+        // (as they were saved: every arrow between the tools is the one of the session)
+        for (from, to) in zip(tools, tools.dropFirst()) {
+            analysis.arrows.append(Connection(to: to, from: from, type: .paupSession, checked: false))
+        }
+        XCTAssertTrue(analysis.fitPaupArrowsToWhatTheyCarry())
+        XCTAssertFalse(analysis.fitPaupArrowsToWhatTheyCarry(), "once")
+        XCTAssertTrue(tools[3].session.elementsEqual(tools) { $0 === $1 })
+        XCTAssertTrue(analysis.arrows.contains { $0.type == .paupDistances && $0.from === tools[0] && $0.to === tools[1] })
+        XCTAssertFalse(analysis.arrows.contains { $0.type == .paupSession && $0.from === tools[0] })
+        XCTAssertTrue(analysis.arrows.contains { $0.type == .alignedData && $0.from === data && $0.to === tools[2] })
+        XCTAssertEqual(tools[1].unconnectedInlets.map { $0.type }, [.paupSession])
+        XCTAssertEqual(tools[2].unconnectedInlets.map { $0.type }, [])
+        XCTAssertEqual(tools.flatMap { $0.unresolvedReasons }.filter { !$0.hasPrefix("The tool is locked.") }, [])
+
+        // the distance criterion after the Distance Matrix tool: the arrow between them is the distance matrix
+        let other = Analysis()
+        keptAnalyses.append(other)
+        let distances = Parsimony(frameOnCanvas: frame, analysis: other, task: .distanceMatrix)
+        let criterion = Parsimony(frameOnCanvas: frame, analysis: other, task: .assumptions)
+        criterion.options.criterion = PaupOptions.Criteria.distance.rawValue
+        other.tools = [distances, criterion]
+        other.arrows.append(Connection(to: criterion, from: distances, type: .paupSession, checked: false))
+        XCTAssertTrue(other.fitPaupArrowsToWhatTheyCarry())
+        XCTAssertEqual(other.arrows.map { $0.type }, [.paupDistances])
+        XCTAssertEqual(criterion.inlets.map { $0.type }, [.paupDistances, .paupSession])
+        XCTAssertFalse(criterion.lacksDistances)
+        // a document with no PAUP* Tool is left as it is
+        let plain = Analysis()
+        keptAnalyses.append(plain)
+        XCTAssertFalse(plain.fitPaupArrowsToWhatTheyCarry())
     }
 
     /// The tool of an older document that searched with the distance criterion is divided into
@@ -1737,23 +1829,23 @@ class ReadTreeTests: XCTestCase {
         XCTAssertTrue(PaupDataViewController.text(for: distances).hasPrefix("No alignment is joined to the tool."))
         data.alignedDataMatrices = try data.readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
         analysis.arrows.append(try XCTUnwrap(Connection(to: distances, from: data, type: .alignedData)))
-        analysis.arrows.append(try XCTUnwrap(Connection(to: criterion, from: distances, type: .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: criterion, from: data, type: .alignedData)))
         data.propagateData()
         let matrix = try XCTUnwrap(data.alignedDataMatrices.first)
         let line = try XCTUnwrap(PaupDataViewController.lines(for: distances).first)
         XCTAssertTrue(line.contains("\(matrix.numTaxa) taxa") && line.contains("\(matrix.getNumCharacters().1) characters"), line)
         XCTAssertTrue(PaupDataViewController.text(for: distances).hasPrefix("The distances are calculated from the alignment, "))
         XCTAssertTrue(PaupDataViewController.text(for: distances).hasSuffix(", found upstream of this tool."))
-        XCTAssertEqual(PaupDataViewController.text(for: criterion), "The tool works on the alignment, \(line), given to PAUP* at the start of the session, upstream of this tool.")
+        XCTAssertEqual(PaupDataViewController.text(for: criterion), "The tool works on the alignment, \(line), found upstream of this tool.")
         // with the distance criterion, the data of the tool are the distance matrix
-        criterion.options.criterion = PaupOptions.Criteria.distance.rawValue
-        distances.options.dsDistance = PaupOptions.DSDistance.JC.rawValue
-        XCTAssertEqual(PaupDataViewController.text(for: criterion), "The score for each tree is calculated from the distance matrix contained in the upstream Distance Matrix Tool.")
         let lone = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .assumptions)
+        analysis.tools.append(lone)
         lone.options.criterion = PaupOptions.Criteria.distance.rawValue
-        XCTAssertTrue(PaupDataViewController.text(for: lone).contains("no Distance Matrix tool is upstream of this tool"))
+        lone.fitInletToCriterion()
+        XCTAssertTrue(PaupDataViewController.text(for: lone).contains("no distance matrix is joined to this tool"))
         XCTAssertFalse(PaupDataViewController.text(for: lone).contains("alignment"))
-        criterion.options.criterion = PaupOptions.Criteria.parsimony.rawValue
+        analysis.arrows.append(try XCTUnwrap(Connection(to: lone, from: distances, type: .paupDistances)))
+        XCTAssertEqual(PaupDataViewController.text(for: lone), "The score for each tree is calculated from the distance matrix contained in the upstream Distance Matrix Tool.")
 
         func pages(of tool: Parsimony) throws -> (window: TablessWindowController, overview: NSTabViewController) {
             let window = try XCTUnwrap(NSStoryboard.loadWC(StoryBoardName.paup) as? TablessWindowController)
@@ -1784,6 +1876,11 @@ class ReadTreeTests: XCTestCase {
         defer { ofCriterion.window.close() }
         XCTAssertEqual(ofCriterion.overview.tabViewItems.map { $0.label }, ["Data", "Criterion"])
         XCTAssertFalse(try choice(in: ofCriterion.overview).isHidden)
+        // an alignment is joined to the tool: the distance criterion cannot be chosen
+        let criterionPage = try XCTUnwrap(ofCriterion.overview.tabViewItems[1].viewController as? PaupOverviewViewController)
+        XCTAssertEqual(criterionPage.criterionPopup.itemArray.map { $0.isEnabled }, [true, false, true])
+        XCTAssertEqual(criterionPage.criterionLockLabel?.isHidden, false)
+        XCTAssertTrue(criterionPage.criterionLockLabel?.stringValue.hasPrefix("An alignment is joined to the tool.") ?? false)
     }
 
     func testAnAnalysisOfADistanceMatrixAndNeighborJoiningIsRun() throws {
@@ -1798,7 +1895,7 @@ class ReadTreeTests: XCTestCase {
         analysis.tools = [data, distances, joining, trees]
         data.alignedDataMatrices = try data.readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
         analysis.arrows.append(try XCTUnwrap(Connection(to: distances, from: data, type: .alignedData)))
-        analysis.arrows.append(try XCTUnwrap(Connection(to: joining, from: distances, type: .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: joining, from: distances, type: .paupDistances)))
         analysis.arrows.append(try XCTUnwrap(Connection(to: trees, from: joining, type: .treedata)))
         distances.alignedDataMatrices = data.alignedDataMatrices
         distances.options.dsDistance = PaupOptions.DSDistance.JC.rawValue
@@ -1920,9 +2017,12 @@ class ReadTreeTests: XCTestCase {
         analysis.tools = [data] + tools
         data.alignedDataMatrices = try data.readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
         analysis.arrows.append(try XCTUnwrap(Connection(to: tools[0], from: data, type: .alignedData)))
+        // (the distance matrix to the tool that makes a tree of it, and the alignment to the
+        // tools of the likelihood criterion)
         for (from, to) in zip(tools, tools.dropFirst()) {
-            analysis.arrows.append(try XCTUnwrap(Connection(to: to, from: from, type: .paupSession)))
+            analysis.arrows.append(try XCTUnwrap(Connection(to: to, from: from, type: from === tools[0] ? .paupDistances : .paupSession)))
         }
+        for tool in [tools[2], tools[4]] { analysis.arrows.append(try XCTUnwrap(Connection(to: tool, from: data, type: .alignedData))) }
         tools[0].alignedDataMatrices = data.alignedDataMatrices
         for (tool, value) in [(tools[2], "estimate"), (tools[4], PaupLikelihoodSetting.previous)] {
             tool.options.criterion = PaupOptions.Criteria.likelihood.rawValue
@@ -2128,8 +2228,11 @@ class ReadTreeTests: XCTestCase {
         let criterion = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .assumptions)
         let alone = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .assumptions)
         analysis.tools = [distances, criterion, alone]
-        analysis.arrows.append(try XCTUnwrap(Connection(to: criterion, from: distances, type: .paupSession)))
-        for tool in [criterion, alone] { tool.options.criterion = PaupOptions.Criteria.distance.rawValue }
+        for tool in [criterion, alone] {
+            tool.options.criterion = PaupOptions.Criteria.distance.rawValue
+            tool.fitInletToCriterion()
+        }
+        analysis.arrows.append(try XCTUnwrap(Connection(to: criterion, from: distances, type: .paupDistances)))
 
         func settings(of tool: Parsimony) throws -> (shown: Set<String>, title: String) {
             let window = try XCTUnwrap(NSStoryboard.loadWC(StoryBoardName.paup) as? TablessWindowController)
@@ -2176,10 +2279,11 @@ class ReadTreeTests: XCTestCase {
         let criterion = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .assumptions)
         let search = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .search)
         analysis.tools = [distances, criterion, search]
-        analysis.arrows.append(try XCTUnwrap(Connection(to: criterion, from: distances, type: .paupSession)))
+        criterion.options.criterion = PaupOptions.Criteria.distance.rawValue
+        criterion.fitInletToCriterion()
+        analysis.arrows.append(try XCTUnwrap(Connection(to: criterion, from: distances, type: .paupDistances)))
         analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: criterion, type: .paupSession)))
         distances.options.dsDistance = PaupOptions.DSDistance.JC.rawValue
-        criterion.options.criterion = PaupOptions.Criteria.distance.rawValue
         XCTAssertEqual(criterion.distancePart, .tree)
 
         // the window, as the information button of the tool opens it
