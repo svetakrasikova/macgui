@@ -956,6 +956,9 @@ struct PaupLikelihoodSetting {
     var factoryTyped = ""
     /// The names of the numbers, when a list of a fixed length is typed.
     var elements: [String] = []
+    /// The name of the number that is not typed, when the numbers of the list and it add up
+    /// to 1 (the frequency of the last base). It is shown, and cannot be changed.
+    var remainder = ""
     /// Whether a list of any length is typed into one field.
     var isList = false
     /// Whether the value is written in parentheses although it is not a list of numbers.
@@ -990,10 +993,11 @@ struct PaupLikelihoodSetting {
                                   elements: ["AC", "AG", "AT", "CG", "CT"],
                                   applies: { $0.likelihood("NST") == "6" }, usedWhen: "Used with 6 substitution types."),
             PaupLikelihoodSetting(key: "rclass", label: "Rate classes", kind: .text, factory: "abcdef", isParenthesized: true, isFree: true,
-                                  applies: { $0.likelihood("NST") == "6" }, usedWhen: "Used with 6 substitution types."),
+                                  applies: { $0.likelihood("NST") == "6" && $0.likelihood("rmatrix") == "estimate" },
+                                  usedWhen: "Used with 6 substitution types, when the rate matrix is estimated."),
             PaupLikelihoodSetting(key: "baseFreq", label: "Base frequencies", kind: .choiceOrValue,
                                   choices: words("empirical:Empirical", "equal:Equal", "estimate:Estimate", "previous:Previous", "#:Values"), factory: "empirical", factoryTyped: "0.25 0.25 0.25",
-                                  elements: ["A", "C", "G"]),
+                                  elements: ["A", "C", "G"], remainder: "T"),
             PaupLikelihoodSetting(key: "showQMatrix", label: "Show the Q matrix", kind: .flag, factory: "no"),
         ]),
         ("Rate Variation", [
@@ -1099,6 +1103,15 @@ struct PaupLikelihoodSetting {
     }
 
     /// What is wrong with something typed for this setting, or nil.
+    /// What is left of 1 after the numbers that were typed, as it is shown; nil when they are
+    /// not all numbers.
+    func remainderText(ofTyped text: String) -> String? {
+        let numbers = text.split(separator: " ").compactMap { Double($0) }
+        guard !remainder.isEmpty, numbers.count == elements.count else { return nil }
+        let left = (1 - numbers.reduce(0, +)) * 1e6
+        return String(format: "%g", left.rounded() / 1e6)
+    }
+
     func problem(withTyped text: String) -> String? {
         if isFree || isList { return nil }
         let isNumber: (String) -> Bool = { self.isWhole ? Int($0) != nil : (Double($0) != nil && Double($0)!.isFinite) }
@@ -1224,5 +1237,115 @@ extension PaupOptions {
         let changes = likelihoodChanges
         if changes.isEmpty { return ["Every setting has its factory value"] }
         return changes.map { "\($0.key): \(likelihoodWritten($0))" }
+    }
+}
+
+// MARK: - Tool tips
+
+extension PaupLikelihoodSetting {
+
+    /// What the setting is for, shown when the pointer rests on its row.
+    var toolTip: String { return PaupLikelihoodSetting.toolTips[key] ?? "" }
+
+    /// What each setting of the likelihood model is for, by keyword.
+    static let toolTips: [String: String] = [
+        // Substitution Model
+        "NST": "The number of substitution types. With 1, all substitutions have the same rate (the Jukes-Cantor and F81 models). With 2, transitions and transversions have different rates (the K2P, HKY and F84 models). With 6, each pair of nucleotides has its own rate (the general time-reversible model).",
+        "variant": "Which of the two models with 2 substitution types is used when the base frequencies are unequal: HKY (Hasegawa, Kishino and Yano) or F84 (Felsenstein). They differ in how the transition rate is made larger than the transversion rate.",
+        "tratio": "The ratio of transitions to transversions. Choose Estimate to have PAUP* find the maximum likelihood estimate, Previous to use the last estimate made in the session, or Value to type the ratio.",
+        "rmatrix": "The rates of the substitution types of the general time-reversible model: A-C, A-G, A-T, C-G and C-T. The rates are relative to the rate of G-T, which is 1. Choose Estimate to have PAUP* estimate them, Previous to use the last estimates made in the session, or Values to type them.",
+        "rclass": "Which of the six rates are the same. Type six letters, one for each of A-C, A-G, A-T, C-G, C-T and G-T, in that order. Rates with the same letter are held equal. For example, abcdef gives every rate its own value, and abaaba gives one rate for transitions and one for transversions.",
+        "baseFreq": "The frequencies of the nucleotides. Empirical uses the frequencies observed in the alignment. Equal sets each to 0.25. Estimate has PAUP* find the maximum likelihood estimates. Previous uses the last estimates made in the session. With Values, you type the frequencies of A, C and G, and the frequency of T is what is left.",
+        "showQMatrix": "Print the matrix of instantaneous rates (the Q matrix) in the output of PAUP*.",
+        // Rate Variation
+        "rates": "How the rate of substitution varies from site to site. Equal gives every site the same rate. Gamma draws the rate of a site from a gamma distribution. Site specific gives each site the rate of the group it is assigned to.",
+        "shape": "The shape parameter (alpha) of the gamma distribution of rates among sites. Small values mean that the rates of the sites differ greatly, and large values mean that they are nearly equal. Choose Estimate, Previous, or Value to type it.",
+        "ncat": "The number of rate categories that stand for the gamma distribution. More categories follow the distribution more closely, and take more time.",
+        "repRate": "Whether a rate category is given the mean or the median of the rates in that part of the gamma distribution.",
+        "pinvar": "The proportion of sites that cannot change. Choose Estimate to have PAUP* estimate it, Previous to use the last estimate made in the session, or Value to type it. A value of 0 means that every site can change.",
+        "siteRates": "Where the site-specific rates come from: a character partition, in which each subset has its own rate, or a rate set. Type the name of the partition or the rate set, as it is defined in the data file.",
+        "gRateScale": "A number that the rates of the gamma distribution are multiplied by. Choose Estimate, Previous, or Value to type it. The factory value is 1.",
+        // Model Partition
+        "mpartition": "The name of a character partition, defined in the data file, whose subsets each have their own model. Leave it empty to use one model for all of the characters.",
+        "modelRates": "How the overall rates of the subsets of the model partition are related: None, Equal, estimated by PAUP* (Estimate), or the last estimates made in the session (Previous).",
+        // Amino Acid Data
+        "aaFreq": "The frequencies of the amino acids. Empirical uses the frequencies observed in the alignment. Equal sets them all equal. Estimate has PAUP* estimate them. Intrinsic uses the frequencies that belong to the rate matrix. With Values, you type them.",
+        "aaRMatrix": "The matrix of rates of change between the amino acids. Choose one of the published matrices (JTT, PAM, MtREV, WAG, LG), One rate for the same rate between every pair, Estimate, Previous, or Values to type the rates.",
+        // Standard Data
+        "mkStateSpace": "How many states a character of standard (morphological) data can have under the Mk model. Variable gives each character the number of states observed for it. Fixed gives every character the same number of states.",
+        "genFreq": "The frequencies of the states of standard data: those observed in the data (Empirical), all equal (Equal), estimated by PAUP* (Estimate), the last estimates (Previous), or typed (Values).",
+        "genRmatrix": "The rates of change between the states of standard data. One rate uses the same rate between every pair of states. You can also have PAUP* estimate the rates, use the last estimates, or type them.",
+        "genRclass": "Which of the rates between the states of standard data are the same. Type one letter for each rate. Rates with the same letter are held equal.",
+        "condVar": "Whether the likelihood is calculated on the condition that every character is variable. Use Yes when the data hold only the characters that vary, as morphological data usually do. Automatic lets PAUP* decide from the data.",
+        // Branch Lengths and Clock
+        "clock": "Require the tree to follow a molecular clock: every tip is the same distance from the root. The tree is then rooted.",
+        "paramClock": "How the tree of a molecular clock is described by its parameters when the likelihood is maximized: the method of Thorne, relative node ages, or the method of Rambaut. The choice affects the search for the maximum, not the model.",
+        "userBrLens": "Use the branch lengths that came with the tree, and do not estimate them.",
+        "initBrLen": "The branch lengths the optimization starts from: those of the method of Rogers and Swofford, the same with ACCTRAN parsimony lengths, least-squares lengths, or one value for every branch.",
+        "startVals": "The values the parameters of the model start from when they are estimated: an approximation made by parsimony, or arbitrary values.",
+        "mlDistforLS": "Use maximum likelihood distances when the initial branch lengths are found by least squares.",
+        "lCollapse": "Collapse a branch whose length is effectively zero, so that the tree has a polytomy there.",
+        "zeroLenTest": "Whether PAUP* tests if a branch has a length of zero, and how thoroughly: No, Crude (fast), or Full (slower and more exact).",
+        // Optimization
+        "optimizer": "The method used to maximize the likelihood over the parameters of the model: Praxis (which does not use derivatives) or L-BFGS (which does).",
+        "blopt": "How the branch lengths are optimized: one at a time by the method of Newton, one at a time by the method of Brent, or all at once.",
+        "maxPass": "The largest number of passes over the tree that are made when the branch lengths are optimized.",
+        "spToler": "How small the change in the likelihood has to be for the optimization to stop, when the calculations are in single precision.",
+        "dpToler": "How small the change in the likelihood has to be for the optimization to stop, when the calculations are in double precision.",
+        "approxLim": "During a search, a rearrangement is first scored approximately. It is scored in full only when the approximate score is within this percentage of the best score. None scores every rearrangement in full.",
+        "adjustAppLim": "Let PAUP* change the approximation limit during a search, according to how well the approximate scores predict the full ones.",
+        "fastStep": "Use a faster, approximate calculation of the likelihood when taxa are added to the tree by stepwise addition.",
+        "logIter": "Print the progress of each iteration of the optimization in the output of PAUP*.",
+        // Ancestral States and Output
+        "recon": "How ancestral states are reconstructed. Marginal finds the most probable state at each node by itself. Joint finds the set of states, over all of the nodes, that is most probable.",
+        "allProbs": "Print the probability of every state at each node, not only the most probable state.",
+        "scoreDigits": "The number of digits after the decimal point when the likelihood score is printed. Automatic lets PAUP* choose.",
+        // Computation
+        "precision": "Whether the likelihood is calculated in single or double precision. Single is faster and uses less memory. Double is more exact.",
+        "vectorize": "Use the vector instructions of the processor to make the likelihood calculations faster.",
+        "nthreads": "The number of threads used for the likelihood calculations. Automatic lets PAUP* choose from the number of processor cores.",
+        "clRescale": "The conditional likelihoods are rescaled when they become smaller than this number, so that they do not become too small to be held as numbers on large trees.",
+        "useBeagle": "Whether the BEAGLE library is used for the likelihood calculations, and on which resource: the processor (CPU), a graphics processor (GPU), or a resource you give by its number. BEAGLE has to be installed.",
+        "invarSiteMem": "How the calculations for invariable sites are held in memory when BEAGLE is used: Compact uses less memory, and Full store uses more.",
+    ]
+}
+
+extension PaupOptions {
+
+    /// What each setting of the distance and the parsimony criterion is for, by the name the
+    /// options hold it under.
+    static let criterionToolTips: [String: String] = [
+        "dsDistance": "How the distance between two sequences is calculated. Total, mean and absolute count differences. The p-distance is the proportion of sites that differ. The others correct for more than one substitution at a site, under the model named (JC, F81, Tajima-Nei, Kimura, F84, HKY85, Tamura-Nei, general time-reversible, LogDet).",
+        "dsRates": "Whether the rate of substitution is taken to be the same at every site (equal), or to follow a gamma distribution, when the distances are corrected.",
+        "dsShape": "The shape parameter (alpha) of the gamma distribution of rates among sites. Small values mean that the rates of the sites differ greatly.",
+        "dsPinvar": "The proportion of sites taken to be unable to change. Those sites are left out when the distances are calculated. Enter none, or a number between 0 and 1.",
+        "dsRemoveFreq": "When a proportion of invariable sites is removed, which nucleotides the removed sites are taken to hold: in proportion to the base frequencies, or equally of each nucleotide.",
+        "dsEstFreq": "Which sites the base frequencies are estimated from when invariable sites are removed: all of the sites, or the constant sites only.",
+        "dsAllSitesMean": "For the mean distance, whether the number of differences is divided by the number of all sites, or only by the number of sites at which both sequences have a nucleotide.",
+        "dsObjective": "How a tree is judged by the distances. Minimum evolution prefers the tree with the smallest sum of branch lengths. Least squares prefers the tree whose path lengths fit the distances best: unweighted, or with each distance weighted by the inverse of the distance or of its square.",
+        "dsSubst": "Which substitutions are counted in the distance: all of them, transversions only (TV), transitions only (TI), or the ratio of transitions to transversions (TRatio).",
+        "dsMissDist": "What is done with a distance that cannot be calculated, because two sequences are too different or share too few sites. Infer estimates it from the other distances. Ignore leaves that pair out.",
+        "dsNegBrLen": "What is done with a branch whose estimated length is negative: prohibit negative lengths, allow them, set them to zero, or set them to their absolute value.",
+        "dsDCollapse": "Collapse a branch whose length is zero, so that the tree has a polytomy there.",
+        "psStepMatrix": "Whether the changes between character states have different costs. With no, every change costs one step. With yes, the cost of each change is taken from the step matrix you enter.",
+        "psStepMatrixVal": "The step matrix: the cost of a change from the state of the row to the state of the column.",
+    ]
+
+    /// Give the controls of a page that show a setting of the distance or the parsimony
+    /// criterion their tool tips, and the labels next to them.
+    static func addCriterionToolTips(in view: NSView) {
+        if let control = view as? NSControl {
+            for binding in [NSBindingName.selectedIndex, .value, .selectedValue, .selectedTag] {
+                guard let path = control.infoForBinding(binding)?[.observedKeyPath] as? String,
+                      let name = path.components(separatedBy: ".").last, let tip = criterionToolTips[name] else { continue }
+                control.toolTip = tip
+                // (the label of the setting is beside its control)
+                for sibling in control.superview?.subviews ?? [] where sibling !== control {
+                    if let label = sibling as? NSTextField, !label.isEditable, label.toolTip == nil { label.toolTip = tip }
+                }
+                break
+            }
+        }
+        for sub in view.subviews { addCriterionToolTips(in: sub) }
     }
 }

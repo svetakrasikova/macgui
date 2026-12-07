@@ -116,12 +116,13 @@ class Parsimony: DataTool, ResolveStateOnExecution {
     }
 
     /// The inlets and outlets of a tool with a task. A tool has an inlet for what it works on:
-    /// an alignment (green) or a distance matrix (yellow). The indigo inlet is for a tool that
+    /// an alignment (green) or a distance matrix (yellow). A Criterion tool has both: which of
+    /// them are joined says which criteria can be chosen. The indigo inlet is for a tool that
     /// goes on from another, with the criterion and the trees PAUP* then holds.
     static func connectorTypes(of tool: Parsimony) -> (inlets: [ConnectorType], outlets: [ConnectorType]) {
         switch tool.task {
         case .distanceMatrix?: return ([.alignedData, .paupSession], [.paupDistances])
-        case .assumptions?: return ([tool.takesDistances ? .paupDistances : .alignedData, .paupSession], [.paupSession])
+        case .assumptions?: return ([.alignedData, .paupDistances, .paupSession], [.paupSession])
         case .neighborJoining?: return ([.paupDistances, .paupSession], [.treedata, .paupSession])
         case .search?, .evaluate?: return ([.paupSession, .treedata], [.treedata, .paupSession])
         case nil: return (tool.inlets.map { $0.type }, tool.outlets.map { $0.type })
@@ -183,24 +184,12 @@ class Parsimony: DataTool, ResolveStateOnExecution {
         return analysis.arrows.first { $0.type == .paupDistances && $0.to === self }?.from as? Parsimony
     }
 
-    /// Whether an arrow brings the tool what it works on (an alignment or a distance matrix).
-    var hasInputArrow: Bool {
-        return analysis.arrows.contains { $0.to === self && ($0.type == .alignedData || $0.type == .paupDistances) }
-    }
-
     /// Whether the criterion of a Criterion tool can be set to another. The distance criterion
-    /// works on a distance matrix and the others on an alignment: while an arrow brings the
-    /// tool the one, it cannot be changed to a criterion that works on the other.
+    /// works on a distance matrix and the others on an alignment: a criterion can be chosen
+    /// when an arrow brings the tool what that criterion works on.
     func canSetCriterion(_ criterion: Int) -> Bool {
-        guard task == .assumptions, hasInputArrow else { return true }
-        let distance = PaupOptions.Criteria.distance.rawValue
-        return (criterion == distance) == (options.criterion == distance)
-    }
-
-    /// Give a Criterion tool the inlet of its criterion, when the criterion was changed.
-    func fitInletToCriterion() {
-        guard task == .assumptions, inlets.first?.type != (takesDistances ? ConnectorType.paupDistances : .alignedData) else { return }
-        setTask(.assumptions)
+        guard task == .assumptions else { return true }
+        return criterion == PaupOptions.Criteria.distance.rawValue ? distancesSource != nil : alignmentSource != nil
     }
 
     /// Make a tool of an older document, which set the criterion and searched, into two: a new
@@ -846,9 +835,11 @@ extension Analysis {
         arrows.append(contentsOf: added)
         // the inlets and outlets of the tools as they are now, with those the arrows use marked
         let stale = paupTools.filter { tool in
-            let now = (tool.inlets.map { $0.type }, tool.outlets.map { $0.type })
+            // (an outlet for a distance matrix is there once for each arrow, and once more)
+            var outletsNow: [ConnectorType] = []
+            for outlet in tool.outlets where outletsNow.last != outlet.type { outletsNow.append(outlet.type) }
             let wanted = Parsimony.connectorTypes(of: tool)
-            return now.0 != wanted.inlets || now.1 != wanted.outlets
+            return tool.inlets.map { $0.type } != wanted.inlets || outletsNow != wanted.outlets
         }
         guard changed || !added.isEmpty || !stale.isEmpty else { return false }
         for tool in paupTools { tool.remakeConnectors() }

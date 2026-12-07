@@ -76,8 +76,6 @@ class PaupOverviewViewController: NSViewController {
     
     
     @IBAction func selectKeyOption(_ sender: NSPopUpButton) {
-        // (a Criterion tool has the inlet of its criterion: for an alignment, or for a distance matrix)
-        if sender === criterionPopup { paupToolOfWindow?.fitInletToCriterion() }
         summaryViewController?.updateSummary()
         showWhetherThereAreOptions()
         if let tool = (view.window?.windowController as? TablessWindowController)?.tool {
@@ -208,9 +206,9 @@ class PaupOverviewViewController: NSViewController {
                     let now = parsimony.options.criterion
                     parsimony.options.criterion = criterion
                     if parsimony.canSetCriterion(now) { parsimony.options.criterion = now }
-                    parsimony.fitInletToCriterion()
                 }
                 criterionPopup.selectItem(at: options.criterion)
+                showWhichCriteriaCanBeChosen()
             }
             
         }
@@ -244,15 +242,16 @@ class PaupOverviewViewController: NSViewController {
     private(set) var criterionLockLabel: NSTextField?
 
     /// The distance criterion works on a distance matrix, and parsimony and likelihood on an
-    /// alignment. While an arrow brings a Criterion tool the one, the criteria that work on
-    /// the other cannot be chosen.
+    /// alignment. A criterion can be chosen when an arrow brings the Criterion tool what it
+    /// works on. The menu is blank when the criterion of the tool is not one of those.
     func showWhichCriteriaCanBeChosen() {
         guard isViewLoaded, let popup = criterionPopup, let tool = paupToolOfWindow, tool.task == .assumptions else { return }
         popup.autoenablesItems = false
-        var locked = false
-        for (index, item) in popup.itemArray.enumerated() {
-            item.isEnabled = tool.canSetCriterion(index)
-            locked = locked || !item.isEnabled
+        for (index, item) in popup.itemArray.enumerated() { item.isEnabled = tool.canSetCriterion(index) }
+        if tool.canSetCriterion(tool.options.criterion) {
+            if popup.indexOfSelectedItem != tool.options.criterion { popup.selectItem(at: tool.options.criterion) }
+        } else {
+            popup.select(nil)
         }
         if criterionLockLabel == nil, let rows = popup.superview?.superview as? NSStackView {
             let label = NSTextField(wrappingLabelWithString: "")
@@ -261,10 +260,19 @@ class PaupOverviewViewController: NSViewController {
             rows.insertArrangedSubview(label, at: 1)
             criterionLockLabel = label
         }
-        criterionLockLabel?.stringValue = !locked ? "" : tool.takesDistances
-            ? "A distance matrix is joined to the tool. Remove the yellow arrow into the tool to change to parsimony or likelihood, which work on an alignment."
-            : "An alignment is joined to the tool. Remove the green arrow into the tool to change to the distance criterion, which works on a distance matrix."
-        criterionLockLabel?.isHidden = !locked
+        let note = PaupOverviewViewController.criterionNote(for: tool)
+        criterionLockLabel?.stringValue = note
+        criterionLockLabel?.isHidden = note.isEmpty
+    }
+
+    /// What is said under the menu of the criteria when some cannot be chosen.
+    static func criterionNote(for tool: Parsimony) -> String {
+        switch (tool.alignmentSource != nil, tool.distancesSource != nil) {
+        case (true, true): return ""
+        case (true, false): return "An alignment is joined to the tool, and no distance matrix. To choose the distance criterion, join the yellow outlet of a Distance Matrix tool to the yellow inlet of this tool."
+        case (false, true): return "A distance matrix is joined to the tool, and no alignment. To choose parsimony or likelihood, join the green outlet of a tool that has an alignment to the green inlet of this tool."
+        case (false, false): return "Nothing is joined to the tool. Join an alignment to its green inlet to choose parsimony or likelihood, and a distance matrix to its yellow inlet to choose distance."
+        }
     }
 
     override func viewWillAppear() {

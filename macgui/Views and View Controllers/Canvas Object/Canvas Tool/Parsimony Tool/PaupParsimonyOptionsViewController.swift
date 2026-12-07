@@ -20,6 +20,12 @@ class PaupParsimonyOptionsViewController: NSViewController {
     var BoxHeightConstraint = NSLayoutConstraint()
 
     
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        PaupOptions.addCriterionToolTips(in: view)
+        StepMatrixGrid.toolTip = PaupOptions.criterionToolTips["psStepMatrixVal"]
+    }
+
     override func viewDidLayout() {
         super.viewDidLayout()
         if let windowController = view.window?.windowController as? TablessWindowController,  let parsimonyTool = windowController.tool as? Parsimony {

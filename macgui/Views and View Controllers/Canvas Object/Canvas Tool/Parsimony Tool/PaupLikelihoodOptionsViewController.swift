@@ -35,6 +35,8 @@ class PaupLikelihoodOptionsViewController: NSViewController, NSTableViewDataSour
         /// The fields that are typed into, and the views that are hidden with them.
         var fields: [NSTextField] = []
         var fieldHolders: [NSView] = []
+        /// The field of the number that is not typed: what is left of 1 after the others.
+        var remainderField: NSTextField?
         let note: NSTextField
 
         init(setting: PaupLikelihoodSetting, view: NSView, label: NSTextField, note: NSTextField) {
@@ -144,12 +146,26 @@ class PaupLikelihoodOptionsViewController: NSViewController, NSTableViewDataSour
 
     override func viewWillAppear() {
         super.viewWillAppear()
-        if let windowController = view.window?.windowController as? TablessWindowController, let parsimony = windowController.tool as? Parsimony {
-            tool = parsimony
-            options = parsimony.options
-        }
+        takeSettingsOfTheTool()
         preferredContentSize = PaupLikelihoodOptionsViewController.contentSize
         show(group: selectedGroup)
+    }
+
+    /// (The page is in its window by now, if it was not when it was about to appear: without
+    /// the settings of the tool nothing on the page is brought up to date.)
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        let had = options
+        takeSettingsOfTheTool()
+        if had !== options { show(group: selectedGroup) }
+    }
+
+    /// The settings shown are those of the tool whose window the page is in. (A page that is
+    /// about to be shown is not in the window yet: the tool is found through the page that holds it.)
+    private func takeSettingsOfTheTool() {
+        guard let parsimony = paupToolOfWindow else { return }
+        tool = parsimony
+        options = parsimony.options
     }
 
     // MARK: - The groups
@@ -273,6 +289,8 @@ class PaupLikelihoodOptionsViewController: NSViewController, NSTableViewDataSour
         ])
 
         let row = Row(setting: setting, view: container, label: label, note: note)
+        // what the setting is for, when the pointer rests anywhere on its row
+        for part in [container, label, keyword, controls] as [NSView] { part.toolTip = setting.toolTip }
 
         if !setting.choices.isEmpty {
             let popup = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -312,6 +330,27 @@ class PaupLikelihoodOptionsViewController: NSViewController, NSTableViewDataSour
                 row.fields.append(field)
                 row.fieldHolders.append(holder)
             }
+            if !setting.remainder.isEmpty {
+                // (what is left of 1: shown as the others are, and not typed into)
+                let caption = NSTextField(labelWithString: setting.remainder)
+                caption.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+                caption.textColor = .secondaryLabelColor
+                let field = NSTextField(string: "")
+                field.isEditable = false
+                field.isSelectable = true
+                field.textColor = .secondaryLabelColor
+                field.translatesAutoresizingMaskIntoConstraints = false
+                field.widthAnchor.constraint(equalToConstant: 50).isActive = true
+                field.setAccessibilityLabel("\(setting.label), \(setting.remainder), calculated from the others")
+                field.toolTip = "1 minus the other values. It cannot be changed here."
+                let holder = NSStackView(views: [caption, field])
+                holder.orientation = .vertical
+                holder.alignment = .leading
+                holder.spacing = 1
+                controls.addArrangedSubview(holder)
+                row.remainderField = field
+                row.fieldHolders.append(holder)
+            }
         case .choiceOrValue:
             let field = makeField(for: setting, width: setting.isList ? 200 : 90, name: "\(setting.label), value")
             if setting.isList { field.placeholderString = "0.1 0.2 0.3" }
@@ -325,6 +364,9 @@ class PaupLikelihoodOptionsViewController: NSViewController, NSTableViewDataSour
             row.fields = [field]
             row.fieldHolders = [field]
         }
+        row.popup?.toolTip = setting.toolTip
+        row.checkbox?.toolTip = setting.toolTip
+        for field in row.fields { field.toolTip = setting.toolTip }
         return row
     }
 
@@ -369,6 +411,8 @@ class PaupLikelihoodOptionsViewController: NSViewController, NSTableViewDataSour
                 }
                 field.isEnabled = applies
             }
+            row.remainderField?.stringValue = setting.remainderText(ofTyped: typed) ?? ""
+            row.remainderField?.isEnabled = applies
             for holder in row.fieldHolders { holder.isHidden = !showsTyped(setting, value: value) }
 
             if let problem = problems[setting.key] {
@@ -380,6 +424,9 @@ class PaupLikelihoodOptionsViewController: NSViewController, NSTableViewDataSour
             } else if !applies {
                 row.note.stringValue = setting.usedWhen
                 row.note.textColor = .tertiaryLabelColor
+            } else if showsTyped(setting, value: value), (Double(row.remainderField?.stringValue ?? "") ?? 0) < 0 {
+                row.note.stringValue = "The values add up to more than 1."
+                row.note.textColor = .systemRed
             } else if options.likelihoodIsIncomplete(setting) {
                 row.note.stringValue = "Enter the values, with a space between them."
                 row.note.textColor = .secondaryLabelColor

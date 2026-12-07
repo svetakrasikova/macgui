@@ -32,6 +32,11 @@ class PaupDistanceOptionsViewController: NSViewController {
         return options?.dsRemoveFreq == PaupOptions.DSRemoveFreq.equal.rawValue
     }
    
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        PaupOptions.addCriterionToolTips(in: view)
+    }
+
     override func viewDidLayout() {
         super.viewDidLayout()
         if let windowController = view.window?.windowController as? TablessWindowController,  let parsimonyTool = windowController.tool as? Parsimony {

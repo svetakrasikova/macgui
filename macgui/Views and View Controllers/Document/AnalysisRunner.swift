@@ -55,10 +55,10 @@ extension ToolObject {
                 }
                 // a tool works on an alignment or on a distance matrix, and is given the one it works on
                 let arrowsIn = search.analysis.arrows.filter { $0.to === search }
-                if search.task != nil, !search.takesDistances, arrowsIn.contains(where: { $0.type == .paupDistances }) {
-                    return locked + ["A distance matrix is joined to it, and it does not work on one. Remove the yellow arrow" + (search.task == .assumptions ? ", or set its criterion to distance." : ".")]
+                if search.task != nil, search.task != .assumptions, !search.takesDistances, arrowsIn.contains(where: { $0.type == .paupDistances }) {
+                    return locked + ["A distance matrix is joined to it, and it does not work on one. Remove the yellow arrow."]
                 }
-                if search.task != nil, !search.takesAlignment, arrowsIn.contains(where: { $0.type == .alignedData }) {
+                if search.task != nil, search.task != .assumptions, !search.takesAlignment, arrowsIn.contains(where: { $0.type == .alignedData }) {
                     return locked + [search.takesDistances
                         ? "An alignment is joined to it, and it works on a distance matrix. Remove the green arrow, and join the yellow outlet of a Distance Matrix tool to its yellow inlet."
                         : "An alignment is joined to it, and it does not work on one. Remove the green arrow."]
@@ -68,7 +68,9 @@ extension ToolObject {
                         + ", and none is joined to this tool. Join the yellow outlet of a Distance Matrix tool to its yellow inlet."]
                 }
                 if search.takesAlignment, search.alignmentSource == nil {
-                    return locked + ["No alignment is joined to it. Join the green outlet of a tool that has an alignment to its green inlet."]
+                    return locked + [search.task == .assumptions
+                        ? "Its criterion works on an alignment, and none is joined to this tool. Join the green outlet of a tool that has an alignment to its green inlet."
+                        : "No alignment is joined to it. Join the green outlet of a tool that has an alignment to its green inlet."]
                 }
                 if let task = search.task, task.evaluatesTrees, search.assumptionsTool == nil {
                     return locked + ["No PAUP* Tool that sets the criterion is before it. Join the indigo outlet of a Criterion tool to its indigo inlet."]

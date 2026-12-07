@@ -907,10 +907,10 @@ class DocumentTests: XCTestCase {
 
         // a list of numbers is written in parentheses, and a single number is not
         options.setLikelihood("rmatrix", to: PaupLikelihoodSetting.typed)
-        XCTAssertEqual(options.lsetString(), "lset NST=6 rclass=(abaaba) rates=gamma shape=estimate ncat=8;")
+        XCTAssertEqual(options.lsetString(), "lset NST=6 rates=gamma shape=estimate ncat=8;", "the rate classes are used when the rate matrix is estimated")
         options.setLikelihoodTyped("rmatrix", to: "1 2 1 1 2")
         options.setLikelihoodTyped("pinvar", to: "0.25")
-        XCTAssertEqual(options.lsetString(), "lset NST=6 rmatrix=(1 2 1 1 2) rclass=(abaaba) rates=gamma shape=estimate ncat=8 pinvar=0.25;")
+        XCTAssertEqual(options.lsetString(), "lset NST=6 rmatrix=(1 2 1 1 2) rates=gamma shape=estimate ncat=8 pinvar=0.25;")
 
         // a name follows the word, and a list that was not typed yet is not sent
         options.lsSettings = [:]
@@ -940,6 +940,107 @@ class DocumentTests: XCTestCase {
         XCTAssertEqual(PaupLikelihoodSetting.byKey["spToler"]!.problem(withTyped: "small"), "Enter a number.")
         XCTAssertEqual(PaupLikelihoodSetting.byKey["ncat"]!.problem(withTyped: "4.5"), "Enter a whole number.")
         XCTAssertEqual(PaupLikelihoodSetting.byKey["rmatrix"]!.problem(withTyped: "1 2 x 1 1"), "Enter a number in each field.")
+    }
+
+    /// Every setting of the likelihood, distance and parsimony criteria says what it is for
+    /// when the pointer rests on it.
+    func testEverySettingOfTheCriteriaOfPaupHasAToolTip() throws {
+        // likelihood: a tool tip for each setting, and none for a setting that is not there
+        let keys = PaupLikelihoodSetting.all.map { $0.key }
+        XCTAssertEqual(keys.filter { PaupLikelihoodSetting.toolTips[$0, default: ""].count < 20 }, [])
+        XCTAssertEqual(Set(PaupLikelihoodSetting.toolTips.keys).subtracting(keys), [])
+        let controller = PaupLikelihoodOptionsViewController()
+        controller.options = PaupOptions()
+        for group in PaupLikelihoodSetting.groups.indices {
+            controller.show(group: group)
+            for row in controller.rows {
+                let tip = row.setting.toolTip
+                XCTAssertEqual(row.view.toolTip, tip, row.setting.key)
+                XCTAssertEqual(row.label.toolTip, tip, row.setting.key)
+                let controls: [NSControl] = (row.popup.map { [$0] } ?? []) + (row.checkbox.map { [$0] } ?? []) + row.fields
+                XCTAssertFalse(controls.isEmpty, row.setting.key)
+                XCTAssertTrue(controls.allSatisfy { $0.toolTip == tip }, row.setting.key)
+            }
+        }
+
+        // distance and parsimony: the controls of the storyboard that show a setting
+        let tabs = try XCTUnwrap(NSStoryboard(name: "PaupCriterion", bundle: nil).instantiateInitialController() as? NSTabViewController)
+        func tipped(in view: NSView, into found: inout [String: String]) {
+            if let control = view as? NSControl {
+                for binding in [NSBindingName.selectedIndex, .value, .selectedValue, .selectedTag] {
+                    if let path = control.infoForBinding(binding)?[.observedKeyPath] as? String, let name = path.components(separatedBy: ".").last,
+                       name.hasPrefix("ds") || name.hasPrefix("ps") {
+                        found[name] = control.toolTip ?? ""
+                    }
+                }
+            }
+            for sub in view.subviews { tipped(in: sub, into: &found) }
+        }
+        let distance = try XCTUnwrap(tabs.tabViewItems.compactMap { $0.viewController as? PaupDistanceOptionsViewController }.first)
+        var ofDistance: [String: String] = [:]
+        tipped(in: distance.view, into: &ofDistance)
+        XCTAssertEqual(Set(ofDistance.keys), ["dsDistance", "dsRates", "dsShape", "dsPinvar", "dsRemoveFreq", "dsEstFreq", "dsAllSitesMean",
+                                             "dsObjective", "dsSubst", "dsMissDist", "dsNegBrLen", "dsDCollapse"])
+        for (name, tip) in ofDistance { XCTAssertEqual(tip, PaupOptions.criterionToolTips[name], name) }
+        let parsimony = try XCTUnwrap(tabs.tabViewItems.compactMap { $0.viewController as? PaupParsimonyOptionsViewController }.first)
+        var ofParsimony: [String: String] = [:]
+        tipped(in: parsimony.view, into: &ofParsimony)
+        XCTAssertEqual(ofParsimony["psStepMatrix"], PaupOptions.criterionToolTips["psStepMatrix"])
+        XCTAssertEqual(parsimony.StepMatrixGrid.toolTip, PaupOptions.criterionToolTips["psStepMatrixVal"])
+        XCTAssertTrue(PaupOptions.criterionToolTips.values.allSatisfy { $0.count >= 20 })
+    }
+
+    /// The settings of the substitution model that can be changed follow the number of
+    /// substitution types: none of the four with 1, the variant and the ratio with 2, and the
+    /// rate matrix and the rate classes with 6.
+    func testTheSubstitutionSettingsOfPaupFollowTheNumberOfSubstitutionTypes() throws {
+        let controller = PaupLikelihoodOptionsViewController()
+        let options = PaupOptions()
+        controller.options = options
+        controller.show(group: 0)
+        func row(_ key: String) throws -> PaupLikelihoodOptionsViewController.Row {
+            return try XCTUnwrap(controller.rows.first { $0.setting.key == key })
+        }
+        // (every control of the row: its menu and the fields that are typed into)
+        func enabled(_ key: String) throws -> Bool {
+            let found = try row(key)
+            let controls: [NSControl] = (found.popup.map { [$0] } ?? []) + found.fields
+            XCTAssertFalse(controls.isEmpty, key)
+            XCTAssertEqual(Set(controls.map { $0.isEnabled }).count, 1, "the controls of \(key) are enabled together")
+            return controls[0].isEnabled
+        }
+        let keys = ["variant", "tratio", "rmatrix", "rclass"]
+        let wanted: [(item: Int, nst: String, enabled: [Bool])] = [
+            (0, "1", [false, false, false, false]),
+            (1, "2", [true, true, false, false]),
+            (2, "6", [false, false, true, false]),
+        ]
+        for (item, nst, expected) in wanted + wanted.reversed() {
+            let popup = try row("NST").popup!
+            popup.selectItem(at: item)
+            controller.choiceChanged(popup)
+            XCTAssertEqual(options.likelihood("NST"), nst)
+            XCTAssertEqual(try keys.map { try enabled($0) }, expected, "NST=\(nst)")
+            XCTAssertTrue(try enabled("baseFreq"), "NST=\(nst)")
+        }
+        // with 6 substitution types, the rate classes are used when the rate matrix is estimated
+        XCTAssertEqual(options.likelihood("NST"), "1")
+        let types = try row("NST").popup!
+        types.selectItem(at: 2)
+        controller.choiceChanged(types)
+        let matrix = try row("rmatrix").popup!
+        XCTAssertFalse(try enabled("rclass"), "the rate matrix is typed")
+        XCTAssertEqual(try row("rclass").note.stringValue, "Used with 6 substitution types, when the rate matrix is estimated.")
+        matrix.selectItem(withTitle: "Estimate")
+        controller.choiceChanged(matrix)
+        XCTAssertTrue(try enabled("rclass"))
+        matrix.selectItem(withTitle: "Values")
+        controller.choiceChanged(matrix)
+        XCTAssertFalse(try enabled("rclass"))
+        types.selectItem(at: 1)
+        controller.choiceChanged(types)
+        matrix.selectItem(withTitle: "Estimate")
+        XCTAssertFalse(try enabled("rclass"), "2 substitution types")
     }
 
     /// The window of the likelihood model shows a group of settings at a time, dims a setting
@@ -1000,6 +1101,24 @@ class DocumentTests: XCTestCase {
         controller.choiceChanged(frequencies)
         XCTAssertTrue(try row("baseFreq").fieldHolders.allSatisfy { !$0.isHidden })
         XCTAssertEqual(controller.commandField.stringValue, "lset NST=6 rmatrix=(1 4.5 1 1 1) baseFreq=(0.25 0.25 0.25);")
+        // the frequency of T is what is left of 1: it is shown, and is not typed
+        let last = try XCTUnwrap(try row("baseFreq").remainderField)
+        XCTAssertFalse(last.isEditable)
+        XCTAssertEqual(last.stringValue, "0.25")
+        XCTAssertEqual(try row("baseFreq").fields.count, 3)
+        let ofC = try row("baseFreq").fields[1]
+        ofC.stringValue = "0.1"
+        controller.fieldChanged(ofC)
+        XCTAssertEqual(last.stringValue, "0.4")
+        XCTAssertEqual(controller.commandField.stringValue, "lset NST=6 rmatrix=(1 4.5 1 1 1) baseFreq=(0.25 0.1 0.25);")
+        ofC.stringValue = "0.6"
+        controller.fieldChanged(ofC)
+        XCTAssertEqual(last.stringValue, "-0.1")
+        XCTAssertEqual(try row("baseFreq").note.stringValue, "The values add up to more than 1.")
+        ofC.stringValue = "0.25"
+        controller.fieldChanged(ofC)
+        XCTAssertTrue(try row("baseFreq").note.isHidden)
+        XCTAssertNil(try row("rmatrix").remainderField)
 
         // another group
         controller.show(group: 5)
