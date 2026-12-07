@@ -267,6 +267,10 @@ class PaupOverviewViewController: NSViewController {
 
     /// What is said under the menu of the criteria when some cannot be chosen.
     static func criterionNote(for tool: Parsimony) -> String {
+        if tool.distancesSource != nil && !tool.hasDistancesToWorkOn {
+            return "No alignment is joined to the Distance Matrix tool, so it has no distances to give. To choose the distance criterion, join the green outlet of a tool that has an alignment to the green inlet of the Distance Matrix tool."
+                + (tool.alignmentSource != nil ? "" : " To choose parsimony or likelihood, join an alignment to the green inlet of this tool.")
+        }
         switch (tool.alignmentSource != nil, tool.distancesSource != nil) {
         case (true, true): return ""
         case (true, false): return "An alignment is joined to the tool, and no distance matrix. To choose the distance criterion, join the yellow outlet of a Distance Matrix tool to the yellow inlet of this tool."

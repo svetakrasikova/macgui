@@ -1331,13 +1331,42 @@ extension PaupOptions {
         "psStepMatrixVal": "The step matrix: the cost of a change from the state of the row to the state of the column.",
     ]
 
+    /// What each setting of a search is for, by the name the options hold it under.
+    static let searchToolTips: [String: String] = [
+        // heuristic search
+        "hsSwap": "How the trees are rearranged to look for better ones. NNI (nearest-neighbor interchange) tries the fewest rearrangements and is fastest. SPR (subtree pruning and regrafting) tries more. TBR (tree bisection and reconnection) tries the most and is slowest. With none, the trees are not rearranged.",
+        "hsKeep": "Keep every tree whose score is no worse than this number, not only the best trees. Enter no to keep only the best trees.",
+        "hsMulTrees": "Whether all of the best trees found are saved (yes), or only one of them (no). With yes, each saved tree is rearranged in turn.",
+        "hsReconLimit": "The largest reconnection distance that is tried when a subtree is put back on the tree. A small number tries only reconnections near where the subtree was, and is faster. Enter infinity to try every reconnection.",
+        "hsNBest": "The number of best trees that are kept. Enter all to keep every tree that the other settings allow.",
+        "hsRetain": "Whether the trees that are in memory when the search starts are kept, with the trees the search finds.",
+        "hsAllSwap": "Whether every one of the best trees is rearranged, also when a better tree has been found. With no, the search goes on from the better tree at once.",
+        "hsUseNonMin": "Whether trees that are not the best, but are kept because of the Keep setting, are rearranged too.",
+        "hsSteepest": "Whether the search follows the steepest descent: all of the rearrangements of a tree are tried, and the search goes on from the best of them. With no, it goes on from the first better tree found.",
+        "hsRearrLimit": "The largest number of rearrangements tried in the search. Enter none for no limit.",
+        "hsAbortRep": "Whether a replicate is ended when the limit on the number of rearrangements is reached, and the next replicate is started.",
+        "hsNChuck": "The largest number of trees, with a score no better than the Chuck score, that are kept in a replicate. It keeps a replicate from filling memory with trees of a poor score. Enter 0 for no limit.",
+        "hsChuckScore": "The score used with the number of trees to chuck: no more than that number of trees with this score or worse are kept in a replicate. Enter no for none.",
+        "hsNreps": "The number of replicates of the search. Each replicate starts from another tree, made by adding the taxa in a random order.",
+        "hsRandomize": "What is random in each replicate: the order in which the taxa are added to make the starting tree (addSeq), or the starting tree itself (trees).",
+        "hsAddSeq": "The order in which the taxa are added to make the starting tree. Simple and closest choose the next taxon by its distance from those in the tree. AsIs uses the order of the data. Random uses a random order, and is needed for more than one replicate. Furthest adds the most distant taxa first.",
+        "hsHold": "The number of trees held at each step when the taxa are added to make the starting tree. With more than 1, several partial trees are followed.",
+        // branch and bound
+        "bbKeep": "Keep every tree whose score is no worse than this number, not only the best trees. Enter no to keep only the best trees.",
+        "bbMulTrees": "Whether all of the best trees are saved (yes), or only one of them (no).",
+        "bbUpBound": "A score that the best tree is known not to be worse than. A tree that is already worse than this bound is not followed further. A good bound makes the search faster. With 0, PAUP* finds a bound itself.",
+        "bbAddSeq": "The order in which the taxa are added in the branch-and-bound search. The order does not change the result, but it can change how long the search takes.",
+        // exhaustive search
+        "exKeep": "Keep every tree whose score is no worse than this number, not only the best trees. Enter no to keep only the best trees.",
+    ]
+
     /// Give the controls of a page that show a setting of the distance or the parsimony
-    /// criterion their tool tips, and the labels next to them.
+    /// criterion, or of a search, their tool tips, and the labels next to them.
     static func addCriterionToolTips(in view: NSView) {
         if let control = view as? NSControl {
             for binding in [NSBindingName.selectedIndex, .value, .selectedValue, .selectedTag] {
                 guard let path = control.infoForBinding(binding)?[.observedKeyPath] as? String,
-                      let name = path.components(separatedBy: ".").last, let tip = criterionToolTips[name] else { continue }
+                      let name = path.components(separatedBy: ".").last, let tip = criterionToolTips[name] ?? searchToolTips[name] else { continue }
                 control.toolTip = tip
                 // (the label of the setting is beside its control)
                 for sibling in control.superview?.subviews ?? [] where sibling !== control {

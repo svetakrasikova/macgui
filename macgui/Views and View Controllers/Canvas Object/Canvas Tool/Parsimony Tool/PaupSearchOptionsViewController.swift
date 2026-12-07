@@ -14,8 +14,15 @@ class PaupSearchOptionsViewController: NSViewController {
     @objc dynamic var options: PaupOptions?
 
     
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        PaupOptions.addCriterionToolTips(in: view)
+    }
+
     override func viewWillAppear() {
         super.viewWillAppear()
+        // (before the page is seen, so that it never shows settings that are not the tool's)
+        if options == nil { options = paupToolOfWindow?.options }
         let fittingSize =  self.view.fittingSize
         preferredContentSize =  NSSize(width: 450, height: fittingSize.height)
     }

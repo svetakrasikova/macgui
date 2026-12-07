@@ -1472,6 +1472,15 @@ class ReadTreeTests: XCTestCase {
         XCTAssertEqual(distances.outlets.map { $0.isConnected }, [true, true, false])
         distances.remakeConnectors(announce: false)
         XCTAssertEqual(distances.outlets.map { $0.isConnected }, [true, true, false])
+        // a Distance Matrix tool with no alignment has no distances to give: the distance
+        // criterion cannot be chosen in the Criterion tool it is joined to
+        let distance = PaupOptions.Criteria.distance.rawValue
+        XCTAssertTrue(criterion.canSetCriterion(distance), "the data are joined to the Distance Matrix tool")
+        analysis.arrows.removeAll { $0 === first }
+        XCTAssertFalse(criterion.canSetCriterion(distance))
+        XCTAssertFalse(criterion.canSetCriterion(PaupOptions.Criteria.parsimony.rawValue))
+        XCTAssertTrue(PaupOverviewViewController.criterionNote(for: criterion).hasPrefix("No alignment is joined to the Distance Matrix tool, so it has no distances to give."))
+        XCTAssertTrue(PaupOverviewViewController.criterionNote(for: criterion).hasSuffix("join an alignment to the green inlet of this tool."))
     }
 
     /// The PAUP* Tool that is dragged into the workspace has no task, and no inlets or

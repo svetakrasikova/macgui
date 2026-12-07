@@ -36,6 +36,9 @@ class PaupParsimonyOptionsViewController: NSViewController {
     
     override func viewWillAppear() {
         super.viewWillAppear()
+        // (before the page is seen, so that it never shows settings that are not the tool's)
+        if options == nil { options = paupToolOfWindow?.options }
+        if let options = options { toggleGrid(hide: options.psStepMatrix == PaupOptions.PSStepMatrix.no.rawValue) }
         let fittingSize =  self.view.fittingSize
         preferredContentSize =  NSSize(width: 450, height: fittingSize.height)
     }

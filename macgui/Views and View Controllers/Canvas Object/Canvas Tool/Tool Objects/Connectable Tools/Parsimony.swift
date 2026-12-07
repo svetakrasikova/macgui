@@ -189,7 +189,13 @@ class Parsimony: DataTool, ResolveStateOnExecution {
     /// when an arrow brings the tool what that criterion works on.
     func canSetCriterion(_ criterion: Int) -> Bool {
         guard task == .assumptions else { return true }
-        return criterion == PaupOptions.Criteria.distance.rawValue ? distancesSource != nil : alignmentSource != nil
+        return criterion == PaupOptions.Criteria.distance.rawValue ? hasDistancesToWorkOn : alignmentSource != nil
+    }
+
+    /// Whether a distance matrix can come to the tool: a Distance Matrix tool is joined to it,
+    /// and an alignment is joined to that tool. (Without an alignment it has no distances to give.)
+    var hasDistancesToWorkOn: Bool {
+        return distancesSource?.alignmentSource != nil
     }
 
     /// Make a tool of an older document, which set the criterion and searched, into two: a new

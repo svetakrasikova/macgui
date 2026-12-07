@@ -969,7 +969,7 @@ class DocumentTests: XCTestCase {
             if let control = view as? NSControl {
                 for binding in [NSBindingName.selectedIndex, .value, .selectedValue, .selectedTag] {
                     if let path = control.infoForBinding(binding)?[.observedKeyPath] as? String, let name = path.components(separatedBy: ".").last,
-                       name.hasPrefix("ds") || name.hasPrefix("ps") {
+                       ["ds", "ps", "hs", "bb", "ex"].contains(where: { name.hasPrefix($0) }) {
                         found[name] = control.toolTip ?? ""
                     }
                 }
@@ -988,6 +988,15 @@ class DocumentTests: XCTestCase {
         XCTAssertEqual(ofParsimony["psStepMatrix"], PaupOptions.criterionToolTips["psStepMatrix"])
         XCTAssertEqual(parsimony.StepMatrixGrid.toolTip, PaupOptions.criterionToolTips["psStepMatrixVal"])
         XCTAssertTrue(PaupOptions.criterionToolTips.values.allSatisfy { $0.count >= 20 })
+
+        // the settings of a search: heuristic, branch and bound, and exhaustive
+        let searches = try XCTUnwrap(NSStoryboard(name: "PaupSearch", bundle: nil).instantiateInitialController() as? NSTabViewController)
+        var ofSearch: [String: String] = [:]
+        for page in searches.tabViewItems.compactMap({ $0.viewController as? PaupSearchOptionsViewController }) { tipped(in: page.view, into: &ofSearch) }
+        XCTAssertEqual(Set(ofSearch.keys), Set(PaupOptions.searchToolTips.keys))
+        XCTAssertEqual(ofSearch.count, 22)
+        for (name, tip) in ofSearch { XCTAssertEqual(tip, PaupOptions.searchToolTips[name], name) }
+        XCTAssertTrue(PaupOptions.searchToolTips.values.allSatisfy { $0.count >= 20 })
     }
 
     /// The settings of the substitution model that can be changed follow the number of
