@@ -239,6 +239,65 @@ enum PaupOutput {
     }
 }
 
+/// The table PAUP* prints when it scores trees: a column for each tree, and a row for the
+/// score and for each estimate of a parameter of the model.
+struct PaupScores {
+
+    /// The numbers of the trees, as PAUP* gives them.
+    var trees: [String] = []
+    /// What each row is of, and its value for each tree.
+    var rows: [(name: String, values: [String])] = []
+
+    var isEmpty: Bool { return rows.isEmpty }
+
+    /// The last table of scores in what PAUP* printed. (A table of many trees is printed in
+    /// pieces, each of some of the trees: the pieces are put side by side.)
+    init(in text: String) {
+        let lines = text.components(separatedBy: "\n")
+        // the last place PAUP* began to print scores
+        let start = lines.lastIndex { $0.range(of: #"scores (of|for) tree|^Lengths of trees"#, options: [.regularExpression, .caseInsensitive]) != nil } ?? 0
+        var index = start
+        var order: [String] = []
+        var valuesByName: [String: [String]] = [:]
+        while index < lines.count {
+            let header = lines[index].split(separator: " ").map(String.init)
+            guard header.first == "Tree", header.count > 1,
+                  header.dropFirst().allSatisfy({ $0 == "#" || Int($0) != nil }), header.last != "#" else { index += 1; continue }
+            let numbers = header.dropFirst().filter { $0 != "#" }
+            let before = trees.count
+            trees += numbers
+            // (a line of dashes is under the numbers of the trees, in most of the tables)
+            index += index + 1 < lines.count && lines[index + 1].hasPrefix("---") ? 2 : 1
+            var section = ""
+            while index < lines.count, !lines[index].trimmingCharacters(in: .whitespaces).isEmpty {
+                let line = lines[index]
+                index += 1
+                let parts = line.split(separator: " ").map(String.init)
+                // (a line that names what the lines under it are of: "Base frequencies:")
+                if line.hasSuffix(":") { section = String(line.dropLast()).trimmingCharacters(in: .whitespaces); continue }
+                guard parts.count > numbers.count else { continue }
+                if !line.hasPrefix(" ") { section = "" }
+                let label = parts.dropLast(numbers.count).joined(separator: " ")
+                let name = section.isEmpty ? label : "\(section): \(label)"
+                if valuesByName[name] == nil { order.append(name); valuesByName[name] = [String](repeating: "", count: before) }
+                valuesByName[name]? += Array(parts.suffix(numbers.count))
+            }
+            // (a row that a piece did not have is empty there)
+            for name in order {
+                let have = valuesByName[name]?.count ?? 0
+                if have < trees.count { valuesByName[name]? += [String](repeating: "", count: trees.count - have) }
+            }
+        }
+        rows = order.map { ($0, valuesByName[$0] ?? []) }
+    }
+
+    /// The table as text, with tabs between its columns.
+    var tabText: String {
+        let head = (["", ] + trees.map { "Tree \($0)" }).joined(separator: "\t")
+        return ([head] + rows.map { ([$0.name] + $0.values).joined(separator: "\t") }).joined(separator: "\n")
+    }
+}
+
 /// One step of a session of PAUP*: what a tool asks, and the trees it was given by a tool
 /// that is not of the session (a Read Tree tool, a Tree Set), which PAUP* reads before it.
 struct PaupStep {

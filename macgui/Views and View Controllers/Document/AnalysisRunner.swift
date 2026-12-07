@@ -75,6 +75,12 @@ extension ToolObject {
                 if let task = search.task, task.evaluatesTrees, search.assumptionsTool == nil {
                     return locked + ["No PAUP* Tool that sets the criterion is before it. Join the indigo outlet of a Criterion tool to its indigo inlet."]
                 }
+                // (it takes a distance matrix from a tool another tool already goes on from: PAUP*
+                // cannot tell when to do it, until it is joined after the last tool of that session)
+                if search.isLeftOutOfSession, search.takesItsPlaceByItsDistancesOnly, let last = search.distancesSource?.session.last, last !== search {
+                    let name = last.task.map { "the \($0.title) tool" } ?? "that tool"
+                    return locked + ["Another tool already goes on from the Distance Matrix tool this one takes its distances from, so PAUP* cannot tell when to do this tool. Join the indigo outlet of the last tool of that session (\(name)) to the indigo inlet of this tool."]
+                }
                 if search.isLeftOutOfSession {
                     return locked + ["Another tool already goes on from the tool before this one. PAUP* does the tools of a session one after another: join this tool after the last of them."]
                 }

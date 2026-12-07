@@ -718,3 +718,128 @@ class PaupDistancesViewController: NSViewController, NSTableViewDataSource, NSTa
         }
     }
 }
+
+/// The window that shows what came of a PAUP* Tool that works on trees: the score, the number
+/// of trees and the time, and, when PAUP* scored trees, the table of the scores and of the
+/// estimates of the parameters of the model, with a column for each tree.
+class PaupResultsViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate {
+
+    static let nothingYet = "The tool has no results. Run the analysis to make them."
+
+    weak var tool: Parsimony?
+
+    let headline = NSTextField(wrappingLabelWithString: "")
+    let table = NSTableView()
+    let copyButton = NSButton(title: "Copy", target: nil, action: nil)
+    private(set) var scores = PaupScores(in: "")
+    private var scroll = NSScrollView()
+
+    /// Whether a tool has results to show.
+    static func hasResults(_ tool: Parsimony) -> Bool {
+        guard let task = tool.task, task.makesTrees, !tool.paupOutput.isEmpty else { return false }
+        return !PaupOutput.results(in: tool.paupOutput).isEmpty || !PaupScores(in: tool.paupOutput).isEmpty
+    }
+
+    /// What is said above the table.
+    static func headlineText(for tool: Parsimony) -> String {
+        if let problem = tool.paupProblem { return "PAUP* stopped: " + problem }
+        // (the lines of a table of scores are in the table)
+        let lines = PaupOutput.results(in: tool.paupOutput).filter { !$0.hasPrefix("-ln L") && !$0.hasPrefix("Length ") }
+        return lines.isEmpty && PaupScores(in: tool.paupOutput).isEmpty ? nothingYet : lines.joined(separator: "\n")
+    }
+
+    override func loadView() {
+        table.usesAlternatingRowBackgroundColors = true
+        table.columnAutoresizingStyle = .noColumnAutoresizing
+        table.dataSource = self
+        table.delegate = self
+        table.allowsMultipleSelection = true
+        table.setAccessibilityLabel("Scores and estimates for each tree")
+        scroll.documentView = table
+        scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = true
+        scroll.borderType = .bezelBorder
+        headline.isSelectable = true
+        copyButton.target = self
+        copyButton.action = #selector(copyScores(_:))
+        copyButton.toolTip = "Copy the table, to paste into a spreadsheet or a document"
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        let buttons = NSStackView(views: [spacer, copyButton])
+        buttons.orientation = .horizontal
+        let rows = NSStackView(views: [headline, scroll, buttons])
+        rows.orientation = .vertical
+        rows.alignment = .leading
+        rows.spacing = 10
+        rows.edgeInsets = NSEdgeInsets(top: 16, left: 20, bottom: 20, right: 20)
+        scroll.widthAnchor.constraint(equalTo: rows.widthAnchor, constant: -40).isActive = true
+        buttons.widthAnchor.constraint(equalTo: rows.widthAnchor, constant: -40).isActive = true
+        scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 160).isActive = true
+        rows.frame = NSRect(x: 0, y: 0, width: 520, height: 380)
+        view = rows
+        preferredContentSize = NSSize(width: 520, height: 380)
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        NotificationCenter.default.addObserver(self, selector: #selector(outputChanged(_:)), name: .paupOutputDidChange, object: nil)
+        reload()
+    }
+
+    override func viewWillAppear() {
+        super.viewWillAppear()
+        reload()
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    @objc private func outputChanged(_ notification: Notification) {
+        guard (notification.object as AnyObject?) === tool else { return }
+        reload()
+    }
+
+    func reload() {
+        guard isViewLoaded, let tool = tool else { return }
+        headline.stringValue = PaupResultsViewController.headlineText(for: tool)
+        headline.textColor = tool.paupProblem != nil ? .systemRed : .labelColor
+        headline.isHidden = headline.stringValue.isEmpty
+        scores = PaupScores(in: tool.paupOutput)
+        for column in table.tableColumns { table.removeTableColumn(column) }
+        let first = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("name"))
+        first.title = ""
+        first.width = 190
+        table.addTableColumn(first)
+        for (index, tree) in scores.trees.enumerated() {
+            let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("tree\(index)"))
+            column.title = "Tree \(tree)"
+            column.width = 100
+            table.addTableColumn(column)
+        }
+        table.reloadData()
+        scroll.isHidden = scores.isEmpty
+        copyButton.isHidden = scores.isEmpty
+    }
+
+    func numberOfRows(in tableView: NSTableView) -> Int {
+        return scores.rows.count
+    }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        guard let column = tableColumn, scores.rows.indices.contains(row) else { return nil }
+        let index = tableView.tableColumns.firstIndex(of: column) ?? 0
+        let values = scores.rows[row].values
+        let text = index == 0 ? scores.rows[row].name : (values.indices.contains(index - 1) ? values[index - 1] : "")
+        let field = NSTextField(labelWithString: text)
+        field.lineBreakMode = .byTruncatingTail
+        field.alignment = index == 0 ? .left : .right
+        if index > 0 { field.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular) }
+        return field
+    }
+
+    @objc func copyScores(_ sender: Any?) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(scores.tabText, forType: .string)
+    }
+}

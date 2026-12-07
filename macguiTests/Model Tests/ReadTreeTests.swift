@@ -1444,6 +1444,107 @@ class ReadTreeTests: XCTestCase {
         XCTAssertEqual(page.commandField.stringValue, "lset NST=1;")
     }
 
+    /// The table PAUP* prints when it scores trees is read: a column for each tree, a row for
+    /// the score and each estimate. The magnifying glass of the tool shows it.
+    func testTheScoresAndEstimatesOfPaupAreReadAndShown() throws {
+        let likelihood = """
+        Heuristic search completed
+          Score of best tree(s) found = 1030.700
+          Number of trees retained = 2
+
+        Likelihood scores of tree(s) in memory:
+        ---------------------------------------
+          300 characters are included
+            Current model:
+                        DNA substitution types = 2 (HKY85 variant)
+
+        Tree                   1           2
+        ------------------------------------
+        -ln L           1030.700    1030.700
+        Ti/tv:
+          exp. ratio    3.857834    3.858003
+          kappa         7.598735    7.599067
+
+        Time used to compute likelihoods = 0.00 sec (CPU time = 0.00 sec)
+        """
+        var scores = PaupScores(in: likelihood)
+        XCTAssertEqual(scores.trees, ["1", "2"])
+        XCTAssertEqual(scores.rows.map { $0.name }, ["-ln L", "Ti/tv: exp. ratio", "Ti/tv: kappa"])
+        XCTAssertEqual(scores.rows[2].values, ["7.598735", "7.599067"])
+        XCTAssertEqual(scores.tabText.components(separatedBy: "\n").first, "\tTree 1\tTree 2")
+
+        let general = """
+        Tree             1
+        ------------------
+        -ln L     1028.778
+        Base frequencies:
+          A       0.274667
+          T       0.247865
+        Exchangeabilities (R):
+          AC       0.32124
+          GT       1.00000
+        Shape     infinity
+        P_inv   1.5693e-05
+
+        Time used to compute likelihoods = 0.07 sec (CPU time = 0.07 sec)
+        """
+        scores = PaupScores(in: general)
+        XCTAssertEqual(scores.rows.map { $0.name }, ["-ln L", "Base frequencies: A", "Base frequencies: T", "Exchangeabilities (R): AC", "Exchangeabilities (R): GT", "Shape", "P_inv"])
+        XCTAssertEqual(scores.rows.map { $0.values }, [["1028.778"], ["0.274667"], ["0.247865"], ["0.32124"], ["1.00000"], ["infinity"], ["1.5693e-05"]])
+
+        // the lengths of parsimony have no line of dashes; a table of many trees comes in pieces
+        scores = PaupScores(in: "Lengths of trees in memory:\n\nTree #     1    2\nLength   135  136\n\nTree #     3\nLength   140\n")
+        XCTAssertEqual(scores.trees, ["1", "2", "3"])
+        XCTAssertEqual(scores.rows.map { $0.values }, [["135", "136", "140"]])
+        scores = PaupScores(in: "Distance scores for trees in memory:\n\nTree #            1\n-------------------\nSS          0.00016\n%SD         2.62317\n")
+        XCTAssertEqual(scores.rows.map { $0.name }, ["SS", "%SD"])
+        XCTAssertTrue(PaupScores(in: "Heuristic search completed\n  Number of trees retained = 2\n").isEmpty)
+
+        // the window of the results of a tool
+        let analysis = Analysis()
+        let tool = Parsimony(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis, task: .evaluate)
+        let criterion = Parsimony(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis, task: .assumptions)
+        analysis.tools = [criterion, tool]
+        XCTAssertFalse(PaupResultsViewController.hasResults(tool))
+        criterion.paupOutput = likelihood
+        XCTAssertFalse(PaupResultsViewController.hasResults(criterion), "a Criterion tool makes no trees")
+        tool.paupOutput = likelihood
+        XCTAssertTrue(PaupResultsViewController.hasResults(tool))
+        let page = PaupResultsViewController()
+        page.tool = tool
+        _ = page.view
+        XCTAssertEqual(page.headline.stringValue, "Score of best tree(s) found = 1030.700\nNumber of trees retained = 2\nTime used to compute likelihoods = 0.00 sec (CPU time = 0.00 sec)")
+        XCTAssertEqual(page.table.tableColumns.map { $0.title }, ["", "Tree 1", "Tree 2"])
+        XCTAssertEqual(page.numberOfRows(in: page.table), 3)
+        XCTAssertEqual((page.tableView(page.table, viewFor: page.table.tableColumns[2], row: 1) as? NSTextField)?.stringValue, "3.858003")
+        tool.paupOutput = "Heuristic search completed\n  Score of best tree(s) found = 135\n  Number of trees retained = 1\n"
+        XCTAssertTrue(PaupResultsViewController.hasResults(tool))
+        XCTAssertTrue(page.scores.isEmpty)
+        XCTAssertTrue(page.copyButton.isHidden)
+        XCTAssertEqual(page.headline.stringValue, "Score of best tree(s) found = 135\nNumber of trees retained = 1")
+    }
+
+    /// A tool that takes its distances from a Distance Matrix tool another tool already goes
+    /// on from is told which arrow to add.
+    func testAToolLeftOutOfASessionByItsDistancesIsToldWhichArrowToAdd() throws {
+        let frame = NSRect(x: 0, y: 0, width: 50, height: 50)
+        let analysis = Analysis()
+        let data = ReadData(frameOnCanvas: frame, analysis: analysis)
+        let distances = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .distanceMatrix)
+        let joining = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .neighborJoining)
+        let criterion = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .assumptions)
+        analysis.tools = [data, distances, joining, criterion]
+        criterion.options.criterion = PaupOptions.Criteria.distance.rawValue
+        analysis.arrows.append(Connection(to: distances, from: data, type: .alignedData, checked: false))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: joining, from: distances, type: .paupDistances)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: criterion, from: distances, type: .paupDistances)))
+        XCTAssertTrue(criterion.isLeftOutOfSession)
+        XCTAssertTrue(criterion.unresolvedReasons.contains { $0.hasSuffix("Join the indigo outlet of the last tool of that session (the Neighbor Joining tool) to the indigo inlet of this tool.") }, "\(criterion.unresolvedReasons)")
+        analysis.arrows.append(try XCTUnwrap(Connection(to: criterion, from: joining, type: .paupSession)))
+        XCTAssertFalse(criterion.isLeftOutOfSession)
+        XCTAssertFalse(criterion.unresolvedReasons.contains { $0.contains("indigo outlet of the last tool") })
+    }
+
     /// An alignment and a distance matrix can be given to several tools: the tool that gives
     /// one keeps a free outlet for it, however many arrows leave the tool.
     func testAToolKeepsAFreeOutletForItsAlignmentAndItsDistances() throws {

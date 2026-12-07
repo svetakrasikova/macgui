@@ -210,6 +210,24 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
         paupDistancesWindowController?.showWindow(self)
     }
 
+    /// The window of the results of a PAUP* Tool that works on trees, opened with its magnifying glass.
+    private(set) var paupResultsWindowController: NSWindowController?
+
+    func showResultsOfPaupTool() {
+        guard let tool = self.tool as? Parsimony else { return }
+        if paupResultsWindowController == nil {
+            let page = PaupResultsViewController()
+            page.tool = tool
+            let window = NSWindow(contentViewController: page)
+            window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+            window.title = "Results"
+            window.isReleasedWhenClosed = false
+            window.setContentSize(NSSize(width: 520, height: 380))
+            paupResultsWindowController = NSWindowController(window: window)
+        }
+        paupResultsWindowController?.showWindow(self)
+    }
+
     private var _compareTreesWindowController: CompareTreesWindowController? = nil
 
     /// The window of a Compare Trees tool: the distances between its trees.
@@ -547,6 +565,8 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
             return !taxa.taxa.isEmpty
         case let paup as Parsimony where paup.task == .distanceMatrix:
             return !paup.distanceMatrices.isEmpty    // the distances, once they are calculated
+        case let paup as Parsimony where paup.task?.makesTrees == true:
+            return PaupResultsViewController.hasResults(paup)    // the score and the estimates, once it has run
         case let tool as DataTool:
             switch tool.dataToolType {
             case .matrixData: return isDisplayDataTool() && !tool.dataMatrices.isEmpty
@@ -792,6 +812,10 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
         }
         if let paup = self.tool as? Parsimony, paup.task == .distanceMatrix {
             showDistancesOfPaupTool()
+            return
+        }
+        if let paup = self.tool as? Parsimony, paup.task?.makesTrees == true {
+            showResultsOfPaupTool()
             return
         }
         if let taxa = self.tool as? ReadTaxa {

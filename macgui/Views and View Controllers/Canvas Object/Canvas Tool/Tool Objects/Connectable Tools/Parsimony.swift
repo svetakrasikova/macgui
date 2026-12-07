@@ -369,6 +369,12 @@ class Parsimony: DataTool, ResolveStateOnExecution {
         return !session.contains { $0 === self }
     }
 
+    /// Whether the tool is in its session only because it takes a distance matrix: no indigo
+    /// arrow says which tool it goes on from.
+    var takesItsPlaceByItsDistancesOnly: Bool {
+        return distancesSource != nil && !analysis.arrows.contains { $0.type == .paupSession && $0.to === self }
+    }
+
     /// Whether the tool goes on in the session of another: it is run when the first tool of
     /// the session is.
     var continuesSession: Bool { return sessionSource != nil }
