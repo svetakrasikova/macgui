@@ -63,6 +63,10 @@ class Analysis: NSObject, NSCoding, NSCopying {
     /// sits above the line of the text if it does not sit on it), in the order of the pictures;
     /// nothing for a picture that is shown at its own size. They are kept
     /// beside the notebook, whose RTFD data do not hold them.
+    /// Where the window of the analysis was on the screen, and how large, when the document was
+    /// last saved: the window is shown so again when the document is opened. Nil if never saved with one.
+    var windowFrame: NSRect?
+
     var notebookPictureSizes: [[Double]] = [] {
         didSet { if notebookPictureSizes != oldValue { NotificationCenter.default.post(name: .didUpdateDocument, object: self) } }
     }
@@ -99,9 +103,11 @@ class Analysis: NSObject, NSCoding, NSCopying {
         notes = aDecoder.decodeObject(forKey: Key.notes.rawValue) as? String
         notebook = aDecoder.decodeObject(forKey: Key.notebook.rawValue) as? Data
         notebookPictureSizes = aDecoder.decodeObject(forKey: "notebookPictureSizes") as? [[Double]] ?? []
+        if let frame = aDecoder.decodeObject(forKey: "windowFrame") as? String { windowFrame = NSRectFromString(frame) }
     }
     
     func encode(with aCoder: NSCoder) {
+        if let frame = windowFrame { aCoder.encode(NSStringFromRect(frame), forKey: "windowFrame") }
         aCoder.encode(name, forKey: Key.name.rawValue)
         aCoder.encode(tools, forKey: Key.tools.rawValue)
         aCoder.encode(arrows, forKey: Key.arrows.rawValue)

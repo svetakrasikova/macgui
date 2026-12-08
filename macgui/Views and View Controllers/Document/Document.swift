@@ -137,12 +137,35 @@ class Document: NSDocument {
         let storyboard = NSStoryboard(name: NSStoryboard.Name("Main"), bundle: nil)
         let windowController = storyboard.instantiateController(withIdentifier: NSStoryboard.SceneIdentifier("Document Window Controller")) as! NSWindowController
         self.addWindowController(windowController)
+        // a document that was saved is shown in a window of the size it had, where it was
+        if let saved = dataSource?.analyses.first?.windowFrame, let window = windowController.window {
+            windowController.shouldCascadeWindows = false
+            window.setFrame(Document.fitted(saved, to: NSScreen.screens.map { $0.visibleFrame }), display: false)
+        }
+    }
+
+    /// A frame a window had, made to fit on the screens there are now: on the screen it was
+    /// mostly on, if that is still there, and on the first if not; no larger than that screen,
+    /// and moved no more than is needed to be wholly on it.
+    static func fitted(_ frame: NSRect, to screens: [NSRect]) -> NSRect {
+        guard frame.width >= 100, frame.height >= 100, !screens.isEmpty else { return frame }
+        func shared(_ screen: NSRect) -> CGFloat { let both = screen.intersection(frame); return both.isNull ? 0 : both.width * both.height }
+        let screen = screens.max { shared($0) < shared($1) }.flatMap { shared($0) > 0 ? $0 : nil } ?? screens[0]
+        var fitted = frame
+        fitted.size.width = min(frame.width, screen.width)
+        fitted.size.height = min(frame.height, screen.height)
+        fitted.origin.x = min(max(frame.minX, screen.minX), screen.maxX - fitted.width)
+        // (the top of a window stays where it was when its height is cut)
+        fitted.origin.y = min(max(frame.maxY - fitted.height, screen.minY), screen.maxY - fitted.height)
+        return fitted
     }
     
     // MARK: - Reading and writing
     
     override func data(ofType typeName: String) throws -> Data {
         if let dataSource = self.dataSource {
+            // (where its window is, and how large: saved with the analysis)
+            if let frame = windowControllers.first(where: { $0 is MainWindowController })?.window?.frame { dataSource.analyses.first?.windowFrame = frame }
             return NSKeyedArchiver.archivedData(withRootObject: dataSource)
         } else {
             throw NSError(domain: "Document", code: 0, userInfo: nil)

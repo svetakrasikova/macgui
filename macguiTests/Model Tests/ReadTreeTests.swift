@@ -2772,6 +2772,28 @@ class ReadTreeTests: XCTestCase {
         }
         window.plotView.resetTurn()
         XCTAssertEqual(window.plotView.places, before)
+        // rolled as a ball: what is under the mouse in the middle goes with it, and it is still a rotation
+        let middle = NSPoint(x: window.plotView.plotRect.midX, y: window.plotView.plotRect.midY)
+        XCTAssertFalse(window.plotView.isOutsideBall(middle))
+        window.plotView.turnBall(from: middle, to: NSPoint(x: middle.x + 30, y: middle.y))
+        let rolled = window.plotView.turn
+        for row in 0..<3 {
+            let a: CGFloat = rolled[row * 3], b: CGFloat = rolled[row * 3 + 1], c: CGFloat = rolled[row * 3 + 2]
+            XCTAssertEqual(a * a + b * b + c * c, 1, accuracy: 1e-9)
+        }
+        XCTAssertNotEqual(window.plotView.places, before)
+        window.plotView.resetTurn()
+        // turned in its plane: every point goes round the middle by the same angle, and none comes nearer or goes farther
+        let depths = window.plotView.seenPoints.map { $0.depth }
+        let corner = NSPoint(x: window.plotView.plotRect.maxX, y: window.plotView.plotRect.minY)
+        XCTAssertTrue(window.plotView.isOutsideBall(corner))
+        window.plotView.turnInPlane(from: NSPoint(x: middle.x + 100, y: middle.y), to: NSPoint(x: middle.x, y: middle.y - 100))   // a quarter turn, counter-clockwise
+        for (depth, was) in zip(window.plotView.seenPoints.map { $0.depth }, depths) { XCTAssertEqual(depth, was, accuracy: 1e-9) }
+        for (now, was) in zip(window.plotView.places, before) {
+            XCTAssertEqual(now.x - middle.x, was.y - middle.y, accuracy: 1e-6, "what was below the middle is now to its right")
+            XCTAssertEqual(now.y - middle.y, -(was.x - middle.x), accuracy: 1e-6)
+        }
+        window.plotView.resetTurn()
         // a point is still found where it is seen, and the plot is drawn and saved
         XCTAssertEqual(window.plotView.tree(at: before[5]), 5)
         XCTAssertNotNil(window.plotData(as: .pdf))

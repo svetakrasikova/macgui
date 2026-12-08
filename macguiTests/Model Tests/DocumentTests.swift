@@ -663,6 +663,37 @@ class DocumentTests: XCTestCase {
     }
 
     /// Opening a saved analysis used to mark every other open document as changed,
+    /// The window of an analysis is saved with it: where it was, and how large.
+    func testTheWindowOfAnAnalysisIsShownAgainAsItWasSaved() throws {
+        let document = makeDocument()
+        document.makeWindowControllers()
+        let main = try XCTUnwrap(document.windowControllers.first as? MainWindowController)
+        let window = try XCTUnwrap(main.window)
+        defer { main.close() }
+        let screen = try XCTUnwrap(window.screen ?? NSScreen.main).visibleFrame
+        let wanted = NSRect(x: screen.minX + 40, y: screen.minY + 30, width: min(777, screen.width - 80), height: min(555, screen.height - 60))
+        window.setFrame(wanted, display: false)
+        let data = try document.data(ofType: "revgui")
+        XCTAssertEqual(document.analysis.windowFrame, window.frame)
+
+        let read = Document()
+        try read.read(from: data, ofType: "revgui")
+        XCTAssertEqual(read.dataSource?.analyses.first?.windowFrame, window.frame)
+        read.makeWindowControllers()
+        let again = try XCTUnwrap(read.windowControllers.first as? MainWindowController)
+        defer { again.close() }
+        XCTAssertEqual(again.window?.frame, window.frame, "the size it was saved with, not the first size of a new window")
+        XCTAssertFalse(again.shouldCascadeWindows)
+
+        // a document that was never saved with a window has the first size of a new one
+        XCTAssertNil(makeDocument().analysis.windowFrame)
+        // a frame that no longer fits (the screen is smaller, or gone) is made to fit
+        let small = NSRect(x: 0, y: 0, width: 1000, height: 700)
+        XCTAssertEqual(Document.fitted(NSRect(x: 200, y: 100, width: 600, height: 400), to: [small]), NSRect(x: 200, y: 100, width: 600, height: 400))
+        XCTAssertEqual(Document.fitted(NSRect(x: 800, y: 500, width: 600, height: 400), to: [small]), NSRect(x: 400, y: 300, width: 600, height: 400))
+        XCTAssertEqual(Document.fitted(NSRect(x: 3000, y: 100, width: 1600, height: 900), to: [small]), NSRect(x: 0, y: 0, width: 1000, height: 700))
+    }
+
     /// so that closing an untouched blank window asked whether to save it.
     func testOpeningADocumentDoesNotChangeTheOthers() throws {
         let frame = NSRect(x: 0, y: 0, width: 50, height: 50)

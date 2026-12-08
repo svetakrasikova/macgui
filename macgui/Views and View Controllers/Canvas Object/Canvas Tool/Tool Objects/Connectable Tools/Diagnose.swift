@@ -1843,6 +1843,73 @@ class TreeSpacePlotView: NSView {
         turn = TreeSpacePlotView.turned(TreeSpacePlotView.turned(turn, aboutUp: delta.width * 0.01), aboutAcross: delta.height * 0.01)
     }
 
+    /// A rotation, turned further in the plane of the screen (about the axis that points at the viewer): counter-clockwise.
+    static func turned(_ m: [CGFloat], inPlane angle: CGFloat) -> [CGFloat] {
+        let c = cos(angle), s = sin(angle)
+        return [c * m[0] - s * m[3], c * m[1] - s * m[4], c * m[2] - s * m[5],
+                s * m[0] + c * m[3], s * m[1] + c * m[4], s * m[2] + c * m[5],
+                m[6], m[7], m[8]]
+    }
+
+    /// The ball the points are turned by: its middle is the middle of the plot.
+    private var ball: (middle: NSPoint, radius: CGFloat) {
+        let rect = plotRect
+        return (NSPoint(x: rect.midX, y: rect.midY), max(min(rect.width, rect.height) / 2 * 0.8, 1))
+    }
+
+    /// Whether a place in the view is outside the ball: a drag that starts there turns the plot in its plane.
+    func isOutsideBall(_ place: NSPoint) -> Bool {
+        let ball = self.ball
+        return hypot(place.x - ball.middle.x, place.y - ball.middle.y) > ball.radius
+    }
+
+    /// Turn the plot as if the mouse held a ball the points are in, and rolled it from one
+    /// place in the view to another: what is under the mouse stays under it.
+    func turnBall(from: NSPoint, to: NSPoint) {
+        let ball = self.ball
+        func onBall(_ place: NSPoint) -> [CGFloat] {
+            let x = (place.x - ball.middle.x) / ball.radius, y = -(place.y - ball.middle.y) / ball.radius      // (the view counts down, the ball up)
+            let d = x * x + y * y
+            // (beyond its edge the ball goes on as a sheet that flattens out, so that nothing jumps there)
+            let z = d <= 0.5 ? (1 - d).squareRoot() : 0.5 / d.squareRoot()
+            let length = (d + z * z).squareRoot()
+            return [x / length, y / length, z / length]
+        }
+        let a = onBall(from), b = onBall(to)
+        let axis = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+        let sine = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).squareRoot()
+        let cosine = a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+        guard sine > 1e-9 else { return }
+        let angle = atan2(sine, cosine)
+        let u = axis.map { $0 / sine }, c = cos(angle), s = sin(angle), t = 1 - c
+        // (the rotation by that angle about that axis, of Rodrigues, before the turn there was)
+        let r: [CGFloat] = [t * u[0] * u[0] + c, t * u[0] * u[1] - s * u[2], t * u[0] * u[2] + s * u[1],
+                            t * u[0] * u[1] + s * u[2], t * u[1] * u[1] + c, t * u[1] * u[2] - s * u[0],
+                            t * u[0] * u[2] - s * u[1], t * u[1] * u[2] + s * u[0], t * u[2] * u[2] + c]
+        var product = Array(repeating: CGFloat(0), count: 9)
+        for row in 0..<3 { for column in 0..<3 { for k in 0..<3 { product[row * 3 + column] += r[row * 3 + k] * turn[k * 3 + column] } } }
+        turn = product
+    }
+
+    /// Turn the plot in its plane, as the mouse goes round the middle of the plot from one place to another.
+    func turnInPlane(from: NSPoint, to: NSPoint) {
+        let middle = ball.middle
+        let before = atan2(-(from.y - middle.y), from.x - middle.x), after = atan2(-(to.y - middle.y), to.x - middle.x)
+        var angle = after - before
+        if angle > .pi { angle -= 2 * .pi } else if angle < -.pi { angle += 2 * .pi }
+        turn = TreeSpacePlotView.turned(turn, inPlane: angle)
+    }
+
+    /// Two fingers turned on the trackpad: the plot is turned in its plane with them.
+    override func rotate(with event: NSEvent) {
+        guard isThreeDimensional else { super.rotate(with: event); return }
+        turn = TreeSpacePlotView.turned(turn, inPlane: CGFloat(event.rotation) * .pi / 180)
+        if event.phase == .ended || event.phase == .cancelled { needsLayout = true }
+    }
+
+    /// Whether the drag that is going on turns the plot in its plane: it began outside the ball, or with the Shift key.
+    private var dragIsInPlane = false
+
     /// The points seen as they were at first.
     func resetTurn() {
         turn = TreeSpacePlotView.usualTurn
@@ -1956,12 +2023,13 @@ class TreeSpacePlotView: NSView {
         if isThreeDimensional && event.clickCount == 2 && tree(at: place) == nil { resetTurn(); return }
         dragStart = place
         lastDrag = place
+        dragIsInPlane = event.modifierFlags.contains(.shift) || isOutsideBall(place)
     }
 
     override func mouseDragged(with event: NSEvent) {
         guard isThreeDimensional, let last = lastDrag else { return }
         let place = convert(event.locationInWindow, from: nil)
-        turn(byDragging: NSSize(width: place.x - last.x, height: place.y - last.y))
+        if dragIsInPlane { turnInPlane(from: last, to: place) } else { turnBall(from: last, to: place) }
         lastDrag = place
     }
 
@@ -2002,7 +2070,14 @@ class TreeSpacePlotView: NSView {
             let x = min(max(end.x + (end.x >= rect.midX ? 4 : -4 - title.size().width), bounds.minX + 2), bounds.maxX - title.size().width - 2)
             title.draw(at: NSPoint(x: x, y: end.y - title.size().height / 2))
         }
-        let hint = NSAttributedString(string: "Drag to turn the plot. Double-click to see it as at first.", attributes: small)
+        // the edge of the ball, faintly: inside it a drag rolls the plot, outside it turns the plot in its plane
+        let ball = self.ball
+        inks.rule.withAlphaComponent(0.12).setStroke()
+        let edge = NSBezierPath(ovalIn: NSRect(x: ball.middle.x - ball.radius, y: ball.middle.y - ball.radius, width: 2 * ball.radius, height: 2 * ball.radius))
+        edge.lineWidth = 1
+        edge.setLineDash([3, 4], count: 2, phase: 0)
+        edge.stroke()
+        let hint = NSAttributedString(string: "Drag inside the circle to roll the plot, outside it (or with Shift) to turn it in its plane. Double-click to start again.", attributes: small)
         hint.draw(at: NSPoint(x: rect.minX, y: rect.maxY + 8))
         if let stress = space.stress {
             let text = NSAttributedString(string: TreeSpacePlotView.stressText(stress) + " (three dimensions)", attributes: small)
