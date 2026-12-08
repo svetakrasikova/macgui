@@ -2488,6 +2488,99 @@ class ReadTreeTests: XCTestCase {
         XCTAssertTrue(read.showsPlot)
     }
 
+    /// Many trees are placed as well as few; the non-metric scaling keeps the order of the distances;
+    /// and the plot can be copied and saved.
+    func testThePlotOfManyTreesItsNonMetricScalingAndItsExport() throws {
+        // 200 points on a plane (more than are done by rotations): the plot gives their distances back
+        var seed: UInt64 = 12345
+        func next() -> Double { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Double(seed >> 33) / Double(1 << 31) }
+        let spots = (0..<200).map { _ in (next() * 10, next() * 4) }
+        func table(_ spots: [(Double, Double)], _ change: (Double) -> Double = { $0 }) -> [[Double?]] {
+            return spots.map { a in spots.map { b in change(hypot(a.0 - b.0, a.1 - b.1)) } }
+        }
+        let many = TreeSpace(distances: table(spots))
+        XCTAssertNil(many.message)
+        var worst = 0.0
+        for i in 0..<200 { for j in 0..<200 {
+            worst = max(worst, abs(hypot(Double(many.points[i].x - many.points[j].x), Double(many.points[i].y - many.points[j].y)) - hypot(spots[i].0 - spots[j].0, spots[i].1 - spots[j].1)))
+        } }
+        XCTAssertLessThan(worst, 1e-6)
+        XCTAssertEqual(many.shares[0] + many.shares[1], 1, accuracy: 1e-6)
+        XCTAssertGreaterThan(many.shares[0], many.shares[1])
+
+        // distances whose order is that of points on a plane, but which are not their distances:
+        // the classical plot is strained, the non-metric one finds the order
+        let few = Array(spots.prefix(14))
+        let bent = table(few) { $0 * $0 * $0 }
+        let classical = TreeSpace(distances: bent)
+        XCTAssertNil(classical.stress)
+        let ordered = TreeSpace(distances: bent, scaling: .nonMetric)
+        let stress = try XCTUnwrap(ordered.stress)
+        XCTAssertLessThan(stress, 0.05)
+        XCTAssertEqual(ordered.points.count, 14)
+        XCTAssertEqual(TreeSpace(distances: bent, scaling: .nonMetric).points, ordered.points, "the plot is the same each time")
+        XCTAssertEqual(try XCTUnwrap(TreeSpace(distances: table(few), scaling: .nonMetric).stress), 0, accuracy: 1e-6, "distances of a plane fit as they are")
+        XCTAssertEqual(TreeSpacePlotView.axisTitle(1, share: nil), "Axis 1")
+        XCTAssertEqual(TreeSpacePlotView.stressText(0.0834), "Stress 0.083")
+
+        // many trees of a tool: compared quickly, placed, and not worked out again while they are the same
+        XCTAssertEqual(CompareTrees.mostTrees, 2000)
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let reader = ReadTree(frameOnCanvas: frame, analysis: analysis)
+        let three = ["(((A:1,B:1):1,C:1):1,(D:1,E:1):1,F:1);", "(((A:1,C:1):1,B:1):1,(D:1,E:1):1,F:1);", "(((A:1,D:1):1,E:1):1,(B:1,F:1):1,C:1);"]
+        try reader.read(try file("many.tre", (0..<240).map { three[$0 % 3] }.joined(separator: "\n") + "\n"))
+        let compare = CompareTrees(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [reader, compare]
+        analysis.arrows.append(try XCTUnwrap(Connection(to: compare, from: reader, type: .treedata)))
+        for measure in TreeDistanceMeasure.allCases {
+            compare.measure = measure
+            let comparison = compare.compare()
+            XCTAssertEqual(comparison.labels.count, 240)
+            XCTAssertEqual(try XCTUnwrap(comparison.distances[0][3]), 0, accuracy: 1e-9, measure.title)
+            XCTAssertGreaterThan(try XCTUnwrap(comparison.distances[0][2]), try XCTUnwrap(comparison.distances[0][1]), measure.title)
+            XCTAssertEqual(compare.compare().fingerprint, comparison.fingerprint)
+            XCTAssertNotEqual(comparison.fingerprint, 0)
+        }
+        compare.measure = .robinsonFoulds
+        XCTAssertEqual(compare.compare().distances[0][2], 6)
+        XCTAssertEqual(compare.compare().distances[0][1], 2)
+
+        let window = CompareTreesWindowController(tool: compare)
+        defer { window.close() }
+        XCTAssertTrue(window.scalingPopUp.isHidden, "the scaling belongs to the plot")
+        window.viewSwitch.selectedSegment = 1
+        window.settingChanged(nil)
+        XCTAssertFalse(window.scalingPopUp.isHidden)
+        XCTAssertEqual(window.space.trees.count, 240)
+        XCTAssertEqual(Set(window.space.points.map { "\(Int(($0.x * 1000).rounded())) \(Int(($0.y * 1000).rounded()))" }).count, 3, "the same trees are at the same place")
+        window.scalingPopUp.selectItem(withTag: TreeScaling.nonMetric.rawValue)
+        window.settingChanged(nil)
+        XCTAssertEqual(compare.scaling, .nonMetric)
+        XCTAssertNotNil(window.space.stress)
+
+        // the plot as it is saved and copied
+        window.plotView.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
+        let pdf = try XCTUnwrap(window.plotData(as: .pdf))
+        XCTAssertEqual(String(data: pdf.prefix(4), encoding: .ascii), "%PDF")
+        let png = try XCTUnwrap(window.plotData(as: .png))
+        XCTAssertEqual(Array(png.prefix(4)), [0x89, 0x50, 0x4E, 0x47])
+        let places = try XCTUnwrap(String(data: try XCTUnwrap(window.plotData(as: .places)), encoding: .utf8))
+        XCTAssertTrue(places.hasPrefix("Tree\tTool\tAxis 1\tAxis 2\nRead Tree, tree 1\tRead Tree\t"), String(places.prefix(80)))
+        XCTAssertEqual(places.split(separator: "\n").count, 241)
+        window.copyComparison(nil)
+        XCTAssertEqual(NSPasteboard.general.string(forType: .string), places)
+        XCTAssertNotNil(NSPasteboard.general.data(forType: .pdf))
+
+        // saved and read again
+        let data = try NSKeyedArchiver.archivedData(withRootObject: compare, requiringSecureCoding: false)
+        let unarchiver = try NSKeyedUnarchiver(forReadingFrom: data)
+        unarchiver.requiresSecureCoding = false
+        let read = try XCTUnwrap(unarchiver.decodeObject(forKey: NSKeyedArchiveRootObjectKey) as? CompareTrees)
+        keptAnalyses.append(read.analysis)
+        XCTAssertEqual(read.scaling, .nonMetric)
+    }
+
     /// The tool compares the trees of every tool joined to its inlet, and is saved with its settings.
     func testTheCompareTreesToolComparesTheTreesOfTheToolsJoinedToIt() throws {
         let analysis = Analysis()

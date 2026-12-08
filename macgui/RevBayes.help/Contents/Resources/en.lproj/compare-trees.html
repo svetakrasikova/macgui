@@ -5,7 +5,7 @@
 <title>Compare Trees Tool</title>
 <meta name="robots" content="index, anchors">
 <meta name="description" content="The Compare Trees Tool measures how different trees are from one another.">
-<meta name="keywords" content="compare trees, tree distance, Robinson-Foulds, RF distance, symmetric difference, topology, partition metric, weighted Robinson-Foulds, branch score, Kuhner-Felsenstein, quartet distance, matching split, clustering information, path difference, plot, tree space, multidimensional scaling, MDS, principal coordinates">
+<meta name="keywords" content="compare trees, tree distance, Robinson-Foulds, RF distance, symmetric difference, topology, partition metric, weighted Robinson-Foulds, branch score, Kuhner-Felsenstein, quartet distance, matching split, clustering information, path difference, plot, tree space, multidimensional scaling, MDS, principal coordinates, non-metric, NMDS, stress, export plot">
 <link rel="stylesheet" href="help.css">
 </head>
 <body>
@@ -23,8 +23,15 @@
 
 <h2>The plot</h2>
 <p>Press <b>Plot</b> at the top right of the window to see the trees as points instead of the table. Each tree is one point. The points are placed so that the distance between two points is as close as possible to the distance between the two trees. Trees that are similar are therefore close together, and groups of similar trees show up as clusters of points. Press <b>Table</b> to go back to the table.</p>
-<p>The points are placed by classical multidimensional scaling, which is also called principal coordinates analysis. The distances between many trees cannot be shown exactly on a flat surface, so the plot is an approximation. The percentage next to the name of each axis tells you how much of the variation in the distances lies along that axis. If the two percentages add up to much less than 100, the plot leaves out a good part of the differences between the trees, and you should not read too much into it.</p>
+<p>The distances between many trees cannot be shown exactly on a flat surface, so the plot is an approximation. Choose how the points are placed from the <b>Scaling</b> menu, which is shown next to the <b>Plot</b> button.</p>
+<dl>
+<dt>Classical</dt>
+<dd>Classical multidimensional scaling, which is also called principal coordinates analysis. The distances between the points are made as close as possible to the distances between the trees. The percentage next to the name of each axis tells you how much of the variation in the distances lies along that axis. If the two percentages add up to much less than 100, the plot leaves out a good part of the differences between the trees, and you should not read too much into it.</dd>
+<dt>Non-metric</dt>
+<dd>Non-metric multidimensional scaling (Kruskal, 1964). Only the order of the distances is used: if two trees are farther apart than two other trees, the program tries to place their points farther apart too. The points start where the classical scaling puts them, and are moved until the fit stops improving. The <b>stress</b> is written under the plot. A stress of 0 means that the order of the distances in the plot is exactly the order of the distances between the trees. As a rough guide, a stress below 0.1 is a good fit and a stress above 0.2 is a poor one. Two trees that are at the same distance as two other trees are asked to be at the same distance in the plot. Non-metric scaling often shows clusters of trees more clearly than classical scaling when the distance has many equal values, as the Robinson&ndash;Foulds distance does. It takes longer for many trees.</dd>
+</dl>
 <p>The points are coloured by the tool that the trees came from, and the tools are listed at the top of the plot when there is more than one. Rest the pointer on a point to see which tree it is. Click a point to select the tree, and hold down the Command key to select a second one. The groups in which the two selected trees differ are listed under the plot, as they are for the table.</p>
+<p>When the plot is shown, <b>Copy</b> copies the plot as a picture, together with the positions of the points as text. <b>Export</b> saves the plot as a PDF or PNG picture, or saves the positions of the points as a text file with tabs between the columns. Choose which from the <b>Save as</b> menu in the panel.</p>
 <p>The plot changes when you choose another distance. It needs at least three trees. (Remember that a tree which has no distance to the others, because it has different taxa or no branch lengths, is not in the plot.)</p>
 
 <h2>The distances</h2>
@@ -49,7 +56,7 @@
 <dd>For each pair of taxa, the lengths of the branches on the path between them are added up in both trees. The distance is the square root of the sum of the squared differences.</dd>
 </dl>
 <p>The first six distances use only the branching pattern of the trees. The last three use the branch lengths. (Remember that a tree from a parsimony search has no branch lengths. A dash is shown instead of a distance for such a tree when you choose one of the last three distances.)</p>
-<p>The matching split, clustering information and quartet distances take longer to work out than the others. If there are too many trees or too many taxa, the window tells you so and no distances are shown. Connect fewer trees, or choose another distance.</p>
+<p>The matching split, clustering information and quartet distances take much longer to work out than the others. If there are too many trees or too many taxa, the window tells you so and no distances are shown. Connect fewer trees, or choose another distance. (Remember that the Robinson&ndash;Foulds distances are the quickest, and can be worked out for all 2000 trees.)</p>
 
 <h2>Rooted trees</h2>
 <p>Normally the trees are compared as unrooted trees, and the position of the root makes no difference to the distance. Check <b>Take the trees as rooted</b> if the position of the root matters, as it does for trees with a clock. The groups are then the taxa that descend from each branch. The quartet, path difference and path length difference distances do not use the position of the root, and the checkbox is disabled when you choose one of them.</p>
@@ -57,7 +64,7 @@
 <h2>Things to remember</h2>
 <ul>
 <li>Two trees can only be compared if they have the same taxa. A dash is shown instead of a distance for two trees that have different taxa.</li>
-<li>A Tree Set tool gives every tree it holds. No more than 200 trees are compared. If more are connected, only the first 200 are used, and the window tells you how many were left out.</li>
+<li>A Tree Set tool gives every tree it holds. No more than 2000 trees are compared. If more are connected, only the first 2000 are used, and the window tells you how many were left out.</li>
 <li>A Tree Set Summary tool gives its one summary tree.</li>
 </ul>
 </body>
