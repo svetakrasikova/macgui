@@ -5,7 +5,7 @@
 <title>MDS Tool</title>
 <meta name="robots" content="index, anchors">
 <meta name="description" content="The MDS Tool plots trees as points, so that similar trees are close together.">
-<meta name="keywords" content="MDS, multidimensional scaling, tree space, plot of trees, principal coordinates, PCoA, non-metric, NMDS, stress, Kruskal, tree distances, islands of trees, export plot, distance matrix, taxa, background colour, dot size, dot colour">
+<meta name="keywords" content="MDS, multidimensional scaling, tree space, plot of trees, principal coordinates, PCoA, non-metric, NMDS, stress, Kruskal, tree distances, islands of trees, export plot, distance matrix, taxa, background colour, dot size, dot colour, three dimensions, 3D, rotate, turn the plot">
 <link rel="stylesheet" href="help.css">
 </head>
 <body>
@@ -26,6 +26,12 @@
 <p>Each tree is one point. The points are placed so that the distance between two points is as close as possible to the distance between the two trees. This is called multidimensional scaling (MDS). The two axes have the same scale.</p>
 <p>The points are coloured by the tool that the trees came from, and the tools are listed at the top of the plot when there is more than one. Rest the pointer on a point to see which tree it is.</p>
 <p>Click a point to select the tree. Its name is written under the plot. Hold down the Command key and click a second point to select two trees. The distance between the two trees, and the groups of taxa that are in one of them but not in the other, are then listed under the plot. When taxa are plotted, the distance between the two taxa is given.</p>
+
+<h2>Two and three dimensions</h2>
+<p>Press <b>2D</b> or <b>3D</b> at the top left of the window to choose between a flat plot and a plot in three dimensions.</p>
+<p>The flat plot shows two axes. This is the usual way to look at the trees.</p>
+<p>The plot in three dimensions shows three axes at once, drawn inside a box. Drag anywhere in the plot to turn it: drag sideways to turn it around, and drag up or down to tip it. Points that are nearer to you are drawn larger and a little brighter than points that are farther away. Double-click an empty part of the plot to go back to the view you started with. You can still click a point to select it, and Copy and Export save the plot as you have turned it.</p>
+<p>A third axis shows differences between the trees that a flat plot has to leave out. With classical scaling, compare the percentage on the third axis with the other two to see how much it adds. With non-metric scaling, the points are placed again in three dimensions when you press <b>3D</b>, and the stress is for that fit. (Remember that the stress in three dimensions is always lower than in two, so a lower stress alone does not mean the third dimension is needed.)</p>
 
 <h2>How the plot looks</h2>
 <p>The controls above the plot set how the plot looks. They are saved with the tool, and they are used when you copy or export the plot.</p>
@@ -48,7 +54,7 @@
 <dt>Matrix</dt>
 <dd>Which distance matrix is plotted. This menu is only shown when a Distance Matrix tool with more than one distance matrix is connected.</dd>
 <dt>Show</dt>
-<dd>Which two axes are shown. Classical scaling gives more than two axes. The first axis has the largest share of the variation in the distances, the second the next largest, and so on. The plot normally shows axis 1 and axis 2. Choose axis 1 and axis 3, or axis 2 and axis 3, to look at the trees from another side: trees that lie on top of each other on the first two axes are sometimes well separated on the third. Non-metric scaling has only two axes, and the menu is disabled when you choose it.</dd>
+<dd>Which two axes are shown. Classical scaling gives more than two axes. The first axis has the largest share of the variation in the distances, the second the next largest, and so on. The plot normally shows axis 1 and axis 2. Choose axis 1 and axis 3, or axis 2 and axis 3, to look at the trees from another side: trees that lie on top of each other on the first two axes are sometimes well separated on the third. Non-metric scaling has only two axes in the flat plot, and the menu is disabled when you choose it. The menu is also disabled while the plot is in three dimensions, because all three axes are then shown.</dd>
 <dt>Write the names next to the points</dt>
 <dd>Check this box to write the name of each tree or taxon next to its point. This works well for taxa and for a small number of trees. With many points the names run into each other.</dd>
 </dl>
@@ -63,7 +69,7 @@
 </dl>
 
 <h2>Copying and saving the plot</h2>
-<p>Press <b>Copy</b> to copy the plot as a picture, together with the positions of the points as text. Press <b>Export</b> to save the plot as a PDF or PNG picture, or to save the positions of the points as a text file with tabs between the columns. For classical scaling the text has the positions on all three axes. Choose which from the <b>Save as</b> menu in the panel.</p>
+<p>Press <b>Copy</b> to copy the plot as a picture, together with the positions of the points as text. Press <b>Export</b> to save the plot as a PDF or PNG picture, or to save the positions of the points as a text file with tabs between the columns. The text has the positions on all three axes, except for non-metric scaling in the flat plot, which has two. Choose which from the <b>Save as</b> menu in the panel.</p>
 
 <h2>Things to remember</h2>
 <ul>

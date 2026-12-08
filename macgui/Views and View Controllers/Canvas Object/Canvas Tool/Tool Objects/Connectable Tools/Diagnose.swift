@@ -1445,8 +1445,11 @@ struct TreeSpace {
     /// The part of the variation of the distances that is along each axis (of 1): of the classical scaling.
     var shares: [Double] = [0, 0, 0]
 
-    /// How many axes there are to choose from.
-    var axisCount: Int { return scaling == .classical ? 3 : 2 }
+    /// In how many dimensions the non-metric scaling was done: two, or three for a plot that can be turned.
+    var dimensions = 2
+
+    /// How many axes there are.
+    var axisCount: Int { return scaling == .classical ? 3 : dimensions }
 
     /// Where the points are on two of the axes.
     func points(on pair: (Int, Int)) -> [NSPoint] {
@@ -1463,8 +1466,9 @@ struct TreeSpace {
 
     init() { message = "A plot needs three trees or more." }
 
-    init(distances: [[Double?]], scaling: TreeScaling = .classical) {
+    init(distances: [[Double?]], scaling: TreeScaling = .classical, dimensions: Int = 2) {
         self.scaling = scaling
+        self.dimensions = dimensions == 3 ? 3 : 2
         // the trees that have a distance to every other: those that have one to the tree with the most
         let known = distances.map { row in row.filter { $0 != nil }.count }
         guard let fullest = known.indices.max(by: { known[$0] < known[$1] }), known[fullest] > 0 else {
@@ -1502,9 +1506,9 @@ struct TreeSpace {
             }
         }
         if scaling == .nonMetric && trace > 0 {
-            stress = TreeSpace.improveByOrder(x: &x, y: &y, delta: delta, size: n)
+            if self.dimensions == 2 { z = Array(repeating: 0.0, count: n) }
+            stress = TreeSpace.improveByOrder(x: &x, y: &y, z: &z, dimensions: self.dimensions, delta: delta, size: n)
             shares = [0, 0, 0]
-            z = Array(repeating: 0.0, count: n)
         }
         TreeSpace.settle(&x)
         TreeSpace.settle(&y)
@@ -1607,7 +1611,8 @@ struct TreeSpace {
     /// between them agrees as well as it can with the order of the distances between the trees.
     /// Trees at the same distance are asked to be at the same distance in the plot. The points
     /// start where they are given, and the stress they end with is returned.
-    static func improveByOrder(x: inout [Double], y: inout [Double], delta: [Double], size n: Int) -> Double {
+    static func improveByOrder(x: inout [Double], y: inout [Double], z: inout [Double], dimensions: Int, delta: [Double], size n: Int) -> Double {
+        let deep = dimensions == 3
         let pairCount = n * (n - 1) / 2
         guard pairCount > 0 else { return 0 }
         // the pairs of trees, from the nearest to the farthest, and where the distance changes
@@ -1635,7 +1640,8 @@ struct TreeSpace {
             x.withUnsafeBufferPointer { x in y.withUnsafeBufferPointer { y in
                 for place in 0..<pairCount {
                     let dx = x[one[place]] - x[other[place]], dy = y[one[place]] - y[other[place]]
-                    let d = (dx * dx + dy * dy).squareRoot()
+                    let dz = deep ? z[one[place]] - z[other[place]] : 0
+                    let d = (dx * dx + dy * dy + dz * dz).squareRoot()
                     between[place] = d
                     means[blockOfPair[place]] += d
                     total += d * d
@@ -1664,7 +1670,7 @@ struct TreeSpace {
 
         let rounds = min(max(Int(2.0e8 / Double(pairCount)), 10), 300)
         var stress = fit()
-        var moveX = Array(repeating: 0.0, count: n), moveY = Array(repeating: 0.0, count: n)
+        var moveX = Array(repeating: 0.0, count: n), moveY = Array(repeating: 0.0, count: n), moveZ = Array(repeating: 0.0, count: n)
         for _ in 0..<rounds {
             if stress < 1e-9 { break }
             // each point is moved to where the fitted distances would have it (the step of Guttman)
@@ -1672,23 +1678,42 @@ struct TreeSpace {
             for place in 0..<pairCount { let value = fitted[blockOfPair[place]]; sumOfSquares += value * value }
             guard sumOfSquares > 0 else { break }
             let scale = (Double(pairCount) / sumOfSquares).squareRoot()
-            for index in 0..<n { moveX[index] = 0; moveY[index] = 0 }
+            for index in 0..<n { moveX[index] = 0; moveY[index] = 0; moveZ[index] = 0 }
             for place in 0..<pairCount where between[place] > 0 {
                 let ratio = fitted[blockOfPair[place]] * scale / between[place]
                 let i = one[place], j = other[place]
                 let dx = ratio * (x[i] - x[j]), dy = ratio * (y[i] - y[j])
                 moveX[i] += dx; moveX[j] -= dx
                 moveY[i] += dy; moveY[j] -= dy
+                if deep { let dz = ratio * (z[i] - z[j]); moveZ[i] += dz; moveZ[j] -= dz }
             }
-            let keptX = x, keptY = y
+            let keptX = x, keptY = y, keptZ = z
             for index in 0..<n { x[index] = moveX[index] / Double(n); y[index] = moveY[index] / Double(n) }
+            if deep { for index in 0..<n { z[index] = moveZ[index] / Double(n) } }
             let next = fit()
-            if next > stress { x = keptX; y = keptY; _ = fit(); break }
+            if next > stress { x = keptX; y = keptY; z = keptZ; _ = fit(); break }
             let gained = stress - next
             stress = next
             if gained < 1e-7 { break }
         }
         // the points about their middle, with the direction in which they are most spread out as the first axis
+        if deep {
+            let middle = [x, y, z].map { $0.reduce(0, +) / Double(n) }
+            var spread = Array(repeating: 0.0, count: 9)
+            for index in 0..<n {
+                x[index] -= middle[0]; y[index] -= middle[1]; z[index] -= middle[2]
+                let at = [x[index], y[index], z[index]]
+                for a in 0..<3 { for b in 0..<3 { spread[a * 3 + b] += at[a] * at[b] } }
+            }
+            let (values, vectors) = eigen(of: spread, size: 3)
+            let order = [0, 1, 2].sorted { values[$0] > values[$1] }
+            for index in 0..<n {
+                let at = [x[index], y[index], z[index]]
+                func along(_ column: Int) -> Double { return at[0] * vectors[column] + at[1] * vectors[3 + column] + at[2] * vectors[6 + column] }
+                x[index] = along(order[0]); y[index] = along(order[1]); z[index] = along(order[2])
+            }
+            return stress
+        }
         let middleX = x.reduce(0, +) / Double(n), middleY = y.reduce(0, +) / Double(n)
         var xx = 0.0, yy = 0.0, xy = 0.0
         for index in 0..<n {
@@ -1788,6 +1813,80 @@ class TreeSpacePlotView: NSView {
     /// The points on the axes that are shown.
     private var shownPoints: [NSPoint] { return space.points(on: axisPair) }
 
+    /// Whether the points are shown in three dimensions, on all three axes, and can be turned with the mouse.
+    var isThreeDimensional = false { didSet { needsLayout = true; needsDisplay = true } }
+    /// How the points are turned: the rows of a rotation, which takes the three axes to across, up and towards the viewer.
+    private(set) var turn: [CGFloat] = TreeSpacePlotView.usualTurn { didSet { needsDisplay = true } }
+
+    /// The view from a little to the right and above, so that all three axes are seen.
+    static let usualTurn: [CGFloat] = TreeSpacePlotView.turned(TreeSpacePlotView.turned([1, 0, 0, 0, 1, 0, 0, 0, 1], aboutUp: -0.6), aboutAcross: 0.35)
+
+    /// A rotation, turned further about the axis that runs up the screen.
+    static func turned(_ m: [CGFloat], aboutUp angle: CGFloat) -> [CGFloat] {
+        let c = cos(angle), s = sin(angle)
+        return [c * m[0] + s * m[6], c * m[1] + s * m[7], c * m[2] + s * m[8],
+                m[3], m[4], m[5],
+                -s * m[0] + c * m[6], -s * m[1] + c * m[7], -s * m[2] + c * m[8]]
+    }
+
+    /// A rotation, turned further about the axis that runs across the screen.
+    static func turned(_ m: [CGFloat], aboutAcross angle: CGFloat) -> [CGFloat] {
+        let c = cos(angle), s = sin(angle)
+        return [m[0], m[1], m[2],
+                c * m[3] - s * m[6], c * m[4] - s * m[7], c * m[5] - s * m[8],
+                s * m[3] + c * m[6], s * m[4] + c * m[7], s * m[5] + c * m[8]]
+    }
+
+    /// Turn the points as the mouse was dragged: across the view turns them about the upright
+    /// axis, up and down about the level one.
+    func turn(byDragging delta: NSSize) {
+        turn = TreeSpacePlotView.turned(TreeSpacePlotView.turned(turn, aboutUp: delta.width * 0.01), aboutAcross: delta.height * 0.01)
+    }
+
+    /// The points seen as they were at first.
+    func resetTurn() {
+        turn = TreeSpacePlotView.usualTurn
+        needsLayout = true
+    }
+
+    /// Half the width of what the three axes span, about its middle; and the middle.
+    private var extent: (middle: [CGFloat], reach: CGFloat) {
+        var middle: [CGFloat] = [0, 0, 0]
+        guard space.axes.count == 3, !space.axes[0].isEmpty else { return (middle, 0) }
+        for axis in 0..<3 { middle[axis] = CGFloat((space.axes[axis].min()! + space.axes[axis].max()!) / 2) }
+        var reach: CGFloat = 0
+        for index in space.axes[0].indices {
+            let dx = CGFloat(space.axes[0][index]) - middle[0], dy = CGFloat(space.axes[1][index]) - middle[1], dz = CGFloat(space.axes[2][index]) - middle[2]
+            reach = max(reach, (dx * dx + dy * dy + dz * dz).squareRoot())
+        }
+        return (middle, reach)
+    }
+
+    /// Where a place among the axes is seen in the view, and how much larger it looks for being
+    /// near (things that are nearer are drawn larger). The place is counted in reaches from the middle.
+    private func seen(_ at: [CGFloat]) -> (place: NSPoint, size: CGFloat, depth: CGFloat) {
+        let rect = plotRect
+        let across = turn[0] * at[0] + turn[1] * at[1] + turn[2] * at[2]
+        let up = turn[3] * at[0] + turn[4] * at[1] + turn[5] * at[2]
+        let near = turn[6] * at[0] + turn[7] * at[1] + turn[8] * at[2]
+        let size = 4 / (4 - near)                      // (the eye is four reaches from the middle)
+        let scale = min(rect.width, rect.height) / 2 * 0.72
+        return (NSPoint(x: rect.midX + across * scale * size, y: rect.midY - up * scale * size), size, near)
+    }
+
+    /// The points in three dimensions as they are seen: where, how large, and how near.
+    var seenPoints: [(place: NSPoint, size: CGFloat, depth: CGFloat)] {
+        guard space.axes.count == 3, space.axes.allSatisfy({ $0.count == space.trees.count }) else { return [] }
+        let (middle, reach) = extent
+        return space.trees.indices.map { index in
+            guard reach > 0 else { return seen([0, 0, 0]) }
+            return seen((0..<3).map { (CGFloat(space.axes[$0][index]) - middle[$0]) / reach })
+        }
+    }
+
+    private var dragStart: NSPoint?
+    private var lastDrag: NSPoint?
+
     /// The colour of the points of a tool.
     func color(ofSource source: String) -> NSColor {
         if let chosen = dotColors[source] { return chosen }
@@ -1819,6 +1918,7 @@ class TreeSpacePlotView: NSView {
     /// Where each point is in the view. The two axes have the same scale, so that the distances
     /// between the points are as they are between the trees.
     var places: [NSPoint] {
+        if isThreeDimensional { return seenPoints.map { $0.place } }
         let points = shownPoints
         guard !points.isEmpty else { return [] }
         let xs = points.map { $0.x }, ys = points.map { $0.y }
@@ -1852,8 +1952,81 @@ class TreeSpacePlotView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        guard let tree = tree(at: convert(event.locationInWindow, from: nil)) else { return }
-        onClick?(tree, event.modifierFlags.contains(.command))
+        let place = convert(event.locationInWindow, from: nil)
+        if isThreeDimensional && event.clickCount == 2 && tree(at: place) == nil { resetTurn(); return }
+        dragStart = place
+        lastDrag = place
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard isThreeDimensional, let last = lastDrag else { return }
+        let place = convert(event.locationInWindow, from: nil)
+        turn(byDragging: NSSize(width: place.x - last.x, height: place.y - last.y))
+        lastDrag = place
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        let place = convert(event.locationInWindow, from: nil)
+        defer { dragStart = nil; lastDrag = nil }
+        guard let start = dragStart else { return }
+        // (the mouse went down and up at one place: a click; if not, the points were turned, and are now elsewhere)
+        if hypot(place.x - start.x, place.y - start.y) < 3 {
+            if let tree = tree(at: place) { onClick?(tree, event.modifierFlags.contains(.command)) }
+        } else {
+            needsLayout = true
+        }
+    }
+
+    /// The plot in three dimensions: the three axes through the middle of the points, and the
+    /// points, the farthest first, each larger the nearer it is.
+    private func drawThreeDimensions(_ small: [NSAttributedString.Key: Any], inks: (text: NSColor, strong: NSColor, rule: NSColor)) {
+        let rect = plotRect
+        let classical = space.scaling == .classical
+        // the box the points are in, faintly, and the axes with their names at their ends
+        inks.rule.withAlphaComponent(0.18).setStroke()
+        let corners: [[CGFloat]] = (0..<8).map { [($0 & 1) == 0 ? -0.8 : 0.8, ($0 & 2) == 0 ? -0.8 : 0.8, ($0 & 4) == 0 ? -0.8 : 0.8] }
+        let box = NSBezierPath()
+        for a in 0..<8 { for bit in [1, 2, 4] where a & bit == 0 { box.move(to: seen(corners[a]).place); box.line(to: seen(corners[a | bit]).place) } }
+        box.lineWidth = 1
+        box.stroke()
+        for axis in 0..<3 {
+            var from: [CGFloat] = [0, 0, 0], to: [CGFloat] = [0, 0, 0]
+            from[axis] = -1; to[axis] = 1
+            let line = NSBezierPath()
+            line.move(to: seen(from).place); line.line(to: seen(to).place)
+            inks.rule.setStroke()
+            line.lineWidth = 1
+            line.stroke()
+            let title = NSAttributedString(string: TreeSpacePlotView.axisTitle(axis + 1, share: classical ? space.shares[axis] : nil), attributes: small)
+            let end = seen(to).place
+            let x = min(max(end.x + (end.x >= rect.midX ? 4 : -4 - title.size().width), bounds.minX + 2), bounds.maxX - title.size().width - 2)
+            title.draw(at: NSPoint(x: x, y: end.y - title.size().height / 2))
+        }
+        let hint = NSAttributedString(string: "Drag to turn the plot. Double-click to see it as at first.", attributes: small)
+        hint.draw(at: NSPoint(x: rect.minX, y: rect.maxY + 8))
+        if let stress = space.stress {
+            let text = NSAttributedString(string: TreeSpacePlotView.stressText(stress) + " (three dimensions)", attributes: small)
+            text.draw(at: NSPoint(x: rect.maxX - text.size().width, y: rect.maxY + 8))
+        }
+        let seenPoints = self.seenPoints
+        for index in seenPoints.indices.sorted(by: { seenPoints[$0].depth < seenPoints[$1].depth }) {
+            let tree = space.trees[index], point = seenPoints[index]
+            let isSelected = selected.contains(tree)
+            // (the points that are far are a little paler, as well as smaller)
+            let fade = 0.55 + 0.45 * min(max((point.depth + 1) / 2, 0), 1)
+            color(ofTree: tree).withAlphaComponent(isSelected ? 1 : fade).setFill()
+            let width = dotSize * point.size, half = width / 2
+            NSBezierPath(ovalIn: NSRect(x: point.place.x - half, y: point.place.y - half, width: width, height: width)).fill()
+            if isSelected {
+                inks.strong.setStroke()
+                let ring = NSBezierPath(ovalIn: NSRect(x: point.place.x - half - 2.5, y: point.place.y - half - 2.5, width: width + 5, height: width + 5))
+                ring.lineWidth = 1.5
+                ring.stroke()
+            }
+            if showsNames, tree < labels.count {
+                NSAttributedString(string: labels[tree], attributes: small).draw(at: NSPoint(x: point.place.x + half + 3, y: point.place.y - 7))
+            }
+        }
     }
 
     static func axisTitle(_ number: Int, share: Double?) -> String {
@@ -1890,6 +2063,18 @@ class TreeSpacePlotView: NSView {
             return
         }
         let rect = plotRect
+        // the tools, if there are several
+        let tools = distinctSources
+        if tools.count > 1 {
+            for (index, tool) in tools.enumerated() {
+                let y = 8 + CGFloat(index) * 16
+                guard y + 16 <= rect.minY else { break }
+                color(ofSource: tool).setFill()
+                NSBezierPath(ovalIn: NSRect(x: rect.minX + 2, y: y + 3, width: 8, height: 8)).fill()
+                NSAttributedString(string: tool, attributes: small).draw(at: NSPoint(x: rect.minX + 16, y: y))
+            }
+        }
+        if isThreeDimensional { drawThreeDimensions(small, inks: inks); return }
         NSBezierPath(rect: rect).stroke()
         // the names of the axes: the first along the bottom, the second up the left side
         let classical = space.scaling == .classical
@@ -1907,17 +2092,6 @@ class TreeSpacePlotView: NSView {
         turn.concat()
         second.draw(at: .zero)
         NSGraphicsContext.restoreGraphicsState()
-        // the tools, if there are several
-        let tools = distinctSources
-        if tools.count > 1 {
-            for (index, tool) in tools.enumerated() {
-                let y = 8 + CGFloat(index) * 16
-                guard y + 16 <= rect.minY else { break }
-                color(ofSource: tool).setFill()
-                NSBezierPath(ovalIn: NSRect(x: rect.minX + 2, y: y + 3, width: 8, height: 8)).fill()
-                NSAttributedString(string: tool, attributes: small).draw(at: NSPoint(x: rect.minX + 16, y: y))
-            }
-        }
         // the points: those that are selected last, with a ring
         let places = self.places
         let order = places.indices.sorted { !selected.contains(space.trees[$0]) && selected.contains(space.trees[$1]) }
@@ -2346,6 +2520,9 @@ class MDSTool: Connectable {
     /// Whether what each point is called is written next to it.
     var showsNames = false { didSet { if showsNames != oldValue { settingsDidChange() } } }
 
+    /// Whether the plot is in three dimensions, and can be turned with the mouse.
+    var isThreeDimensional = false { didSet { if isThreeDimensional != oldValue { settingsDidChange() } } }
+
     static let axisPairs: [(Int, Int)] = [(0, 1), (0, 2), (1, 2)]
     static let axisTitles = ["Axis 1 and axis 2", "Axis 1 and axis 3", "Axis 2 and axis 3"]
 
@@ -2377,6 +2554,7 @@ class MDSTool: Connectable {
         matrixIndex = aDecoder.decodeInteger(forKey: "matrixOfPlot")
         axisChoice = aDecoder.decodeInteger(forKey: "axesOfPlot")
         showsNames = aDecoder.decodeBool(forKey: "namesOnPlot")
+        isThreeDimensional = aDecoder.decodeBool(forKey: "plotInThreeDimensions")
         background = aDecoder.decodeObject(forKey: "backgroundOfPlot") as? NSColor
         if aDecoder.containsValue(forKey: "dotSizeOfPlot") { dotSize = aDecoder.decodeDouble(forKey: "dotSizeOfPlot") }
         dotColors = aDecoder.decodeObject(forKey: "dotColorsOfPlot") as? [String: NSColor] ?? [:]
@@ -2388,6 +2566,7 @@ class MDSTool: Connectable {
         coder.encode(matrixIndex, forKey: "matrixOfPlot")
         coder.encode(axisChoice, forKey: "axesOfPlot")
         coder.encode(showsNames, forKey: "namesOnPlot")
+        coder.encode(isThreeDimensional, forKey: "plotInThreeDimensions")
         coder.encode(background, forKey: "backgroundOfPlot")
         coder.encode(dotSize, forKey: "dotSizeOfPlot")
         coder.encode(dotColors, forKey: "dotColorsOfPlot")
@@ -2452,16 +2631,20 @@ class MDSTool: Connectable {
     }
 
     /// The plot as it was last made, and what it was made of.
-    private var lastSpace: (fingerprint: Int, scaling: TreeScaling, space: TreeSpace)?
+    private var lastSpace: (fingerprint: Int, scaling: TreeScaling, dimensions: Int, space: TreeSpace)?
 
     /// What is plotted, and where its points are. (The points are not placed again while the
     /// distances and the scaling stay the same.)
     func plot() -> (subject: MDSSubject, space: TreeSpace) {
         let subject = self.subject()
-        guard subject.fingerprint != 0 else { return (subject, TreeSpace(distances: subject.distances, scaling: scaling)) }
-        if let last = lastSpace, last.fingerprint == subject.fingerprint, last.scaling == scaling { return (subject, last.space) }
-        let space = TreeSpace(distances: subject.distances, scaling: scaling)
-        lastSpace = (subject.fingerprint, scaling, space)
+        // (the non-metric scaling is done in as many dimensions as are shown)
+        let dimensions = isThreeDimensional ? 3 : 2
+        guard subject.fingerprint != 0 else { return (subject, TreeSpace(distances: subject.distances, scaling: scaling, dimensions: dimensions)) }
+        if let last = lastSpace, last.fingerprint == subject.fingerprint, last.scaling == scaling, last.dimensions == dimensions || scaling == .classical {
+            return (subject, last.space)
+        }
+        let space = TreeSpace(distances: subject.distances, scaling: scaling, dimensions: dimensions)
+        lastSpace = (subject.fingerprint, scaling, dimensions, space)
         return (subject, space)
     }
 }
@@ -2535,7 +2718,7 @@ class MDSSettingsController: NSObject {
         if matrixPopUp.numberOfItems > 0 { matrixPopUp.selectItem(at: min(max(tool.matrixIndex, 0), matrixPopUp.numberOfItems - 1)) }
         axesPopUp.selectItem(at: min(max(tool.axisChoice, 0), 2))
         // (non-metric scaling places the points on two axes only)
-        axesPopUp.isEnabled = tool.scaling == .classical
+        axesPopUp.isEnabled = tool.scaling == .classical && !tool.isThreeDimensional
         namesCheckbox.state = tool.showsNames ? .on : .off
         explanationLabel.stringValue = MDSWindowController.explanation(of: tool.scaling)
     }
@@ -2587,6 +2770,8 @@ extension MDSTool {
 class MDSWindowController: NSWindowController {
 
     let tool: MDSTool
+    /// The switch between the flat plot and the plot in three dimensions.
+    let dimensionSwitch = NSSegmentedControl(labels: ["2D", "3D"], trackingMode: .selectOne, target: nil, action: nil)
     let backgroundWell = NSColorWell()
     let dotSizeSlider = NSSlider(value: Double(TreeSpacePlotView.usualDotSize), minValue: 2, maxValue: 24, target: nil, action: nil)
     /// A colour for the points of each tool, in the order of the list on the plot.
@@ -2650,10 +2835,14 @@ class MDSWindowController: NSWindowController {
         defaultsButton.controlSize = .small
         defaultsButton.bezelStyle = .rounded
         defaultsButton.toolTip = "Go back to the usual background, size and colours"
-        let looksRow = NSStackView(views: [NSTextField(labelWithString: "Background:"), backgroundWell,
+        dimensionSwitch.target = self
+        dimensionSwitch.action = #selector(dimensionsChanged(_:))
+        dimensionSwitch.toolTip = "2D: the plot on two axes. 3D: the plot on three axes; drag in it to turn it."
+        let looksRow = NSStackView(views: [dimensionSwitch, NSTextField(labelWithString: "Background:"), backgroundWell,
                                            NSTextField(labelWithString: "Dot size:"), dotSizeSlider, dotsLabel, dotWellsRow, defaultsButton])
         looksRow.orientation = .horizontal
         looksRow.spacing = 8
+        looksRow.setCustomSpacing(18, after: dimensionSwitch)
         looksRow.setCustomSpacing(18, after: backgroundWell)
         looksRow.setCustomSpacing(18, after: dotSizeSlider)
         looksRow.setCustomSpacing(18, after: dotWellsRow)
@@ -2729,6 +2918,12 @@ class MDSWindowController: NSWindowController {
         super.showWindow(sender)
     }
 
+    /// The plot was switched between two dimensions and three.
+    @objc func dimensionsChanged(_ sender: Any?) {
+        tool.isThreeDimensional = dimensionSwitch.selectedSegment == 1
+        reload()
+    }
+
     /// The background, the size of the points or one of their colours was set.
     @objc func looksChanged(_ sender: Any?) {
         if sender as AnyObject? === backgroundWell { tool.background = backgroundWell.color }
@@ -2784,8 +2979,8 @@ class MDSWindowController: NSWindowController {
         if !sameThings { selected = [] }
         var notes = subject.notes
         if space.message == nil {
-            let how = tool.scaling == .classical ? "classical" : "non-metric"
-            headlineLabel.stringValue = "\(space.trees.count) \(subject.noun.many), placed by their \(subject.distancesName) (\(how) scaling)."
+            let how = (tool.scaling == .classical ? "classical" : "non-metric") + (tool.isThreeDimensional ? " scaling, three dimensions" : "")
+            headlineLabel.stringValue = "\(space.trees.count) \(subject.noun.many), placed by their \(subject.distancesName) (\(how)\(tool.isThreeDimensional ? "" : " scaling"))."
             if space.leftOut > 0 {
                 notes.append("\(space.leftOut) \(space.leftOut == 1 ? "\(subject.noun.one) has" : "\(subject.noun.many) have") no distance to the others, and \(space.leftOut == 1 ? "is" : "are") not in the plot.")
             }
@@ -2799,6 +2994,8 @@ class MDSWindowController: NSWindowController {
         plotView.space = space
         plotView.axisPair = tool.axisPair
         plotView.showsNames = tool.showsNames
+        plotView.isThreeDimensional = tool.isThreeDimensional
+        dimensionSwitch.selectedSegment = tool.isThreeDimensional ? 1 : 0
         copyButton.isEnabled = space.message == nil
         exportButton.isEnabled = space.message == nil
         showLooks()

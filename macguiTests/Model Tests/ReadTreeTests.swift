@@ -2714,6 +2714,94 @@ class ReadTreeTests: XCTestCase {
         XCTAssertEqual(MDSSettingsController(tool: mds).matrixPopUp.numberOfItems, 0, "the matrices are not offered while the trees are plotted")
     }
 
+    /// The plot of an MDS Tool can be switched to three dimensions, and turned.
+    func testThePlotOfTheMDSToolInThreeDimensionsCanBeTurned() throws {
+        // eight taxa at the corners of a box of 2 by 3 by 4
+        var corners: [(Double, Double, Double)] = []
+        for k in 0..<8 { corners.append((Double(k & 1) * 2, Double((k >> 1) & 1) * 3, Double((k >> 2) & 1) * 4)) }
+        func between(_ a: (Double, Double, Double), _ b: (Double, Double, Double)) -> Double {
+            return ((a.0 - b.0) * (a.0 - b.0) + (a.1 - b.1) * (a.1 - b.1) + (a.2 - b.2) * (a.2 - b.2)).squareRoot()
+        }
+        let names = (1...8).map { "t\($0)" }
+        var text = "\t" + names.joined(separator: "\t") + "\n"
+        for (i, name) in names.enumerated() { text += name + "\t" + corners.map { String(between(corners[i], $0)) }.joined(separator: "\t") + "\n" }
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let distances = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .distanceMatrix)
+        let mds = MDSTool(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [distances, mds]
+        analysis.arrows.append(try XCTUnwrap(Connection(to: mds, from: distances, type: .paupDistances)))
+        distances.distanceMatrices = [try XCTUnwrap(PaupDistanceMatrix(tabText: text, title: "box"))]
+
+        // the three axes of the classical scaling give the box back: its sides are 4, 3 and 2
+        let space = mds.plot().space
+        XCTAssertEqual(space.axes.count, 3)
+        for i in 0..<8 { for j in 0..<8 {
+            var sum = 0.0
+            for axis in 0..<3 { let d: Double = space.axes[axis][i] - space.axes[axis][j]; sum += d * d }
+            XCTAssertEqual(sum.squareRoot(), between(corners[i], corners[j]), accuracy: 1e-9)
+        } }
+        XCTAssertEqual(space.shares[0], 16.0 / 29, accuracy: 1e-9)
+        XCTAssertEqual(space.shares[2], 4.0 / 29, accuracy: 1e-9)
+
+        let window = MDSWindowController(tool: mds)
+        defer { window.close() }
+        window.plotView.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
+        XCTAssertEqual(window.dimensionSwitch.selectedSegment, 0)
+        XCTAssertFalse(window.plotView.isThreeDimensional)
+        XCTAssertEqual(Set(window.plotView.places.map { "\(Int($0.x.rounded())) \(Int($0.y.rounded()))" }).count, 4, "flat: the corners are in pairs, one behind the other")
+        window.dimensionSwitch.selectedSegment = 1
+        window.dimensionsChanged(nil)
+        XCTAssertTrue(mds.isThreeDimensional)
+        XCTAssertTrue(window.plotView.isThreeDimensional)
+        XCTAssertEqual(window.headlineLabel.stringValue, "8 taxa, placed by their distances (box) (classical scaling, three dimensions).")
+        let before = window.plotView.places
+        XCTAssertEqual(Set(before.map { "\(Int($0.x.rounded())) \(Int($0.y.rounded()))" }).count, 8, "turned a little, every corner is seen")
+        XCTAssertFalse(MDSSettingsController(tool: mds).axesPopUp.isEnabled, "all three axes are shown")
+        // nearer points are drawn larger
+        let seen = window.plotView.seenPoints
+        let nearest = try XCTUnwrap(seen.max { $0.depth < $1.depth }), farthest = try XCTUnwrap(seen.min { $0.depth < $1.depth })
+        XCTAssertGreaterThan(nearest.size, farthest.size)
+        // dragging turns the points; they keep their distances from the middle; a double-click brings the first view back
+        window.plotView.turn(byDragging: NSSize(width: 80, height: -30))
+        XCTAssertNotEqual(window.plotView.places, before)
+        let turn = window.plotView.turn
+        for row in 0..<3 {
+            let a: CGFloat = turn[row * 3], b: CGFloat = turn[row * 3 + 1], c: CGFloat = turn[row * 3 + 2]
+            XCTAssertEqual(a * a + b * b + c * c, 1, accuracy: 1e-9, "it is still a rotation")
+        }
+        window.plotView.resetTurn()
+        XCTAssertEqual(window.plotView.places, before)
+        // a point is still found where it is seen, and the plot is drawn and saved
+        XCTAssertEqual(window.plotView.tree(at: before[5]), 5)
+        XCTAssertNotNil(window.plotData(as: .pdf))
+        XCTAssertNotNil(window.plotData(as: .png))
+
+        // the non-metric scaling is done in three dimensions for this plot, and in two for the flat one
+        let settings = MDSSettingsController(tool: mds)
+        settings.scalingPopUp.selectItem(withTag: TreeScaling.nonMetric.rawValue)
+        settings.changed(nil)
+        window.reload()
+        XCTAssertEqual(window.space.dimensions, 3)
+        let deep = try XCTUnwrap(window.space.stress)
+        XCTAssertEqual(deep, 0, accuracy: 1e-6, "a box fits in three dimensions")
+        XCTAssertTrue(window.placesText.hasPrefix("Taxon\tMatrix\tAxis 1\tAxis 2\tAxis 3\n"))
+        window.dimensionSwitch.selectedSegment = 0
+        window.dimensionsChanged(nil)
+        XCTAssertEqual(window.space.dimensions, 2)
+        XCTAssertGreaterThan(try XCTUnwrap(window.space.stress), deep, "and not in two")
+        XCTAssertTrue(window.placesText.hasPrefix("Taxon\tMatrix\tAxis 1\tAxis 2\nt1"))
+
+        // saved and read again
+        mds.isThreeDimensional = true
+        let data = try NSKeyedArchiver.archivedData(withRootObject: mds, requiringSecureCoding: false)
+        let unarchiver = try NSKeyedUnarchiver(forReadingFrom: data)
+        unarchiver.requiresSecureCoding = false
+        let read = try XCTUnwrap(unarchiver.decodeObject(forKey: NSKeyedArchiveRootObjectKey) as? MDSTool)
+        keptAnalyses.append(read.analysis)
+        XCTAssertTrue(read.isThreeDimensional)
+    }
+
     /// The tool compares the trees of every tool joined to its inlet, and is saved with its settings.
     func testTheCompareTreesToolComparesTheTreesOfTheToolsJoinedToIt() throws {
         let analysis = Analysis()
