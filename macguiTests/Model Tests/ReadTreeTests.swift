@@ -2463,8 +2463,8 @@ class ReadTreeTests: XCTestCase {
         analysis.tools.append(mds)
         XCTAssertEqual(mds.descriptiveName, "MDS Tool")
         XCTAssertNotNil(NSImage(named: mds.name))
-        XCTAssertEqual(mds.inlets.map { $0.type }, [.treeDistances])
-        XCTAssertEqual(mds.unresolvedReasons, ["No Compare Trees tool is connected to its inlet."])
+        XCTAssertEqual(mds.inlets.map { $0.type }, [.treeDistances, .paupDistances])
+        XCTAssertEqual(mds.unresolvedReasons, ["No Compare Trees tool or Distance Matrix tool is connected to an inlet."])
         XCTAssertFalse(mds.hasDistances)
         let unjoined = MDSWindowController(tool: mds)
         XCTAssertEqual(unjoined.headlineLabel.stringValue, MDSWindowController.noSource)
@@ -2476,8 +2476,8 @@ class ReadTreeTests: XCTestCase {
         XCTAssertEqual(compare.outlets.map { $0.type }, [.treeDistances, .treeDistances], "another MDS Tool can be joined")
         let window = MDSWindowController(tool: mds)
         defer { window.close() }
-        XCTAssertEqual(window.headlineLabel.stringValue, "3 trees, placed by their Robinson–Foulds distances.")
-        XCTAssertEqual(window.differenceLabel.stringValue, MDSWindowController.selectTwo)
+        XCTAssertEqual(window.headlineLabel.stringValue, "3 trees, placed by their Robinson–Foulds distances (classical scaling).")
+        XCTAssertEqual(window.differenceLabel.stringValue, MDSWindowController.selectTwo("trees"))
         XCTAssertEqual(window.space.trees, [0, 1, 2])
         XCTAssertEqual(window.plotView.sources, ["Read Tree", "Read Tree", "Read Tree"])
         window.plotView.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
@@ -2492,7 +2492,7 @@ class ReadTreeTests: XCTestCase {
         // the plot follows the kind of distance of the Compare Trees tool
         compare.measure = .pathDifference
         window.reload()
-        XCTAssertEqual(window.headlineLabel.stringValue, "3 trees, placed by their Path difference distances.")
+        XCTAssertEqual(window.headlineLabel.stringValue, "3 trees, placed by their Path difference distances (classical scaling).")
         compare.measure = .robinsonFoulds
         let image = try XCTUnwrap(window.plotView.bitmapImageRepForCachingDisplay(in: window.plotView.bounds))
         window.plotView.cacheDisplay(in: window.plotView.bounds, to: image)        // (it draws without failing)
@@ -2564,12 +2564,17 @@ class ReadTreeTests: XCTestCase {
         analysis.arrows.append(try XCTUnwrap(Connection(to: mds, from: compare, type: .treeDistances)))
         let window = MDSWindowController(tool: mds)
         defer { window.close() }
-        XCTAssertEqual(window.scalingPopUp.itemTitles, ["Classical", "Non-metric"])
+        let settings = MDSSettingsController(tool: mds)
+        XCTAssertEqual(settings.scalingPopUp.itemTitles, ["Classical", "Non-metric"])
+        XCTAssertTrue(settings.axesPopUp.isEnabled)
         XCTAssertNil(window.space.stress)
         XCTAssertEqual(window.space.trees.count, 240)
         XCTAssertEqual(Set(window.space.points.map { "\(Int(($0.x * 1000).rounded())) \(Int(($0.y * 1000).rounded()))" }).count, 3, "the same trees are at the same place")
-        window.scalingPopUp.selectItem(withTag: TreeScaling.nonMetric.rawValue)
-        window.settingChanged(nil)
+        settings.scalingPopUp.selectItem(withTag: TreeScaling.nonMetric.rawValue)
+        settings.changed(nil)
+        window.reload()
+        XCTAssertFalse(settings.axesPopUp.isEnabled, "non-metric scaling has two axes only")
+        XCTAssertTrue(window.headlineLabel.stringValue.hasSuffix("(non-metric scaling)."), window.headlineLabel.stringValue)
         XCTAssertEqual(mds.scaling, .nonMetric)
         XCTAssertNotNil(window.space.stress)
         XCTAssertEqual(mds.plot().space.points, window.space.points, "the trees are not placed again while nothing changes")
@@ -2594,7 +2599,119 @@ class ReadTreeTests: XCTestCase {
         let read = try XCTUnwrap(unarchiver.decodeObject(forKey: NSKeyedArchiveRootObjectKey) as? MDSTool)
         keptAnalyses.append(read.analysis)
         XCTAssertEqual(read.scaling, .nonMetric)
-        XCTAssertEqual(read.inlets.map { $0.type }, [.treeDistances])
+        XCTAssertEqual(read.inlets.map { $0.type }, [.treeDistances, .paupDistances])
+    }
+
+    /// The MDS Tool also plots the taxa of a Distance Matrix tool of PAUP*, and how its plot looks can be set.
+    func testTheMDSToolPlotsTheTaxaOfADistanceMatrixAndItsLooksCanBeSet() throws {
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let distances = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .distanceMatrix)
+        let mds = MDSTool(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [distances, mds]
+        analysis.arrows.append(try XCTUnwrap(Connection(to: mds, from: distances, type: .paupDistances)))
+        XCTAssertEqual(mds.unresolvedReasons, [])
+        XCTAssertFalse(mds.hasDistances, "the Distance Matrix tool was not run yet")
+        let window = MDSWindowController(tool: mds)
+        defer { window.close() }
+        XCTAssertTrue(window.headlineLabel.stringValue.contains("no distances yet"), window.headlineLabel.stringValue)
+        XCTAssertFalse(window.copyButton.isEnabled)
+
+        // four taxa at the corners of a rectangle of 3 by 4, and a second matrix
+        let first = "\tA\tB\tC\tD\nA\t0\t3\t4\t5\nB\t3\t0\t5\t4\nC\t4\t5\t0\t3\nD\t5\t4\t3\t0\n"
+        let second = "\tA\tB\tC\nA\t0\t1\t2\nB\t1\t0\t1\nC\t2\t1\t0\n"
+        distances.distanceMatrices = [try XCTUnwrap(PaupDistanceMatrix(tabText: first, title: "gene1")), try XCTUnwrap(PaupDistanceMatrix(tabText: second, title: "gene2"))]
+        XCTAssertTrue(mds.hasDistances)
+        window.reload()
+        XCTAssertEqual(window.headlineLabel.stringValue, "4 taxa, placed by their distances (gene1) (classical scaling).")
+        XCTAssertEqual(window.space.trees, [0, 1, 2, 3])
+        XCTAssertEqual(hypot(Double(window.space.points[0].x - window.space.points[3].x), Double(window.space.points[0].y - window.space.points[3].y)), 5, accuracy: 1e-9)
+        XCTAssertEqual(window.differenceLabel.stringValue, MDSWindowController.selectTwo("taxa"))
+        window.click(0, extend: false)
+        window.click(3, extend: true)
+        XCTAssertEqual(window.differenceLabel.stringValue, "The distance between A and D is 5.")
+        XCTAssertTrue(window.placesText.hasPrefix("Taxon\tMatrix\tAxis 1\tAxis 2\tAxis 3\nA\tgene1\t"), window.placesText)
+
+        // the settings (the information button): the axes and the names, taken up as they are changed
+        var settings = MDSSettingsController(tool: mds)
+        XCTAssertEqual(settings.axesPopUp.itemTitles, ["Axis 1 and axis 2", "Axis 1 and axis 3", "Axis 2 and axis 3"])
+        window.plotView.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
+        let onFirstTwo = window.plotView.places
+        settings.axesPopUp.selectItem(at: 1)
+        settings.namesCheckbox.state = .on
+        settings.changed(nil)
+        XCTAssertEqual(mds.axisChoice, 1)
+        XCTAssertTrue(mds.showsNames)
+        window.reload()
+        XCTAssertTrue(window.plotView.showsNames)
+        XCTAssertEqual(window.plotView.axisPair.1, 2)
+        XCTAssertNotEqual(window.plotView.places, onFirstTwo, "a rectangle is flat: on its third axis the taxa are in a row")
+        XCTAssertEqual(Set(window.plotView.places.map { Int($0.y.rounded()) }).count, 1)
+        XCTAssertNotNil(window.plotData(as: .pdf))
+        // Cancel puts the settings back
+        settings.restore()
+        XCTAssertEqual(mds.axisChoice, 0)
+        XCTAssertFalse(mds.showsNames)
+        // the second matrix, from the menu of the matrices
+        settings = MDSSettingsController(tool: mds)
+        XCTAssertEqual(settings.matrixPopUp.itemTitles, ["gene1", "gene2"])
+        settings.matrixPopUp.selectItem(at: 1)
+        settings.changed(nil)
+        window.reload()
+        XCTAssertEqual(mds.matrixIndex, 1)
+        XCTAssertEqual(window.headlineLabel.stringValue, "3 taxa, placed by their distances (gene2) (classical scaling).")
+        XCTAssertEqual(window.selected, [], "other things are plotted: none is selected")
+        // the session of PAUP* makes nothing of the arrow to the MDS Tool
+        XCTAssertEqual(distances.outlets.filter { $0.type == .paupDistances }.count, 2, "a free outlet is left for a Criterion tool")
+
+        // how the plot looks
+        XCTAssertEqual(window.dotWells.count, 1)
+        XCTAssertEqual(window.dotSizeSlider.doubleValue, 8)
+        window.backgroundWell.color = .black
+        window.looksChanged(window.backgroundWell)
+        XCTAssertEqual(mds.background, .black)
+        XCTAssertEqual(window.plotView.background, .black)
+        window.dotSizeSlider.doubleValue = 14
+        window.looksChanged(window.dotSizeSlider)
+        XCTAssertEqual(mds.dotSize, 14)
+        XCTAssertEqual(window.plotView.dotSize, 14)
+        XCTAssertNil(mds.background.flatMap { _ in mds.dotColors["gene2"] }, "moving the slider gives the points no colour")
+        window.dotWells[0].color = .systemRed
+        window.looksChanged(window.dotWells[0])
+        XCTAssertEqual(mds.dotColors, ["gene2": .systemRed])
+        XCTAssertEqual(window.plotView.color(ofTree: 0), .systemRed)
+        window.plotView.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
+        XCTAssertNotNil(window.plotData(as: .png))
+
+        // saved and read again, with its looks
+        let data = try NSKeyedArchiver.archivedData(withRootObject: mds, requiringSecureCoding: false)
+        let unarchiver = try NSKeyedUnarchiver(forReadingFrom: data)
+        unarchiver.requiresSecureCoding = false
+        let read = try XCTUnwrap(unarchiver.decodeObject(forKey: NSKeyedArchiveRootObjectKey) as? MDSTool)
+        keptAnalyses.append(read.analysis)
+        XCTAssertEqual(read.background, .black)
+        XCTAssertEqual(read.dotSize, 14)
+        XCTAssertEqual(read.dotColors, ["gene2": .systemRed])
+        XCTAssertEqual(read.matrixIndex, 1)
+
+        // the usual looks again
+        window.restoreDefaultLooks(nil)
+        XCTAssertNil(mds.background)
+        XCTAssertEqual(mds.dotSize, 8)
+        XCTAssertEqual(mds.dotColors, [:])
+        XCTAssertEqual(window.plotView.color(ofTree: 0), TreeSpacePlotView.colors[0])
+
+        // with a Compare Trees tool joined too, the trees are plotted, and the window says so
+        let reader = ReadTree(frameOnCanvas: frame, analysis: analysis)
+        try reader.read(try file("three.tre", "(((A,B),C),(D,E),F);\n(((A,C),B),(D,E),F);\n(((A,D),E),(B,F),C);\n"))
+        let compare = CompareTrees(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools += [reader, compare]
+        analysis.arrows.append(try XCTUnwrap(Connection(to: compare, from: reader, type: .treedata)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: mds, from: compare, type: .treeDistances)))
+        window.reload()
+        XCTAssertEqual(window.headlineLabel.stringValue, "3 trees, placed by their Robinson–Foulds distances (classical scaling).")
+        XCTAssertTrue(window.notesLabel.stringValue.contains("A Distance Matrix tool is connected too"), window.notesLabel.stringValue)
+        XCTAssertEqual(MDSSettingsController(tool: mds).matrixPopUp.numberOfItems, 0, "the matrices are not offered while the trees are plotted")
     }
 
     /// The tool compares the trees of every tool joined to its inlet, and is saved with its settings.

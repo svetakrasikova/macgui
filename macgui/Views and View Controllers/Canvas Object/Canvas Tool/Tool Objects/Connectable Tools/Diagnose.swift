@@ -1439,8 +1439,20 @@ struct TreeSpace {
     /// The trees that are plotted, by their place in the comparison, and where each is.
     var trees: [Int] = []
     var points: [NSPoint] = []
-    /// The part of the variation of the distances that is along each of the two axes (of 1): of the classical scaling.
-    var shares: [Double] = [0, 0]
+    /// Where each is along every axis: three axes of the classical scaling, two of the non-metric
+    /// (its third is all zeros). The points above are the first two.
+    var axes: [[Double]] = [[], [], []]
+    /// The part of the variation of the distances that is along each axis (of 1): of the classical scaling.
+    var shares: [Double] = [0, 0, 0]
+
+    /// How many axes there are to choose from.
+    var axisCount: Int { return scaling == .classical ? 3 : 2 }
+
+    /// Where the points are on two of the axes.
+    func points(on pair: (Int, Int)) -> [NSPoint] {
+        guard pair.0 < axes.count, pair.1 < axes.count, axes[pair.0].count == trees.count, axes[pair.1].count == trees.count else { return points }
+        return trees.indices.map { NSPoint(x: axes[pair.0][$0], y: axes[pair.1][$0]) }
+    }
     /// How badly the order of the distances in the plot agrees with that of the distances between
     /// the trees (the stress of Kruskal; 0 is perfect agreement): of the non-metric scaling.
     var stress: Double?
@@ -1477,22 +1489,28 @@ struct TreeSpace {
             for j in 0..<n { b[i * n + j] += mean - rowMeans[i] - rowMeans[j] }
             trace += b[i * n + i]
         }
-        let (values, vectors) = TreeSpace.largestTwo(of: b, size: n)
-        var x = Array(repeating: 0.0, count: n), y = Array(repeating: 0.0, count: n)
-        for axis in 0..<2 {
+        let (values, vectors) = TreeSpace.largest(3, of: b, size: n)
+        var x = Array(repeating: 0.0, count: n), y = Array(repeating: 0.0, count: n), z = Array(repeating: 0.0, count: n)
+        for axis in 0..<min(3, values.count) {
             let value = values[axis]
             guard value > 1e-12 * max(trace, 1e-300) else { continue }
             shares[axis] = min(value / trace, 1)
             let root = value.squareRoot()
-            for i in 0..<n { if axis == 0 { x[i] = vectors[axis][i] * root } else { y[i] = vectors[axis][i] * root } }
+            for i in 0..<n {
+                let place = vectors[axis][i] * root
+                if axis == 0 { x[i] = place } else if axis == 1 { y[i] = place } else { z[i] = place }
+            }
         }
         if scaling == .nonMetric && trace > 0 {
             stress = TreeSpace.improveByOrder(x: &x, y: &y, delta: delta, size: n)
-            shares = [0, 0]
+            shares = [0, 0, 0]
+            z = Array(repeating: 0.0, count: n)
         }
         TreeSpace.settle(&x)
         TreeSpace.settle(&y)
+        TreeSpace.settle(&z)
         trees = kept
+        axes = [x, y, z]
         points = (0..<n).map { NSPoint(x: x[$0], y: y[$0]) }
     }
 
@@ -1505,20 +1523,22 @@ struct TreeSpace {
 
     /// The trees and where they are, as text with tabs between its columns.
     func text(labels: [String], sources: [String]) -> String {
-        var rows = ["Tree\tTool\tAxis 1\tAxis 2"]
+        let count = axisCount
+        var rows = ["Tree\tTool\t" + (1...count).map { "Axis \($0)" }.joined(separator: "\t")]
         for (index, tree) in trees.enumerated() {
             let label = tree < labels.count ? labels[tree] : String(tree + 1), source = tree < sources.count ? sources[tree] : ""
-            rows.append("\(label)\t\(source)\t\(String(format: "%.6g", Double(points[index].x)))\t\(String(format: "%.6g", Double(points[index].y)))")
+            let places = (0..<count).map { String(format: "%.6g", axes[$0][index]) }.joined(separator: "\t")
+            rows.append("\(label)\t\(source)\t\(places)")
         }
         return rows.joined(separator: "\n") + "\n"
     }
 
-    /// The two largest eigenvalues of a symmetric table, with their eigenvectors.
-    static func largestTwo(of b: [Double], size n: Int) -> (values: [Double], vectors: [[Double]]) {
+    /// The largest eigenvalues of a symmetric table (no more than three of them), with their eigenvectors.
+    static func largest(_ wanted: Int, of b: [Double], size n: Int) -> (values: [Double], vectors: [[Double]]) {
         if n <= 150 {
             // (a small table: all of its eigenvalues, by rotations)
             let (values, vectors) = eigen(of: b, size: n)
-            let order = values.indices.sorted { values[$0] > values[$1] }.prefix(2)
+            let order = values.indices.sorted { values[$0] > values[$1] }.prefix(wanted)
             return (order.map { values[$0] }, order.map { column in (0..<n).map { vectors[$0 * n + column] } })
         }
         // a large table: a few vectors are multiplied by it again and again, and kept at right
@@ -1564,7 +1584,7 @@ struct TreeSpace {
                 for c in 0..<k { for d in 0..<k { var dot = 0.0; for i in 0..<n { dot += q[i * k + c] * z[i * k + d] }; h[c * k + d] = dot } }
                 for c in 0..<k { for d in 0..<c { let mid = (h[c * k + d] + h[d * k + c]) / 2; h[c * k + d] = mid; h[d * k + c] = mid } }
                 (ritzValues, ritzVectors) = eigen(of: h, size: k)
-                let top = ritzValues.sorted(by: >).prefix(2), was = before.sorted(by: >).prefix(2)
+                let top = ritzValues.sorted(by: >).prefix(wanted), was = before.sorted(by: >).prefix(wanted)
                 let scale = max(abs(ritzValues.map { abs($0) }.max() ?? 0), 1e-300)
                 let settled = zip(top, was).allSatisfy { abs($0 - $1) <= 1e-11 * scale }
                 before = ritzValues
@@ -1573,7 +1593,7 @@ struct TreeSpace {
             q = z
             straighten(&q)
         }
-        let order = ritzValues.indices.sorted { ritzValues[$0] > ritzValues[$1] }.prefix(2)
+        let order = ritzValues.indices.sorted { ritzValues[$0] > ritzValues[$1] }.prefix(wanted)
         let vectors: [[Double]] = order.map { column in
             var vector = (0..<n).map { i -> Double in var sum = 0.0; for c in 0..<k { sum += q[i * k + c] * ritzVectors[c * k + column] }; return sum }
             let norm = vector.reduce(0) { $0 + $1 * $1 }.squareRoot()
@@ -1752,14 +1772,42 @@ class TreeSpacePlotView: NSView {
     var selected = IndexSet() { didSet { needsDisplay = true } }
     /// What is done when a point is clicked: the tree, and whether the Command key was down.
     var onClick: ((Int, Bool) -> Void)?
+    /// The colour behind the plot; nil for that of the window (light or dark, as the Mac is set).
+    var background: NSColor? { didSet { needsDisplay = true } }
+    /// How wide a point is.
+    var dotSize: CGFloat = TreeSpacePlotView.usualDotSize { didSet { needsLayout = true; needsDisplay = true } }
+    /// The colours of the points of the tools that were given one; the others have the usual colours, in order.
+    var dotColors: [String: NSColor] = [:] { didSet { needsDisplay = true } }
+
+    static let usualDotSize: CGFloat = 8
+    /// The two axes that are shown, counted from 0: the first runs across, the second up.
+    var axisPair: (Int, Int) = (0, 1) { didSet { needsLayout = true; needsDisplay = true } }
+    /// Whether what each point is called is written next to it.
+    var showsNames = false { didSet { needsDisplay = true } }
+
+    /// The points on the axes that are shown.
+    private var shownPoints: [NSPoint] { return space.points(on: axisPair) }
+
+    /// The colour of the points of a tool.
+    func color(ofSource source: String) -> NSColor {
+        if let chosen = dotColors[source] { return chosen }
+        return TreeSpacePlotView.colors[(numberOfSource[source] ?? 0) % TreeSpacePlotView.colors.count]
+    }
+
+    /// The colours of what is written and ruled on the plot: dark on a light background, light on a dark one.
+    private var inks: (text: NSColor, strong: NSColor, rule: NSColor) {
+        guard let background = background?.usingColorSpace(.deviceRGB) else { return (.secondaryLabelColor, .labelColor, .separatorColor) }
+        let light = 0.299 * background.redComponent + 0.587 * background.greenComponent + 0.114 * background.blueComponent > 0.55
+        let ink = light ? NSColor.black : NSColor.white
+        return (ink.withAlphaComponent(0.7), ink, ink.withAlphaComponent(0.3))
+    }
 
     static let colors: [NSColor] = [.systemBlue, .systemOrange, .systemGreen, .systemPurple, .systemRed, .systemTeal, .systemBrown, .systemPink, .systemGray]
 
     override var isFlipped: Bool { return true }
 
     func color(ofTree tree: Int) -> NSColor {
-        let index = tree < sources.count ? (numberOfSource[sources[tree]] ?? 0) : 0
-        return TreeSpacePlotView.colors[index % TreeSpacePlotView.colors.count]
+        return color(ofSource: tree < sources.count ? sources[tree] : "")
     }
 
     /// The part of the view the points are drawn in.
@@ -1771,21 +1819,23 @@ class TreeSpacePlotView: NSView {
     /// Where each point is in the view. The two axes have the same scale, so that the distances
     /// between the points are as they are between the trees.
     var places: [NSPoint] {
-        guard !space.points.isEmpty else { return [] }
-        let xs = space.points.map { $0.x }, ys = space.points.map { $0.y }
+        let points = shownPoints
+        guard !points.isEmpty else { return [] }
+        let xs = points.map { $0.x }, ys = points.map { $0.y }
         let rect = plotRect.insetBy(dx: 14, dy: 14)
         let midX = (xs.min()! + xs.max()!) / 2, midY = (ys.min()! + ys.max()!) / 2
         let spanX = xs.max()! - xs.min()!, spanY = ys.max()! - ys.min()!
         let scale = min(spanX > 0 ? rect.width / spanX : .greatestFiniteMagnitude, spanY > 0 ? rect.height / spanY : .greatestFiniteMagnitude)
         let used = scale == .greatestFiniteMagnitude ? 0 : scale
-        return space.points.map { NSPoint(x: rect.midX + ($0.x - midX) * used, y: rect.midY - ($0.y - midY) * used) }
+        return points.map { NSPoint(x: rect.midX + ($0.x - midX) * used, y: rect.midY - ($0.y - midY) * used) }
     }
 
     override func layout() {
         super.layout()
         removeAllToolTips()
         for (index, place) in places.enumerated() {
-            addToolTip(NSRect(x: place.x - 6, y: place.y - 6, width: 12, height: 12), owner: self, userData: UnsafeMutableRawPointer(bitPattern: index + 1))
+            let reach = max(dotSize / 2 + 2, 6)
+            addToolTip(NSRect(x: place.x - reach, y: place.y - reach, width: 2 * reach, height: 2 * reach), owner: self, userData: UnsafeMutableRawPointer(bitPattern: index + 1))
         }
     }
 
@@ -1797,7 +1847,7 @@ class TreeSpacePlotView: NSView {
 
     /// The tree whose point is nearest to a place in the view, if one is near.
     func tree(at place: NSPoint) -> Int? {
-        let near = places.enumerated().map { ($0.offset, hypot($0.element.x - place.x, $0.element.y - place.y)) }.filter { $0.1 <= 8 }
+        let near = places.enumerated().map { ($0.offset, hypot($0.element.x - place.x, $0.element.y - place.y)) }.filter { $0.1 <= max(dotSize / 2 + 4, 8) }
         return near.min { $0.1 < $1.1 }.map { space.trees[$0.0] }
     }
 
@@ -1828,11 +1878,12 @@ class TreeSpacePlotView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.textBackgroundColor.setFill()
+        let inks = self.inks
+        (background ?? NSColor.textBackgroundColor).setFill()
         bounds.fill()
-        NSColor.separatorColor.setStroke()
+        inks.rule.setStroke()
         NSBezierPath(rect: bounds.insetBy(dx: 0.5, dy: 0.5)).stroke()
-        let small: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize), .foregroundColor: NSColor.secondaryLabelColor]
+        let small: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize), .foregroundColor: inks.text]
         if let message = space.message {
             let text = NSAttributedString(string: message, attributes: small)
             text.draw(at: NSPoint(x: bounds.midX - text.size().width / 2, y: bounds.midY - text.size().height / 2))
@@ -1842,13 +1893,13 @@ class TreeSpacePlotView: NSView {
         NSBezierPath(rect: rect).stroke()
         // the names of the axes: the first along the bottom, the second up the left side
         let classical = space.scaling == .classical
-        let first = NSAttributedString(string: TreeSpacePlotView.axisTitle(1, share: classical ? space.shares[0] : nil), attributes: small)
+        let first = NSAttributedString(string: TreeSpacePlotView.axisTitle(axisPair.0 + 1, share: classical ? space.shares[axisPair.0] : nil), attributes: small)
         first.draw(at: NSPoint(x: rect.midX - first.size().width / 2, y: rect.maxY + 8))
         if let stress = space.stress {
             let text = NSAttributedString(string: TreeSpacePlotView.stressText(stress), attributes: small)
             text.draw(at: NSPoint(x: rect.maxX - text.size().width, y: rect.maxY + 8))
         }
-        let second = NSAttributedString(string: TreeSpacePlotView.axisTitle(2, share: classical ? space.shares[1] : nil), attributes: small)
+        let second = NSAttributedString(string: TreeSpacePlotView.axisTitle(axisPair.1 + 1, share: classical ? space.shares[axisPair.1] : nil), attributes: small)
         NSGraphicsContext.saveGraphicsState()
         let turn = NSAffineTransform()
         turn.translateX(by: rect.minX - 12 - second.size().height, yBy: rect.midY + second.size().width / 2)
@@ -1862,7 +1913,7 @@ class TreeSpacePlotView: NSView {
             for (index, tool) in tools.enumerated() {
                 let y = 8 + CGFloat(index) * 16
                 guard y + 16 <= rect.minY else { break }
-                TreeSpacePlotView.colors[index % TreeSpacePlotView.colors.count].setFill()
+                color(ofSource: tool).setFill()
                 NSBezierPath(ovalIn: NSRect(x: rect.minX + 2, y: y + 3, width: 8, height: 8)).fill()
                 NSAttributedString(string: tool, attributes: small).draw(at: NSPoint(x: rect.minX + 16, y: y))
             }
@@ -1874,12 +1925,20 @@ class TreeSpacePlotView: NSView {
             let tree = space.trees[index], place = places[index]
             let isSelected = selected.contains(tree)
             color(ofTree: tree).withAlphaComponent(isSelected ? 1 : 0.7).setFill()
-            NSBezierPath(ovalIn: NSRect(x: place.x - 4, y: place.y - 4, width: 8, height: 8)).fill()
+            let half = dotSize / 2
+            NSBezierPath(ovalIn: NSRect(x: place.x - half, y: place.y - half, width: dotSize, height: dotSize)).fill()
             if isSelected {
-                NSColor.labelColor.setStroke()
-                let ring = NSBezierPath(ovalIn: NSRect(x: place.x - 6.5, y: place.y - 6.5, width: 13, height: 13))
+                inks.strong.setStroke()
+                let ring = NSBezierPath(ovalIn: NSRect(x: place.x - half - 2.5, y: place.y - half - 2.5, width: dotSize + 5, height: dotSize + 5))
                 ring.lineWidth = 1.5
                 ring.stroke()
+            }
+            if showsNames, tree < labels.count {
+                // (the name to the right of its point; to the left where it would run out of the plot)
+                let name = NSAttributedString(string: labels[tree], attributes: small)
+                let width = name.size().width, height = name.size().height
+                let x = place.x + half + 3 + width <= rect.maxX ? place.x + half + 3 : place.x - half - 3 - width
+                name.draw(at: NSPoint(x: x, y: place.y - height / 2))
             }
         }
     }
@@ -2248,15 +2307,57 @@ class CompareTreesWindowController: NSWindowController, NSTableViewDataSource, N
 
 // MARK: - The MDS Tool
 //
-// The MDS Tool shows the trees of a Compare Trees tool as points on a plane, placed by the
-// distances that tool works out (multidimensional scaling). The distances come through its olive
-// inlet. Several MDS Tools can be joined to one Compare Trees tool, each with its own scaling.
+// The MDS Tool shows things as points on a plane, placed by the distances between them
+// (multidimensional scaling): the trees of a Compare Trees tool, whose distances come through
+// its olive inlet, or the taxa of a Distance Matrix tool of PAUP*, whose distances come through
+// its yellow inlet. Several MDS Tools can be joined to one such tool, each with its own scaling.
+
+/// What an MDS Tool plots: the things by name, and the distances between them.
+struct MDSSubject {
+    enum Kind { case nothing, trees, taxa }
+    var kind = Kind.nothing
+    /// What each thing is called, and what it belongs to (the points are coloured by it).
+    var labels: [String] = []
+    var sources: [String] = []
+    var distances: [[Double?]] = []
+    /// A number that is the same for the same distances.
+    var fingerprint = 0
+    /// What is said when there is nothing to plot.
+    var headline = MDSWindowController.noSource
+    var notes: [String] = []
+    /// The comparison of the trees, for saying where two of them differ.
+    var comparison: TreeComparison?
+    /// What the distances are, in a few words: "Robinson–Foulds distances", "distances (primates)".
+    var distancesName = "distances"
+
+    /// What one thing is called: "tree" or "taxon".
+    var noun: (one: String, many: String) { return kind == .taxa ? ("taxon", "taxa") : ("tree", "trees") }
+}
 
 @objcMembers
 class MDSTool: Connectable {
 
-    /// How the trees are placed in the plot.
+    /// How the points are placed in the plot.
     var scaling: TreeScaling = .classical { didSet { if scaling != oldValue { settingsDidChange() } } }
+    /// Which of the distance matrices of a Distance Matrix tool is plotted (it has one for each matrix of data).
+    var matrixIndex = 0 { didSet { if matrixIndex != oldValue { settingsDidChange() } } }
+    /// Which two axes are shown: 0 for the first and second, 1 for the first and third, 2 for the second and third.
+    var axisChoice = 0 { didSet { if axisChoice != oldValue { settingsDidChange() } } }
+    /// Whether what each point is called is written next to it.
+    var showsNames = false { didSet { if showsNames != oldValue { settingsDidChange() } } }
+
+    static let axisPairs: [(Int, Int)] = [(0, 1), (0, 2), (1, 2)]
+    static let axisTitles = ["Axis 1 and axis 2", "Axis 1 and axis 3", "Axis 2 and axis 3"]
+
+    /// The two axes that are shown. (Non-metric scaling has only two.)
+    var axisPair: (Int, Int) {
+        return scaling == .classical ? MDSTool.axisPairs[min(max(axisChoice, 0), 2)] : (0, 1)
+    }
+    /// How the plot looks: the colour behind it (nil for that of the window), how wide a point
+    /// is, and the colours of the points of the tools that were given one.
+    var background: NSColor? { didSet { if background != oldValue { settingsDidChange() } } }
+    var dotSize: Double = Double(TreeSpacePlotView.usualDotSize) { didSet { if dotSize != oldValue { settingsDidChange() } } }
+    var dotColors: [String: NSColor] = [:] { didSet { if dotColors != oldValue { settingsDidChange() } } }
 
     func settingsDidChange() {
         NotificationCenter.default.post(name: .didUpdateDocument, object: self)
@@ -2264,129 +2365,326 @@ class MDSTool: Connectable {
 
     init(frameOnCanvas: NSRect, analysis: Analysis) {
         super.init(name: ToolType.mds.rawValue, frameOnCanvas: frameOnCanvas, analysis: analysis)
-        self.inlets = [Connector(type: .treeDistances)]
+        self.inlets = [Connector(type: .treeDistances), Connector(type: .paupDistances)]
         self.outlets = []
     }
 
     required init?(coder aDecoder: NSCoder) {
         super.init(coder: aDecoder)
+        // (a tool saved before it took the distances between taxa is given the inlet for them)
+        if !inlets.contains(where: { $0.type == .paupDistances }) { inlets.append(Connector(type: .paupDistances)) }
         scaling = TreeScaling(rawValue: aDecoder.decodeInteger(forKey: "scalingOfPlot")) ?? .classical
+        matrixIndex = aDecoder.decodeInteger(forKey: "matrixOfPlot")
+        axisChoice = aDecoder.decodeInteger(forKey: "axesOfPlot")
+        showsNames = aDecoder.decodeBool(forKey: "namesOnPlot")
+        background = aDecoder.decodeObject(forKey: "backgroundOfPlot") as? NSColor
+        if aDecoder.containsValue(forKey: "dotSizeOfPlot") { dotSize = aDecoder.decodeDouble(forKey: "dotSizeOfPlot") }
+        dotColors = aDecoder.decodeObject(forKey: "dotColorsOfPlot") as? [String: NSColor] ?? [:]
     }
 
     override func encode(with coder: NSCoder) {
         super.encode(with: coder)
         coder.encode(scaling.rawValue, forKey: "scalingOfPlot")
+        coder.encode(matrixIndex, forKey: "matrixOfPlot")
+        coder.encode(axisChoice, forKey: "axesOfPlot")
+        coder.encode(showsNames, forKey: "namesOnPlot")
+        coder.encode(background, forKey: "backgroundOfPlot")
+        coder.encode(dotSize, forKey: "dotSizeOfPlot")
+        coder.encode(dotColors, forKey: "dotColorsOfPlot")
     }
 
-    /// The Compare Trees tool the distances come from.
+    /// The Compare Trees tool the distances between trees come from.
     var source: CompareTrees? {
         return analysis.arrows.first { $0.type == .treeDistances && $0.to === self }?.from as? CompareTrees
     }
 
+    /// The Distance Matrix tool of PAUP* the distances between taxa come from.
+    var matrixSource: Parsimony? {
+        return analysis.arrows.first { $0.type == .paupDistances && $0.to === self }?.from as? Parsimony
+    }
+
     /// Whether there are distances to plot.
     var hasDistances: Bool {
-        return source?.hasTrees ?? false
+        if let source = source { return source.hasTrees }
+        return !(matrixSource?.distanceMatrices.isEmpty ?? true)
     }
 
     var connectionProblems: [String] {
-        return source == nil ? ["No Compare Trees tool is connected to its inlet."] : []
+        return source == nil && matrixSource == nil ? ["No Compare Trees tool or Distance Matrix tool is connected to an inlet."] : []
+    }
+
+    /// What is plotted, as it is now: the trees of the Compare Trees tool, if one is joined;
+    /// if not, the taxa of the Distance Matrix tool.
+    func subject() -> MDSSubject {
+        var subject = MDSSubject()
+        if let source = source {
+            let comparison = source.compare()
+            subject.kind = .trees
+            subject.labels = comparison.labels
+            subject.sources = comparison.sources
+            subject.distances = comparison.distances
+            subject.fingerprint = comparison.fingerprint
+            subject.headline = comparison.headline
+            subject.notes = comparison.lines
+            subject.comparison = comparison
+            subject.distancesName = "\(comparison.measure.title) distances" + (comparison.rooted && comparison.measure.usesRoot ? ", as rooted trees" : "")
+            if matrixSource != nil { subject.notes.append("A Distance Matrix tool is connected too. The plot is of the trees; remove the olive arrow to plot the taxa.") }
+            return subject
+        }
+        guard let matrices = matrixSource?.distanceMatrices else { return subject }
+        subject.kind = .taxa
+        guard !matrices.isEmpty else {
+            subject.headline = "The Distance Matrix tool has no distances yet. Run the analysis to work them out."
+            return subject
+        }
+        let matrix = matrices[min(max(matrixIndex, 0), matrices.count - 1)]
+        subject.labels = matrix.names
+        subject.sources = matrix.names.map { _ in matrix.title }
+        subject.distances = matrix.values
+        subject.headline = "There are too few taxa to plot."
+        subject.distancesName = matrix.title.isEmpty ? "distances" : "distances (\(matrix.title))"
+        var hasher = Hasher()
+        hasher.combine(matrix.title); hasher.combine(matrix.names)
+        for row in matrix.values { for value in row { hasher.combine(value) } }
+        let hash = hasher.finalize()
+        subject.fingerprint = hash == 0 ? 1 : hash
+        return subject
     }
 
     /// The plot as it was last made, and what it was made of.
     private var lastSpace: (fingerprint: Int, scaling: TreeScaling, space: TreeSpace)?
 
-    /// The distances as they are now, and the trees placed by them. (The trees are not placed
-    /// again while the distances and the scaling stay the same.)
-    func plot() -> (comparison: TreeComparison, space: TreeSpace) {
-        guard let comparison = source?.compare() else { return (TreeComparison(), TreeSpace()) }
-        if let last = lastSpace, last.fingerprint == comparison.fingerprint, last.scaling == scaling { return (comparison, last.space) }
-        let space = TreeSpace(distances: comparison.distances, scaling: scaling)
-        lastSpace = (comparison.fingerprint, scaling, space)
-        return (comparison, space)
+    /// What is plotted, and where its points are. (The points are not placed again while the
+    /// distances and the scaling stay the same.)
+    func plot() -> (subject: MDSSubject, space: TreeSpace) {
+        let subject = self.subject()
+        guard subject.fingerprint != 0 else { return (subject, TreeSpace(distances: subject.distances, scaling: scaling)) }
+        if let last = lastSpace, last.fingerprint == subject.fingerprint, last.scaling == scaling { return (subject, last.space) }
+        let space = TreeSpace(distances: subject.distances, scaling: scaling)
+        lastSpace = (subject.fingerprint, scaling, space)
+        return (subject, space)
     }
 }
 
-/// The window of an MDS Tool. From the top: the scaling, what the plot is of, the plot, where
-/// the two trees that are selected differ, and the buttons to copy and save the plot.
-class MDSWindowController: NSWindowController {
+/// The settings of an MDS Tool (its information button): how the points are placed, which
+/// matrix and which axes are plotted, and whether the names are written. A setting is taken up
+/// as soon as it is changed, so that a plot that is open shows it; Cancel puts them back.
+class MDSSettingsController: NSObject {
 
     let tool: MDSTool
     let scalingPopUp = NSPopUpButton(frame: .zero, pullsDown: false)
+    let matrixPopUp = NSPopUpButton(frame: .zero, pullsDown: false)
+    let axesPopUp = NSPopUpButton(frame: .zero, pullsDown: false)
+    let namesCheckbox = NSButton(checkboxWithTitle: "Write the names next to the points", target: nil, action: nil)
     let explanationLabel = NSTextField(wrappingLabelWithString: "")
+    let view = NSView(frame: NSRect(x: 0, y: 0, width: 420, height: 210))
+    private let before: (scaling: TreeScaling, matrix: Int, axes: Int, names: Bool)
+
+    init(tool: MDSTool) {
+        self.tool = tool
+        before = (tool.scaling, tool.matrixIndex, tool.axisChoice, tool.showsNames)
+        super.init()
+        for scaling in TreeScaling.allCases {
+            scalingPopUp.addItem(withTitle: scaling.title)
+            scalingPopUp.lastItem?.tag = scaling.rawValue
+        }
+        scalingPopUp.toolTip = "How the points are placed in the plot"
+        let matrices = tool.source == nil ? (tool.matrixSource?.distanceMatrices ?? []) : []
+        matrixPopUp.addItems(withTitles: matrices.map { $0.title })
+        matrixPopUp.toolTip = "Which of the distance matrices of the Distance Matrix tool is plotted"
+        axesPopUp.addItems(withTitles: MDSTool.axisTitles)
+        axesPopUp.toolTip = "Which two axes of the classical scaling are shown. The first axis has the most of the variation of the distances, the third the least of the three."
+        namesCheckbox.toolTip = "Write the name of each tree or taxon next to its point"
+        explanationLabel.textColor = .secondaryLabelColor
+        explanationLabel.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+        for control in [scalingPopUp, matrixPopUp, axesPopUp, namesCheckbox] as [NSControl] {
+            control.target = self
+            control.action = #selector(changed(_:))
+        }
+        func row(_ title: String, _ control: NSView) -> NSStackView {
+            let label = NSTextField(labelWithString: title)
+            label.alignment = .right
+            label.widthAnchor.constraint(equalToConstant: 70).isActive = true
+            let row = NSStackView(views: [label, control])
+            row.orientation = .horizontal
+            row.spacing = 8
+            return row
+        }
+        var rows: [NSView] = [row("Scaling:", scalingPopUp), explanationLabel]
+        if matrices.count >= 2 { rows.append(row("Matrix:", matrixPopUp)) }
+        rows += [row("Show:", axesPopUp), row("", namesCheckbox)]
+        let stack = NSStackView(views: rows)
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 10
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        explanationLabel.translatesAutoresizingMaskIntoConstraints = false
+        explanationLabel.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        view.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: view.topAnchor),
+        ])
+        show()
+    }
+
+    /// The controls as the tool is set.
+    func show() {
+        scalingPopUp.selectItem(withTag: tool.scaling.rawValue)
+        if matrixPopUp.numberOfItems > 0 { matrixPopUp.selectItem(at: min(max(tool.matrixIndex, 0), matrixPopUp.numberOfItems - 1)) }
+        axesPopUp.selectItem(at: min(max(tool.axisChoice, 0), 2))
+        // (non-metric scaling places the points on two axes only)
+        axesPopUp.isEnabled = tool.scaling == .classical
+        namesCheckbox.state = tool.showsNames ? .on : .off
+        explanationLabel.stringValue = MDSWindowController.explanation(of: tool.scaling)
+    }
+
+    /// A control was changed: the tool is set as the controls are.
+    @objc func changed(_ sender: Any?) {
+        tool.scaling = TreeScaling(rawValue: scalingPopUp.selectedTag()) ?? .classical
+        if matrixPopUp.numberOfItems > 0 { tool.matrixIndex = max(matrixPopUp.indexOfSelectedItem, 0) }
+        tool.axisChoice = max(axesPopUp.indexOfSelectedItem, 0)
+        tool.showsNames = namesCheckbox.state == .on
+        show()
+    }
+
+    /// The tool as it was before the settings were shown.
+    func restore() {
+        tool.scaling = before.scaling
+        tool.matrixIndex = before.matrix
+        tool.axisChoice = before.axes
+        tool.showsNames = before.names
+    }
+}
+
+extension MDSTool {
+
+    /// Ask for the settings of the tool (the information button).
+    func editSettings(in window: NSWindow?) {
+        let alert = NSAlert()
+        HelpButton.addHelp(to: alert, anchor: HelpTopics.anchor(of: self))
+        alert.messageText = descriptiveName
+        alert.informativeText = "These settings say how the plot is made. The plot is shown by the magnifying glass on the tool; its colours and the size of its points are set in its window."
+        let settings = MDSSettingsController(tool: self)
+        alert.accessoryView = settings.view
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Cancel")
+        let finish: (NSApplication.ModalResponse) -> Void = { response in
+            if response != .alertFirstButtonReturn { settings.restore() }
+        }
+        if let window = window {
+            alert.beginSheetModal(for: window, completionHandler: finish)
+        } else {
+            finish(alert.runModal())
+        }
+    }
+}
+
+/// The window of an MDS Tool (its magnifying glass). From the top: how the plot looks, what
+/// the plot is of, the plot, what is said of the points that are selected, and the buttons to
+/// copy and save the plot. How the plot is made is set by the information button of the tool.
+class MDSWindowController: NSWindowController {
+
+    let tool: MDSTool
+    let backgroundWell = NSColorWell()
+    let dotSizeSlider = NSSlider(value: Double(TreeSpacePlotView.usualDotSize), minValue: 2, maxValue: 24, target: nil, action: nil)
+    /// A colour for the points of each tool, in the order of the list on the plot.
+    private(set) var dotWells: [NSColorWell] = []
+    private let dotWellsRow = NSStackView()
+    private let dotsLabel = NSTextField(labelWithString: "Dots:")
+    let defaultsButton = NSButton(title: "Defaults", target: nil, action: nil)
     let headlineLabel = NSTextField(labelWithString: "")
     let notesLabel = NSTextField(wrappingLabelWithString: "")
     let plotView = TreeSpacePlotView()
     let differenceLabel = NSTextField(wrappingLabelWithString: "")
     let copyButton = NSButton(title: "Copy", target: nil, action: nil)
     let exportButton = NSButton(title: "Export…", target: nil, action: nil)
-    private(set) var comparison = TreeComparison()
+    private(set) var subject = MDSSubject()
     private(set) var space = TreeSpace()
-    /// The trees that are selected, by their place in the comparison: no more than two, the last two that were clicked.
+    /// The points that are selected, by their place among what is plotted: no more than two, the last two that were clicked.
     private(set) var selected: [Int] = []
 
-    static let selectTwo = "Click two trees in the plot (hold down Command for the second) to see where they differ."
-    static let noSource = "Connect the olive outlet of a Compare Trees tool to the inlet, to plot its trees."
+    static let noSource = "Connect a Compare Trees tool (olive) or a Distance Matrix tool (yellow) to an inlet, to plot its distances."
+    /// No more tools than this have a colour of their own to set.
+    static let mostDotWells = 9
+
+    static func selectTwo(_ many: String) -> String {
+        return "Click two \(many) in the plot (hold down Command for the second) to see how far apart they are."
+    }
 
     static func explanation(of scaling: TreeScaling) -> String {
         switch scaling {
         case .classical:
-            return "Classical scaling: the distances between the points are as near as can be to the distances between the trees. The percentage on each axis is the part of the variation of the distances that lies along it."
+            return "Classical scaling: the distances between the points are as near as can be to the distances that were given. The percentage on each axis is the part of the variation of the distances that lies along it."
         case .nonMetric:
-            return "Non-metric scaling: only the order of the distances is kept. Trees that are farther apart are placed farther apart. A stress near 0 is a good fit; above 0.2 it is a poor one."
+            return "Non-metric scaling: only the order of the distances is kept. Things that are farther apart are placed farther apart. A stress near 0 is a good fit; above 0.2 it is a poor one."
         }
     }
 
     init(tool: MDSTool) {
         self.tool = tool
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 600),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 640),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable],
                               backing: .buffered, defer: false)
         window.title = tool.descriptiveName
         window.isReleasedWhenClosed = false
-        window.minSize = NSSize(width: 420, height: 420)
+        window.minSize = NSSize(width: 520, height: 460)
         super.init(window: window)
 
-        for scaling in TreeScaling.allCases {
-            scalingPopUp.addItem(withTitle: scaling.title)
-            scalingPopUp.lastItem?.tag = scaling.rawValue
-        }
-        scalingPopUp.target = self
-        scalingPopUp.action = #selector(settingChanged(_:))
-        scalingPopUp.toolTip = "How the trees are placed in the plot"
-        let settingsRow = NSStackView(views: [NSTextField(labelWithString: "Scaling:"), scalingPopUp])
-        settingsRow.orientation = .horizontal
-        settingsRow.spacing = 8
+        // how the plot looks
+        backgroundWell.target = self
+        backgroundWell.action = #selector(looksChanged(_:))
+        backgroundWell.toolTip = "The colour behind the plot"
+        dotSizeSlider.target = self
+        dotSizeSlider.action = #selector(looksChanged(_:))
+        dotSizeSlider.toolTip = "How large the points are"
+        dotSizeSlider.controlSize = .small
+        dotSizeSlider.widthAnchor.constraint(equalToConstant: 110).isActive = true
+        backgroundWell.widthAnchor.constraint(equalToConstant: 38).isActive = true
+        backgroundWell.heightAnchor.constraint(equalToConstant: 22).isActive = true
+        dotWellsRow.orientation = .horizontal
+        dotWellsRow.spacing = 4
+        defaultsButton.target = self
+        defaultsButton.action = #selector(restoreDefaultLooks(_:))
+        defaultsButton.controlSize = .small
+        defaultsButton.bezelStyle = .rounded
+        defaultsButton.toolTip = "Go back to the usual background, size and colours"
+        let looksRow = NSStackView(views: [NSTextField(labelWithString: "Background:"), backgroundWell,
+                                           NSTextField(labelWithString: "Dot size:"), dotSizeSlider, dotsLabel, dotWellsRow, defaultsButton])
+        looksRow.orientation = .horizontal
+        looksRow.spacing = 8
+        looksRow.setCustomSpacing(18, after: backgroundWell)
+        looksRow.setCustomSpacing(18, after: dotSizeSlider)
+        looksRow.setCustomSpacing(18, after: dotWellsRow)
 
-        explanationLabel.textColor = .secondaryLabelColor
-        explanationLabel.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
         headlineLabel.font = NSFont.boldSystemFont(ofSize: 13)
         headlineLabel.lineBreakMode = .byWordWrapping
         headlineLabel.maximumNumberOfLines = 2
         notesLabel.isSelectable = true
         differenceLabel.isSelectable = true
         differenceLabel.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
-        plotView.setAccessibilityLabel("Plot of the trees")
+        plotView.setAccessibilityLabel("Plot")
         plotView.onClick = { [weak self] tree, extend in self?.click(tree, extend: extend) }
 
         copyButton.target = self
         copyButton.action = #selector(copyPlot(_:))
-        copyButton.toolTip = "Copy the plot as a picture, and the places of the trees as text"
+        copyButton.toolTip = "Copy the plot as a picture, and the places of the points as text"
         exportButton.target = self
         exportButton.action = #selector(exportPlot(_:))
-        exportButton.toolTip = "Save the plot as a picture, or the places of the trees as a text file"
+        exportButton.toolTip = "Save the plot as a picture, or the places of the points as a text file"
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
         let buttons = NSStackView(views: [spacer, copyButton, exportButton])
         buttons.orientation = .horizontal
         buttons.spacing = 8
 
-        let rows: [NSView] = [settingsRow, explanationLabel, headlineLabel, notesLabel, plotView, differenceLabel, buttons]
+        let rows: [NSView] = [looksRow, headlineLabel, notesLabel, plotView, differenceLabel, buttons]
         let stack = NSStackView(views: rows)
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
-        stack.setCustomSpacing(4, after: settingsRow)
-        stack.setCustomSpacing(16, after: explanationLabel)
+        stack.setCustomSpacing(14, after: looksRow)
         stack.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 14, right: 16)
         stack.translatesAutoresizingMaskIntoConstraints = false
         for view in rows {
@@ -2407,7 +2705,7 @@ class MDSWindowController: NSWindowController {
         window.contentView = content
         window.center()
 
-        // the trees and the kind of distance belong to other tools: the plot follows them
+        // the distances belong to other tools: the plot follows them
         NotificationCenter.default.addObserver(self, selector: #selector(distancesMayHaveChanged(_:)), name: .didUpdateDocument, object: nil)
         reload()
     }
@@ -2431,43 +2729,83 @@ class MDSWindowController: NSWindowController {
         super.showWindow(sender)
     }
 
-    @objc func settingChanged(_ sender: Any?) {
-        tool.scaling = TreeScaling(rawValue: scalingPopUp.selectedTag()) ?? .classical
-        reload()
+    /// The background, the size of the points or one of their colours was set.
+    @objc func looksChanged(_ sender: Any?) {
+        if sender as AnyObject? === backgroundWell { tool.background = backgroundWell.color }
+        tool.dotSize = dotSizeSlider.doubleValue.rounded()
+        if let well = sender as? NSColorWell, let index = dotWells.firstIndex(of: well), index < plotView.distinctSources.count {
+            tool.dotColors[plotView.distinctSources[index]] = well.color
+        }
+        showLooks()
     }
 
-    /// Place the trees now, and show them.
-    @objc func reload() {
-        let (comparison, space) = tool.plot()
-        let sameTrees = comparison.labels == self.comparison.labels
-        self.comparison = comparison
-        self.space = space
-        if !sameTrees { selected = [] }
-        scalingPopUp.selectItem(withTag: tool.scaling.rawValue)
-        explanationLabel.stringValue = MDSWindowController.explanation(of: tool.scaling)
-        var notes = comparison.lines
-        if tool.source == nil {
-            headlineLabel.stringValue = MDSWindowController.noSource
-            notes = []
-        } else if comparison.labels.count < 2 {
-            headlineLabel.stringValue = comparison.headline
-        } else {
-            headlineLabel.stringValue = "\(space.trees.count) trees, placed by their \(comparison.measure.title) distances" + (comparison.rooted && comparison.measure.usesRoot ? ", as rooted trees." : ".")
-            if space.message == nil && space.leftOut > 0 {
-                notes.append("\(space.leftOut) \(space.leftOut == 1 ? "tree has" : "trees have") no distance to the others, and \(space.leftOut == 1 ? "is" : "are") not in the plot.")
+    @objc func restoreDefaultLooks(_ sender: Any?) {
+        tool.background = nil
+        tool.dotSize = Double(TreeSpacePlotView.usualDotSize)
+        tool.dotColors = [:]
+        showLooks()
+    }
+
+    /// The plot and the controls as the tool says the plot looks.
+    private func showLooks() {
+        plotView.background = tool.background
+        plotView.dotSize = CGFloat(tool.dotSize)
+        plotView.dotColors = tool.dotColors
+        backgroundWell.color = tool.background ?? NSColor.textBackgroundColor
+        dotSizeSlider.doubleValue = tool.dotSize
+        // a well for the points of each tool
+        let sources = Array(plotView.distinctSources.prefix(MDSWindowController.mostDotWells))
+        if dotWells.count != sources.count {
+            for well in dotWells { dotWellsRow.removeView(well) }
+            dotWells = sources.map { _ in
+                let well = NSColorWell()
+                well.target = self
+                well.action = #selector(looksChanged(_:))
+                well.widthAnchor.constraint(equalToConstant: 30).isActive = true
+                well.heightAnchor.constraint(equalToConstant: 22).isActive = true
+                dotWellsRow.addView(well, in: .leading)
+                return well
             }
+        }
+        for (well, source) in zip(dotWells, sources) {
+            well.color = plotView.color(ofSource: source)
+            well.toolTip = sources.count > 1 ? "The colour of the points of \(source)" : "The colour of the points"
+        }
+        dotsLabel.isHidden = sources.isEmpty
+        dotWellsRow.isHidden = sources.isEmpty
+    }
+
+    /// Place the points now, and show them.
+    @objc func reload() {
+        let (subject, space) = tool.plot()
+        let sameThings = subject.labels == self.subject.labels
+        self.subject = subject
+        self.space = space
+        if !sameThings { selected = [] }
+        var notes = subject.notes
+        if space.message == nil {
+            let how = tool.scaling == .classical ? "classical" : "non-metric"
+            headlineLabel.stringValue = "\(space.trees.count) \(subject.noun.many), placed by their \(subject.distancesName) (\(how) scaling)."
+            if space.leftOut > 0 {
+                notes.append("\(space.leftOut) \(space.leftOut == 1 ? "\(subject.noun.one) has" : "\(subject.noun.many) have") no distance to the others, and \(space.leftOut == 1 ? "is" : "are") not in the plot.")
+            }
+        } else {
+            headlineLabel.stringValue = subject.headline
         }
         notesLabel.stringValue = notes.joined(separator: "\n")
         notesLabel.isHidden = notes.isEmpty
-        plotView.labels = comparison.labels
-        plotView.sources = comparison.sources
+        plotView.labels = subject.labels
+        plotView.sources = subject.sources
         plotView.space = space
+        plotView.axisPair = tool.axisPair
+        plotView.showsNames = tool.showsNames
         copyButton.isEnabled = space.message == nil
         exportButton.isEnabled = space.message == nil
+        showLooks()
         showDifference()
     }
 
-    /// A tree was clicked in the plot: it is selected; with the Command key, with the one that was selected before.
+    /// A point was clicked in the plot: it is selected; with the Command key, with the one that was selected before.
     func click(_ tree: Int, extend: Bool) {
         if extend {
             if let index = selected.firstIndex(of: tree) { selected.remove(at: index) } else { selected = Array((selected + [tree]).suffix(2)) }
@@ -2477,30 +2815,40 @@ class MDSWindowController: NSWindowController {
         showDifference()
     }
 
-    /// Under the plot: where the two trees that are selected differ.
+    /// Under the plot: how far apart the two points that are selected are; of two trees, where they differ.
     private func showDifference() {
         plotView.selected = IndexSet(selected)
         differenceLabel.isHidden = space.message != nil
-        if selected.count == 2 {
+        differenceLabel.textColor = .labelColor
+        if selected.count == 2, selected.allSatisfy({ $0 < subject.labels.count }) {
             let (i, j) = (min(selected[0], selected[1]), max(selected[0], selected[1]))
-            let distance = comparison.distances[i][j].map { "Distance \(comparison.measure.text($0)). " } ?? ""
-            differenceLabel.stringValue = distance + comparison.disagreement(i, j)
-            differenceLabel.textColor = .labelColor
-        } else if selected.count == 1, selected[0] < comparison.labels.count {
-            differenceLabel.stringValue = "\(selected[0] + 1)  \(comparison.labels[selected[0]])"
-            differenceLabel.textColor = .labelColor
+            if let comparison = subject.comparison {
+                let distance = comparison.distances[i][j].map { "Distance \(comparison.measure.text($0)). " } ?? ""
+                differenceLabel.stringValue = distance + comparison.disagreement(i, j)
+            } else {
+                let distance = subject.distances[i][j].map { String(format: "%.5g", $0) } ?? "not known"
+                differenceLabel.stringValue = "The distance between \(subject.labels[i]) and \(subject.labels[j]) is \(distance)."
+            }
+        } else if selected.count == 1, selected[0] < subject.labels.count {
+            differenceLabel.stringValue = "\(selected[0] + 1)  \(subject.labels[selected[0]])"
         } else {
-            differenceLabel.stringValue = MDSWindowController.selectTwo
+            differenceLabel.stringValue = MDSWindowController.selectTwo(subject.noun.many)
             differenceLabel.textColor = .secondaryLabelColor
         }
     }
 
-    /// The plot as a picture, with the places of the trees as text.
+    /// The plot as a picture, with the places of the points as text.
     @objc func copyPlot(_ sender: Any?) {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         if let picture = plotView.picture(asPDF: true) { pasteboard.setData(picture, forType: .pdf) }
-        pasteboard.setString(space.text(labels: comparison.labels, sources: comparison.sources), forType: .string)
+        pasteboard.setString(placesText, forType: .string)
+    }
+
+    /// Where the points are, as text with tabs between its columns.
+    var placesText: String {
+        let text = space.text(labels: subject.labels, sources: subject.sources)
+        return subject.kind == .taxa ? text.replacingOccurrences(of: "Tree\tTool\t", with: "Taxon\tMatrix\t") : text
     }
 
     /// The forms the plot can be saved in.
@@ -2511,7 +2859,7 @@ class MDSWindowController: NSWindowController {
             switch self {
             case .pdf: return "Picture (PDF)"
             case .png: return "Picture (PNG)"
-            case .places: return "Places of the trees (text)"
+            case .places: return "Places of the points (text)"
             }
         }
 
@@ -2529,7 +2877,7 @@ class MDSWindowController: NSWindowController {
         switch format {
         case .pdf: return plotView.picture(asPDF: true)
         case .png: return plotView.picture(asPDF: false)
-        case .places: return space.text(labels: comparison.labels, sources: comparison.sources).data(using: .utf8)
+        case .places: return placesText.data(using: .utf8)
         }
     }
 
@@ -2554,7 +2902,7 @@ class MDSWindowController: NSWindowController {
         row.orientation = .horizontal
         row.edgeInsets = NSEdgeInsets(top: 8, left: 16, bottom: 8, right: 16)
         panel.accessoryView = row
-        panel.nameFieldStringValue = "tree plot"
+        panel.nameFieldStringValue = subject.kind == .taxa ? "taxon plot" : "tree plot"
         panel.allowedContentTypes = [PlotFormat.pdf.type]
         exportPanel = panel
         panel.beginSheetModal(for: window) { [weak self] response in

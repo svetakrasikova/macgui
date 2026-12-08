@@ -784,8 +784,8 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
                     // (the settings of the tool are in its window, above the distances)
                     compareTreesWindowController?.showWindow(self)
                 case .mds?:
-                    // (the settings of the tool are in its window, above the plot)
-                    mdsWindowController?.showWindow(self)
+                    // the information button sets how the plot is made; the magnifying glass shows it
+                    (tool as? MDSTool)?.editSettings(in: view.window)
                 case .simulate?:
                     (tool as? Simulate)?.editSettings(in: view.window)
                 default:
