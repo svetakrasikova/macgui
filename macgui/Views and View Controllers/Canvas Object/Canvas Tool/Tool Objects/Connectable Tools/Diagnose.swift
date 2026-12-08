@@ -2070,15 +2070,6 @@ class TreeSpacePlotView: NSView {
             let x = min(max(end.x + (end.x >= rect.midX ? 4 : -4 - title.size().width), bounds.minX + 2), bounds.maxX - title.size().width - 2)
             title.draw(at: NSPoint(x: x, y: end.y - title.size().height / 2))
         }
-        // the edge of the ball, faintly: inside it a drag rolls the plot, outside it turns the plot in its plane
-        let ball = self.ball
-        inks.rule.withAlphaComponent(0.12).setStroke()
-        let edge = NSBezierPath(ovalIn: NSRect(x: ball.middle.x - ball.radius, y: ball.middle.y - ball.radius, width: 2 * ball.radius, height: 2 * ball.radius))
-        edge.lineWidth = 1
-        edge.setLineDash([3, 4], count: 2, phase: 0)
-        edge.stroke()
-        let hint = NSAttributedString(string: "Drag inside the circle to roll the plot, outside it (or with Shift) to turn it in its plane. Double-click to start again.", attributes: small)
-        hint.draw(at: NSPoint(x: rect.minX, y: rect.maxY + 8))
         if let stress = space.stress {
             let text = NSAttributedString(string: TreeSpacePlotView.stressText(stress) + " (three dimensions)", attributes: small)
             text.draw(at: NSPoint(x: rect.maxX - text.size().width, y: rect.maxY + 8))
@@ -2865,6 +2856,10 @@ class MDSWindowController: NSWindowController {
     /// The points that are selected, by their place among what is plotted: no more than two, the last two that were clicked.
     private(set) var selected: [Int] = []
 
+    /// How the plot in three dimensions is turned: said under the plot.
+    static let turnHint = "Drag in the middle of the plot to roll it. Drag near its edge, or hold down Shift, to turn it in its plane. Double-click to start again."
+    let turnHintLabel = NSTextField(wrappingLabelWithString: MDSWindowController.turnHint)
+
     static let noSource = "Connect a Compare Trees tool (olive) or a Distance Matrix tool (yellow) to an inlet, to plot its distances."
     /// No more tools than this have a colour of their own to set.
     static let mostDotWells = 9
@@ -2943,7 +2938,9 @@ class MDSWindowController: NSWindowController {
         buttons.orientation = .horizontal
         buttons.spacing = 8
 
-        let rows: [NSView] = [looksRow, headlineLabel, notesLabel, plotView, differenceLabel, buttons]
+        turnHintLabel.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+        turnHintLabel.textColor = .secondaryLabelColor
+        let rows: [NSView] = [looksRow, headlineLabel, notesLabel, plotView, differenceLabel, turnHintLabel, buttons]
         let stack = NSStackView(views: rows)
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -3070,6 +3067,7 @@ class MDSWindowController: NSWindowController {
         plotView.axisPair = tool.axisPair
         plotView.showsNames = tool.showsNames
         plotView.isThreeDimensional = tool.isThreeDimensional
+        turnHintLabel.isHidden = !tool.isThreeDimensional || space.message != nil
         dimensionSwitch.selectedSegment = tool.isThreeDimensional ? 1 : 0
         copyButton.isEnabled = space.message == nil
         exportButton.isEnabled = space.message == nil

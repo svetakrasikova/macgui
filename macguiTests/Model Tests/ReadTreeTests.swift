@@ -2749,11 +2749,14 @@ class ReadTreeTests: XCTestCase {
         window.plotView.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
         XCTAssertEqual(window.dimensionSwitch.selectedSegment, 0)
         XCTAssertFalse(window.plotView.isThreeDimensional)
+        XCTAssertTrue(window.turnHintLabel.isHidden, "a flat plot is not turned")
         XCTAssertEqual(Set(window.plotView.places.map { "\(Int($0.x.rounded())) \(Int($0.y.rounded()))" }).count, 4, "flat: the corners are in pairs, one behind the other")
         window.dimensionSwitch.selectedSegment = 1
         window.dimensionsChanged(nil)
         XCTAssertTrue(mds.isThreeDimensional)
         XCTAssertTrue(window.plotView.isThreeDimensional)
+        XCTAssertFalse(window.turnHintLabel.isHidden)
+        XCTAssertEqual(window.turnHintLabel.stringValue, MDSWindowController.turnHint)
         XCTAssertEqual(window.headlineLabel.stringValue, "8 taxa, placed by their distances (box) (classical scaling, three dimensions).")
         let before = window.plotView.places
         XCTAssertEqual(Set(before.map { "\(Int($0.x.rounded())) \(Int($0.y.rounded()))" }).count, 8, "turned a little, every corner is seen")
