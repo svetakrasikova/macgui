@@ -568,6 +568,9 @@ class RunPaup {
                 if case .action(let inherited) = step.kind { criterion = inherited }
                 let treesInMemory = steps[..<index].contains { $0.savesTrees } || !step.givenTrees.isEmpty
                 commands.append(options.searchMethodString(treesInMemory: treesInMemory, criterion: criterion))
+                // (a search says only the score of the best tree: the trees it found are scored, so that
+                // the tool can show the score of each and, with likelihood, the estimates of the model)
+                if options.isSearch { commands.append(PaupOptions.scoresString(criterion: criterion)) }
                 commands.append("Savetrees file=\(outputFileURL.path) format=altNexus replace=yes;")
             }
         }

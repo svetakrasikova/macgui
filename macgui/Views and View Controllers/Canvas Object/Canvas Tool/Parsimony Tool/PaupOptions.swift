@@ -510,6 +510,14 @@ class PaupOptions: NSObject, NSCoding {
         return searchMethodString(treesInMemory: treesInMemory, criterion: criterion)
     }
 
+    /// The command that has PAUP* print the score of every tree in memory by a criterion, and,
+    /// with likelihood, the estimates of the parameters of the model.
+    static func scoresString(criterion: Int) -> String {
+        if criterion == Criteria.likelihood.rawValue { return "Lscores all;" }
+        if criterion == Criteria.distance.rawValue { return "Dscores all;" }
+        return "Pscores all;"
+    }
+
     /// (`criterion` is the one PAUP* works by: that of the tool itself, or of the Assumptions
     /// tool before it in the session.)
     func searchMethodString(treesInMemory: Bool, criterion: Int) -> String {
@@ -530,9 +538,7 @@ class PaupOptions: NSObject, NSCoding {
         } else if searchMethod == SearchMethod.score.rawValue {
 
             // (the score by the criterion of the tool)
-            if criterion == Criteria.likelihood.rawValue { str += "Lscores all;" }
-            else if criterion == Criteria.distance.rawValue { str += "Dscores all;" }
-            else { str += "Pscores all;" }
+            str += PaupOptions.scoresString(criterion: criterion)
 
         } else if searchMethod == SearchMethod.exhaustive.rawValue {
         

@@ -894,14 +894,31 @@ class DiagnosisWindowController: NSWindowController, NSTableViewDataSource, NSTa
 // what it needs of the trees, how its numbers are written, and how it is worked out. The window
 // has the measures in a menu, and makes nothing else of which measure is chosen.
 
-/// A kind of distance between two trees.
+/// A kind of distance between two trees. (The numbers of the cases are saved with the tool: a
+/// new measure is given a new number, and the old numbers are left as they are.)
 enum TreeDistanceMeasure: Int, CaseIterable {
-    case robinsonFoulds
+    case robinsonFoulds = 0
+    case normalizedRobinsonFoulds = 1
+    case matchingSplit = 2
+    case clusteringInformation = 3
+    case quartet = 4
+    case pathDifference = 5
+    case weightedRobinsonFoulds = 6
+    case branchScore = 7
+    case pathLengthDifference = 8
 
     /// The name of the measure, as in the menu of the window.
     var title: String {
         switch self {
         case .robinsonFoulds: return "Robinson–Foulds"
+        case .normalizedRobinsonFoulds: return "Normalized Robinson–Foulds"
+        case .matchingSplit: return "Matching split"
+        case .clusteringInformation: return "Clustering information"
+        case .quartet: return "Quartet"
+        case .pathDifference: return "Path difference"
+        case .weightedRobinsonFoulds: return "Weighted Robinson–Foulds"
+        case .branchScore: return "Branch score"
+        case .pathLengthDifference: return "Path length difference"
         }
     }
 
@@ -910,6 +927,22 @@ enum TreeDistanceMeasure: Int, CaseIterable {
         switch self {
         case .robinsonFoulds:
             return "The number of groups of taxa that are in one tree but not in the other. Two trees with the same branching are at distance 0. The lengths of the branches are not used."
+        case .normalizedRobinsonFoulds:
+            return "The Robinson–Foulds distance, divided by the largest value it can have for trees on these taxa. It is 0 for two trees with the same branching and 1 for two fully resolved trees with no group in common. The lengths of the branches are not used."
+        case .matchingSplit:
+            return "Each group of one tree is paired with a group of the other, so that the paired groups differ in as few taxa as possible. The distance is the number of taxa by which the paired groups differ, added up over the pairs. Unlike the Robinson–Foulds distance, it is small when one taxon is in another place and the rest of the tree is the same. The lengths of the branches are not used. (Bogdanowicz and Giaro, 2012.)"
+        case .clusteringInformation:
+            return "Each group of one tree is paired with a group of the other, so that the paired groups have as much information in common as possible. The distance is the information, in bits, that the groups of the two trees do not have in common. The lengths of the branches are not used. (Smith, 2020.)"
+        case .quartet:
+            return "The number of sets of four taxa that are joined differently in the two trees. The lengths of the branches and the place of the root are not used. (Estabrook, McMorris and Meacham, 1985.)"
+        case .pathDifference:
+            return "For each pair of taxa, the number of branches between them is counted in both trees. The distance is the square root of the sum of the squared differences. The lengths of the branches and the place of the root are not used. (Steel and Penny, 1993.)"
+        case .weightedRobinsonFoulds:
+            return "For each branch, the difference between its length in one tree and its length in the other; a branch that is in only one tree counts with its whole length. The distance is the sum of these differences. (Robinson and Foulds, 1979.)"
+        case .branchScore:
+            return "For each branch, the difference between its length in one tree and its length in the other; a branch that is in only one tree counts with its whole length. The distance is the square root of the sum of the squared differences. (Kuhner and Felsenstein, 1994.)"
+        case .pathLengthDifference:
+            return "For each pair of taxa, the lengths of the branches between them are added up in both trees. The distance is the square root of the sum of the squared differences. The place of the root is not used."
         }
     }
 
@@ -917,15 +950,227 @@ enum TreeDistanceMeasure: Int, CaseIterable {
     /// out for a tree that has none).
     var needsBranchLengths: Bool {
         switch self {
-        case .robinsonFoulds: return false
+        case .weightedRobinsonFoulds, .branchScore, .pathLengthDifference: return true
+        default: return false
+        }
+    }
+
+    /// Whether it makes a difference to the measure where the root of a tree is.
+    var usesRoot: Bool {
+        switch self {
+        case .quartet, .pathDifference, .pathLengthDifference: return false
+        default: return true
+        }
+    }
+
+    /// Whether the distances are whole numbers.
+    var isCount: Bool {
+        switch self {
+        case .robinsonFoulds, .matchingSplit, .quartet: return true
+        default: return false
         }
     }
 
     /// A distance, as it is written in the table.
     func text(_ value: Double) -> String {
-        switch self {
-        case .robinsonFoulds: return String(Int(value.rounded()))
+        if isCount { return String(Int(value.rounded())) }
+        if value == 0 { return "0" }
+        if self == .normalizedRobinsonFoulds { return String(format: "%.3f", value) }
+        return abs(value) >= 10000 ? String(format: "%.0f", value) : String(format: "%.4g", value)
+    }
+}
+
+/// What is worked out of one tree, once, for the distances to the other trees: its taxa in
+/// order, its groups as sets of bits, the lengths of its branches, and how far each two taxa are.
+struct TreeShape {
+    /// The names of the taxa, in order: a taxon is known by its place here.
+    let names: [String]
+    var count: Int { return names.count }
+    /// The groups of the tree with two taxa or more: a bit for each taxon. (Of an unrooted tree,
+    /// the side of each branch that does not have the first taxon.)
+    private(set) var groups: [[UInt64]] = []
+    private(set) var sizes: [Int] = []
+    /// The length of every branch, by its group; those to the tips too.
+    private(set) var lengths: [[UInt64]: Double] = [:]
+    /// The number of branches between each two taxa, and the lengths of those branches added up.
+    private(set) var steps: [Double]
+    private(set) var paths: [Double]
+    let hasLengths: Bool
+
+    init(tree: Tree, rooted: Bool) {
+        let nodes = tree.tSequence          // descendants before ancestors
+        names = Set(nodes.filter { $0.isLeaf }.map { $0.name }).sorted()
+        let n = names.count
+        hasLengths = tree.hasBranchLengths
+        steps = Array(repeating: 0, count: n * n)
+        paths = Array(repeating: 0, count: n * n)
+        var place: [String: Int] = [:]
+        for (index, name) in names.enumerated() { place[name] = index }
+        let words = (n + 63) / 64
+        var below: [ObjectIdentifier: [Int]] = [:]
+        var seen = Set<[UInt64]>()
+        for node in nodes {
+            let members = node.isLeaf ? [place[node.name] ?? 0] : node.descendants.flatMap { below[ObjectIdentifier($0)] ?? [] }
+            below[ObjectIdentifier(node)] = members
+            guard let ancestor = node.ancestor else { continue }
+            var inside = Array(repeating: false, count: n)
+            for member in members { inside[member] = true }
+            // a root with two branches is no node of the unrooted tree: its two branches are one
+            let isSecondOfTwoAtRoot = ancestor.ancestor == nil && ancestor.descendants.count == 2 && ancestor.descendants.last === node
+            let step: Double = isSecondOfTwoAtRoot ? 0 : 1
+            for i in members {
+                for j in 0..<n where !inside[j] {
+                    steps[i * n + j] += step; steps[j * n + i] += step
+                    paths[i * n + j] += node.branchLength; paths[j * n + i] += node.branchLength
+                }
+            }
+            let otherSide = !rooted && n > 0 && inside[0]
+            var bits = Array(repeating: UInt64(0), count: words)
+            var size = 0
+            for j in 0..<n where inside[j] != otherSide { bits[j / 64] |= UInt64(1) << UInt64(j % 64); size += 1 }
+            lengths[bits, default: 0] += node.branchLength
+            let isGroup = rooted ? (size >= 2 && size < n) : (size >= 2 && size <= n - 2)
+            if isGroup && seen.insert(bits).inserted { groups.append(bits); sizes.append(size) }
         }
+    }
+
+    /// How many taxa two groups have in common.
+    static func common(_ a: [UInt64], _ b: [UInt64]) -> Int {
+        var count = 0
+        for index in a.indices { count += (a[index] & b[index]).nonzeroBitCount }
+        return count
+    }
+
+    /// The sum over the branches of both trees of what is made of the two lengths of each.
+    func overBranches(with other: TreeShape, _ term: (Double, Double) -> Double) -> Double {
+        var sum = 0.0
+        for (group, length) in lengths { sum += term(length, other.lengths[group] ?? 0) }
+        for (group, length) in other.lengths where lengths[group] == nil { sum += term(0, length) }
+        return sum
+    }
+
+    /// The square root of the sum, over the pairs of taxa, of the squared differences of two tables.
+    static func rootOfSquares(_ a: [Double], _ b: [Double], count n: Int) -> Double {
+        var sum = 0.0
+        for i in 0..<n {
+            for j in (i + 1)..<max(n, i + 1) {
+                let difference = a[i * n + j] - b[i * n + j]
+                sum += difference * difference
+            }
+        }
+        return sum.squareRoot()
+    }
+
+    /// How each four taxa are joined: 1, 2 or 3 for the three ways, 0 if the tree does not say.
+    /// (The two taxa that are together are the two that are nearest, with their two fellows.)
+    func quartets() -> [UInt8] {
+        let n = count
+        var states: [UInt8] = []
+        guard n >= 4 else { return states }
+        states.reserveCapacity(n * (n - 1) * (n - 2) * (n - 3) / 24)
+        steps.withUnsafeBufferPointer { d in
+            for i in 0..<(n - 3) {
+                for j in (i + 1)..<(n - 2) {
+                    for k in (j + 1)..<(n - 1) {
+                        for l in (k + 1)..<n {
+                            let first = d[i * n + j] + d[k * n + l]
+                            let second = d[i * n + k] + d[j * n + l]
+                            let third = d[i * n + l] + d[j * n + k]
+                            if first < second && first < third { states.append(1) }
+                            else if second < first && second < third { states.append(2) }
+                            else if third < first && third < second { states.append(3) }
+                            else { states.append(0) }
+                        }
+                    }
+                }
+            }
+        }
+        return states
+    }
+
+    /// The matching split distance (of rooted trees, the matching cluster distance): the groups
+    /// are paired at the least cost; a group that is left over is paired with no group at all.
+    func matchingDistance(to other: TreeShape, rooted: Bool) -> Double {
+        let n = count
+        func alone(_ size: Int) -> Double { return Double(rooted ? size : min(size, n - size)) }
+        let m = max(groups.count, other.groups.count)
+        var cost = Array(repeating: Array(repeating: 0.0, count: m), count: m)
+        for i in 0..<m {
+            for j in 0..<m {
+                if i < groups.count && j < other.groups.count {
+                    let differing = sizes[i] + other.sizes[j] - 2 * TreeShape.common(groups[i], other.groups[j])
+                    cost[i][j] = Double(rooted ? differing : min(differing, n - differing))
+                } else if i < groups.count {
+                    cost[i][j] = alone(sizes[i])
+                } else if j < other.groups.count {
+                    cost[i][j] = alone(other.sizes[j])
+                }
+            }
+        }
+        return TreeShape.leastCostOfPairing(cost)
+    }
+
+    /// The clustering information distance, in bits.
+    func clusteringInformationDistance(to other: TreeShape) -> Double {
+        let n = Double(count)
+        func part(_ cell: Int, _ row: Int, _ column: Int) -> Double {
+            guard cell > 0 else { return 0 }
+            return Double(cell) / n * log2(Double(cell) * n / (Double(row) * Double(column)))
+        }
+        func entropy(_ size: Int) -> Double {
+            let p = Double(size) / n
+            return -p * log2(p) - (1 - p) * log2(1 - p)
+        }
+        let own = sizes.reduce(0.0) { $0 + entropy($1) }, others = other.sizes.reduce(0.0) { $0 + entropy($1) }
+        let m = max(groups.count, other.groups.count)
+        guard m > 0 else { return 0 }
+        var cost = Array(repeating: Array(repeating: 0.0, count: m), count: m)
+        for i in groups.indices {
+            for j in other.groups.indices {
+                let a = sizes[i], b = other.sizes[j], both = TreeShape.common(groups[i], other.groups[j])
+                let shared = part(both, a, b) + part(a - both, a, count - b) + part(b - both, count - a, b) + part(count - a - b + both, count - a, count - b)
+                cost[i][j] = -shared
+            }
+        }
+        let distance = own + others + 2 * TreeShape.leastCostOfPairing(cost)
+        return distance < 1e-9 ? 0 : distance
+    }
+
+    /// The least cost of pairing each row of a square table with a column of its own.
+    static func leastCostOfPairing(_ cost: [[Double]]) -> Double {
+        let n = cost.count
+        guard n > 0 else { return 0 }
+        var u = Array(repeating: 0.0, count: n + 1), v = Array(repeating: 0.0, count: n + 1)
+        var rowOf = Array(repeating: 0, count: n + 1), way = Array(repeating: 0, count: n + 1)
+        for i in 1...n {
+            rowOf[0] = i
+            var column = 0
+            var least = Array(repeating: Double.infinity, count: n + 1)
+            var used = Array(repeating: false, count: n + 1)
+            repeat {
+                used[column] = true
+                let row = rowOf[column]
+                var delta = Double.infinity
+                var next = 0
+                for j in 1...n where !used[j] {
+                    let reduced = cost[row - 1][j - 1] - u[row] - v[j]
+                    if reduced < least[j] { least[j] = reduced; way[j] = column }
+                    if least[j] < delta { delta = least[j]; next = j }
+                }
+                for j in 0...n {
+                    if used[j] { u[rowOf[j]] += delta; v[j] -= delta } else { least[j] -= delta }
+                }
+                column = next
+            } while rowOf[column] != 0
+            repeat {
+                let previous = way[column]
+                rowOf[column] = rowOf[previous]
+                column = previous
+            } while column != 0
+        }
+        var total = 0.0
+        for j in 1...n { total += cost[rowOf[j] - 1][j - 1] }
+        return total
     }
 }
 
@@ -936,12 +1181,16 @@ struct TreeComparison {
     struct Entry {
         var label: String
         var tree: Tree
+        /// The tool the tree came from (the points of a plot are coloured by it).
+        var source: String = ""
     }
 
     var measure: TreeDistanceMeasure = .robinsonFoulds
     var rooted = false
     /// What the trees are called, in order.
     var labels: [String] = []
+    /// The tool each tree came from.
+    var sources: [String] = []
     /// The distance between each two trees. Nil where there is none: the two are on different taxa.
     var distances: [[Double?]] = []
     /// The largest distance two trees on the taxa of each tree could be at.
@@ -953,21 +1202,51 @@ struct TreeComparison {
     /// The groups of each tree, for saying where two trees differ.
     private var groups: [Set<Set<String>>] = []
     private var taxa: [Set<String>] = []
+    /// Whether each tree has branch lengths.
+    private var hasLengths: [Bool] = []
+    /// Whether the distances were left out because they would take too long.
+    private var tooMuch = false
+
+    /// No more work than this is done for one table (about a second or two).
+    static var mostWork = 1.0e8
 
     init() {}
 
-    init(entries: [Entry], measure: TreeDistanceMeasure, rooted: Bool, leftOut: Int = 0) {
+    init(entries: [Entry], measure: TreeDistanceMeasure, rooted asRooted: Bool, leftOut: Int = 0) {
         self.measure = measure
-        self.rooted = rooted
+        self.rooted = asRooted
+        // (a measure that makes nothing of the root is worked out the same either way)
+        let rooted = asRooted && measure.usesRoot
         labels = entries.map { $0.label }
+        sources = entries.map { $0.source }
         for entry in entries {
             let names = Set(entry.tree.tSequence.filter { $0.isLeaf }.map { $0.name })
             taxa.append(names)
             let reference = names.min() ?? ""
             groups.append(CredibleSetOfTrees.groups(of: entry.tree, all: names, reference: reference, rooted: rooted) ?? [])
             // (a tree that is fully resolved has this many groups; so twice as many can differ)
-            largest.append(Double(2 * max(names.count - (rooted ? 2 : 3), 0)))
+            switch measure {
+            case .robinsonFoulds: largest.append(Double(2 * max(names.count - (rooted ? 2 : 3), 0)))
+            case .normalizedRobinsonFoulds: largest.append(names.count > (rooted ? 2 : 3) ? 1 : 0)
+            default: largest.append(0)      // (nothing is said of the largest distance)
+            }
+            hasLengths.append(entry.tree.hasBranchLengths)
         }
+        // what the other measures need of each tree, and whether there is too much to do
+        var shapes: [TreeShape] = []
+        var quartets: [[UInt8]] = []
+        if measure != .robinsonFoulds && measure != .normalizedRobinsonFoulds {
+            shapes = entries.map { TreeShape(tree: $0.tree, rooted: rooted) }
+            let pairs = Double(entries.count * (entries.count + 1) / 2)
+            let most = Double(shapes.map { $0.count }.max() ?? 0)
+            switch measure {
+            case .matchingSplit, .clusteringInformation: tooMuch = pairs * most * most * most > TreeComparison.mostWork
+            case .quartet: tooMuch = pairs * most * most * most * most / 24 > TreeComparison.mostWork
+            default: break
+            }
+            if measure == .quartet && !tooMuch { quartets = shapes.map { $0.quartets() } }
+        }
+        var unmeasured = false
         // the groups as numbers: sets of numbers are quicker to compare than sets of sets of names
         var numberOfGroup: [Set<String>: Int] = [:]
         let numbered: [Set<Int>] = groups.map { Set($0.map { group -> Int in
@@ -980,9 +1259,31 @@ struct TreeComparison {
         for i in entries.indices {
             for j in entries.indices where j >= i {
                 guard taxa[i] == taxa[j] else { mismatched = true; continue }
+                if measure.needsBranchLengths && !(hasLengths[i] && hasLengths[j]) { unmeasured = true; continue }
+                if tooMuch { continue }
                 let distance: Double
                 switch measure {
-                case .robinsonFoulds: distance = Double(numbered[i].symmetricDifference(numbered[j]).count)
+                case .robinsonFoulds:
+                    distance = Double(numbered[i].symmetricDifference(numbered[j]).count)
+                case .normalizedRobinsonFoulds:
+                    let most = Double(2 * max(taxa[i].count - (rooted ? 2 : 3), 0))
+                    distance = most > 0 ? Double(numbered[i].symmetricDifference(numbered[j]).count) / most : 0
+                case .matchingSplit:
+                    distance = shapes[i].matchingDistance(to: shapes[j], rooted: rooted)
+                case .clusteringInformation:
+                    distance = shapes[i].clusteringInformationDistance(to: shapes[j])
+                case .quartet:
+                    var differing = 0
+                    for (one, other) in zip(quartets[i], quartets[j]) where one != other { differing += 1 }
+                    distance = Double(differing)
+                case .pathDifference:
+                    distance = TreeShape.rootOfSquares(shapes[i].steps, shapes[j].steps, count: shapes[i].count)
+                case .weightedRobinsonFoulds:
+                    distance = shapes[i].overBranches(with: shapes[j]) { abs($0 - $1) }
+                case .branchScore:
+                    distance = shapes[i].overBranches(with: shapes[j]) { ($0 - $1) * ($0 - $1) }.squareRoot()
+                case .pathLengthDifference:
+                    distance = TreeShape.rootOfSquares(shapes[i].paths, shapes[j].paths, count: shapes[i].count)
                 }
                 distances[i][j] = distance
                 distances[j][i] = distance
@@ -993,6 +1294,10 @@ struct TreeComparison {
         case 1: headline = "There is one tree. Connect more trees to compare it with them."
         default: headline = "\(entries.count) trees, compared by the \(measure.title) distance" + (rooted ? ", as rooted trees." : ".")
         }
+        if tooMuch && entries.count > 1 {
+            lines.append("There are too many trees, or too many taxa, to work out this distance in a reasonable time. Connect fewer trees, or choose another distance.")
+        }
+        if unmeasured { lines.append("Some trees have no branch lengths. No distance of this kind is given for such a tree.") }
         if mismatched { lines.append("Some trees are on different taxa. No distance is given between two such trees.") }
         if leftOut > 0 {
             lines.append("Only the first \(entries.count) trees are compared: \(leftOut) more \(leftOut == 1 ? "was" : "were") left out.")
@@ -1002,7 +1307,11 @@ struct TreeComparison {
     /// What is said of the distance between two of the trees, when the mouse rests on it.
     func tip(_ i: Int, _ j: Int) -> String {
         guard i < labels.count, j < labels.count else { return "" }
-        guard let distance = distances[i][j] else { return "\(labels[i]) and \(labels[j]) are on different taxa." }
+        guard let distance = distances[i][j] else {
+            if taxa[i] != taxa[j] { return "\(labels[i]) and \(labels[j]) are on different taxa." }
+            if measure.needsBranchLengths, let bare = [i, j].first(where: { !hasLengths[$0] }) { return "\(labels[bare]) has no branch lengths." }
+            return "The distance between \(labels[i]) and \(labels[j]) was not worked out."
+        }
         let most = largest[i] > 0 ? " The largest distance two trees on these taxa can be at is \(measure.text(largest[i]))." : ""
         return "\(labels[i]) and \(labels[j]): \(measure.text(distance))." + most
     }
@@ -1042,6 +1351,238 @@ struct TreeComparison {
     }
 }
 
+// MARK: - Compare Trees: the plot
+//
+// The trees as points on a plane, placed so that the distances between the points are as near
+// as can be to the distances between the trees: classical multidimensional scaling (principal
+// coordinates analysis; Gower, 1966). The squared distances are centered on their means, and
+// the two axes are the two eigenvectors of that table with the largest eigenvalues.
+
+/// The trees of a comparison as points on a plane.
+struct TreeSpace {
+    /// The trees that are plotted, by their place in the comparison, and where each is.
+    var trees: [Int] = []
+    var points: [NSPoint] = []
+    /// The part of the variation of the distances that is along each of the two axes (of 1).
+    var shares: [Double] = [0, 0]
+    /// How many trees have no place, because they have no distance to the others.
+    var leftOut = 0
+    /// What is said in place of the plot, where there is none.
+    var message: String?
+
+    init() { message = "A plot needs three trees or more." }
+
+    init(distances: [[Double?]]) {
+        // the trees that have a distance to every other: those that have one to the tree with the most
+        let known = distances.map { row in row.filter { $0 != nil }.count }
+        guard let fullest = known.indices.max(by: { known[$0] < known[$1] }), known[fullest] > 0 else {
+            message = distances.count < 3 ? "A plot needs three trees or more." : "There are no distances to plot."
+            return
+        }
+        var kept = distances.indices.filter { distances[fullest][$0] != nil }
+        kept = kept.filter { i in kept.allSatisfy { distances[i][$0] != nil } }
+        leftOut = distances.count - kept.count
+        let n = kept.count
+        guard n >= 3 else { message = "A plot needs three trees or more."; return }
+        // the squared distances, centered on the means of their rows and columns
+        var b = Array(repeating: 0.0, count: n * n)
+        for i in 0..<n { for j in 0..<n { let d = distances[kept[i]][kept[j]] ?? 0; b[i * n + j] = -0.5 * d * d } }
+        var rowMeans = Array(repeating: 0.0, count: n)
+        var mean = 0.0
+        for i in 0..<n { for j in 0..<n { rowMeans[i] += b[i * n + j] / Double(n) } }
+        for i in 0..<n { mean += rowMeans[i] / Double(n) }
+        for i in 0..<n { for j in 0..<n { b[i * n + j] += mean - rowMeans[i] - rowMeans[j] } }
+        let (values, vectors) = TreeSpace.eigen(of: b, size: n)
+        let order = values.indices.sorted { values[$0] > values[$1] }
+        let positive = values.filter { $0 > 0 }.reduce(0, +)
+        var coordinates = Array(repeating: [0.0, 0.0], count: n)
+        for axis in 0..<2 {
+            let column = order[axis], value = values[column]
+            guard value > 1e-12 * max(positive, 1e-300) else { continue }
+            shares[axis] = value / positive
+            // (an eigenvector can point either way: its largest part is made positive, so the plot is always the same)
+            var largest = 0.0
+            for i in 0..<n where abs(vectors[i * n + column]) > abs(largest) + 1e-12 { largest = vectors[i * n + column] }
+            let scale = (largest < 0 ? -1 : 1) * value.squareRoot()
+            for i in 0..<n { coordinates[i][axis] = vectors[i * n + column] * scale }
+        }
+        trees = kept
+        points = coordinates.map { NSPoint(x: $0[0], y: $0[1]) }
+    }
+
+    /// The eigenvalues of a symmetric table, and its eigenvectors as the columns of a table
+    /// (by the rotations of Jacobi: slow for large tables, but there are no more than a few hundred trees).
+    static func eigen(of matrix: [Double], size n: Int) -> (values: [Double], vectors: [Double]) {
+        var a = matrix
+        var v = Array(repeating: 0.0, count: n * n)
+        for i in 0..<n { v[i * n + i] = 1 }
+        var whole = 0.0
+        for value in a { whole += value * value }
+        a.withUnsafeMutableBufferPointer { a in
+            v.withUnsafeMutableBufferPointer { v in
+                for _ in 0..<60 {
+                    var off = 0.0
+                    for p in 0..<n { for q in (p + 1)..<max(n, p + 1) { off += a[p * n + q] * a[p * n + q] } }
+                    if off <= 1e-24 * whole { break }
+                    for p in 0..<(n - 1) {
+                        for q in (p + 1)..<n {
+                            let apq = a[p * n + q]
+                            if abs(apq) < 1e-300 { continue }
+                            let theta = (a[q * n + q] - a[p * n + p]) / (2 * apq)
+                            let t = (theta >= 0 ? 1 : -1) / (abs(theta) + (theta * theta + 1).squareRoot())
+                            let c = 1 / (t * t + 1).squareRoot(), s = t * c
+                            for k in 0..<n {
+                                let akp = a[k * n + p], akq = a[k * n + q]
+                                a[k * n + p] = c * akp - s * akq
+                                a[k * n + q] = s * akp + c * akq
+                            }
+                            for k in 0..<n {
+                                let apk = a[p * n + k], aqk = a[q * n + k]
+                                a[p * n + k] = c * apk - s * aqk
+                                a[q * n + k] = s * apk + c * aqk
+                            }
+                            for k in 0..<n {
+                                let vkp = v[k * n + p], vkq = v[k * n + q]
+                                v[k * n + p] = c * vkp - s * vkq
+                                v[k * n + q] = s * vkp + c * vkq
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return ((0..<n).map { a[$0 * n + $0] }, v)
+    }
+}
+
+/// The plot of the trees of a comparison: a point for each tree, coloured by the tool it came from.
+class TreeSpacePlotView: NSView {
+
+    var space = TreeSpace() { didSet { needsLayout = true; needsDisplay = true } }
+    var labels: [String] = []
+    var sources: [String] = []
+    /// The trees that are selected, by their place in the comparison.
+    var selected = IndexSet() { didSet { needsDisplay = true } }
+    /// What is done when a point is clicked: the tree, and whether the Command key was down.
+    var onClick: ((Int, Bool) -> Void)?
+
+    static let colors: [NSColor] = [.systemBlue, .systemOrange, .systemGreen, .systemPurple, .systemRed, .systemTeal, .systemBrown, .systemPink, .systemGray]
+
+    override var isFlipped: Bool { return true }
+
+    /// The tools the trees came from, in order, each once.
+    var distinctSources: [String] {
+        var seen = Set<String>()
+        return space.trees.compactMap { $0 < sources.count ? sources[$0] : nil }.filter { seen.insert($0).inserted }
+    }
+
+    func color(ofTree tree: Int) -> NSColor {
+        let source = tree < sources.count ? sources[tree] : ""
+        let index = distinctSources.firstIndex(of: source) ?? 0
+        return TreeSpacePlotView.colors[index % TreeSpacePlotView.colors.count]
+    }
+
+    /// The part of the view the points are drawn in.
+    var plotRect: NSRect {
+        let legend = distinctSources.count > 1 ? min(CGFloat(distinctSources.count) * 16 + 8, bounds.height / 3) : 0
+        return NSRect(x: 44, y: 12 + legend, width: max(bounds.width - 60, 10), height: max(bounds.height - 52 - legend, 10))
+    }
+
+    /// Where each point is in the view. The two axes have the same scale, so that the distances
+    /// between the points are as they are between the trees.
+    var places: [NSPoint] {
+        guard !space.points.isEmpty else { return [] }
+        let xs = space.points.map { $0.x }, ys = space.points.map { $0.y }
+        let rect = plotRect.insetBy(dx: 14, dy: 14)
+        let midX = (xs.min()! + xs.max()!) / 2, midY = (ys.min()! + ys.max()!) / 2
+        let spanX = xs.max()! - xs.min()!, spanY = ys.max()! - ys.min()!
+        let scale = min(spanX > 0 ? rect.width / spanX : .greatestFiniteMagnitude, spanY > 0 ? rect.height / spanY : .greatestFiniteMagnitude)
+        let used = scale == .greatestFiniteMagnitude ? 0 : scale
+        return space.points.map { NSPoint(x: rect.midX + ($0.x - midX) * used, y: rect.midY - ($0.y - midY) * used) }
+    }
+
+    override func layout() {
+        super.layout()
+        removeAllToolTips()
+        for (index, place) in places.enumerated() {
+            addToolTip(NSRect(x: place.x - 6, y: place.y - 6, width: 12, height: 12), owner: self, userData: UnsafeMutableRawPointer(bitPattern: index + 1))
+        }
+    }
+
+    @objc func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData data: UnsafeMutableRawPointer?) -> String {
+        let index = Int(bitPattern: data) - 1
+        guard index >= 0, index < space.trees.count, space.trees[index] < labels.count else { return "" }
+        return "\(space.trees[index] + 1)  \(labels[space.trees[index]])"
+    }
+
+    /// The tree whose point is nearest to a place in the view, if one is near.
+    func tree(at place: NSPoint) -> Int? {
+        let near = places.enumerated().map { ($0.offset, hypot($0.element.x - place.x, $0.element.y - place.y)) }.filter { $0.1 <= 8 }
+        return near.min { $0.1 < $1.1 }.map { space.trees[$0.0] }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let tree = tree(at: convert(event.locationInWindow, from: nil)) else { return }
+        onClick?(tree, event.modifierFlags.contains(.command))
+    }
+
+    static func axisTitle(_ number: Int, share: Double) -> String {
+        return "Axis \(number) (\(Int((share * 100).rounded()))%)"
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.textBackgroundColor.setFill()
+        bounds.fill()
+        NSColor.separatorColor.setStroke()
+        NSBezierPath(rect: bounds.insetBy(dx: 0.5, dy: 0.5)).stroke()
+        let small: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize), .foregroundColor: NSColor.secondaryLabelColor]
+        if let message = space.message {
+            let text = NSAttributedString(string: message, attributes: small)
+            text.draw(at: NSPoint(x: bounds.midX - text.size().width / 2, y: bounds.midY - text.size().height / 2))
+            return
+        }
+        let rect = plotRect
+        NSBezierPath(rect: rect).stroke()
+        // the names of the axes: the first along the bottom, the second up the left side
+        let first = NSAttributedString(string: TreeSpacePlotView.axisTitle(1, share: space.shares[0]), attributes: small)
+        first.draw(at: NSPoint(x: rect.midX - first.size().width / 2, y: rect.maxY + 8))
+        let second = NSAttributedString(string: TreeSpacePlotView.axisTitle(2, share: space.shares[1]), attributes: small)
+        NSGraphicsContext.saveGraphicsState()
+        let turn = NSAffineTransform()
+        turn.translateX(by: rect.minX - 12 - second.size().height, yBy: rect.midY + second.size().width / 2)
+        turn.rotate(byDegrees: -90)
+        turn.concat()
+        second.draw(at: .zero)
+        NSGraphicsContext.restoreGraphicsState()
+        // the tools, if there are several
+        let tools = distinctSources
+        if tools.count > 1 {
+            for (index, tool) in tools.enumerated() {
+                let y = 8 + CGFloat(index) * 16
+                guard y + 16 <= rect.minY else { break }
+                TreeSpacePlotView.colors[index % TreeSpacePlotView.colors.count].setFill()
+                NSBezierPath(ovalIn: NSRect(x: rect.minX + 2, y: y + 3, width: 8, height: 8)).fill()
+                NSAttributedString(string: tool, attributes: small).draw(at: NSPoint(x: rect.minX + 16, y: y))
+            }
+        }
+        // the points: those that are selected last, with a ring
+        let places = self.places
+        let order = places.indices.sorted { !selected.contains(space.trees[$0]) && selected.contains(space.trees[$1]) }
+        for index in order {
+            let tree = space.trees[index], place = places[index]
+            let isSelected = selected.contains(tree)
+            color(ofTree: tree).withAlphaComponent(isSelected ? 1 : 0.7).setFill()
+            NSBezierPath(ovalIn: NSRect(x: place.x - 4, y: place.y - 4, width: 8, height: 8)).fill()
+            if isSelected {
+                NSColor.labelColor.setStroke()
+                let ring = NSBezierPath(ovalIn: NSRect(x: place.x - 6.5, y: place.y - 6.5, width: 13, height: 13))
+                ring.lineWidth = 1.5
+                ring.stroke()
+            }
+        }
+    }
+}
+
 // MARK: - Compare Trees: the tool
 
 @objcMembers
@@ -1054,6 +1595,8 @@ class CompareTrees: Connectable {
     var measure: TreeDistanceMeasure = .robinsonFoulds { didSet { if measure != oldValue { settingsDidChange() } } }
     /// Whether the trees are taken as rooted: the groups are then those below each branch.
     var rooted = false { didSet { if rooted != oldValue { settingsDidChange() } } }
+    /// Whether the window shows the plot of the trees, and not the table of the distances.
+    var showsPlot = false { didSet { if showsPlot != oldValue { settingsDidChange() } } }
 
     func settingsDidChange() {
         NotificationCenter.default.post(name: .didUpdateDocument, object: self)
@@ -1070,6 +1613,7 @@ class CompareTrees: Connectable {
         if aDecoder.containsValue(forKey: "treeDistanceMeasure") {
             measure = TreeDistanceMeasure(rawValue: aDecoder.decodeInteger(forKey: "treeDistanceMeasure")) ?? .robinsonFoulds
             rooted = aDecoder.decodeBool(forKey: "treesAreRooted")
+            showsPlot = aDecoder.decodeBool(forKey: "showsPlotOfTrees")
         }
     }
 
@@ -1077,6 +1621,7 @@ class CompareTrees: Connectable {
         super.encode(with: coder)
         coder.encode(measure.rawValue, forKey: "treeDistanceMeasure")
         coder.encode(rooted, forKey: "treesAreRooted")
+        coder.encode(showsPlot, forKey: "showsPlotOfTrees")
     }
 
     /// The tools that give this one trees, through its red inlet. (Any number of arrows can
@@ -1116,7 +1661,7 @@ class CompareTrees: Connectable {
         for (source, name) in zip(sources, names) {
             let trees = CompareTrees.trees(of: source)
             for (index, tree) in trees.enumerated() {
-                entries.append(TreeComparison.Entry(label: trees.count == 1 ? name : "\(name), tree \(index + 1)", tree: tree))
+                entries.append(TreeComparison.Entry(label: trees.count == 1 ? name : "\(name), tree \(index + 1)", tree: tree, source: name))
             }
         }
         let leftOut = max(entries.count - CompareTrees.mostTrees, 0)
@@ -1160,6 +1705,11 @@ class CompareTreesWindowController: NSWindowController, NSTableViewDataSource, N
     let copyButton = NSButton(title: "Copy", target: nil, action: nil)
     let exportButton = NSButton(title: "Export…", target: nil, action: nil)
     private(set) var comparison = TreeComparison()
+    /// The switch between the table of the distances and the plot of the trees.
+    let viewSwitch = NSSegmentedControl(labels: ["Table", "Plot"], trackingMode: .selectOne, target: nil, action: nil)
+    let plotView = TreeSpacePlotView()
+    private var tableScrollView: NSScrollView?
+    private(set) var space = TreeSpace()
 
     static let selectTwo = "Select two trees in the table (hold down Command for the second) to see where they differ."
 
@@ -1188,6 +1738,15 @@ class CompareTreesWindowController: NSWindowController, NSTableViewDataSource, N
         settingsRow.spacing = 8
         settingsRow.setViews([measureLabel, measurePopUp, rootedCheckbox], in: .leading)
         settingsRow.setCustomSpacing(20, after: measurePopUp)
+        viewSwitch.target = self
+        viewSwitch.action = #selector(settingChanged(_:))
+        viewSwitch.selectedSegment = tool.showsPlot ? 1 : 0
+        viewSwitch.toolTip = "Show the distances in a table, or the trees as points: trees that are near each other are close together in the plot."
+        settingsRow.addView(viewSwitch, in: .trailing)
+        plotView.setAccessibilityLabel("Plot of the trees")
+        plotView.onClick = { [weak self] tree, extend in
+            self?.table.selectRowIndexes([tree], byExtendingSelection: extend)
+        }
 
         explanationLabel.textColor = .secondaryLabelColor
         explanationLabel.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
@@ -1222,7 +1781,8 @@ class CompareTreesWindowController: NSWindowController, NSTableViewDataSource, N
         buttons.orientation = .horizontal
         buttons.spacing = 8
 
-        let rows: [NSView] = [settingsRow, explanationLabel, headlineLabel, notesLabel, scrollView, differenceLabel, buttons]
+        tableScrollView = scrollView
+        let rows: [NSView] = [settingsRow, explanationLabel, headlineLabel, notesLabel, scrollView, plotView, differenceLabel, buttons]
         let stack = NSStackView(views: rows)
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -1238,6 +1798,8 @@ class CompareTreesWindowController: NSWindowController, NSTableViewDataSource, N
         }
         scrollView.setContentHuggingPriority(.defaultLow, for: .vertical)
         scrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: 120).isActive = true
+        plotView.setContentHuggingPriority(.defaultLow, for: .vertical)
+        plotView.heightAnchor.constraint(greaterThanOrEqualToConstant: 240).isActive = true
         let content = NSView()
         content.addSubview(stack)
         NSLayoutConstraint.activate([
@@ -1277,6 +1839,7 @@ class CompareTreesWindowController: NSWindowController, NSTableViewDataSource, N
     @objc func settingChanged(_ sender: Any?) {
         tool.measure = TreeDistanceMeasure(rawValue: measurePopUp.selectedTag()) ?? .robinsonFoulds
         tool.rooted = rootedCheckbox.state == .on
+        tool.showsPlot = viewSwitch.selectedSegment == 1
         reload()
     }
 
@@ -1289,6 +1852,7 @@ class CompareTreesWindowController: NSWindowController, NSTableViewDataSource, N
         self.comparison = comparison
         measurePopUp.selectItem(withTag: comparison.measure.rawValue)
         rootedCheckbox.state = comparison.rooted ? .on : .off
+        rootedCheckbox.isEnabled = comparison.measure.usesRoot
         explanationLabel.stringValue = comparison.measure.explanation
         headlineLabel.stringValue = comparison.headline
         notesLabel.stringValue = comparison.lines.joined(separator: "\n")
@@ -1309,18 +1873,34 @@ class CompareTreesWindowController: NSWindowController, NSTableViewDataSource, N
         }
         for tableColumn in table.tableColumns {
             if let index = Int(tableColumn.identifier.rawValue), index < comparison.labels.count {
+                tableColumn.width = comparison.measure.isCount ? 48 : 68
                 tableColumn.headerToolTip = comparison.labels[index]
             }
         }
         table.reloadData()
         copyButton.isEnabled = comparison.labels.count >= 2
         exportButton.isEnabled = comparison.labels.count >= 2
+        // the table or the plot (the places of the trees are only worked out when they are shown)
+        viewSwitch.selectedSegment = tool.showsPlot ? 1 : 0
+        tableScrollView?.isHidden = tool.showsPlot
+        plotView.isHidden = !tool.showsPlot
+        if tool.showsPlot {
+            space = TreeSpace(distances: comparison.distances)
+            plotView.labels = comparison.labels
+            plotView.sources = comparison.sources
+            plotView.space = space
+            if space.message == nil && space.leftOut > 0 {
+                notesLabel.stringValue = (comparison.lines + ["\(space.leftOut) \(space.leftOut == 1 ? "tree has" : "trees have") no distance to the others, and \(space.leftOut == 1 ? "is" : "are") not in the plot."]).joined(separator: "\n")
+                notesLabel.isHidden = false
+            }
+        }
         showDifference()
     }
 
     /// Under the table: where the two trees that are selected differ.
     private func showDifference() {
         let selected = Array(table.selectedRowIndexes)
+        plotView.selected = table.selectedRowIndexes
         differenceLabel.isHidden = comparison.labels.count < 2
         if selected.count == 2 {
             differenceLabel.stringValue = comparison.disagreement(selected[0], selected[1])

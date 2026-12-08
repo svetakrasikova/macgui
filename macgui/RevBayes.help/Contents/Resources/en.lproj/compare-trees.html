@@ -5,7 +5,7 @@
 <title>Compare Trees Tool</title>
 <meta name="robots" content="index, anchors">
 <meta name="description" content="The Compare Trees Tool measures how different trees are from one another.">
-<meta name="keywords" content="compare trees, tree distance, Robinson-Foulds, RF distance, symmetric difference, topology, partition metric">
+<meta name="keywords" content="compare trees, tree distance, Robinson-Foulds, RF distance, symmetric difference, topology, partition metric, weighted Robinson-Foulds, branch score, Kuhner-Felsenstein, quartet distance, matching split, clustering information, path difference, plot, tree space, multidimensional scaling, MDS, principal coordinates">
 <link rel="stylesheet" href="help.css">
 </head>
 <body>
@@ -17,18 +17,42 @@
 
 <h2>The window</h2>
 <p>The settings are at the top of the window. Choose the kind of distance from the <b>Distance</b> menu. A short description of that distance is written under the menu.</p>
-<p>The table has one row and one column for each tree. The trees are numbered, and the name next to the number tells you which tool the tree came from. The number where a row and a column meet is the distance between those two trees. Rest the pointer on a number to see which two trees it is for, and the largest distance that two trees with those taxa can have.</p>
+<p>The table has one row and one column for each tree. The trees are numbered, and the name next to the number tells you which tool the tree came from. The number where a row and a column meet is the distance between those two trees. Rest the pointer on a number to see which two trees it is for. For the Robinson&ndash;Foulds distance you are also told the largest distance that two trees with those taxa can have.</p>
 <p>To see where two trees differ, select the two trees in the table. (Hold down the Command key when you click the second tree.) The groups of taxa that are in one tree but not in the other are listed under the table.</p>
 <p>Press <b>Copy</b> to copy the table, or <b>Export</b> to save it as a text file with tabs between the columns.</p>
+
+<h2>The plot</h2>
+<p>Press <b>Plot</b> at the top right of the window to see the trees as points instead of the table. Each tree is one point. The points are placed so that the distance between two points is as close as possible to the distance between the two trees. Trees that are similar are therefore close together, and groups of similar trees show up as clusters of points. Press <b>Table</b> to go back to the table.</p>
+<p>The points are placed by classical multidimensional scaling, which is also called principal coordinates analysis. The distances between many trees cannot be shown exactly on a flat surface, so the plot is an approximation. The percentage next to the name of each axis tells you how much of the variation in the distances lies along that axis. If the two percentages add up to much less than 100, the plot leaves out a good part of the differences between the trees, and you should not read too much into it.</p>
+<p>The points are coloured by the tool that the trees came from, and the tools are listed at the top of the plot when there is more than one. Rest the pointer on a point to see which tree it is. Click a point to select the tree, and hold down the Command key to select a second one. The groups in which the two selected trees differ are listed under the plot, as they are for the table.</p>
+<p>The plot changes when you choose another distance. It needs at least three trees. (Remember that a tree which has no distance to the others, because it has different taxa or no branch lengths, is not in the plot.)</p>
 
 <h2>The distances</h2>
 <dl>
 <dt>Robinson&ndash;Foulds</dt>
 <dd>Every branch inside a tree divides the taxa into two groups. The Robinson&ndash;Foulds distance is the number of such groups that are in one tree but not in the other. Two trees with the same branching pattern have a distance of 0. The branch lengths are not used.</dd>
+<dt>Normalized Robinson&ndash;Foulds</dt>
+<dd>The Robinson&ndash;Foulds distance divided by the largest value it can have for trees with those taxa. The distance is 0 for two trees with the same branching pattern, and 1 for two fully resolved trees that have no group in common. Use this distance to compare results for data sets with different numbers of taxa.</dd>
+<dt>Matching split</dt>
+<dd>Each group of one tree is paired with a group of the other tree. The pairs are chosen so that the paired groups differ in as few taxa as possible. The distance is the number of taxa by which the paired groups differ, added up over all of the pairs. A group that is left without a partner counts with the number of taxa on its smaller side. The Robinson&ndash;Foulds distance can be large when a single taxon is in a different place and the rest of the tree is the same. The matching split distance is small in that case. (Bogdanowicz and Giaro, 2012.) If the trees are taken as rooted, the groups are the taxa that descend from each branch, and this is the matching cluster distance.</dd>
+<dt>Clustering information</dt>
+<dd>Each group of one tree is paired with a group of the other tree, as for the matching split distance. Here the pairs are chosen so that the paired groups share as much information as possible. The distance is the amount of information, in bits, that the groups of the two trees do not share. (Smith, 2020.)</dd>
+<dt>Quartet</dt>
+<dd>Four taxa can be joined in three ways in an unrooted tree. The quartet distance is the number of sets of four taxa that are joined differently in the two trees. A set of four taxa that is resolved in one tree and not resolved in the other also counts. (Estabrook, McMorris and Meacham, 1985.)</dd>
+<dt>Path difference</dt>
+<dd>For each pair of taxa, the number of branches on the path between them is counted in both trees. The distance is the square root of the sum of the squared differences. (Steel and Penny, 1993.)</dd>
+<dt>Weighted Robinson&ndash;Foulds</dt>
+<dd>For each branch, the length of the branch in one tree is subtracted from its length in the other tree. A branch that is in only one of the trees counts with its whole length. The distance is the sum of the absolute differences. The branches that lead to the tips are included. (Robinson and Foulds, 1979.)</dd>
+<dt>Branch score</dt>
+<dd>The same as the weighted Robinson&ndash;Foulds distance, except that the differences are squared before they are added up, and the distance is the square root of the sum. A few large differences therefore count for more than many small ones. (Kuhner and Felsenstein, 1994.)</dd>
+<dt>Path length difference</dt>
+<dd>For each pair of taxa, the lengths of the branches on the path between them are added up in both trees. The distance is the square root of the sum of the squared differences.</dd>
 </dl>
+<p>The first six distances use only the branching pattern of the trees. The last three use the branch lengths. (Remember that a tree from a parsimony search has no branch lengths. A dash is shown instead of a distance for such a tree when you choose one of the last three distances.)</p>
+<p>The matching split, clustering information and quartet distances take longer to work out than the others. If there are too many trees or too many taxa, the window tells you so and no distances are shown. Connect fewer trees, or choose another distance.</p>
 
 <h2>Rooted trees</h2>
-<p>Normally the trees are compared as unrooted trees, and the position of the root makes no difference to the distance. Check <b>Take the trees as rooted</b> if the position of the root matters, as it does for trees with a clock. The groups are then the taxa that descend from each branch.</p>
+<p>Normally the trees are compared as unrooted trees, and the position of the root makes no difference to the distance. Check <b>Take the trees as rooted</b> if the position of the root matters, as it does for trees with a clock. The groups are then the taxa that descend from each branch. The quartet, path difference and path length difference distances do not use the position of the root, and the checkbox is disabled when you choose one of them.</p>
 
 <h2>Things to remember</h2>
 <ul>

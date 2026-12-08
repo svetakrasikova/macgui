@@ -1872,6 +1872,11 @@ class ReadTreeTests: XCTestCase {
         XCTAssertTrue(lines[try place("Hsearch ")].contains(" Start=current"), script)
         XCTAssertEqual(lines.filter { $0.hasPrefix("set ") }.map { $0.hasSuffix("Criterion=distance;") }, [false, true], script)
         XCTAssertEqual(lines.filter { $0.hasPrefix("Savetrees ") }.count, 2, script)
+        // a search scores the trees it found, so that the tool can show the score of each
+        XCTAssertEqual(lines[try place("Hsearch ") + 1], "Dscores all;", script)
+        XCTAssertTrue(lines[try place("Hsearch ") + 2].hasPrefix("Savetrees "), script)
+        XCTAssertEqual(PaupOptions.scoresString(criterion: PaupOptions.Criteria.likelihood.rawValue), "Lscores all;")
+        XCTAssertEqual(PaupOptions.scoresString(criterion: PaupOptions.Criteria.parsimony.rawValue), "Pscores all;")
 
         // a Criterion tool never sets how the distances are calculated: with the distance criterion
         // and no Distance Matrix tool before it, it is not ready
@@ -2346,6 +2351,141 @@ class ReadTreeTests: XCTestCase {
         let rootedOne = try entry("one", "((A,B),(C,D));"), rootedTwo = try entry("two", "(A,(B,(C,D)));")
         XCTAssertEqual(TreeComparison(entries: [rootedOne, rootedTwo], measure: .robinsonFoulds, rooted: false).distances[0][1], 0)
         XCTAssertEqual(TreeComparison(entries: [rootedOne, rootedTwo], measure: .robinsonFoulds, rooted: true).distances[0][1], 2)
+    }
+
+    /// The other distances, on two trees of five taxa that were worked out by hand.
+    func testTheOtherDistancesBetweenTreesAreAsWorkedOutByHand() throws {
+        func entry(_ label: String, _ newick: String) throws -> TreeComparison.Entry {
+            return TreeComparison.Entry(label: label, tree: try XCTUnwrap(TreeFileReader.trees(in: newick).first, newick))
+        }
+        let one = try entry("one", "((A:1,B:2):1,(C:1,D:1):0.5,E:3);")
+        let two = try entry("two", "((A:1,C:2):1,(B:1,D:1):0.5,E:3);")
+        let turned = try entry("turned", "(E:3,(D:1,C:1):0.5,(B:2,A:1):1);")                  // one, written another way
+        let rooted = try entry("rooted", "((A:1,B:2):0.4,((C:1,D:1):0.5,E:3):0.6);")          // one, with a root on a branch
+        let bare = try entry("bare", "((A,C),(B,D),E);")
+        let expected: [(TreeDistanceMeasure, Double)] = [
+            (.robinsonFoulds, 4), (.normalizedRobinsonFoulds, 1), (.matchingSplit, 4), (.clusteringInformation, 3.80391),
+            (.quartet, 5), (.pathDifference, 4), (.weightedRobinsonFoulds, 5), (.branchScore, 4.5.squareRoot()),
+            (.pathLengthDifference, 17.5.squareRoot()),
+        ]
+        XCTAssertEqual(expected.map { $0.0 }, TreeDistanceMeasure.allCases, "every measure is tried")
+        for (measure, distance) in expected {
+            let comparison = TreeComparison(entries: [one, two, turned, rooted], measure: measure, rooted: false)
+            XCTAssertEqual(try XCTUnwrap(comparison.distances[0][1]), distance, accuracy: 1e-4, measure.title)
+            XCTAssertEqual(try XCTUnwrap(comparison.distances[1][0]), distance, accuracy: 1e-4, measure.title)
+            XCTAssertEqual(try XCTUnwrap(comparison.distances[0][0]), 0, accuracy: 1e-9, measure.title)
+            XCTAssertEqual(try XCTUnwrap(comparison.distances[0][2]), 0, accuracy: 1e-9, "\(measure.title): how a tree is written makes no difference")
+            XCTAssertEqual(try XCTUnwrap(comparison.distances[0][3]), 0, accuracy: 1e-9, "\(measure.title): nor where its root is")
+            XCTAssertTrue(comparison.headline.contains(measure.title), comparison.headline)
+            XCTAssertFalse(measure.explanation.isEmpty)
+        }
+        XCTAssertEqual(TreeDistanceMeasure.robinsonFoulds.rawValue, 0, "the numbers are saved with the tool")
+        XCTAssertEqual(TreeDistanceMeasure.weightedRobinsonFoulds.text(5), "5")
+        XCTAssertEqual(TreeDistanceMeasure.branchScore.text(4.5.squareRoot()), "2.121")
+        XCTAssertEqual(TreeDistanceMeasure.normalizedRobinsonFoulds.text(0.5), "0.500")
+
+        // one taxon in another place: few groups are the same, but the paired groups differ by little
+        let ladder = try entry("ladder", "(A,B,(C,(D,(E,(F,(G,H))))));")
+        let moved = try entry("moved", "(B,C,(D,(E,(F,(G,(H,A))))));")
+        XCTAssertEqual(TreeComparison(entries: [ladder, moved], measure: .robinsonFoulds, rooted: false).distances[0][1], 10)
+        XCTAssertEqual(TreeComparison(entries: [ladder, moved], measure: .matchingSplit, rooted: false).distances[0][1], 6)
+
+        // a tree with no branch lengths has no distance of the kinds that are of the lengths
+        for measure in TreeDistanceMeasure.allCases {
+            let comparison = TreeComparison(entries: [one, bare], measure: measure, rooted: false)
+            XCTAssertEqual(comparison.distances[0][1] == nil, measure.needsBranchLengths, measure.title)
+            XCTAssertEqual(comparison.lines.contains { $0.contains("no branch lengths") }, measure.needsBranchLengths, measure.title)
+            if measure.needsBranchLengths { XCTAssertEqual(comparison.tip(0, 1), "bare has no branch lengths.") }
+        }
+
+        // as rooted trees: the groups are those below each branch, and the root counts
+        let first = try entry("first", "((A:1,B:1):1,(C:1,D:1):1);"), second = try entry("second", "(A:1,(B:1,(C:1,D:1):1):1);")
+        XCTAssertEqual(TreeComparison(entries: [first, second], measure: .weightedRobinsonFoulds, rooted: true).distances[0][1], 2)
+        XCTAssertEqual(TreeComparison(entries: [first, second], measure: .matchingSplit, rooted: true).distances[0][1], 3, "AB with BCD, and CD with CD")
+        XCTAssertEqual(TreeComparison(entries: [first, second], measure: .quartet, rooted: true).distances[0][1], 0, "the root is not used")
+        XCTAssertFalse(TreeComparison(entries: [first, second], measure: .quartet, rooted: true).headline.contains("rooted"))
+
+        // more than can be done in a reasonable time is not done
+        let most = TreeComparison.mostWork
+        TreeComparison.mostWork = 10
+        defer { TreeComparison.mostWork = most }
+        let tooMuch = TreeComparison(entries: [ladder, moved], measure: .quartet, rooted: false)
+        XCTAssertNil(tooMuch.distances[0][1])
+        XCTAssertTrue(tooMuch.lines.contains { $0.contains("too many trees") }, "\(tooMuch.lines)")
+        XCTAssertNotNil(TreeComparison(entries: [ladder, moved], measure: .robinsonFoulds, rooted: false).distances[0][1])
+    }
+
+    /// The plot places the trees so that the points are as far apart as the trees are.
+    func testThePlotOfTheTreesPlacesThemByTheirDistances() throws {
+        // four "trees" at the corners of a rectangle of 3 by 4: the plot is that rectangle
+        let corners: [(Double, Double)] = [(0, 0), (3, 0), (0, 4), (3, 4)]
+        let distances: [[Double?]] = corners.map { a in corners.map { b in ((a.0 - b.0) * (a.0 - b.0) + (a.1 - b.1) * (a.1 - b.1)).squareRoot() } }
+        let space = TreeSpace(distances: distances)
+        XCTAssertNil(space.message)
+        XCTAssertEqual(space.trees, [0, 1, 2, 3])
+        for i in 0..<4 {
+            for j in 0..<4 {
+                let between = hypot(Double(space.points[i].x - space.points[j].x), Double(space.points[i].y - space.points[j].y))
+                XCTAssertEqual(between, try XCTUnwrap(distances[i][j]), accuracy: 1e-9, "\(i) and \(j)")
+            }
+        }
+        XCTAssertEqual(space.shares[0], 0.64, accuracy: 1e-9, "the longer side is the first axis")
+        XCTAssertEqual(space.shares[1], 0.36, accuracy: 1e-9)
+        XCTAssertEqual(TreeSpacePlotView.axisTitle(1, share: space.shares[0]), "Axis 1 (64%)")
+        XCTAssertEqual(TreeSpace(distances: distances).points, space.points, "the plot is the same each time")
+
+        // a tree with no distance to the others has no place; fewer than three trees have no plot
+        var withStranger = distances.map { $0 + [nil] }
+        withStranger.append([nil, nil, nil, nil, 0])
+        let fewer = TreeSpace(distances: withStranger)
+        XCTAssertEqual(fewer.trees, [0, 1, 2, 3])
+        XCTAssertEqual(fewer.leftOut, 1)
+        XCTAssertEqual(TreeSpace(distances: [[0, 1], [1, 0]]).message, "A plot needs three trees or more.")
+        // trees that are all the same are all at one place
+        let same = TreeSpace(distances: Array(repeating: Array(repeating: 0, count: 3), count: 3))
+        XCTAssertNil(same.message)
+        XCTAssertEqual(Set(same.points.map { "\($0)" }).count, 1)
+
+        // the eigenvalues of a table that is known
+        let (values, _) = TreeSpace.eigen(of: [2, 1, 0, 1, 2, 0, 0, 0, 5], size: 3)
+        for (value, expected) in zip(values.sorted(), [1.0, 3.0, 5.0]) { XCTAssertEqual(value, expected, accuracy: 1e-9, "\(values)") }
+
+        // in the window: the switch shows the plot in place of the table, and a click selects a tree
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let reader = ReadTree(frameOnCanvas: frame, analysis: analysis)
+        try reader.read(try file("three.tre", "(((A,B),C),(D,E),F);\n(((A,C),B),(D,E),F);\n(((A,D),E),(B,F),C);\n"))
+        let compare = CompareTrees(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [reader, compare]
+        analysis.arrows.append(try XCTUnwrap(Connection(to: compare, from: reader, type: .treedata)))
+        let window = CompareTreesWindowController(tool: compare)
+        defer { window.close() }
+        XCTAssertTrue(window.plotView.isHidden)
+        window.viewSwitch.selectedSegment = 1
+        window.settingChanged(nil)
+        XCTAssertTrue(compare.showsPlot)
+        XCTAssertFalse(window.plotView.isHidden)
+        XCTAssertEqual(window.table.enclosingScrollView?.isHidden, true)
+        XCTAssertEqual(window.space.trees, [0, 1, 2])
+        XCTAssertEqual(window.plotView.sources, ["Read Tree", "Read Tree", "Read Tree"])
+        window.plotView.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
+        XCTAssertEqual(window.plotView.places.count, 3)
+        XCTAssertEqual(window.plotView.tree(at: window.plotView.places[2]), 2)
+        window.plotView.onClick?(2, false)
+        window.plotView.onClick?(0, true)
+        XCTAssertEqual(window.table.selectedRowIndexes, IndexSet([0, 2]))
+        window.tableViewSelectionDidChange(Notification(name: NSTableView.selectionDidChangeNotification))
+        XCTAssertEqual(window.plotView.selected, IndexSet([0, 2]))
+        let image = try XCTUnwrap(window.plotView.bitmapImageRepForCachingDisplay(in: window.plotView.bounds))
+        window.plotView.cacheDisplay(in: window.plotView.bounds, to: image)        // (it draws without failing)
+
+        // saved and read again
+        let data = try NSKeyedArchiver.archivedData(withRootObject: compare, requiringSecureCoding: false)
+        let unarchiver = try NSKeyedUnarchiver(forReadingFrom: data)
+        unarchiver.requiresSecureCoding = false
+        let read = try XCTUnwrap(unarchiver.decodeObject(forKey: NSKeyedArchiveRootObjectKey) as? CompareTrees)
+        keptAnalyses.append(read.analysis)
+        XCTAssertTrue(read.showsPlot)
     }
 
     /// The tool compares the trees of every tool joined to its inlet, and is saved with its settings.
