@@ -1897,10 +1897,6 @@ class CompareTrees: Connectable {
     var measure: TreeDistanceMeasure = .robinsonFoulds { didSet { if measure != oldValue { settingsDidChange() } } }
     /// Whether the trees are taken as rooted: the groups are then those below each branch.
     var rooted = false { didSet { if rooted != oldValue { settingsDidChange() } } }
-    /// Whether the window shows the plot of the trees, and not the table of the distances.
-    var showsPlot = false { didSet { if showsPlot != oldValue { settingsDidChange() } } }
-    /// How the trees are placed in the plot.
-    var scaling: TreeScaling = .classical { didSet { if scaling != oldValue { settingsDidChange() } } }
     /// The comparison as it was last worked out, and the fingerprint of what it was worked out of.
     private var lastComparison: TreeComparison?
 
@@ -1911,16 +1907,16 @@ class CompareTrees: Connectable {
     init(frameOnCanvas: NSRect, analysis: Analysis) {
         super.init(name: ToolType.treecompare.rawValue, frameOnCanvas: frameOnCanvas, analysis: analysis)
         self.inlets = [Connector(type: .treedata)]
-        self.outlets = []
+        self.outlets = [Connector(type: .treeDistances)]
     }
 
     required init?(coder aDecoder: NSCoder) {
         super.init(coder: aDecoder)
+        // (a tool saved before it had an outlet for its distances is given one)
+        if !outlets.contains(where: { $0.type == .treeDistances }) { outlets.append(Connector(type: .treeDistances)) }
         if aDecoder.containsValue(forKey: "treeDistanceMeasure") {
             measure = TreeDistanceMeasure(rawValue: aDecoder.decodeInteger(forKey: "treeDistanceMeasure")) ?? .robinsonFoulds
             rooted = aDecoder.decodeBool(forKey: "treesAreRooted")
-            showsPlot = aDecoder.decodeBool(forKey: "showsPlotOfTrees")
-            scaling = TreeScaling(rawValue: aDecoder.decodeInteger(forKey: "scalingOfPlotOfTrees")) ?? .classical
         }
     }
 
@@ -1928,8 +1924,6 @@ class CompareTrees: Connectable {
         super.encode(with: coder)
         coder.encode(measure.rawValue, forKey: "treeDistanceMeasure")
         coder.encode(rooted, forKey: "treesAreRooted")
-        coder.encode(showsPlot, forKey: "showsPlotOfTrees")
-        coder.encode(scaling.rawValue, forKey: "scalingOfPlotOfTrees")
     }
 
     /// The tools that give this one trees, through its red inlet. (Any number of arrows can
@@ -2029,15 +2023,6 @@ class CompareTreesWindowController: NSWindowController, NSTableViewDataSource, N
     let copyButton = NSButton(title: "Copy", target: nil, action: nil)
     let exportButton = NSButton(title: "Export…", target: nil, action: nil)
     private(set) var comparison = TreeComparison()
-    /// The switch between the table of the distances and the plot of the trees.
-    let viewSwitch = NSSegmentedControl(labels: ["Table", "Plot"], trackingMode: .selectOne, target: nil, action: nil)
-    let plotView = TreeSpacePlotView()
-    private var tableScrollView: NSScrollView?
-    private(set) var space = TreeSpace()
-    /// The fingerprint of the comparison and the scaling the plot was made of.
-    private var madeOf: (fingerprint: Int, scaling: TreeScaling)?
-    let scalingPopUp = NSPopUpButton(frame: .zero, pullsDown: false)
-    let scalingLabel = NSTextField(labelWithString: "Scaling:")
 
     static let selectTwo = "Select two trees in the table (hold down Command for the second) to see where they differ."
 
@@ -2066,24 +2051,6 @@ class CompareTreesWindowController: NSWindowController, NSTableViewDataSource, N
         settingsRow.spacing = 8
         settingsRow.setViews([measureLabel, measurePopUp, rootedCheckbox], in: .leading)
         settingsRow.setCustomSpacing(20, after: measurePopUp)
-        viewSwitch.target = self
-        viewSwitch.action = #selector(settingChanged(_:))
-        viewSwitch.selectedSegment = tool.showsPlot ? 1 : 0
-        viewSwitch.toolTip = "Show the distances in a table, or the trees as points: trees that are near each other are close together in the plot."
-        for scaling in TreeScaling.allCases {
-            scalingPopUp.addItem(withTitle: scaling.title)
-            scalingPopUp.lastItem?.tag = scaling.rawValue
-        }
-        scalingPopUp.target = self
-        scalingPopUp.action = #selector(settingChanged(_:))
-        scalingPopUp.toolTip = "Classical: the distances between the points are as near as can be to the distances between the trees. Non-metric: only the order of the distances is kept."
-        settingsRow.addView(scalingLabel, in: .trailing)
-        settingsRow.addView(scalingPopUp, in: .trailing)
-        settingsRow.addView(viewSwitch, in: .trailing)
-        plotView.setAccessibilityLabel("Plot of the trees")
-        plotView.onClick = { [weak self] tree, extend in
-            self?.table.selectRowIndexes([tree], byExtendingSelection: extend)
-        }
 
         explanationLabel.textColor = .secondaryLabelColor
         explanationLabel.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
@@ -2118,8 +2085,7 @@ class CompareTreesWindowController: NSWindowController, NSTableViewDataSource, N
         buttons.orientation = .horizontal
         buttons.spacing = 8
 
-        tableScrollView = scrollView
-        let rows: [NSView] = [settingsRow, explanationLabel, headlineLabel, notesLabel, scrollView, plotView, differenceLabel, buttons]
+        let rows: [NSView] = [settingsRow, explanationLabel, headlineLabel, notesLabel, scrollView, differenceLabel, buttons]
         let stack = NSStackView(views: rows)
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -2135,8 +2101,6 @@ class CompareTreesWindowController: NSWindowController, NSTableViewDataSource, N
         }
         scrollView.setContentHuggingPriority(.defaultLow, for: .vertical)
         scrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: 120).isActive = true
-        plotView.setContentHuggingPriority(.defaultLow, for: .vertical)
-        plotView.heightAnchor.constraint(greaterThanOrEqualToConstant: 240).isActive = true
         let content = NSView()
         content.addSubview(stack)
         NSLayoutConstraint.activate([
@@ -2176,8 +2140,6 @@ class CompareTreesWindowController: NSWindowController, NSTableViewDataSource, N
     @objc func settingChanged(_ sender: Any?) {
         tool.measure = TreeDistanceMeasure(rawValue: measurePopUp.selectedTag()) ?? .robinsonFoulds
         tool.rooted = rootedCheckbox.state == .on
-        tool.showsPlot = viewSwitch.selectedSegment == 1
-        tool.scaling = TreeScaling(rawValue: scalingPopUp.selectedTag()) ?? .classical
         reload()
     }
 
@@ -2218,35 +2180,12 @@ class CompareTreesWindowController: NSWindowController, NSTableViewDataSource, N
         table.reloadData()
         copyButton.isEnabled = comparison.labels.count >= 2
         exportButton.isEnabled = comparison.labels.count >= 2
-        // the table or the plot (the places of the trees are only worked out when they are shown)
-        viewSwitch.selectedSegment = tool.showsPlot ? 1 : 0
-        tableScrollView?.isHidden = tool.showsPlot
-        plotView.isHidden = !tool.showsPlot
-        scalingPopUp.selectItem(withTag: tool.scaling.rawValue)
-        scalingPopUp.isHidden = !tool.showsPlot
-        scalingLabel.isHidden = !tool.showsPlot
-        copyButton.toolTip = tool.showsPlot ? "Copy the plot as a picture, and the places of the trees as text" : "Copy the table, to paste into a spreadsheet or a document"
-        exportButton.toolTip = tool.showsPlot ? "Save the plot as a picture, or the places of the trees as a text file" : "Save the table as a text file with tabs between its columns"
-        if tool.showsPlot {
-            if comparison.fingerprint == 0 || madeOf?.fingerprint != comparison.fingerprint || madeOf?.scaling != tool.scaling {
-                space = TreeSpace(distances: comparison.distances, scaling: tool.scaling)
-                madeOf = (comparison.fingerprint, tool.scaling)
-            }
-            plotView.labels = comparison.labels
-            plotView.sources = comparison.sources
-            plotView.space = space
-            if space.message == nil && space.leftOut > 0 {
-                notesLabel.stringValue = (comparison.lines + ["\(space.leftOut) \(space.leftOut == 1 ? "tree has" : "trees have") no distance to the others, and \(space.leftOut == 1 ? "is" : "are") not in the plot."]).joined(separator: "\n")
-                notesLabel.isHidden = false
-            }
-        }
         showDifference()
     }
 
     /// Under the table: where the two trees that are selected differ.
     private func showDifference() {
         let selected = Array(table.selectedRowIndexes)
-        plotView.selected = table.selectedRowIndexes
         differenceLabel.isHidden = comparison.labels.count < 2
         if selected.count == 2 {
             differenceLabel.stringValue = comparison.disagreement(selected[0], selected[1])
@@ -2283,11 +2222,283 @@ class CompareTreesWindowController: NSWindowController, NSTableViewDataSource, N
         showDifference()
     }
 
-    /// The table, as text; or, when the plot is shown, the plot as a picture with the places of the trees as text.
     @objc func copyComparison(_ sender: Any?) {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
-        guard tool.showsPlot else { pasteboard.setString(comparison.text, forType: .string); return }
+        pasteboard.setString(comparison.text, forType: .string)
+    }
+
+    @objc func exportComparison(_ sender: Any?) {
+        guard let window = self.window else { return }
+        let text = comparison.text
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "tree distances.tsv"
+        panel.allowedContentTypes = [UTType.tabSeparatedText, UTType.plainText]
+        panel.beginSheetModal(for: window) { response in
+            guard response == .OK, let url = panel.url else { return }
+            do {
+                try text.write(to: url, atomically: true, encoding: .utf8)
+            } catch {
+                NSAlert.runInfoAlert(message: "The table could not be saved.", infoText: error.localizedDescription)
+            }
+        }
+    }
+}
+
+
+// MARK: - The MDS Tool
+//
+// The MDS Tool shows the trees of a Compare Trees tool as points on a plane, placed by the
+// distances that tool works out (multidimensional scaling). The distances come through its olive
+// inlet. Several MDS Tools can be joined to one Compare Trees tool, each with its own scaling.
+
+@objcMembers
+class MDSTool: Connectable {
+
+    /// How the trees are placed in the plot.
+    var scaling: TreeScaling = .classical { didSet { if scaling != oldValue { settingsDidChange() } } }
+
+    func settingsDidChange() {
+        NotificationCenter.default.post(name: .didUpdateDocument, object: self)
+    }
+
+    init(frameOnCanvas: NSRect, analysis: Analysis) {
+        super.init(name: ToolType.mds.rawValue, frameOnCanvas: frameOnCanvas, analysis: analysis)
+        self.inlets = [Connector(type: .treeDistances)]
+        self.outlets = []
+    }
+
+    required init?(coder aDecoder: NSCoder) {
+        super.init(coder: aDecoder)
+        scaling = TreeScaling(rawValue: aDecoder.decodeInteger(forKey: "scalingOfPlot")) ?? .classical
+    }
+
+    override func encode(with coder: NSCoder) {
+        super.encode(with: coder)
+        coder.encode(scaling.rawValue, forKey: "scalingOfPlot")
+    }
+
+    /// The Compare Trees tool the distances come from.
+    var source: CompareTrees? {
+        return analysis.arrows.first { $0.type == .treeDistances && $0.to === self }?.from as? CompareTrees
+    }
+
+    /// Whether there are distances to plot.
+    var hasDistances: Bool {
+        return source?.hasTrees ?? false
+    }
+
+    var connectionProblems: [String] {
+        return source == nil ? ["No Compare Trees tool is connected to its inlet."] : []
+    }
+
+    /// The plot as it was last made, and what it was made of.
+    private var lastSpace: (fingerprint: Int, scaling: TreeScaling, space: TreeSpace)?
+
+    /// The distances as they are now, and the trees placed by them. (The trees are not placed
+    /// again while the distances and the scaling stay the same.)
+    func plot() -> (comparison: TreeComparison, space: TreeSpace) {
+        guard let comparison = source?.compare() else { return (TreeComparison(), TreeSpace()) }
+        if let last = lastSpace, last.fingerprint == comparison.fingerprint, last.scaling == scaling { return (comparison, last.space) }
+        let space = TreeSpace(distances: comparison.distances, scaling: scaling)
+        lastSpace = (comparison.fingerprint, scaling, space)
+        return (comparison, space)
+    }
+}
+
+/// The window of an MDS Tool. From the top: the scaling, what the plot is of, the plot, where
+/// the two trees that are selected differ, and the buttons to copy and save the plot.
+class MDSWindowController: NSWindowController {
+
+    let tool: MDSTool
+    let scalingPopUp = NSPopUpButton(frame: .zero, pullsDown: false)
+    let explanationLabel = NSTextField(wrappingLabelWithString: "")
+    let headlineLabel = NSTextField(labelWithString: "")
+    let notesLabel = NSTextField(wrappingLabelWithString: "")
+    let plotView = TreeSpacePlotView()
+    let differenceLabel = NSTextField(wrappingLabelWithString: "")
+    let copyButton = NSButton(title: "Copy", target: nil, action: nil)
+    let exportButton = NSButton(title: "Export…", target: nil, action: nil)
+    private(set) var comparison = TreeComparison()
+    private(set) var space = TreeSpace()
+    /// The trees that are selected, by their place in the comparison: no more than two, the last two that were clicked.
+    private(set) var selected: [Int] = []
+
+    static let selectTwo = "Click two trees in the plot (hold down Command for the second) to see where they differ."
+    static let noSource = "Connect the olive outlet of a Compare Trees tool to the inlet, to plot its trees."
+
+    static func explanation(of scaling: TreeScaling) -> String {
+        switch scaling {
+        case .classical:
+            return "Classical scaling: the distances between the points are as near as can be to the distances between the trees. The percentage on each axis is the part of the variation of the distances that lies along it."
+        case .nonMetric:
+            return "Non-metric scaling: only the order of the distances is kept. Trees that are farther apart are placed farther apart. A stress near 0 is a good fit; above 0.2 it is a poor one."
+        }
+    }
+
+    init(tool: MDSTool) {
+        self.tool = tool
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 600),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                              backing: .buffered, defer: false)
+        window.title = tool.descriptiveName
+        window.isReleasedWhenClosed = false
+        window.minSize = NSSize(width: 420, height: 420)
+        super.init(window: window)
+
+        for scaling in TreeScaling.allCases {
+            scalingPopUp.addItem(withTitle: scaling.title)
+            scalingPopUp.lastItem?.tag = scaling.rawValue
+        }
+        scalingPopUp.target = self
+        scalingPopUp.action = #selector(settingChanged(_:))
+        scalingPopUp.toolTip = "How the trees are placed in the plot"
+        let settingsRow = NSStackView(views: [NSTextField(labelWithString: "Scaling:"), scalingPopUp])
+        settingsRow.orientation = .horizontal
+        settingsRow.spacing = 8
+
+        explanationLabel.textColor = .secondaryLabelColor
+        explanationLabel.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+        headlineLabel.font = NSFont.boldSystemFont(ofSize: 13)
+        headlineLabel.lineBreakMode = .byWordWrapping
+        headlineLabel.maximumNumberOfLines = 2
+        notesLabel.isSelectable = true
+        differenceLabel.isSelectable = true
+        differenceLabel.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+        plotView.setAccessibilityLabel("Plot of the trees")
+        plotView.onClick = { [weak self] tree, extend in self?.click(tree, extend: extend) }
+
+        copyButton.target = self
+        copyButton.action = #selector(copyPlot(_:))
+        copyButton.toolTip = "Copy the plot as a picture, and the places of the trees as text"
+        exportButton.target = self
+        exportButton.action = #selector(exportPlot(_:))
+        exportButton.toolTip = "Save the plot as a picture, or the places of the trees as a text file"
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        let buttons = NSStackView(views: [spacer, copyButton, exportButton])
+        buttons.orientation = .horizontal
+        buttons.spacing = 8
+
+        let rows: [NSView] = [settingsRow, explanationLabel, headlineLabel, notesLabel, plotView, differenceLabel, buttons]
+        let stack = NSStackView(views: rows)
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 10
+        stack.setCustomSpacing(4, after: settingsRow)
+        stack.setCustomSpacing(16, after: explanationLabel)
+        stack.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 14, right: 16)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        for view in rows {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            view.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32).isActive = true
+        }
+        plotView.setContentHuggingPriority(.defaultLow, for: .vertical)
+        plotView.heightAnchor.constraint(greaterThanOrEqualToConstant: 240).isActive = true
+        let content = NSView()
+        content.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: content.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+        ])
+        window.contentView = content
+        window.center()
+
+        // the trees and the kind of distance belong to other tools: the plot follows them
+        NotificationCenter.default.addObserver(self, selector: #selector(distancesMayHaveChanged(_:)), name: .didUpdateDocument, object: nil)
+        reload()
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("MDSWindowController is created in code")
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    @objc private func distancesMayHaveChanged(_ notification: Notification) {
+        guard window?.isVisible == true else { return }
+        NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(reload), object: nil)
+        perform(#selector(reload), with: nil, afterDelay: 0.3)
+    }
+
+    override func showWindow(_ sender: Any?) {
+        reload()
+        super.showWindow(sender)
+    }
+
+    @objc func settingChanged(_ sender: Any?) {
+        tool.scaling = TreeScaling(rawValue: scalingPopUp.selectedTag()) ?? .classical
+        reload()
+    }
+
+    /// Place the trees now, and show them.
+    @objc func reload() {
+        let (comparison, space) = tool.plot()
+        let sameTrees = comparison.labels == self.comparison.labels
+        self.comparison = comparison
+        self.space = space
+        if !sameTrees { selected = [] }
+        scalingPopUp.selectItem(withTag: tool.scaling.rawValue)
+        explanationLabel.stringValue = MDSWindowController.explanation(of: tool.scaling)
+        var notes = comparison.lines
+        if tool.source == nil {
+            headlineLabel.stringValue = MDSWindowController.noSource
+            notes = []
+        } else if comparison.labels.count < 2 {
+            headlineLabel.stringValue = comparison.headline
+        } else {
+            headlineLabel.stringValue = "\(space.trees.count) trees, placed by their \(comparison.measure.title) distances" + (comparison.rooted && comparison.measure.usesRoot ? ", as rooted trees." : ".")
+            if space.message == nil && space.leftOut > 0 {
+                notes.append("\(space.leftOut) \(space.leftOut == 1 ? "tree has" : "trees have") no distance to the others, and \(space.leftOut == 1 ? "is" : "are") not in the plot.")
+            }
+        }
+        notesLabel.stringValue = notes.joined(separator: "\n")
+        notesLabel.isHidden = notes.isEmpty
+        plotView.labels = comparison.labels
+        plotView.sources = comparison.sources
+        plotView.space = space
+        copyButton.isEnabled = space.message == nil
+        exportButton.isEnabled = space.message == nil
+        showDifference()
+    }
+
+    /// A tree was clicked in the plot: it is selected; with the Command key, with the one that was selected before.
+    func click(_ tree: Int, extend: Bool) {
+        if extend {
+            if let index = selected.firstIndex(of: tree) { selected.remove(at: index) } else { selected = Array((selected + [tree]).suffix(2)) }
+        } else {
+            selected = [tree]
+        }
+        showDifference()
+    }
+
+    /// Under the plot: where the two trees that are selected differ.
+    private func showDifference() {
+        plotView.selected = IndexSet(selected)
+        differenceLabel.isHidden = space.message != nil
+        if selected.count == 2 {
+            let (i, j) = (min(selected[0], selected[1]), max(selected[0], selected[1]))
+            let distance = comparison.distances[i][j].map { "Distance \(comparison.measure.text($0)). " } ?? ""
+            differenceLabel.stringValue = distance + comparison.disagreement(i, j)
+            differenceLabel.textColor = .labelColor
+        } else if selected.count == 1, selected[0] < comparison.labels.count {
+            differenceLabel.stringValue = "\(selected[0] + 1)  \(comparison.labels[selected[0]])"
+            differenceLabel.textColor = .labelColor
+        } else {
+            differenceLabel.stringValue = MDSWindowController.selectTwo
+            differenceLabel.textColor = .secondaryLabelColor
+        }
+    }
+
+    /// The plot as a picture, with the places of the trees as text.
+    @objc func copyPlot(_ sender: Any?) {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
         if let picture = plotView.picture(asPDF: true) { pasteboard.setData(picture, forType: .pdf) }
         pasteboard.setString(space.text(labels: comparison.labels, sources: comparison.sources), forType: .string)
     }
@@ -2329,24 +2540,9 @@ class CompareTreesWindowController: NSWindowController, NSTableViewDataSource, N
         exportPanel?.allowedContentTypes = [format.type]
     }
 
-    @objc func exportComparison(_ sender: Any?) {
+    @objc func exportPlot(_ sender: Any?) {
         guard let window = self.window else { return }
         let panel = NSSavePanel()
-        guard tool.showsPlot else {
-            let text = comparison.text
-            panel.nameFieldStringValue = "tree distances.tsv"
-            panel.allowedContentTypes = [UTType.tabSeparatedText, UTType.plainText]
-            panel.beginSheetModal(for: window) { response in
-                guard response == .OK, let url = panel.url else { return }
-                do {
-                    try text.write(to: url, atomically: true, encoding: .utf8)
-                } catch {
-                    NSAlert.runInfoAlert(message: "The table could not be saved.", infoText: error.localizedDescription)
-                }
-            }
-            return
-        }
-        // the plot: as a picture or as the places of the trees, chosen in the panel
         let formats = NSPopUpButton(frame: .zero, pullsDown: false)
         for format in PlotFormat.allCases {
             formats.addItem(withTitle: format.title)

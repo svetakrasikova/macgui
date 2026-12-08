@@ -25,6 +25,7 @@ enum ToolType: String, CaseIterable {
     case treesetsummary
     case treesetdiagnose
     case treecompare
+    case mds
     case numberset
     case numbersetsummary
     case numbersetdiagnose
@@ -76,6 +77,8 @@ extension CanvasViewController {
             return TreeSetDiagnose(frameOnCanvas: frame, analysis: analysis)
         case .treecompare:
             return CompareTrees(frameOnCanvas: frame, analysis: analysis)
+        case .mds:
+            return MDSTool(frameOnCanvas: frame, analysis: analysis)
         }
     }
 }
@@ -124,6 +127,8 @@ extension ToolType {
             return "Tree Set Diagnostic Tool"
         case .treecompare:
             return "Compare Trees Tool"
+        case .mds:
+            return "MDS Tool"
             
         }
     }

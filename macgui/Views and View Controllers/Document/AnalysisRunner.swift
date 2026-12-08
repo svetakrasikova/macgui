@@ -43,6 +43,8 @@ extension ToolObject {
             return tool.connectionProblems
         case let tool as CompareTrees:
             return tool.connectionProblems
+        case let tool as MDSTool:
+            return tool.connectionProblems
         case is Align, is Parsimony, is Bootstrap, is Concatenate:
             // these produce their output when the analysis is run
             let connectable = self as! Connectable

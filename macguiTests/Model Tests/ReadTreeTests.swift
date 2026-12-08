@@ -2458,34 +2458,47 @@ class ReadTreeTests: XCTestCase {
         let compare = CompareTrees(frameOnCanvas: frame, analysis: analysis)
         analysis.tools = [reader, compare]
         analysis.arrows.append(try XCTUnwrap(Connection(to: compare, from: reader, type: .treedata)))
-        let window = CompareTreesWindowController(tool: compare)
+        XCTAssertEqual(compare.outlets.map { $0.type }, [.treeDistances], "the distances leave by an outlet of their own")
+        let mds = MDSTool(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools.append(mds)
+        XCTAssertEqual(mds.descriptiveName, "MDS Tool")
+        XCTAssertNotNil(NSImage(named: mds.name))
+        XCTAssertEqual(mds.inlets.map { $0.type }, [.treeDistances])
+        XCTAssertEqual(mds.unresolvedReasons, ["No Compare Trees tool is connected to its inlet."])
+        XCTAssertFalse(mds.hasDistances)
+        let unjoined = MDSWindowController(tool: mds)
+        XCTAssertEqual(unjoined.headlineLabel.stringValue, MDSWindowController.noSource)
+        XCTAssertFalse(unjoined.copyButton.isEnabled)
+        unjoined.close()
+        analysis.arrows.append(try XCTUnwrap(Connection(to: mds, from: compare, type: .treeDistances)))
+        XCTAssertEqual(mds.unresolvedReasons, [])
+        XCTAssertTrue(mds.hasDistances)
+        XCTAssertEqual(compare.outlets.map { $0.type }, [.treeDistances, .treeDistances], "another MDS Tool can be joined")
+        let window = MDSWindowController(tool: mds)
         defer { window.close() }
-        XCTAssertTrue(window.plotView.isHidden)
-        window.viewSwitch.selectedSegment = 1
-        window.settingChanged(nil)
-        XCTAssertTrue(compare.showsPlot)
-        XCTAssertFalse(window.plotView.isHidden)
-        XCTAssertEqual(window.table.enclosingScrollView?.isHidden, true)
+        XCTAssertEqual(window.headlineLabel.stringValue, "3 trees, placed by their Robinson–Foulds distances.")
+        XCTAssertEqual(window.differenceLabel.stringValue, MDSWindowController.selectTwo)
         XCTAssertEqual(window.space.trees, [0, 1, 2])
         XCTAssertEqual(window.plotView.sources, ["Read Tree", "Read Tree", "Read Tree"])
         window.plotView.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
         XCTAssertEqual(window.plotView.places.count, 3)
         XCTAssertEqual(window.plotView.tree(at: window.plotView.places[2]), 2)
         window.plotView.onClick?(2, false)
+        XCTAssertEqual(window.differenceLabel.stringValue, "3  Read Tree, tree 3")
         window.plotView.onClick?(0, true)
-        XCTAssertEqual(window.table.selectedRowIndexes, IndexSet([0, 2]))
-        window.tableViewSelectionDidChange(Notification(name: NSTableView.selectionDidChangeNotification))
+        XCTAssertEqual(window.selected, [2, 0])
         XCTAssertEqual(window.plotView.selected, IndexSet([0, 2]))
+        XCTAssertEqual(window.differenceLabel.stringValue, "Distance 6. " + compare.compare().disagreement(0, 2))
+        // the plot follows the kind of distance of the Compare Trees tool
+        compare.measure = .pathDifference
+        window.reload()
+        XCTAssertEqual(window.headlineLabel.stringValue, "3 trees, placed by their Path difference distances.")
+        compare.measure = .robinsonFoulds
         let image = try XCTUnwrap(window.plotView.bitmapImageRepForCachingDisplay(in: window.plotView.bounds))
         window.plotView.cacheDisplay(in: window.plotView.bounds, to: image)        // (it draws without failing)
 
         // saved and read again
-        let data = try NSKeyedArchiver.archivedData(withRootObject: compare, requiringSecureCoding: false)
-        let unarchiver = try NSKeyedUnarchiver(forReadingFrom: data)
-        unarchiver.requiresSecureCoding = false
-        let read = try XCTUnwrap(unarchiver.decodeObject(forKey: NSKeyedArchiveRootObjectKey) as? CompareTrees)
-        keptAnalyses.append(read.analysis)
-        XCTAssertTrue(read.showsPlot)
+        for type in [HelpTopics.ofTools[.mds], HelpTopics.ofTools[.treecompare]] { XCTAssertNotNil(type) }
     }
 
     /// Many trees are placed as well as few; the non-metric scaling keeps the order of the distances;
@@ -2546,18 +2559,20 @@ class ReadTreeTests: XCTestCase {
         XCTAssertEqual(compare.compare().distances[0][2], 6)
         XCTAssertEqual(compare.compare().distances[0][1], 2)
 
-        let window = CompareTreesWindowController(tool: compare)
+        let mds = MDSTool(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools.append(mds)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: mds, from: compare, type: .treeDistances)))
+        let window = MDSWindowController(tool: mds)
         defer { window.close() }
-        XCTAssertTrue(window.scalingPopUp.isHidden, "the scaling belongs to the plot")
-        window.viewSwitch.selectedSegment = 1
-        window.settingChanged(nil)
-        XCTAssertFalse(window.scalingPopUp.isHidden)
+        XCTAssertEqual(window.scalingPopUp.itemTitles, ["Classical", "Non-metric"])
+        XCTAssertNil(window.space.stress)
         XCTAssertEqual(window.space.trees.count, 240)
         XCTAssertEqual(Set(window.space.points.map { "\(Int(($0.x * 1000).rounded())) \(Int(($0.y * 1000).rounded()))" }).count, 3, "the same trees are at the same place")
         window.scalingPopUp.selectItem(withTag: TreeScaling.nonMetric.rawValue)
         window.settingChanged(nil)
-        XCTAssertEqual(compare.scaling, .nonMetric)
+        XCTAssertEqual(mds.scaling, .nonMetric)
         XCTAssertNotNil(window.space.stress)
+        XCTAssertEqual(mds.plot().space.points, window.space.points, "the trees are not placed again while nothing changes")
 
         // the plot as it is saved and copied
         window.plotView.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
@@ -2568,17 +2583,18 @@ class ReadTreeTests: XCTestCase {
         let places = try XCTUnwrap(String(data: try XCTUnwrap(window.plotData(as: .places)), encoding: .utf8))
         XCTAssertTrue(places.hasPrefix("Tree\tTool\tAxis 1\tAxis 2\nRead Tree, tree 1\tRead Tree\t"), String(places.prefix(80)))
         XCTAssertEqual(places.split(separator: "\n").count, 241)
-        window.copyComparison(nil)
+        window.copyPlot(nil)
         XCTAssertEqual(NSPasteboard.general.string(forType: .string), places)
         XCTAssertNotNil(NSPasteboard.general.data(forType: .pdf))
 
         // saved and read again
-        let data = try NSKeyedArchiver.archivedData(withRootObject: compare, requiringSecureCoding: false)
+        let data = try NSKeyedArchiver.archivedData(withRootObject: mds, requiringSecureCoding: false)
         let unarchiver = try NSKeyedUnarchiver(forReadingFrom: data)
         unarchiver.requiresSecureCoding = false
-        let read = try XCTUnwrap(unarchiver.decodeObject(forKey: NSKeyedArchiveRootObjectKey) as? CompareTrees)
+        let read = try XCTUnwrap(unarchiver.decodeObject(forKey: NSKeyedArchiveRootObjectKey) as? MDSTool)
         keptAnalyses.append(read.analysis)
         XCTAssertEqual(read.scaling, .nonMetric)
+        XCTAssertEqual(read.inlets.map { $0.type }, [.treeDistances])
     }
 
     /// The tool compares the trees of every tool joined to its inlet, and is saved with its settings.

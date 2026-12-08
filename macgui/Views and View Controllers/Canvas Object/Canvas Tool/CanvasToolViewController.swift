@@ -238,6 +238,16 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
         return _compareTreesWindowController
     }
 
+    private var _mdsWindowController: MDSWindowController? = nil
+
+    /// The window of an MDS Tool: the plot of the trees.
+    var mdsWindowController: MDSWindowController? {
+        if _mdsWindowController == nil, let mds = self.tool as? MDSTool {
+            _mdsWindowController = MDSWindowController(tool: mds)
+        }
+        return _mdsWindowController
+    }
+
     /// The window that shows the consensus tree of a Tree Set Summary tool.
     private(set) var consensusWindowController: TreeCloseUpWindowController?
     
@@ -561,6 +571,8 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
             return diagnose.hasSamples
         case let compare as CompareTrees:
             return compare.hasTrees
+        case let mds as MDSTool:
+            return mds.hasDistances
         case let taxa as ReadTaxa:
             return !taxa.taxa.isEmpty
         case let paup as Parsimony where paup.task == .distanceMatrix:
@@ -771,6 +783,9 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
                 case .treecompare?:
                     // (the settings of the tool are in its window, above the distances)
                     compareTreesWindowController?.showWindow(self)
+                case .mds?:
+                    // (the settings of the tool are in its window, above the plot)
+                    mdsWindowController?.showWindow(self)
                 case .simulate?:
                     (tool as? Simulate)?.editSettings(in: view.window)
                 default:
@@ -808,6 +823,10 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
         }
         if self.tool is CompareTrees {
             compareTreesWindowController?.showWindow(self)
+            return
+        }
+        if self.tool is MDSTool {
+            mdsWindowController?.showWindow(self)
             return
         }
         if let paup = self.tool as? Parsimony, paup.task == .distanceMatrix {

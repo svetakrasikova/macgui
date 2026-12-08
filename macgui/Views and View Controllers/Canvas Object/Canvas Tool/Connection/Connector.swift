@@ -39,6 +39,7 @@ class Connector: NSObject, NSCoding {
         case .unalignedData: return ("unaligned sequences", "blue")
         case .treedata: return ("trees", "red")
         case .paupDistances: return ("a distance matrix", "yellow")
+        case .treeDistances: return ("the distances between trees", "olive")
         case .paupSession: return ("the criterion and its settings, with the trees and the estimates PAUP* holds", "indigo")
         case .purple: return ("the model", "purple")
         case .magenta: return ("sampled parameters", "magenta")
@@ -68,6 +69,7 @@ class Connector: NSObject, NSCoding {
         case .orange: return NSColor.orange
         case .treedata: return NSColor.red
         case .paupDistances: return NSColor.systemYellow
+        case .treeDistances: return NSColor(calibratedRed: 0.55, green: 0.55, blue: 0.05, alpha: 1)
         case .paupSession: return NSColor.systemIndigo
         case .magenta: return NSColor.magenta
         case .purple: return NSColor.purple
@@ -103,6 +105,8 @@ enum ConnectorType: String {
     case paupSession = "yellow"
     /// From a Distance Matrix tool to a tool that works on distances: the distance matrix.
     case paupDistances = "distances"
+    /// From a Compare Trees tool to an MDS Tool: the distances between the trees.
+    case treeDistances
     case generic = "clear"
 }
 

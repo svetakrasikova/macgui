@@ -39,7 +39,7 @@ class Connectable: ToolObject {
 
     /// What can be given to several tools at once: an alignment, and a distance matrix. A tool
     /// that gives one always has a free outlet for it, so that another tool can be joined.
-    static let sharedOutletTypes: [ConnectorType] = [.alignedData, .paupDistances]
+    static let sharedOutletTypes: [ConnectorType] = [.alignedData, .paupDistances, .treeDistances]
 
     /// Keep one outlet of the type free, and no more than one: a new one is added when the
     /// last is taken, and one is removed when an arrow is.

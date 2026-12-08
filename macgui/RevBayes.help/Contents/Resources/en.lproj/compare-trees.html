@@ -5,7 +5,7 @@
 <title>Compare Trees Tool</title>
 <meta name="robots" content="index, anchors">
 <meta name="description" content="The Compare Trees Tool measures how different trees are from one another.">
-<meta name="keywords" content="compare trees, tree distance, Robinson-Foulds, RF distance, symmetric difference, topology, partition metric, weighted Robinson-Foulds, branch score, Kuhner-Felsenstein, quartet distance, matching split, clustering information, path difference, plot, tree space, multidimensional scaling, MDS, principal coordinates, non-metric, NMDS, stress, export plot">
+<meta name="keywords" content="compare trees, tree distance, Robinson-Foulds, RF distance, symmetric difference, topology, partition metric, weighted Robinson-Foulds, branch score, Kuhner-Felsenstein, quartet distance, matching split, clustering information, path difference">
 <link rel="stylesheet" href="help.css">
 </head>
 <body>
@@ -21,18 +21,8 @@
 <p>To see where two trees differ, select the two trees in the table. (Hold down the Command key when you click the second tree.) The groups of taxa that are in one tree but not in the other are listed under the table.</p>
 <p>Press <b>Copy</b> to copy the table, or <b>Export</b> to save it as a text file with tabs between the columns.</p>
 
-<h2>The plot</h2>
-<p>Press <b>Plot</b> at the top right of the window to see the trees as points instead of the table. Each tree is one point. The points are placed so that the distance between two points is as close as possible to the distance between the two trees. Trees that are similar are therefore close together, and groups of similar trees show up as clusters of points. Press <b>Table</b> to go back to the table.</p>
-<p>The distances between many trees cannot be shown exactly on a flat surface, so the plot is an approximation. Choose how the points are placed from the <b>Scaling</b> menu, which is shown next to the <b>Plot</b> button.</p>
-<dl>
-<dt>Classical</dt>
-<dd>Classical multidimensional scaling, which is also called principal coordinates analysis. The distances between the points are made as close as possible to the distances between the trees. The percentage next to the name of each axis tells you how much of the variation in the distances lies along that axis. If the two percentages add up to much less than 100, the plot leaves out a good part of the differences between the trees, and you should not read too much into it.</dd>
-<dt>Non-metric</dt>
-<dd>Non-metric multidimensional scaling (Kruskal, 1964). Only the order of the distances is used: if two trees are farther apart than two other trees, the program tries to place their points farther apart too. The points start where the classical scaling puts them, and are moved until the fit stops improving. The <b>stress</b> is written under the plot. A stress of 0 means that the order of the distances in the plot is exactly the order of the distances between the trees. As a rough guide, a stress below 0.1 is a good fit and a stress above 0.2 is a poor one. Two trees that are at the same distance as two other trees are asked to be at the same distance in the plot. Non-metric scaling often shows clusters of trees more clearly than classical scaling when the distance has many equal values, as the Robinson&ndash;Foulds distance does. It takes longer for many trees.</dd>
-</dl>
-<p>The points are coloured by the tool that the trees came from, and the tools are listed at the top of the plot when there is more than one. Rest the pointer on a point to see which tree it is. Click a point to select the tree, and hold down the Command key to select a second one. The groups in which the two selected trees differ are listed under the plot, as they are for the table.</p>
-<p>When the plot is shown, <b>Copy</b> copies the plot as a picture, together with the positions of the points as text. <b>Export</b> saves the plot as a PDF or PNG picture, or saves the positions of the points as a text file with tabs between the columns. Choose which from the <b>Save as</b> menu in the panel.</p>
-<p>The plot changes when you choose another distance. It needs at least three trees. (Remember that a tree which has no distance to the others, because it has different taxa or no branch lengths, is not in the plot.)</p>
+<h2>Plotting the trees</h2>
+<p>The tool has an olive outlet that carries the distances. Connect it to the olive inlet of an <a href="mds.html">MDS Tool</a> to see the trees as points on a plot, in which similar trees are close together. You can connect several MDS Tools to the one Compare Trees tool.</p>
 
 <h2>The distances</h2>
 <dl>

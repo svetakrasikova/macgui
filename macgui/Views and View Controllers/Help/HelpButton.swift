@@ -166,6 +166,7 @@ enum HelpTopics {
         "NumberSetSummaryWindowController": ("number-set-summary", .strip),
         "DiagnosisWindowController": ("diagnose", .strip),
         "CompareTreesWindowController": ("compare-trees", .strip),
+        "MDSWindowController": ("mds", .strip),
         "ParameterDistributionWindowController": ("parameter-plots", .strip),
         "SamplePlotWindowController": ("parameter-plots", .strip),
         "JointPlotWindowController": ("parameter-plots", .strip),
@@ -208,7 +209,7 @@ enum HelpTopics {
         .align: "align", .concatenate: "concatenate", .bootstrap: "bootstrap", .model: "model-tool",
         .simulate: "simulate", .treeset: "tree-set", .parsimony: "parsimony", .loop: "loop", .mcmc: "mcmc-tool",
         .numberset: "number-set", .numbersetsummary: "number-set-summary", .treesetsummary: "tree-set-summary",
-        .numbersetdiagnose: "diagnose", .treesetdiagnose: "diagnose", .treecompare: "compare-trees",
+        .numbersetdiagnose: "diagnose", .treesetdiagnose: "diagnose", .treecompare: "compare-trees", .mds: "mds",
     ]
 
     static func anchor(of tool: ToolObject?) -> String? {

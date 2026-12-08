@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MDS Tool</title>
+<meta name="robots" content="index, anchors">
+<meta name="description" content="The MDS Tool plots trees as points, so that similar trees are close together.">
+<meta name="keywords" content="MDS, multidimensional scaling, tree space, plot of trees, principal coordinates, PCoA, non-metric, NMDS, stress, Kruskal, tree distances, islands of trees, export plot">
+<link rel="stylesheet" href="help.css">
+</head>
+<body>
+<a name="mds"></a>
+<div class="nav"><a href="index.html">RevBayes Help</a> &rsaquo; MDS Tool</div>
+<h1>MDS Tool</h1>
+<p class="lead">This tool shows trees as points on a plot. Trees that are similar are close together, and groups of similar trees show up as clusters of points. For example, you can see whether two MCMC runs sampled the same trees, or where the maximum likelihood tree lies among the trees of a posterior sample.</p>
+<p>The tool plots the distances that a <a href="compare-trees.html">Compare Trees Tool</a> works out. Connect the trees to the red inlet of a Compare Trees tool, and connect the olive outlet of that tool to the olive inlet of the MDS Tool. Press the <b>i</b> button or the magnifying glass on the MDS Tool to open its window. The tool does not need PAUP* or RevBayes.</p>
+<p>The kind of distance is chosen in the window of the Compare Trees tool, not here. The plot changes when you choose another distance there. You can connect several MDS Tools to one Compare Trees tool, for example to see the two kinds of scaling next to each other.</p>
+
+<h2>The plot</h2>
+<p>Each tree is one point. The points are placed so that the distance between two points is as close as possible to the distance between the two trees. This is called multidimensional scaling (MDS). The two axes have the same scale.</p>
+<p>The points are coloured by the tool that the trees came from, and the tools are listed at the top of the plot when there is more than one. Rest the pointer on a point to see which tree it is.</p>
+<p>Click a point to select the tree. Its name is written under the plot. Hold down the Command key and click a second point to select two trees. The distance between the two trees, and the groups of taxa that are in one of them but not in the other, are then listed under the plot.</p>
+
+<h2>The scaling</h2>
+<p>The distances between many trees cannot be shown exactly on a flat surface, so the plot is an approximation. Choose how the points are placed from the <b>Scaling</b> menu at the top of the window.</p>
+<dl>
+<dt>Classical</dt>
+<dd>Classical multidimensional scaling, which is also called principal coordinates analysis. The distances between the points are made as close as possible to the distances between the trees. The percentage next to the name of each axis tells you how much of the variation in the distances lies along that axis. If the two percentages add up to much less than 100, the plot leaves out a good part of the differences between the trees, and you should not read too much into it.</dd>
+<dt>Non-metric</dt>
+<dd>Non-metric multidimensional scaling (Kruskal, 1964). Only the order of the distances is used: if two trees are farther apart than two other trees, the program tries to place their points farther apart too. The points start where the classical scaling puts them, and are moved until the fit stops improving. The <b>stress</b> is written under the plot. A stress of 0 means that the order of the distances in the plot is exactly the order of the distances between the trees. As a rough guide, a stress below 0.1 is a good fit and a stress above 0.2 is a poor one. Two trees that are at the same distance as two other trees are asked to be at the same distance in the plot. Non-metric scaling often shows clusters of trees more clearly than classical scaling when the distance has many equal values, as the Robinson&ndash;Foulds distance does. It takes longer for many trees.</dd>
+</dl>
+
+<h2>Copying and saving the plot</h2>
+<p>Press <b>Copy</b> to copy the plot as a picture, together with the positions of the points as text. Press <b>Export</b> to save the plot as a PDF or PNG picture, or to save the positions of the points as a text file with tabs between the columns. Choose which from the <b>Save as</b> menu in the panel.</p>
+
+<h2>Things to remember</h2>
+<ul>
+<li>The plot needs at least three trees.</li>
+<li>A tree that has no distance to the others is not in the plot. This happens when the tree has different taxa, or when it has no branch lengths and the distance uses them. The window tells you how many trees were left out.</li>
+<li>If the Compare Trees tool cannot work out the distance you chose, because there are too many trees or taxa, there is nothing to plot. Choose another distance in the Compare Trees tool.</li>
+<li>The trees are not placed again while the trees, the distance and the scaling stay the same, so opening the window a second time is quick.</li>
+</ul>
+</body>
+</html>
