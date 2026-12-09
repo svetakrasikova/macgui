@@ -77,7 +77,9 @@ class MCMC: DataTool {
     }
     static let defaultHeatStep = 0.2
     /// (each chain is as much work as a run)
-    static let mostChains = 16
+    static let mostChains = 100
+    /// The most runs.
+    static let mostRuns = 100
 
     /// Every how many generations two chains are asked to swap places.
     dynamic var swapEvery: Int = MCMC.defaultSwapEvery {
@@ -476,7 +478,7 @@ class MCMC: DataTool {
         if let value = settings.generations, value > 0 { generations = value }
         if let value = settings.burnin, value >= 0 { burnin = value }
         if let value = settings.tuningInterval, value > 0 { tuningInterval = value }
-        if let value = settings.runs, value >= 1 { runs = value }
+        if let value = settings.runs, value >= 1 { runs = min(value, MCMC.mostRuns) }
         if let value = settings.chains, value >= 1 { chains = min(value, MCMC.mostChains) }
         if let value = settings.heatStep, value >= 0 { heatStep = value }
         if let value = settings.swapEvery, value >= 1 { swapEvery = value }
@@ -561,10 +563,10 @@ class MCMC: DataTool {
         if aDecoder.containsValue(forKey: Key.generations.rawValue) {
             generations = aDecoder.decodeInteger(forKey: Key.generations.rawValue)
             burnin = aDecoder.decodeInteger(forKey: Key.burnin.rawValue)
-            runs = aDecoder.decodeInteger(forKey: Key.runs.rawValue)
+            runs = min(max(aDecoder.decodeInteger(forKey: Key.runs.rawValue), 1), MCMC.mostRuns)
             tuningInterval = aDecoder.decodeInteger(forKey: "tuningInterval")
             if aDecoder.containsValue(forKey: "chains") {
-                chains = max(aDecoder.decodeInteger(forKey: "chains"), 1)
+                chains = min(max(aDecoder.decodeInteger(forKey: "chains"), 1), MCMC.mostChains)
                 heatStep = aDecoder.decodeDouble(forKey: "heatStep")
                 swapEvery = max(aDecoder.decodeInteger(forKey: "swapEvery"), 1)
             }
@@ -1705,7 +1707,7 @@ class MCMC: DataTool {
         guard let model = self.model else { return ["No Model Tool is connected to its inlet."] }
         var problems: [String] = []
         if generations < 1 { problems.append("The number of generations must be at least 1.") }
-        if runs < 1 { problems.append("The number of runs must be at least 1.") }
+        if runs < 1 || runs > MCMC.mostRuns { problems.append("The number of runs must be from 1 to \(MCMC.mostRuns).") }
         if !DataMatrix.revBayesReadsAlleleCounts, model.dataMatrices.contains(where: { $0.isAlleleCounts }) {
             problems.append("The model takes a file of allele counts. The RevBayes this application is built with stops when it reads one (readPoMoCountFile), so the analysis cannot be run here. The script can still be shown and saved.")
         }

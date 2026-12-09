@@ -652,10 +652,38 @@ class MCMCToolTests: XCTestCase {
         let heatField = try XCTUnwrap(all.first { $0.toolTip?.hasPrefix("How much hotter each chain is") ?? false })
         XCTAssertEqual(chainsField.integerValue, 3)
         XCTAssertTrue(heatField.isEnabled)
+        // the heat step can be typed a key at a time: the decimal point stays while it is typed
+        XCTAssertTrue(try XCTUnwrap(windowController.window).makeFirstResponder(heatField))
+        let editor = try XCTUnwrap(heatField.currentEditor())
+        for (typed, taken) in [("0", 0.1), ("0.", 0.1), ("0.3", 0.3), ("0.35", 0.35), ("", 0.35), ("2", 2.0), ("0.3", 0.3)] {
+            editor.string = typed
+            NotificationCenter.default.post(name: NSControl.textDidChangeNotification, object: heatField)
+            XCTAssertEqual(editor.string, typed, "what is typed is left as it is")
+            XCTAssertEqual(mcmc.heatStep, taken, typed)
+        }
+        windowController.commitSettings()
+        XCTAssertEqual(heatField.doubleValue, 0.3)
+        mcmc.heatStep = 0.1
         chainsField.stringValue = "1"
         NotificationCenter.default.post(name: NSControl.textDidChangeNotification, object: chainsField)
         XCTAssertEqual(mcmc.chains, 1, "what is typed reaches the tool at once")
         XCTAssertFalse(heatField.isEnabled)
+        // no chains and no runs cannot be asked for, nor more than the most: the field is put right as it is typed
+        let runsField = try XCTUnwrap(all.first { $0.toolTip?.hasPrefix("The number of independent runs") ?? false })
+        let runsBefore = mcmc.runs
+        for (field, most) in [(chainsField, MCMC.mostChains), (runsField, MCMC.mostRuns)] {
+            XCTAssertEqual(most, 100)
+            for (typed, taken) in [("0", 1), ("100", 100), ("101", 100), ("7", 7)] {
+                field.stringValue = typed
+                NotificationCenter.default.post(name: NSControl.textDidChangeNotification, object: field)
+                XCTAssertEqual(field.integerValue, taken, typed)
+                XCTAssertEqual(field === chainsField ? mcmc.chains : mcmc.runs, taken, typed)
+            }
+        }
+        runsField.stringValue = String(runsBefore)
+        NotificationCenter.default.post(name: NSControl.textDidChangeNotification, object: runsField)
+        chainsField.stringValue = "1"
+        NotificationCenter.default.post(name: NSControl.textDidChangeNotification, object: chainsField)
 
         // and a script that asks for heated chains is taken up
         let settings = RevAnalysisSettings()
@@ -963,7 +991,7 @@ class MCMCToolTests: XCTestCase {
         func fields(in view: NSView) -> [NSTextField] {
             return view.subviews.flatMap { ($0 as? NSTextField).map { [$0] } ?? fields(in: $0) }
         }
-        let runsField = try XCTUnwrap(fields(in: try XCTUnwrap(windowController.window?.contentView)).first { $0.toolTip == "The number of independent chains." })
+        let runsField = try XCTUnwrap(fields(in: try XCTUnwrap(windowController.window?.contentView)).first { $0.toolTip?.hasPrefix("The number of independent runs") ?? false })
         XCTAssertEqual(mcmc.runs, 1)
         runsField.stringValue = "3"
         NotificationCenter.default.post(name: NSControl.textDidChangeNotification, object: runsField)

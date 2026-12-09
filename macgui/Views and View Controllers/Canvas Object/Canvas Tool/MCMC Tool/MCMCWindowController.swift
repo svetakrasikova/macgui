@@ -135,12 +135,12 @@ class MCMCWindowController: NSWindowController {
         stopPSRFField.toolTip = "Stop the chain once the potential scale reduction factor of every parameter, between the runs, has fallen to this: 1.01, say (RevBayes' srGelmanRubin). It takes two runs or more. Leave it empty for no such rule."
         stopMinutesField.toolTip = "Stop the chain after this many minutes of sampling, whether or not it has converged (RevBayes' srMaxTime). Leave it empty for no limit."
         checkEveryField.toolTip = "Every how many generations RevBayes looks whether the chain has converged, which means reading all it has sampled so far. It is rounded up to a whole number of samples."
-        chainsField.toolTip = "The chains in each run. With more than one, the run is Metropolis-coupled (mcmcmc): the first chain samples the posterior and is the one recorded; the others sample a flattened (heated) copy of it and swap places with it now and then, which helps it across valleys. Each chain is as much work as a run."
+        chainsField.toolTip = "The chains in each run. With more than one, the run is Metropolis-coupled (mcmcmc): the first chain samples the posterior and is the one recorded; the others sample a flattened (heated) copy of it and swap places with it now and then, which helps it across valleys. Each chain is as much work as a run. From 1 to \(MCMC.mostChains)."
         heatStepField.toolTip = "How much hotter each chain is than the one before it (deltaHeat): chain i has heat 1 / (1 + step \u{00D7} (i \u{2212} 1)). Used with more than one chain in a run."
         swapEveryField.toolTip = "Every how many generations two chains are asked to swap places. Used with more than one chain in a run."
         generationsField.toolTip = "The length of the chain."
         burninField.toolTip = "Generations run before sampling starts, during which the moves are tuned."
-        runsField.toolTip = "The number of independent chains."
+        runsField.toolTip = "The number of independent runs of the chain, from 1 to \(MCMC.mostRuns)."
         tuningField.formatter = formatter
         tuningField.alignment = .right
         tuningField.target = self
@@ -849,14 +849,19 @@ class MCMCWindowController: NSWindowController {
         guard !tool.isRunning else { return }
         let generations = max(generationsField.integerValue, 1)
         let burnin = max(burninField.integerValue, 0)
-        let runs = min(max(runsField.integerValue, 1), 16)
+        let runs = min(max(runsField.integerValue, 1), MCMC.mostRuns)
         if tool.generations != generations { tool.generations = generations }
         if tool.burnin != burnin { tool.burnin = burnin }
         if tool.runs != runs { tool.runs = runs }
         let chains = min(max(chainsField.integerValue, 1), MCMC.mostChains)
         if tool.chains != chains { tool.chains = chains }
-        let step = heatStepField.doubleValue > 0 ? heatStepField.doubleValue : MCMC.defaultHeatStep
-        if tool.heatStep != step { tool.heatStep = step }
+        // The heat step is read from the text itself. Asking the field for its number while it is
+        // being edited makes the field write the number back, which takes away a decimal point that
+        // has just been typed ("0." becomes "0"). What is not yet a number above 0 is left alone.
+        let stepText = (heatStepField.currentEditor()?.string ?? heatStepField.stringValue).trimmingCharacters(in: .whitespaces)
+        if let step = Double(stepText.replacingOccurrences(of: ",", with: ".")), step > 0, step.isFinite {
+            if tool.heatStep != step { tool.heatStep = step }
+        }
         let swap = max(swapEveryField.integerValue, 1)
         if tool.swapEvery != swap { tool.swapEvery = swap }
         // (the heat and the swaps are of a run with several chains)
@@ -969,6 +974,20 @@ extension MCMCWindowController: NSTextFieldDelegate {
         let typed = (field.currentEditor()?.string ?? field.stringValue).trimmingCharacters(in: .whitespaces)
         if typed.isEmpty && field !== tuningField && ![stopESSField, stopPSRFField, stopMinutesField, checkpointField].contains(field) { return }
         takeSettings()
+        // the runs and the chains in a run are from 1 to the most there may be: a number outside that is put right as it is typed
+        if field === runsField, Int(typed) != tool.runs { show(tool.runs, in: field) }
+        if field === chainsField, Int(typed) != tool.chains { show(tool.chains, in: field) }
+    }
+
+    /// Put a number in a field, also while the field is being edited.
+    private func show(_ value: Int, in field: NSTextField) {
+        guard !tool.isRunning else { return }
+        if let editor = field.currentEditor() {
+            editor.string = String(value)
+            editor.selectedRange = NSRange(location: editor.string.count, length: 0)
+        } else {
+            field.integerValue = value
+        }
     }
 }
 
