@@ -879,6 +879,35 @@ class ReadTreeTests: XCTestCase {
         XCTAssertFalse(search.trees.isEmpty)
     }
 
+    /// A neighbor-joining tree comes with the branch lengths of neighbor joining (not those of
+    /// parsimony, the criterion PAUP* starts with): a model can start its chain from them.
+    func testANeighborJoiningTreeHasItsBranchLengths() throws {
+        try XCTSkipUnless(PaupLocation.isAvailable, "PAUP* has not been chosen in Settings.")
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let data = ReadData(frameOnCanvas: frame, analysis: analysis)
+        let joining = Parsimony.combined(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [data, joining]
+        data.alignedDataMatrices = try data.readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: joining, from: data, type: .alignedData)))
+        joining.alignedDataMatrices = data.alignedDataMatrices
+        joining.options.searchMethod = PaupOptions.SearchMethod.neighborJoining.rawValue
+        let done = expectation(description: "PAUP* has made the tree")
+        try joining.runSession { succeeded in
+            XCTAssertTrue(succeeded)
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 60)
+        XCTAssertEqual(joining.trees.count, 1)
+        let tree = try XCTUnwrap(joining.trees.first)
+        let lengths = tree.tSequence.filter { $0 !== tree.root }.map { $0.branchLength }
+        XCTAssertGreaterThan(lengths.count, 3)
+        // (the lengths are distances, in changes for each site: far less than 1 a branch, where those of parsimony are whole numbers of changes)
+        XCTAssertTrue(lengths.contains { $0 > 0 }, "\(lengths)")
+        XCTAssertTrue(lengths.allSatisfy { $0 < 1 }, "\(lengths)")
+        XCTAssertTrue(tree.newick.contains(":"), tree.newick)
+    }
+
     /// PAUP* that stops at a command it does not know does not wait for one to be typed: the
     /// run ends, and says it failed. The tools before the one that failed have their trees.
     func testARunEndsWhenPaupStopsAtAnError() throws {
@@ -958,10 +987,10 @@ class ReadTreeTests: XCTestCase {
         XCTAssertEqual(PaupOptions.taskTitles.count, PaupOptions.SearchMethod.score.rawValue + 1)
 
         options.searchMethod = PaupOptions.SearchMethod.neighborJoining.rawValue
-        XCTAssertEqual(options.searchMethodString(), "NJ;")
+        XCTAssertEqual(options.searchMethodString(), "NJ BrLens=yes NegBrLen=setZero;")
         XCTAssertFalse(options.isSearch)
         XCTAssertFalse(options.needsTreesInMemory)
-        XCTAssertEqual(options.taskSummary().last, "Command: NJ;")
+        XCTAssertEqual(options.taskSummary().last, "Command: NJ BrLens=yes NegBrLen=setZero;")
 
         options.searchMethod = PaupOptions.SearchMethod.stepwiseAddition.rawValue
         XCTAssertEqual(options.searchMethodString(), "Hsearch Start=stepwise AddSeq=simple Hold=1 Swap=none NReps=1;")
@@ -1866,12 +1895,14 @@ class ReadTreeTests: XCTestCase {
         XCTAssertLessThan(try place("execute "), try place("dset distance="))
         XCTAssertEqual(try place("ShowDist;"), try place("dset distance=") + 1)
         XCTAssertEqual(try place("SaveDist file="), try place("ShowDist;") + 1)
-        XCTAssertLessThan(try place("ShowDist;"), try place("NJ;"))
-        XCTAssertLessThan(try place("NJ;"), try place("dset objective="))
+        XCTAssertLessThan(try place("ShowDist;"), try place("NJ BrLens=yes NegBrLen=setZero TreeFile="))
+        XCTAssertLessThan(try place("NJ BrLens=yes NegBrLen=setZero TreeFile="), try place("dset objective="))
         XCTAssertLessThan(try place("dset objective="), try place("Hsearch "))
         XCTAssertTrue(lines[try place("Hsearch ")].contains(" Start=current"), script)
         XCTAssertEqual(lines.filter { $0.hasPrefix("set ") }.map { $0.hasSuffix("Criterion=distance;") }, [false, true], script)
-        XCTAssertEqual(lines.filter { $0.hasPrefix("Savetrees ") }.count, 2, script)
+        // the neighbor-joining tree is written by the NJ command itself, with its branch lengths; the search saves its trees
+        XCTAssertTrue(lines[try place("NJ BrLens=yes NegBrLen=setZero TreeFile=")].hasSuffix(" Replace=yes;"), script)
+        XCTAssertEqual(lines.filter { $0.hasPrefix("Savetrees ") }.count, 1, script)
         // a search scores the trees it found, so that the tool can show the score of each
         XCTAssertEqual(lines[try place("Hsearch ") + 1], "Dscores all;", script)
         XCTAssertTrue(lines[try place("Hsearch ") + 2].hasPrefix("Savetrees "), script)

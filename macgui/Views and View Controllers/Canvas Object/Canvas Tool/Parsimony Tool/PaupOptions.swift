@@ -526,7 +526,9 @@ class PaupOptions: NSObject, NSCoding {
         
         if searchMethod == SearchMethod.neighborJoining.rawValue {
 
-            str += "NJ;"
+            // (neighbor joining makes a tree with branch lengths: PAUP* is asked to give them, and
+            // to make a length that comes out below zero zero: a model cannot start from a negative length)
+            str += "NJ BrLens=yes NegBrLen=setZero;"
 
         } else if searchMethod == SearchMethod.stepwiseAddition.rawValue {
 

@@ -567,11 +567,19 @@ class RunPaup {
                 var criterion = options.criterion
                 if case .action(let inherited) = step.kind { criterion = inherited }
                 let treesInMemory = steps[..<index].contains { $0.savesTrees } || !step.givenTrees.isEmpty
-                commands.append(options.searchMethodString(treesInMemory: treesInMemory, criterion: criterion))
-                // (a search says only the score of the best tree: the trees it found are scored, so that
-                // the tool can show the score of each and, with likelihood, the estimates of the model)
-                if options.isSearch { commands.append(PaupOptions.scoresString(criterion: criterion)) }
-                commands.append("Savetrees file=\(outputFileURL.path) format=altNexus replace=yes;")
+                let method = options.searchMethodString(treesInMemory: treesInMemory, criterion: criterion)
+                if options.searchMethod == PaupOptions.SearchMethod.neighborJoining.rawValue {
+                    // Neighbor joining makes a tree with branch lengths, and a model can start from
+                    // them. The NJ command writes the tree itself, with those lengths: Savetrees
+                    // would write the lengths of the criterion in force (parsimony's, say) instead.
+                    commands.append(String(method.dropLast()) + " TreeFile=\(outputFileURL.path) Replace=yes;")
+                } else {
+                    commands.append(method)
+                    // (a search says only the score of the best tree: the trees it found are scored, so that
+                    // the tool can show the score of each and, with likelihood, the estimates of the model)
+                    if options.isSearch { commands.append(PaupOptions.scoresString(criterion: criterion)) }
+                    commands.append("Savetrees file=\(outputFileURL.path) format=altNexus replace=yes;")
+                }
             }
         }
         commands.append("quit;")
