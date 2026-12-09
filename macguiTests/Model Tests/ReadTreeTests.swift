@@ -5954,6 +5954,35 @@ class ReadTreeTests: XCTestCase {
         let q = try XCTUnwrap(script.sampledVariables.first { $0.name == "Q" })
         XCTAssertEqual(q.defaultMoves.map { $0.revName }, ["mvMPQRateMatrix"])
         XCTAssertEqual(q.defaultMoves.first?.options, "tune=TRUE, tuneModelPrior=TRUE")
+        XCTAssertTrue(script.startingTreeNotes.isEmpty, "the tree that was read has its branch lengths")
+        XCTAssertNil(model.inputTrees[0].newickWithStartingLengths)
+
+        // A tree without branch lengths (that of a parsimony search, say) is nothing a chain can
+        // start from: RevBayes finds no state with a probability. It is given lengths to start from.
+        let branches = model.inputTrees[0].tSequence.filter { $0.ancestor != nil }
+        let lengths = branches.map { $0.branchLength }
+        for branch in branches { branch.branchLength = 0 }
+        let bare = try ModelRevGenerator(model: model, dataDirectory: directory).generate()
+        XCTAssertTrue(bare.text.contains("start_tree <- readBranchLengthTrees("), bare.text)
+        XCTAssertTrue(bare.text.contains("tree.setValue(start_tree)"), bare.text)
+        XCTAssertFalse(bare.text.contains("tree.setValue(tree_1)"), bare.text)
+        XCTAssertEqual(bare.startingTreeNotes, ["The tree that tree starts from has no branch lengths. Every branch is given a length of 0.1 to start from."])
+        let given = try XCTUnwrap(model.inputTrees[0].newickWithStartingLengths)
+        XCTAssertEqual(given.mended, branches.count)
+        XCTAssertEqual(given.newick.components(separatedBy: ":0.1").count - 1, branches.count, given.newick)
+        _ = try build(model, named: "rj_no_lengths")
+
+        // one branch of length zero, among branches that have lengths: a tenth of the mean of the others
+        for (branch, length) in zip(branches, lengths) { branch.branchLength = length }
+        branches[0].branchLength = 0
+        let one = try XCTUnwrap(model.inputTrees[0].newickWithStartingLengths)
+        XCTAssertEqual(one.mended, 1)
+        XCTAssertEqual(one.length, lengths.dropFirst().reduce(0, +) / Double(lengths.count - 1) / 10, accuracy: 1e-12)
+        let mended = try ModelRevGenerator(model: model, dataDirectory: directory).generate()
+        XCTAssertEqual(mended.startingTreeNotes.count, 1)
+        XCTAssertTrue(mended.startingTreeNotes[0].hasPrefix("The tree that tree starts from has a branch with no length, or a length of zero or less. It is given a length of "), mended.startingTreeNotes[0])
+        _ = try build(model, named: "rj_one_zero")
+        branches[0].branchLength = lengths[0]
     }
 
     /// The tutorial itself, on its own data, if that is at hand.

@@ -27,6 +27,34 @@ extension Tree {
         return text(root) + ";"
     }
 
+    /// The tree as a chain can start from it, if it cannot start from the tree as it is: with a
+    /// length for every branch that has none, or one of zero or less. Nil if every branch has a
+    /// length above zero.
+    ///
+    /// A tree with no lengths at all (all the taxa at one point) has no probability under a model
+    /// of how sequences change, so RevBayes finds no state to start from; and a branch of length
+    /// zero is never moved by a proposal that multiplies its length. A tree with no lengths is
+    /// given `Tree.startingBranchLength` on every branch; in a tree that has some, a branch
+    /// without one is given a tenth of the mean of the lengths that are there.
+    var newickWithStartingLengths: (newick: String, mended: Int, length: Double)? {
+        let branches = tSequence.filter { $0.ancestor != nil }
+        func isUsable(_ length: Double) -> Bool { return length.isFinite && length > 0 }
+        let usable = branches.map { $0.branchLength }.filter(isUsable)
+        guard usable.count < branches.count else { return nil }
+        let length = usable.isEmpty ? Tree.startingBranchLength : usable.reduce(0, +) / Double(usable.count) / 10
+        func text(_ node: Node) -> String {
+            var result = node.descendants.isEmpty
+                ? TreeFileReader.plainName(node.name)
+                : "(" + node.descendants.map(text).joined(separator: ",") + ")"
+            if node.ancestor != nil { result += ":\(isUsable(node.branchLength) ? node.branchLength : length)" }
+            return result
+        }
+        return (text(root) + ";", branches.count - usable.count, length)
+    }
+
+    /// The length given to every branch of a starting tree that has no lengths.
+    static let startingBranchLength = 0.1
+
     /// A tree without a root, written so that a tip is the first thing in it: the same tree
     /// (the same branches, of the same lengths), set down from a node that has a tip beside it.
     ///

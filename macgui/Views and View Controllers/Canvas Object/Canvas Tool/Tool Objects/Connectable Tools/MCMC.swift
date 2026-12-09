@@ -727,6 +727,7 @@ class MCMC: DataTool {
         var statisticsText = ""
         var dataFiles: [(matrix: DataMatrix, url: URL)]
         var variablesWithoutMoves: [String]
+        var startingTreeNotes: [String] = []
         var hasTree: Bool
     }
 
@@ -1000,6 +1001,7 @@ class MCMC: DataTool {
                       statisticsText: statisticsLines.isEmpty ? "" : statisticsLines.joined(separator: "\n") + "\n",
                       dataFiles: modelScript.dataFiles,
                       variablesWithoutMoves: modelScript.variablesWithoutMoves,
+                      startingTreeNotes: modelScript.startingTreeNotes,
                       hasTree: modelScript.treeVariable != nil)
     }
 
@@ -1167,6 +1169,7 @@ class MCMC: DataTool {
             if !script.variablesWithoutMoves.isEmpty {
                 log += "Warning: no move is used for \(script.variablesWithoutMoves.joined(separator: ", ")), so it will keep its starting value.\n\n"
             }
+            for note in script.startingTreeNotes { log += "Note: \(note)\n\n" }
         } catch {
             log = "The analysis could not be started.\n\n\(error.localizedDescription)\n"
             completion?(.failed(error.localizedDescription))
@@ -1758,8 +1761,10 @@ class MCMC: DataTool {
         guard let model = self.model, model.isResolved, !model.awaitsTreesOfARun else { return [] }
         let variables = updateMoves()
         let without = variablesWithoutMoves(among: variables)
-        guard without.count < variables.count else { return [] }
-        return without.map { "No move is switched on for \($0), so it keeps its starting value throughout the run." }
+        // (a starting tree that is given branch lengths, because it has none of its own)
+        let treeNotes = (try? ModelRevGenerator(model: model, dataDirectory: FileManager.default.temporaryDirectory, includeMoves: false).generate())?.startingTreeNotes ?? []
+        guard without.count < variables.count else { return treeNotes }
+        return without.map { "No move is switched on for \($0), so it keeps its starting value throughout the run." } + treeNotes
     }
 
     /// What is wrong with how the states of a character are recorded, if the tree they are of is

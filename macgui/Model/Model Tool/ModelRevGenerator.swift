@@ -49,6 +49,10 @@ struct ModelRevScript {
     /// Random variables for which no move is known, so they will not be sampled.
     var variablesWithoutMoves: [String] = []
 
+    /// What the user should know about the trees the chain starts from: a tree that was given
+    /// lengths for the branches that had none.
+    var startingTreeNotes: [String] = []
+
     /// The alignments the script reads, with the file each has to be written to.
     var dataFiles: [(matrix: DataMatrix, url: URL)] = []
 
@@ -986,7 +990,25 @@ class ModelRevGenerator {
                                 }
                             }
                         } else if start.inputTreeNumber != nil {
-                            if let treeName = treeName(start, for: node) { statements.append("\(target).setValue(\(treeName))") }
+                            if let treeName = treeName(start, for: node) {
+                                // A tree with branch lengths cannot start from a tree that has none, or has a
+                                // branch of length zero or less: such a tree is given lengths first.
+                                if treeKind(for: node) == "non-clock", node.distribution?.revName != "dnUniformTopology", plates.isEmpty,
+                                   let number = start.inputTreeNumber, number >= 1, number <= model.inputTrees.count,
+                                   let mended = model.inputTrees[number - 1].newickWithStartingLengths {
+                                    let startName = "start_\(target)"
+                                    let url = dataDirectory.appendingPathComponent("\(startName).tre")
+                                    script.treeFiles.append((mended.newick, url))
+                                    statements.append("\(startName) <- readBranchLengthTrees(\(ModelRevGenerator.quoted(url.path)))[1]")
+                                    statements.append("\(target).setValue(\(startName))")
+                                    let all = mended.mended == model.inputTrees[number - 1].tSequence.filter({ $0.ancestor != nil }).count
+                                    script.startingTreeNotes.append(all
+                                        ? "The tree that \(target) starts from has no branch lengths. Every branch is given a length of \(ModelRevGenerator.number(mended.length)) to start from."
+                                        : "The tree that \(target) starts from has \(mended.mended == 1 ? "a branch" : "\(mended.mended) branches") with no length, or a length of zero or less. \(mended.mended == 1 ? "It is" : "They are") given a length of \(ModelRevGenerator.number(mended.length)) to start from.")
+                                } else {
+                                    statements.append("\(target).setValue(\(treeName))")
+                                }
+                            }
                         } else if let matrix = start.value as? DataMatrix {
                             if let dataName = dataNames[ObjectIdentifier(current(matrix))] { statements.append("\(target).setValue(\(dataName))") }
                         } else if !start.valueString.isEmpty {
