@@ -3068,7 +3068,7 @@ extension MDSTool {
         let alert = NSAlert()
         HelpButton.addHelp(to: alert, anchor: HelpTopics.anchor(of: self))
         alert.messageText = descriptiveName
-        alert.informativeText = "These settings say how the plot is made. The plot is shown by the magnifying glass on the tool; its colors and the size of its points are set in its window."
+        alert.informativeText = "These settings control how the multi-dimensional scaling (MDS) plot is constructed. You can see the plot by pressing the magnifying glass on the tool."
         let settings = MDSSettingsController(tool: self)
         alert.accessoryView = settings.view
         alert.addButton(withTitle: "OK")
