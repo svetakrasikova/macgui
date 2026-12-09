@@ -2175,7 +2175,7 @@ class MCMCToolTests: XCTestCase {
         buttons[2].isEnabled = true
         XCTAssertEqual(buttons[2].attributedTitle.attributes(at: 0, effectiveRange: nil)[.foregroundColor] as? NSColor, NSColor.labelColor)
         buttons[2].isEnabled = false
-        // the lab notebook is the first thing in the strip of tools, the size of a tool
+        // the lab notebook is the first thing in the strip of tools, as high as the two rows of tools
         let strip = try XCTUnwrap(analysisView.toolView)
         windowController.window?.layoutIfNeeded()
         analysisView.view.needsLayout = true
@@ -2183,13 +2183,24 @@ class MCMCToolTests: XCTestCase {
         analysisView.layOutToolStrip()
         XCTAssertTrue(notebook.isDescendant(of: strip))
         XCTAssertFalse(notebook.isDescendant(of: bar))
-        XCTAssertEqual(notebook.frame.size, NSSize(width: 64, height: 64))
+        XCTAssertEqual(notebook.frame.size, NSSize(width: 136, height: 136))
         XCTAssertEqual(AnalysisViewController.toolIconSize, 64)
-        let firstTool = try XCTUnwrap(strip.layoutAttributesForItem(at: IndexPath(item: 0, section: 0))?.frame)
-        XCTAssertEqual(firstTool.size, notebook.frame.size)
+        func place(_ item: Int) throws -> NSRect { return try XCTUnwrap(strip.layoutAttributesForItem(at: IndexPath(item: item, section: 0))?.frame) }
+        let firstTool = try place(0), under = try place(1), next = try place(2)
+        XCTAssertEqual(firstTool.size, NSSize(width: 64, height: 64))
         XCTAssertGreaterThan(firstTool.minX, notebook.frame.maxX, "the tools follow the notebook")
-        XCTAssertEqual(firstTool.midY, notebook.frame.midY, accuracy: 1, "in one row with it")
-        XCTAssertEqual(try XCTUnwrap(strip.enclosingScrollView).frame.height, 84, accuracy: 0.5)
+        // two rows of tools, and the notebook as high as the two
+        XCTAssertEqual(under.minX, firstTool.minX, accuracy: 0.5)
+        XCTAssertEqual(abs(under.midY - firstTool.midY), 72, accuracy: 0.5)
+        XCTAssertEqual(next.midY, firstTool.midY, accuracy: 0.5)
+        XCTAssertGreaterThan(next.minX, firstTool.maxX)
+        XCTAssertEqual(min(firstTool.minY, under.minY), notebook.frame.minY, accuracy: 1)
+        XCTAssertEqual(max(firstTool.maxY, under.maxY), notebook.frame.maxY, accuracy: 1)
+        XCTAssertEqual(try XCTUnwrap(strip.enclosingScrollView).frame.height, 156, accuracy: 0.5)
+        // the tools read along the rows: the first half in the first row, the rest in the second
+        let all = ToolType.allCases, columns = (all.count + 1) / 2
+        XCTAssertEqual((0..<all.count).filter { $0 % 2 == 0 }.map { analysisView.tool(atPlace: $0) }, Array(all.prefix(columns)))
+        XCTAssertEqual((0..<all.count).filter { $0 % 2 == 1 }.map { analysisView.tool(atPlace: $0) }, Array(all.dropFirst(columns)))
         let controls: [NSView] = buttons + [zoom]
         let controlFrames = controls.map { $0.convert($0.bounds, to: nil) }
         for (index, frame) in controlFrames.enumerated() {
@@ -2227,15 +2238,15 @@ class MCMCToolTests: XCTestCase {
             }
         }
 
-        // the tools are in one row from the left, in the middle of the height of their strip
+        // the tools are in two rows from the left, in the middle of the height of their strip
         let stripHeight = try XCTUnwrap(strip.enclosingScrollView).contentView.bounds.height
         let count = strip.numberOfItems(inSection: 0)
         XCTAssertEqual(count, ToolType.allCases.count)
         let frames = try (0..<count).map { try XCTUnwrap(strip.layoutAttributesForItem(at: IndexPath(item: $0, section: 0))).frame }
         for (index, frame) in frames.enumerated() {
-            XCTAssertEqual(frame.midY, stripHeight / 2, accuracy: 1, "tool \(index) is not in the middle of the strip")
+            XCTAssertEqual(frame.midY, stripHeight / 2 + (index % 2 == 0 ? -36 : 36), accuracy: 1, "tool \(index) is not in its row")
             XCTAssertEqual(frame.size, NSSize(width: 64, height: 64))
-            if index > 0 { XCTAssertGreaterThan(frame.minX, frames[index - 1].maxX, "tool \(index) is not to the right of the one before") }
+            if index > 1 { XCTAssertGreaterThan(frame.minX, frames[index - 2].maxX, "tool \(index) is not to the right of the one before it in its row") }
         }
         let menu = try XCTUnwrap(NSApp.mainMenu?.item(withTitle: "Analysis")?.submenu)
         XCTAssertEqual(menu.items.map { $0.title }, ["Check Analysis", "Run Analysis", "Stop Analysis", "", "Neaten Workspace", "Clear Results\u{2026}"])

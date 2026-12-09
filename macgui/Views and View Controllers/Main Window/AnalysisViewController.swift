@@ -29,11 +29,27 @@ class AnalysisViewController: NSViewController {
     
     static let analysisBarHeight: CGFloat = 46
     
-    /// The side of the picture of the lab notebook: that of a tool beside it.
-    static let notebookIconSize: CGFloat = AnalysisViewController.toolIconSize
+    /// The tools are in this many rows in their strip.
+    static let toolRows = 2
+    
+    /// The room between one row of tools and the next.
+    static let toolRowGap: CGFloat = 8
+    
+    /// The side of the picture of the lab notebook: as high as the rows of tools beside it.
+    static let notebookIconSize: CGFloat = CGFloat(toolRows) * toolIconSize + CGFloat(toolRows - 1) * toolRowGap
     
     /// The height of the strip of tools below the workspace.
-    static let toolStripHeight: CGFloat = 84
+    static let toolStripHeight: CGFloat = notebookIconSize + 20
+    
+    /// The tool at a place in the strip. The strip fills a column at a time, from the top; the
+    /// tools are given to it so that they read along the rows: the first half of them in the
+    /// first row, the rest in the second.
+    func tool(atPlace place: Int) -> ToolType {
+        let rows = AnalysisViewController.toolRows
+        let columns = (tools.count + rows - 1) / rows
+        let index = (place % rows) * columns + place / rows
+        return tools[min(index, tools.count - 1)]
+    }
     
     /// The lab notebook of the analysis: the first thing in the strip of tools.
     private(set) var notebookButton: NSButton?
@@ -212,7 +228,7 @@ class AnalysisViewController: NSViewController {
     
     // MARK: - The strip of tools
     
-    /// The tools are in one row, from the left, in the middle of the height of their strip.
+    /// The tools are in two rows, from the left, in the middle of the height of their strip.
     func layOutToolStrip() {
         guard let toolView = toolView, let scrollView = toolView.enclosingScrollView,
               let layout = toolView.collectionViewLayout as? NSCollectionViewFlowLayout else { return }
@@ -225,9 +241,11 @@ class AnalysisViewController: NSViewController {
         }
         let side = AnalysisViewController.toolIconSize
         let height = scrollView.contentView.bounds.height
-        let above = max(((height - side) / 2).rounded(.down), 0)
-        // The lab notebook is the first thing in the strip, the same size as a
-        // tool; the tools follow it. It is in the strip itself, and scrolls with them.
+        let rowGap = AnalysisViewController.toolRowGap
+        let rowsHeight = AnalysisViewController.notebookIconSize
+        let above = max(((height - rowsHeight) / 2).rounded(.down), 0)
+        // The lab notebook is the first thing in the strip, as high as the rows of
+        // tools; the tools follow it. It is in the strip itself, and scrolls with them.
         let margin: CGFloat = 14, gap: CGFloat = 10
         var left = margin
         if let notebook = notebookButton {
@@ -241,18 +259,19 @@ class AnalysisViewController: NSViewController {
             if notebook.frame != frame { notebook.frame = frame }
             left += size + gap + 6      // a little more than between two tools: it is not one of them
         }
-        let insets = NSEdgeInsets(top: above, left: left, bottom: max(height - side - above, 0), right: margin)
+        let insets = NSEdgeInsets(top: above, left: left, bottom: max(height - rowsHeight - above, 0), right: margin)
         let current = layout.sectionInset
         if layout.scrollDirection != .horizontal || layout.itemSize != NSSize(width: side, height: side)
-            || current.top != insets.top || current.bottom != insets.bottom || current.left != insets.left {
+            || current.top != insets.top || current.bottom != insets.bottom || current.left != insets.left
+            || layout.minimumInteritemSpacing != rowGap {
             layout.scrollDirection = .horizontal
             layout.itemSize = NSSize(width: side, height: side)
-            layout.minimumLineSpacing = gap         // between one tool and the next
-            layout.minimumInteritemSpacing = 0
+            layout.minimumLineSpacing = gap         // between one tool and the next in its row
+            layout.minimumInteritemSpacing = rowGap // between the rows
             layout.sectionInset = insets
             layout.invalidateLayout()
         }
-        // level with the tools, wherever the strip has put them
+        // level with the first row of tools, wherever the strip has put them
         if let notebook = notebookButton, toolView.numberOfSections > 0, toolView.numberOfItems(inSection: 0) > 0,
            let first = toolView.layoutAttributesForItem(at: IndexPath(item: 0, section: 0))?.frame, first.height > 0,
            notebook.frame.minY != first.minY {
@@ -335,10 +354,10 @@ final class BarButton: NSButton {
 extension AnalysisViewController: NSCollectionViewDelegate {
     func collectionView(_ collectionView: NSCollectionView, canDragItemsAt indexes: IndexSet, with event: NSEvent) -> Bool {
         // a tool that is locked (the PAUP* Tool, until PAUP* has been chosen) cannot be put in the workspace
-        return !indexes.contains { tools[$0] == .parsimony && !PaupLocation.isAvailable }
+        return !indexes.contains { tool(atPlace: $0) == .parsimony && !PaupLocation.isAvailable }
     }
     func collectionView(_ collectionView: NSCollectionView, pasteboardWriterForItemAt indexPath: IndexPath) -> NSPasteboardWriting? {
-        let name = tools[indexPath.item].rawValue
+        let name = tool(atPlace: indexPath.item).rawValue
         return name as NSString
     }
         
@@ -355,8 +374,8 @@ extension AnalysisViewController: NSCollectionViewDataSource {
     
     func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
         let tool = toolView.makeItem(withIdentifier: NSUserInterfaceItemIdentifier(rawValue: "Tool"), for: indexPath) as! Tool
-        tool.name = tools[indexPath.item].rawValue
-        tool.image = NSImage(named: tools[indexPath.item].rawValue)
+        tool.name = self.tool(atPlace: indexPath.item).rawValue
+        tool.image = NSImage(named: self.tool(atPlace: indexPath.item).rawValue)
         return tool
     }
     
