@@ -689,7 +689,7 @@ final class EquationEditor: NSObject, NSTextViewDelegate {
     init(latex: String, isNew: Bool) {
         super.init()
         alert.messageText = isNew ? "Add an Equation" : "Edit the Equation"
-        alert.informativeText = "Write the equation in LaTeX, as in \\frac{a}{b}, x^2, \\sum_{i=1}^{n}, \\alpha. It is shown below as you type. In the notebook it is as large as the text it is in: to make it larger or smaller, select it and change the size of the font. A double click on an equation in the notebook opens it here again."
+        alert.informativeText = "Write the equation in LaTeX, for example \\frac{a}{b} or \\sum_{i=1}^{n} x_i^2. A preview is shown below as you type. In the notebook, you can change the size of an equation by selecting it and changing the font size. Double-click an equation in the notebook to return to this editor."
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 122, width: 460, height: 90))
         scroll.hasVerticalScroller = true
         scroll.borderType = .bezelBorder
