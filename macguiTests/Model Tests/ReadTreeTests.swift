@@ -2899,6 +2899,8 @@ class ReadTreeTests: XCTestCase {
         XCTAssertEqual(window.plotView.tree(at: before[5]), 5)
         XCTAssertNotNil(window.plotData(as: .pdf))
         XCTAssertNotNil(window.plotData(as: .png))
+        // in three dimensions the share of each axis is in a line under the plot, not at the ends of the axes
+        XCTAssertEqual(TreeSpacePlotView.sharesText([0.5, 0.304, 0.1]), "Variation explained: axis 1, 50%; axis 2, 30%; axis 3, 10% (90% in all)")
 
         // the non-metric scaling is done in three dimensions for this plot, and in two for the flat one
         let settings = MDSSettingsController(tool: mds)

@@ -2233,7 +2233,8 @@ class TreeSpacePlotView: NSView {
             inks.rule.setStroke()
             line.lineWidth = 1
             line.stroke()
-            let title = NSAttributedString(string: TreeSpacePlotView.axisTitle(axis + 1, share: classical ? space.shares[axis] : nil), attributes: small)
+            // (the axes turn with the points, so only their names are at their ends; their shares are in a line under the plot)
+            let title = NSAttributedString(string: TreeSpacePlotView.axisTitle(axis + 1, share: nil), attributes: small)
             let end = seen(to).place
             let x = min(max(end.x + (end.x >= rect.midX ? 4 : -4 - title.size().width), bounds.minX + 2), bounds.maxX - title.size().width - 2)
             title.draw(at: NSPoint(x: x, y: end.y - title.size().height / 2))
@@ -2241,6 +2242,10 @@ class TreeSpacePlotView: NSView {
         if let stress = space.stress {
             let text = NSAttributedString(string: TreeSpacePlotView.stressText(stress) + " (three dimensions)", attributes: small)
             text.draw(at: NSPoint(x: rect.maxX - text.size().width, y: rect.maxY + 8))
+        }
+        if classical {
+            let text = NSAttributedString(string: TreeSpacePlotView.sharesText(space.shares), attributes: small)
+            text.draw(at: NSPoint(x: max(rect.maxX - text.size().width, bounds.minX + 2), y: rect.maxY + 8))
         }
         let seenPoints = self.seenPoints
         for index in seenPoints.indices.sorted(by: { seenPoints[$0].depth < seenPoints[$1].depth }) {
@@ -2266,6 +2271,13 @@ class TreeSpacePlotView: NSView {
     static func axisTitle(_ number: Int, share: Double?) -> String {
         guard let share = share else { return "Axis \(number)" }
         return "Axis \(number) (\(Int((share * 100).rounded()))%)"
+    }
+
+    /// The part of the variation of the distances along each of the three axes, and along the three together.
+    static func sharesText(_ shares: [Double]) -> String {
+        func percent(_ share: Double) -> String { return "\(Int((share * 100).rounded()))%" }
+        let each = shares.prefix(3).enumerated().map { "axis \($0.offset + 1), \(percent($0.element))" }.joined(separator: "; ")
+        return "Variation explained: \(each) (\(percent(min(shares.prefix(3).reduce(0, +), 1))) in all)"
     }
 
     static func stressText(_ stress: Double) -> String {
@@ -3125,7 +3137,7 @@ class MDSWindowController: NSWindowController {
     static func explanation(of scaling: TreeScaling) -> String {
         switch scaling {
         case .classical:
-            return "Classical scaling: the distances between the points are as near as can be to the distances that were given. The percentage on each axis is the part of the variation of the distances that lies along it."
+            return "Classical scaling: the distances between the points are as near as can be to the distances that were given. The percentage given for each axis is the part of the variation of the distances that lies along it."
         case .nonMetric:
             return "Non-metric scaling: only the order of the distances is kept. Things that are farther apart are placed farther apart. A stress near 0 is a good fit; above 0.2 it is a poor one."
         }
