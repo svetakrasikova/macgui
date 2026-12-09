@@ -288,7 +288,7 @@ class NumberSetDiagnose: Diagnose {
     }
 
     override var settingsExplanation: String {
-        return "The tool looks for signs that the chain had not converged in the samples of each parameter of the Number Set tool, without their burn-in. The effective sample size (ESS) is how many independent samples the chain is worth. The scale reduction factor compares the spread within runs (and within the halves of each run) with the spread of all the samples: it is near 1 when they agree. The Geweke deviate compares the start of a run with its end. The diagnosis is shown by the magnifying glass on the tool."
+        return "This tool examines the post-burnin samples of each parameter sampled by MCMC. It applies statistics to determine if the MCMC is converging to and exploring the posterior distribution of the parameters sufficiently well to make solid inferences. Specifically, it calculates the effective sample size (ESS) of each parameter, which is the number of independent samples the MCMC samples are worth. It also calculates the potential scale reduction factor (PSRF), which compares the variance within MCMC runs to the variance of all the samples combined. When the PSRF is near one the runs agree. Finally, the Geweke statistic compares the samples from the start of a run to the samples from its end. The diagnosis is revealed by the magnifying glass on the tool."
     }
 
     override func diagnosisJob() -> () -> DiagnosisReport {
@@ -459,7 +459,7 @@ class TreeSetDiagnose: Diagnose {
     }
 
     override var settingsExplanation: String {
-        return "The tool looks for signs that the chain had not converged in the trees of the Tree Set tool, without their burn-in. It compares how often each group of taxa is found in each run (or, with a single run, in each half of it): the average standard deviation of those frequencies (ASDSF) is near zero when the runs agree. The effective sample size (ESS) of the trees is worked out from how far each tree is from some trees of the sample, and that of each group from where in the run it is found. The length of the tree is judged as a parameter is. The diagnosis is shown by the magnifying glass on the tool."
+        return "This tool examines the post-burnin trees sampled by MCMC. It applies statistics to determine if the MCMC is converging to and exploring the posterior distribution of trees sufficiently well to make solid inferences. Specifically, it examines the frequencies with which clades are found, ideally the same clade from different MCMC runs, calculating the average standard deviation of those frequencies (ASDSF). When the ASDSF is near zero the runs agree. If there is only a single MCMC run, the clade frequencies from the first half of the run are compared to those from the second half. The effective sample size (ESS) of clades is also calculated, as is the ESS of the trees as a whole, which is based on the distances between the sampled trees. The tree length parameter is evaluated as a normal parameter (see the Number Set Diagnostic Tool). The diagnosis is revealed by the magnifying glass on the tool."
     }
 
     override func diagnosisJob() -> () -> DiagnosisReport {
