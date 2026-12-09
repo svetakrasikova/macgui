@@ -2537,7 +2537,17 @@ class ReadTreeTests: XCTestCase {
         XCTAssertEqual(TreeSpacePlotView.stressText(0.0834), "Stress 0.083")
 
         // many trees of a tool: compared quickly, placed, and not worked out again while they are the same
-        XCTAssertEqual(CompareTrees.mostTrees, 2000)
+        XCTAssertEqual(CompareTrees.mostTrees, 5000)
+        // more trees than that are thinned evenly from the first to the last
+        XCTAssertEqual(CompareTrees.kept(of: 7), Array(0..<7))
+        XCTAssertEqual(CompareTrees.kept(of: 10, atMost: 4), [0, 2, 5, 7])
+        XCTAssertEqual(CompareTrees.kept(of: 12001).count, 5000)
+        XCTAssertEqual(CompareTrees.kept(of: 12001).last, 11998)
+        // a distance that takes long is worked out for as many trees as there is time for
+        XCTAssertEqual(TreeComparison.mostTrees(for: .robinsonFoulds, taxa: 500), Int.max)
+        let affordable = TreeComparison.mostTrees(for: .matchingSplit, taxa: 30)
+        XCTAssertLessThanOrEqual(Double(affordable * (affordable + 1) / 2) * 27000, TreeComparison.mostWork)
+        XCTAssertGreaterThan(Double((affordable + 1) * (affordable + 2) / 2) * 27000, TreeComparison.mostWork)
         let analysis = Analysis()
         keptAnalyses.append(analysis)
         let reader = ReadTree(frameOnCanvas: frame, analysis: analysis)
@@ -2555,6 +2565,16 @@ class ReadTreeTests: XCTestCase {
             XCTAssertEqual(compare.compare().fingerprint, comparison.fingerprint)
             XCTAssertNotEqual(comparison.fingerprint, 0)
         }
+        // with less time, a slow distance is worked out for fewer of the trees, taken evenly
+        let usualWork = TreeComparison.mostWork
+        TreeComparison.mostWork = 1.1e6
+        compare.measure = .matchingSplit
+        let fewerTrees = compare.compare()
+        TreeComparison.mostWork = usualWork
+        XCTAssertEqual(fewerTrees.labels.count, 100)
+        XCTAssertEqual(fewerTrees.labels.last, "Read Tree, tree 238")
+        XCTAssertNotNil(fewerTrees.distances[0][1])
+        XCTAssertTrue(fewerTrees.lines.contains("Only 100 of the 240 trees are compared. They are taken evenly from the first tree to the last."), "\(fewerTrees.lines)")
         compare.measure = .robinsonFoulds
         XCTAssertEqual(compare.compare().distances[0][2], 6)
         XCTAssertEqual(compare.compare().distances[0][1], 2)
@@ -2851,15 +2871,29 @@ class ReadTreeTests: XCTestCase {
         // the window: the measures in a menu, a column for each tree, and where two trees differ
         let window = CompareTreesWindowController(tool: compare)
         defer { window.close() }
-        XCTAssertEqual(window.measurePopUp.itemTitles, TreeDistanceMeasure.allCases.map { $0.title })
+        let settings = CompareTreesSettingsController(tool: compare)
+        XCTAssertEqual(settings.measurePopUp.itemTitles, TreeDistanceMeasure.allCases.map { $0.title })
+        XCTAssertEqual(window.explanationLabel.stringValue, TreeDistanceMeasure.robinsonFoulds.explanation)
         XCTAssertEqual(window.table.tableColumns.map { $0.title }, ["Tree", "1", "2", "3"])
         XCTAssertEqual(window.table.numberOfRows, 3)
         XCTAssertEqual(window.differenceLabel.stringValue, CompareTreesWindowController.selectTwo)
         window.table.selectRowIndexes([0, 2], byExtendingSelection: false)
         window.tableViewSelectionDidChange(Notification(name: NSTableView.selectionDidChangeNotification))
         XCTAssertEqual(window.differenceLabel.stringValue, comparison.disagreement(0, 2))
-        window.rootedCheckbox.state = .on
-        window.settingChanged(nil)
+        // the settings (the information button) are taken up as they are changed, and Cancel puts them back
+        settings.measurePopUp.selectItem(withTag: TreeDistanceMeasure.quartet.rawValue)
+        settings.changed(nil)
+        XCTAssertEqual(compare.measure, .quartet)
+        XCTAssertFalse(settings.rootedCheckbox.isEnabled, "the quartet distance makes nothing of the root")
+        XCTAssertEqual(settings.explanationLabel.stringValue, TreeDistanceMeasure.quartet.explanation)
+        window.reload()
+        XCTAssertTrue(window.headlineLabel.stringValue.contains("Quartet"), window.headlineLabel.stringValue)
+        settings.restore()
+        XCTAssertEqual(compare.measure, .robinsonFoulds)
+        settings.show()
+        settings.rootedCheckbox.state = .on
+        settings.changed(nil)
+        window.reload()
         XCTAssertTrue(compare.rooted)
         XCTAssertTrue(window.headlineLabel.stringValue.hasSuffix("as rooted trees."), window.headlineLabel.stringValue)
 
@@ -3249,6 +3283,47 @@ class ReadTreeTests: XCTestCase {
         XCTAssertEqual(restored.weight, 0.5)
         XCTAssertEqual(trees[3].rooted(onOutgroup: ["E"]).weight, 0.5)
         XCTAssertEqual(plain[0].weight, 1)
+    }
+
+    /// Timings of the most trees that are compared (skipped: run it by hand).
+    func testTheTimeTheMostTreesTake() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["MACGUI_TIMING"] != nil, "a timing, run by hand")
+        var seed: UInt64 = 99
+        func next(_ n: Int) -> Int { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Int(seed >> 33) % n }
+        // (trees that are a few changes from one another, as the trees of a chain are)
+        func tree(_ taxa: Int) -> String {
+            var parts = (0..<taxa).map { "T\($0):\(Double(next(100) + 1) / 100)" }
+            for _ in 0..<3 { parts.swapAt(next(taxa), next(taxa)) }
+            while parts.count > 3 { let a = parts.remove(at: 0), b = parts.remove(at: 0); parts.append("(\(a),\(b)):\(Double(next(100) + 1) / 100)") }
+            return "(" + parts.joined(separator: ",") + ");"
+        }
+        for taxa in [30, 100] {
+            let analysis = Analysis(); keptAnalyses.append(analysis)
+            let reader = ReadTree(frameOnCanvas: frame, analysis: analysis)
+            try reader.read(try file("big\(taxa).tre", (0..<5200).map { _ in tree(taxa) }.joined(separator: "\n") + "\n"))
+            let compare = CompareTrees(frameOnCanvas: frame, analysis: analysis)
+            analysis.tools = [reader, compare]
+            analysis.arrows.append(try XCTUnwrap(Connection(to: compare, from: reader, type: .treedata)))
+            for measure in TreeDistanceMeasure.allCases {
+                let start = Date()
+                compare.measure = measure
+                let c = compare.compare()
+                print("TIMING taxa \(taxa) \(measure.title): \(c.labels.count) trees, \(Date().timeIntervalSince(start)) s; \(c.lines.joined(separator: " | "))")
+            }
+            compare.measure = .robinsonFoulds
+            let c = compare.compare()
+            for scaling in [TreeScaling.classical, .nonMetric] {
+                let start = Date()
+                let space = TreeSpace(distances: c.distances, scaling: scaling)
+                print("TIMING taxa \(taxa) scaling \(scaling): \(Date().timeIntervalSince(start)) s \(space.message ?? "")")
+            }
+            let start = Date()
+            let window = CompareTreesWindowController(tool: compare)
+            window.showWindow(nil)
+            window.window?.displayIfNeeded()
+            print("TIMING taxa \(taxa) table window: \(Date().timeIntervalSince(start)) s; \(window.notesLabel.stringValue)")
+            window.close()
+        }
     }
 
     func file(_ name: String, _ text: String) throws -> URL {

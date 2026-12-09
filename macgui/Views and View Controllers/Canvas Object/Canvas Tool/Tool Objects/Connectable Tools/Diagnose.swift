@@ -1209,6 +1209,33 @@ struct TreeComparison {
 
     init() {}
 
+    /// About how much work the distance between two trees of this many taxa is, and how much
+    /// of it is done for one table.
+    static func work(of measure: TreeDistanceMeasure, taxa: Double) -> Double {
+        switch measure {
+        case .robinsonFoulds, .normalizedRobinsonFoulds: return 0
+        case .matchingSplit, .clusteringInformation: return taxa * taxa * taxa
+        case .quartet: return taxa * taxa * taxa * taxa / 24
+        case .pathDifference, .pathLengthDifference: return taxa * taxa
+        default: return taxa * 40
+        }
+    }
+
+    static func most(of measure: TreeDistanceMeasure) -> Double {
+        switch measure {
+        case .matchingSplit, .clusteringInformation, .quartet: return mostWork
+        default: return mostQuickWork
+        }
+    }
+
+    /// How many trees of this many taxa can be compared by this measure in a reasonable time.
+    static func mostTrees(for measure: TreeDistanceMeasure, taxa: Int) -> Int {
+        let work = TreeComparison.work(of: measure, taxa: Double(taxa))
+        guard work > 0 else { return Int.max }
+        // (as many trees as have no more pairs than can be done: n (n + 1) / 2 pairs of n trees)
+        return Int((sqrt(8 * most(of: measure) / work + 1) - 1) / 2)
+    }
+
     init(entries: [Entry], measure: TreeDistanceMeasure, rooted asRooted: Bool, leftOut: Int = 0) {
         self.measure = measure
         self.rooted = asRooted
@@ -1236,12 +1263,7 @@ struct TreeComparison {
         if measure != .robinsonFoulds && measure != .normalizedRobinsonFoulds {
             let pairs = Double(count * (count + 1) / 2)
             let most = Double(taxa.map { $0.count }.max() ?? 0)
-            switch measure {
-            case .matchingSplit, .clusteringInformation: tooMuch = pairs * most * most * most > TreeComparison.mostWork
-            case .quartet: tooMuch = pairs * most * most * most * most / 24 > TreeComparison.mostWork
-            case .pathDifference, .pathLengthDifference: tooMuch = pairs * most * most > TreeComparison.mostQuickWork
-            default: tooMuch = pairs * most * 40 > TreeComparison.mostQuickWork
-            }
+            tooMuch = pairs * TreeComparison.work(of: measure, taxa: most) > TreeComparison.most(of: measure)
             if !tooMuch {
                 let withPaths = measure == .quartet || measure == .pathDifference || measure == .pathLengthDifference
                 shapes = entries.map { TreeShape(tree: $0.tree, rooted: rooted, withPaths: withPaths) }
@@ -1359,7 +1381,7 @@ struct TreeComparison {
         if unmeasured { lines.append("Some trees have no branch lengths. No distance of this kind is given for such a tree.") }
         if mismatched { lines.append("Some trees are on different taxa. No distance is given between two such trees.") }
         if leftOut > 0 {
-            lines.append("Only the first \(entries.count) trees are compared: \(leftOut) more \(leftOut == 1 ? "was" : "were") left out.")
+            lines.append("Only \(entries.count) of the \(entries.count + leftOut) trees are compared. They are taken evenly from the first tree to the last.")
         }
     }
 
@@ -2189,8 +2211,20 @@ class TreeSpacePlotView: NSView {
 @objcMembers
 class CompareTrees: Connectable {
 
-    /// No more trees than this are compared (the table has a row and a column for each).
-    static let mostTrees = 2000
+    /// No more trees than this are compared.
+    static let mostTrees = 5000
+    /// No more trees than this are shown in the table (it has a row and a column for each).
+    static let mostTreesInTable = 2000
+    /// Fewer trees than this are not picked out of many: if a distance takes so long that not
+    /// even these can be compared, none are.
+    static let fewestTreesPicked = 50
+
+    /// Which of a number of trees are compared when there are more than can be: they are taken
+    /// evenly from the first to the last, so that a sample of a chain is seen from end to end.
+    static func kept(of count: Int, atMost most: Int = CompareTrees.mostTrees) -> [Int] {
+        guard count > most, most > 0 else { return Array(0..<max(count, 0)) }
+        return (0..<most).map { $0 * count / most }
+    }
 
     /// The kind of distance.
     var measure: TreeDistanceMeasure = .robinsonFoulds { didSet { if measure != oldValue { settingsDidChange() } } }
@@ -2265,8 +2299,15 @@ class CompareTrees: Connectable {
                 entries.append(TreeComparison.Entry(label: trees.count == 1 ? name : "\(name), tree \(index + 1)", tree: tree, source: name))
             }
         }
-        let leftOut = max(entries.count - CompareTrees.mostTrees, 0)
-        return (Array(entries.prefix(CompareTrees.mostTrees)), leftOut)
+        // (a distance that takes long to work out is worked out for fewer trees)
+        var most = CompareTrees.mostTrees
+        if entries.count > CompareTrees.fewestTreesPicked {
+            let taxa = entries.map { entry in entry.tree.tSequence.filter { $0.isLeaf }.count }.max() ?? 0
+            let affordable = TreeComparison.mostTrees(for: measure, taxa: taxa)
+            if affordable >= CompareTrees.fewestTreesPicked { most = min(most, affordable) }
+        }
+        let kept = CompareTrees.kept(of: entries.count, atMost: most)
+        return (kept.count == entries.count ? entries : kept.map { entries[$0] }, entries.count - kept.count)
     }
 
     /// Whether there are trees to compare.
@@ -2303,17 +2344,108 @@ class CompareTrees: Connectable {
 
 // MARK: - Compare Trees: the window
 
-/// The window of a Compare Trees tool. From the top: the settings (the kind of distance, and
-/// what belongs to it), what is said of that distance, the table of the distances, and where the
-/// two trees that are selected differ. A measure that is added later is one more item of the
-/// menu; settings of its own go into the row of the settings.
-class CompareTreesWindowController: NSWindowController, NSTableViewDataSource, NSTableViewDelegate {
+/// The settings of a Compare Trees tool (its information button): the kind of distance, and
+/// whether the trees are taken as rooted. A setting is taken up as soon as it is changed, so
+/// that a table or a plot that is open shows it; Cancel puts them back. A measure that is added
+/// later is one more item of the menu.
+class CompareTreesSettingsController: NSObject {
 
     let tool: CompareTrees
     let measurePopUp = NSPopUpButton(frame: .zero, pullsDown: false)
     let rootedCheckbox = NSButton(checkboxWithTitle: "Take the trees as rooted", target: nil, action: nil)
-    /// The settings, in a row: the menu of the measures first.
-    let settingsRow = NSStackView()
+    let explanationLabel = NSTextField(wrappingLabelWithString: "")
+    let view = NSView(frame: NSRect(x: 0, y: 0, width: 440, height: 170))
+    private let before: (measure: TreeDistanceMeasure, rooted: Bool)
+
+    init(tool: CompareTrees) {
+        self.tool = tool
+        before = (tool.measure, tool.rooted)
+        super.init()
+        for measure in TreeDistanceMeasure.allCases {
+            measurePopUp.addItem(withTitle: measure.title)
+            measurePopUp.lastItem?.tag = measure.rawValue
+        }
+        measurePopUp.toolTip = "The kind of distance between two trees"
+        rootedCheckbox.toolTip = "If this is off, a tree is taken as unrooted: where its root is makes no difference to the distance."
+        for control in [measurePopUp, rootedCheckbox] as [NSControl] {
+            control.target = self
+            control.action = #selector(changed(_:))
+        }
+        explanationLabel.textColor = .secondaryLabelColor
+        explanationLabel.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+        let measureRow = NSStackView(views: [NSTextField(labelWithString: "Distance:"), measurePopUp])
+        measureRow.orientation = .horizontal
+        measureRow.spacing = 8
+        let stack = NSStackView(views: [measureRow, explanationLabel, rootedCheckbox])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 10
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        explanationLabel.translatesAutoresizingMaskIntoConstraints = false
+        explanationLabel.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        // (room for the longest of the explanations, so that the sheet does not change its size)
+        explanationLabel.heightAnchor.constraint(greaterThanOrEqualToConstant: 84).isActive = true
+        view.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: view.topAnchor),
+        ])
+        show()
+    }
+
+    /// The controls as the tool is set.
+    func show() {
+        measurePopUp.selectItem(withTag: tool.measure.rawValue)
+        rootedCheckbox.state = tool.rooted ? .on : .off
+        // (a measure that makes nothing of the root has no use for the checkbox)
+        rootedCheckbox.isEnabled = tool.measure.usesRoot
+        explanationLabel.stringValue = tool.measure.explanation
+    }
+
+    /// A control was changed: the tool is set as the controls are.
+    @objc func changed(_ sender: Any?) {
+        tool.measure = TreeDistanceMeasure(rawValue: measurePopUp.selectedTag()) ?? .robinsonFoulds
+        tool.rooted = rootedCheckbox.state == .on
+        show()
+    }
+
+    /// The tool as it was before the settings were shown.
+    func restore() {
+        tool.measure = before.measure
+        tool.rooted = before.rooted
+    }
+}
+
+extension CompareTrees {
+
+    /// Ask for the settings of the tool (the information button).
+    func editSettings(in window: NSWindow?) {
+        let alert = NSAlert()
+        HelpButton.addHelp(to: alert, anchor: HelpTopics.anchor(of: self))
+        alert.messageText = descriptiveName
+        alert.informativeText = "These settings say how the distances between the trees are worked out. The distances are shown by the magnifying glass on the tool."
+        let settings = CompareTreesSettingsController(tool: self)
+        alert.accessoryView = settings.view
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Cancel")
+        let finish: (NSApplication.ModalResponse) -> Void = { response in
+            if response != .alertFirstButtonReturn { settings.restore() }
+        }
+        if let window = window {
+            alert.beginSheetModal(for: window, completionHandler: finish)
+        } else {
+            finish(alert.runModal())
+        }
+    }
+}
+
+/// The window of a Compare Trees tool (its magnifying glass). From the top: which distance it
+/// is and what is said of it, the table of the distances, and where the two trees that are
+/// selected differ. The kind of distance is set by the information button of the tool.
+class CompareTreesWindowController: NSWindowController, NSTableViewDataSource, NSTableViewDelegate {
+
+    let tool: CompareTrees
     let explanationLabel = NSTextField(wrappingLabelWithString: "")
     let headlineLabel = NSTextField(labelWithString: "")
     let notesLabel = NSTextField(wrappingLabelWithString: "")
@@ -2335,21 +2467,6 @@ class CompareTreesWindowController: NSWindowController, NSTableViewDataSource, N
         window.minSize = NSSize(width: 520, height: 380)
         super.init(window: window)
 
-        for measure in TreeDistanceMeasure.allCases {
-            measurePopUp.addItem(withTitle: measure.title)
-            measurePopUp.lastItem?.tag = measure.rawValue
-        }
-        measurePopUp.target = self
-        measurePopUp.action = #selector(settingChanged(_:))
-        measurePopUp.toolTip = "The kind of distance between two trees"
-        rootedCheckbox.target = self
-        rootedCheckbox.action = #selector(settingChanged(_:))
-        rootedCheckbox.toolTip = "If this is off, a tree is taken as unrooted: where its root is makes no difference to the distance."
-        let measureLabel = NSTextField(labelWithString: "Distance:")
-        settingsRow.orientation = .horizontal
-        settingsRow.spacing = 8
-        settingsRow.setViews([measureLabel, measurePopUp, rootedCheckbox], in: .leading)
-        settingsRow.setCustomSpacing(20, after: measurePopUp)
 
         explanationLabel.textColor = .secondaryLabelColor
         explanationLabel.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
@@ -2384,13 +2501,13 @@ class CompareTreesWindowController: NSWindowController, NSTableViewDataSource, N
         buttons.orientation = .horizontal
         buttons.spacing = 8
 
-        let rows: [NSView] = [settingsRow, explanationLabel, headlineLabel, notesLabel, scrollView, differenceLabel, buttons]
+        let rows: [NSView] = [headlineLabel, explanationLabel, notesLabel, scrollView, differenceLabel, buttons]
         let stack = NSStackView(views: rows)
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
-        stack.setCustomSpacing(4, after: settingsRow)
-        stack.setCustomSpacing(16, after: explanationLabel)
+        stack.setCustomSpacing(4, after: headlineLabel)
+        stack.setCustomSpacing(14, after: explanationLabel)
         stack.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 14, right: 16)
         stack.translatesAutoresizingMaskIntoConstraints = false
         for view in rows {
@@ -2436,12 +2553,6 @@ class CompareTreesWindowController: NSWindowController, NSTableViewDataSource, N
         super.showWindow(sender)
     }
 
-    @objc func settingChanged(_ sender: Any?) {
-        tool.measure = TreeDistanceMeasure(rawValue: measurePopUp.selectedTag()) ?? .robinsonFoulds
-        tool.rooted = rootedCheckbox.state == .on
-        reload()
-    }
-
     /// Work the distances out now, and show them.
     @objc func reload() {
         show(tool.compare())
@@ -2449,16 +2560,19 @@ class CompareTreesWindowController: NSWindowController, NSTableViewDataSource, N
 
     private func show(_ comparison: TreeComparison) {
         self.comparison = comparison
-        measurePopUp.selectItem(withTag: comparison.measure.rawValue)
-        rootedCheckbox.state = comparison.rooted ? .on : .off
-        rootedCheckbox.isEnabled = comparison.measure.usesRoot
         explanationLabel.stringValue = comparison.measure.explanation
         headlineLabel.stringValue = comparison.headline
         notesLabel.stringValue = comparison.lines.joined(separator: "\n")
         notesLabel.isHidden = comparison.lines.isEmpty
 
         // a column for the names of the trees, and one for each tree, by its number
-        let wanted = ["tree"] + comparison.labels.indices.map { String($0) }
+        // (a table of very many trees takes long to make and is of little use: there is none)
+        let tooMany = comparison.labels.count > CompareTrees.mostTreesInTable
+        if tooMany {
+            notesLabel.stringValue = (comparison.lines + ["There are too many trees (\(comparison.labels.count)) to show their distances in a table: a table has no more than \(CompareTrees.mostTreesInTable) trees. Press Copy or Export for the distances, or connect an MDS Tool to see the trees on a plot."]).joined(separator: "\n")
+            notesLabel.isHidden = false
+        }
+        let wanted = tooMany ? ["tree"] : ["tree"] + comparison.labels.indices.map { String($0) }
         if table.tableColumns.map({ $0.identifier.rawValue }) != wanted {
             for tableColumn in table.tableColumns { table.removeTableColumn(tableColumn) }
             for id in wanted {
@@ -2485,7 +2599,7 @@ class CompareTreesWindowController: NSWindowController, NSTableViewDataSource, N
     /// Under the table: where the two trees that are selected differ.
     private func showDifference() {
         let selected = Array(table.selectedRowIndexes)
-        differenceLabel.isHidden = comparison.labels.count < 2
+        differenceLabel.isHidden = comparison.labels.count < 2 || comparison.labels.count > CompareTrees.mostTreesInTable
         if selected.count == 2 {
             differenceLabel.stringValue = comparison.disagreement(selected[0], selected[1])
             differenceLabel.textColor = .labelColor
@@ -2496,7 +2610,7 @@ class CompareTreesWindowController: NSWindowController, NSTableViewDataSource, N
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int {
-        return comparison.labels.count
+        return comparison.labels.count > CompareTrees.mostTreesInTable ? 0 : comparison.labels.count
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {

@@ -781,8 +781,8 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
                 case .numbersetdiagnose?, .treesetdiagnose?:
                     (tool as? Diagnose)?.editSettings(in: view.window)
                 case .treecompare?:
-                    // (the settings of the tool are in its window, above the distances)
-                    compareTreesWindowController?.showWindow(self)
+                    // the information button sets the kind of distance; the magnifying glass shows the distances
+                    (tool as? CompareTrees)?.editSettings(in: view.window)
                 case .mds?:
                     // the information button sets how the plot is made; the magnifying glass shows it
                     (tool as? MDSTool)?.editSettings(in: view.window)

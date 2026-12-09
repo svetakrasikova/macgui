@@ -13,10 +13,13 @@
 <div class="nav"><a href="index.html">RevBayes Help</a> &rsaquo; Compare Trees Tool</div>
 <h1>Compare Trees Tool</h1>
 <p class="lead">This tool tells you how different trees are from one another. For example, you can compare the neighbor-joining tree with the maximum likelihood tree for the same data, or the trees found by two different programs.</p>
-<p>Connect the red outlet of any tool that has trees to the red inlet of this tool. You can connect as many tools as you like to the one inlet. The Read Tree, Tree Set, Tree Set Summary and PAUP* tools all have red outlets. Press the <b>i</b> button or the magnifying glass on the tool to open its window. The tool does not need PAUP* or RevBayes, and the analysis does not have to be run again to see the distances.</p>
+<p>Connect the red outlet of any tool that has trees to the red inlet of this tool. You can connect as many tools as you like to the one inlet. The Read Tree, Tree Set, Tree Set Summary and PAUP* tools all have red outlets. Press the <b>i</b> button on the tool to choose the kind of distance. Press the magnifying glass to see the distances. The tool does not need PAUP* or RevBayes, and the analysis does not have to be run again to see the distances.</p>
+
+<h2>The settings</h2>
+<p>Press the <b>i</b> button on the tool to open the settings. Choose the kind of distance from the <b>Distance</b> menu. A short description of that distance is written under the menu. A change is used as soon as you make it, so if the window of the distances or the window of an MDS Tool is open, you can see what the change does. Press <b>Cancel</b> to go back to the settings you had.</p>
 
 <h2>The window</h2>
-<p>The settings are at the top of the window. Choose the kind of distance from the <b>Distance</b> menu. A short description of that distance is written under the menu.</p>
+<p>Press the magnifying glass on the tool to open the window of the distances. The name of the distance and its description are at the top of the window.</p>
 <p>The table has one row and one column for each tree. The trees are numbered, and the name next to the number tells you which tool the tree came from. The number where a row and a column meet is the distance between those two trees. Rest the pointer on a number to see which two trees it is for. For the Robinson&ndash;Foulds distance you are also told the largest distance that two trees with those taxa can have.</p>
 <p>To see where two trees differ, select the two trees in the table. (Hold down the Command key when you click the second tree.) The groups of taxa that are in one tree but not in the other are listed under the table.</p>
 <p>Press <b>Copy</b> to copy the table, or <b>Export</b> to save it as a text file with tabs between the columns.</p>
@@ -46,15 +49,15 @@
 <dd>For each pair of taxa, the lengths of the branches on the path between them are added up in both trees. The distance is the square root of the sum of the squared differences.</dd>
 </dl>
 <p>The first six distances use only the branching pattern of the trees. The last three use the branch lengths. (Remember that a tree from a parsimony search has no branch lengths. A dash is shown instead of a distance for such a tree when you choose one of the last three distances.)</p>
-<p>The matching split, clustering information and quartet distances take much longer to work out than the others. If there are too many trees or too many taxa, the window tells you so and no distances are shown. Connect fewer trees, or choose another distance. (Remember that the Robinson&ndash;Foulds distances are the quickest, and can be worked out for all 2000 trees.)</p>
+<p>The Robinson&ndash;Foulds distances are the quickest, and can be worked out for all 5000 trees. The other distances take longer, and the matching split, clustering information and quartet distances take much longer. If there are too many trees for the distance you chose, fewer trees are compared. They are taken evenly from the first tree to the last, and the window tells you how many are compared. The more taxa the trees have, the fewer trees can be compared. If fewer than 50 trees could be compared, the window tells you that there are too many trees or too many taxa, and no distances are shown. Connect fewer trees, or choose another distance.</p>
 
 <h2>Rooted trees</h2>
-<p>Normally the trees are compared as unrooted trees, and the position of the root makes no difference to the distance. Check <b>Take the trees as rooted</b> if the position of the root matters, as it does for trees with a clock. The groups are then the taxa that descend from each branch. The quartet, path difference and path length difference distances do not use the position of the root, and the checkbox is disabled when you choose one of them.</p>
+<p>Normally the trees are compared as unrooted trees, and the position of the root makes no difference to the distance. Check <b>Take the trees as rooted</b> in the settings if the position of the root matters, as it does for trees with a clock. The groups are then the taxa that descend from each branch. The quartet, path difference and path length difference distances do not use the position of the root, and the checkbox is disabled when you choose one of them.</p>
 
 <h2>Things to remember</h2>
 <ul>
 <li>Two trees can only be compared if they have the same taxa. A dash is shown instead of a distance for two trees that have different taxa.</li>
-<li>A Tree Set tool gives every tree it holds. No more than 2000 trees are compared. If more are connected, only the first 2000 are used, and the window tells you how many were left out.</li>
+<li>A Tree Set tool gives every tree it holds. No more than 5000 trees are compared. If more are connected, 5000 of them are used. These are taken evenly from the first tree to the last, so a sample from an MCMC analysis is covered from beginning to end. The window tells you how many trees are compared. The table shows the distances of no more than 2000 trees. If more are compared, use <b>Copy</b> or <b>Export</b> to get the distances, or connect an MDS Tool to see the trees on a plot.</li>
 <li>A Tree Set Summary tool gives its one summary tree.</li>
 </ul>
 </body>
