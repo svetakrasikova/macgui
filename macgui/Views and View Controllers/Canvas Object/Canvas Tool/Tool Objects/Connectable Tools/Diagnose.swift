@@ -1191,18 +1191,30 @@ struct TreeComparison {
     /// What else is said: trees that were left out, trees on other taxa.
     var lines: [String] = []
 
-    /// The groups of each tree, for saying where two trees differ.
-    private var groups: [Set<Set<String>>] = []
+    /// How many of the trees are different from one another, as the measure sees them.
+    private(set) var different = 0
+    /// The taxa of each tree in order, and its groups (a bit for each taxon), for saying where
+    /// two trees differ.
+    private var names: [[String]] = []
+    private var patterns: [[[UInt64]]] = []
     private var taxa: [Set<String>] = []
+
+    /// The groups of a tree, by the names of their taxa.
+    private func groups(_ tree: Int) -> Set<Set<String>> {
+        let names = self.names[tree]
+        return Set(patterns[tree].map { bits in
+            Set(names.indices.filter { bits[$0 / 64] & (UInt64(1) << UInt64($0 % 64)) != 0 }.map { names[$0] })
+        })
+    }
     /// Whether each tree has branch lengths.
     private var hasLengths: [Bool] = []
     /// Whether the distances were left out because they would take too long.
     private var tooMuch = false
 
-    /// No more work than this is done for one table (about a second or two): of the measures
+    /// No more work than this is done for one table (a second or so, on several threads): of the measures
     /// that pair the groups or count the fours, and of those that only add up.
-    static var mostWork = 1.0e8
-    static var mostQuickWork = 5.0e9
+    static var mostWork = 4.0e9
+    static var mostQuickWork = 2.0e10
     /// A number that is the same for the same trees and settings (0 if it was not worked out):
     /// what is made of a comparison need not be made again while it stays the same.
     var fingerprint = 0
@@ -1236,63 +1248,125 @@ struct TreeComparison {
         return Int((sqrt(8 * most(of: measure) / work + 1) - 1) / 2)
     }
 
+    /// Do a thing for each of a number of things, on as many threads as the machine has to
+    /// spare. What is done for one must not touch what is done for another.
+    static func forEach(of count: Int, _ body: (Int) -> Void) {
+        guard count > 1 else { if count == 1 { body(0) }; return }
+        DispatchQueue.concurrentPerform(iterations: count, execute: body)
+    }
+
+    /// Make a thing of each of a number of things, on as many threads as there are to spare.
+    static func made<T>(of count: Int, _ make: (Int) -> T) -> [T] {
+        guard count > 0 else { return [] }
+        let made = UnsafeMutablePointer<T>.allocate(capacity: count)
+        defer { made.deallocate() }
+        forEach(of: count) { (made + $0).initialize(to: make($0)) }
+        defer { made.deinitialize(count: count) }
+        return Array(UnsafeBufferPointer(start: made, count: count))
+    }
+
     init(entries: [Entry], measure: TreeDistanceMeasure, rooted asRooted: Bool, leftOut: Int = 0) {
         self.measure = measure
         self.rooted = asRooted
         // (a measure that makes nothing of the root is worked out the same either way)
         let rooted = asRooted && measure.usesRoot
-        labels = entries.map { $0.label }
-        sources = entries.map { $0.source }
-        for entry in entries {
-            let names = Set(entry.tree.tSequence.filter { $0.isLeaf }.map { $0.name })
-            taxa.append(names)
-            let reference = names.min() ?? ""
-            groups.append(CredibleSetOfTrees.groups(of: entry.tree, all: names, reference: reference, rooted: rooted) ?? [])
-            // (a tree that is fully resolved has this many groups; so twice as many can differ)
-            switch measure {
-            case .robinsonFoulds: largest.append(Double(2 * max(names.count - (rooted ? 2 : 3), 0)))
-            case .normalizedRobinsonFoulds: largest.append(names.count > (rooted ? 2 : 3) ? 1 : 0)
-            default: largest.append(0)      // (nothing is said of the largest distance)
-            }
-            hasLengths.append(entry.tree.hasBranchLengths)
-        }
-        // what the other measures need of each tree, and whether there is too much to do
         let count = entries.count
-        var shapes: [TreeShape] = []
-        var quartets: [[UInt8]] = []
-        if measure != .robinsonFoulds && measure != .normalizedRobinsonFoulds {
-            let pairs = Double(count * (count + 1) / 2)
-            let most = Double(taxa.map { $0.count }.max() ?? 0)
-            tooMuch = pairs * TreeComparison.work(of: measure, taxa: most) > TreeComparison.most(of: measure)
-            if !tooMuch {
-                let withPaths = measure == .quartet || measure == .pathDifference || measure == .pathLengthDifference
-                shapes = entries.map { TreeShape(tree: $0.tree, rooted: rooted, withPaths: withPaths) }
-            }
-            if measure == .quartet && !tooMuch { quartets = shapes.map { $0.quartets() } }
-        }
+        let trees = entries.map { $0.tree }
+        // the groups of each tree (a tree is only read, so the trees are done side by side)
+        let light = TreeComparison.made(of: count) { TreeShape(tree: trees[$0], rooted: rooted, withPaths: false) }
+
         // the sets of taxa as numbers: two numbers are quicker to compare than two sets of names
-        var numberOfTaxa: [Set<String>: Int] = [:]
-        let taxaNumber: [Int] = taxa.map { names in
-            if let number = numberOfTaxa[names] { return number }
-            numberOfTaxa[names] = numberOfTaxa.count
+        var numberOfTaxa: [[String]: Int] = [:]
+        let taxaNumber: [Int] = light.map { shape in
+            if let number = numberOfTaxa[shape.names] { return number }
+            numberOfTaxa[shape.names] = numberOfTaxa.count
             return numberOfTaxa.count - 1
         }
+        // the groups as numbers, a number for each group that any tree has
+        var numberOfGroup: [[UInt64]: Int] = [:]
+        let numbered: [[Int]] = light.enumerated().map { tree, shape in
+            shape.groups.map { group -> Int in
+                let key = group + [UInt64(taxaNumber[tree])]
+                if let number = numberOfGroup[key] { return number }
+                numberOfGroup[key] = numberOfGroup.count
+                return numberOfGroup.count - 1
+            }.sorted()
+        }
+        // Trees that are the same need be compared with the others only once: this is so of
+        // many trees of a chain, or of a bootstrap. For a measure of the branching pattern,
+        // two trees with the same groups are the same; with branch lengths, no two are taken to be.
+        let byPattern = !measure.needsBranchLengths
+        var unitOf = Array(0..<count)       // which of the different trees each tree is
+        var first: [Int] = Array(0..<count) // a tree that is each of the different trees
+        if byPattern {
+            var unitOfPattern: [[Int]: Int] = [:]
+            first = []
+            for tree in 0..<count {
+                let key = numbered[tree] + [-1 - taxaNumber[tree]]
+                if let unit = unitOfPattern[key] { unitOf[tree] = unit; continue }
+                unitOfPattern[key] = first.count
+                unitOf[tree] = first.count
+                first.append(tree)
+            }
+        }
+        let units = first.count
+        different = units
+
+        // whether there is too much to do; if so, and there are many trees, fewer are compared
+        let mostTaxa = light.map { $0.count }.max() ?? 0
+        let pairs = Double(units * (units + 1) / 2)
+        tooMuch = pairs * TreeComparison.work(of: measure, taxa: Double(mostTaxa)) > TreeComparison.most(of: measure)
+        let affordable = TreeComparison.mostTrees(for: measure, taxa: mostTaxa)
+        if tooMuch && count > CompareTrees.fewestTreesPicked && affordable >= CompareTrees.fewestTreesPicked {
+            // as many trees, taken evenly, as have no more different trees than can be compared
+            var keep = count, kept = Array(0..<count), found = units
+            while found > affordable && keep > affordable {
+                keep = max(min(keep * affordable / found, keep - 1), affordable)
+                kept = CompareTrees.kept(of: count, atMost: keep)
+                found = Set(kept.map { unitOf[$0] }).count
+            }
+            if kept.count < count {
+                self = TreeComparison(entries: kept.map { entries[$0] }, measure: measure, rooted: asRooted, leftOut: leftOut + count - kept.count)
+                return
+            }
+        }
+
+        labels = entries.map { $0.label }
+        sources = entries.map { $0.source }
+        names = light.map { $0.names }
+        taxa = light.map { Set($0.names) }
+        patterns = light.map { $0.groups }
+        hasLengths = light.map { $0.hasLengths }
+        largest = light.map { shape in
+            // (a tree that is fully resolved has this many groups; so twice as many can differ)
+            switch measure {
+            case .robinsonFoulds: return Double(2 * max(shape.count - (rooted ? 2 : 3), 0))
+            case .normalizedRobinsonFoulds: return shape.count > (rooted ? 2 : 3) ? 1 : 0
+            default: return 0       // (nothing is said of the largest distance)
+            }
+        }
+
+        // what the measure needs of each of the different trees
+        let withPaths = measure == .quartet || measure == .pathDifference || measure == .pathLengthDifference
+        let shapes: [TreeShape]
+        if tooMuch { shapes = [] }
+        else if withPaths { shapes = TreeComparison.made(of: units) { TreeShape(tree: trees[first[$0]], rooted: rooted, withPaths: true) } }
+        else { shapes = first.map { light[$0] } }
+        let quartets: [[UInt8]] = measure == .quartet && !tooMuch ? TreeComparison.made(of: units) { shapes[$0].quartets() } : []
         // the groups of each tree as bits, a bit for each group that any tree has: the groups in
         // one tree and not in another are then counted a word at a time
-        var numberOfGroup: [Set<String>: Int] = [:]
-        let numbered: [[Int]] = groups.map { $0.map { group -> Int in
-            if let number = numberOfGroup[group] { return number }
-            numberOfGroup[group] = numberOfGroup.count
-            return numberOfGroup.count - 1
-        } }
+        let isFoulds = measure == .robinsonFoulds || measure == .normalizedRobinsonFoulds
         let words = max((numberOfGroup.count + 63) / 64, 1)
-        var groupBits = Array(repeating: UInt64(0), count: count * words)
-        for (tree, numbers) in numbered.enumerated() {
-            for number in numbers { groupBits[tree * words + number / 64] |= UInt64(1) << UInt64(number % 64) }
+        var groupBits: [UInt64] = []
+        if isFoulds {
+            groupBits = Array(repeating: UInt64(0), count: units * words)
+            for (unit, tree) in first.enumerated() {
+                for number in numbered[tree] { groupBits[unit * words + number / 64] |= UInt64(1) << UInt64(number % 64) }
+            }
         }
         // the branches of each tree with their lengths, in the order of a number for each branch
         // that any tree has: the branches of two trees are then gone through side by side
-        var branchNumbers: [[Int]] = [], branchLengths: [[Double]] = []
+        var numbersOfBranches: [[Int]] = [], lengthsOfBranches: [[Double]] = []
         if (measure == .weightedRobinsonFoulds || measure == .branchScore) && !tooMuch {
             var numberOfBranch: [[UInt64]: Int] = [:]
             for shape in shapes {
@@ -1301,10 +1375,11 @@ struct TreeComparison {
                     numberOfBranch[branch.key] = numberOfBranch.count
                     return (numberOfBranch.count - 1, branch.value)
                 }.sorted { $0.0 < $1.0 }
-                branchNumbers.append(branches.map { $0.0 })
-                branchLengths.append(branches.map { $0.1 })
+                numbersOfBranches.append(branches.map { $0.0 })
+                lengthsOfBranches.append(branches.map { $0.1 })
             }
         }
+        let branchNumbers = numbersOfBranches, branchLengths = lengthsOfBranches, bitsOfGroups = groupBits
         /// The sum over the branches of two trees of the differences of their lengths, or of the squares of those.
         func overBranches(_ i: Int, _ j: Int, squared: Bool) -> Double {
             return branchNumbers[i].withUnsafeBufferPointer { a in branchNumbers[j].withUnsafeBufferPointer { b in
@@ -1328,46 +1403,62 @@ struct TreeComparison {
             vDSP_distancesqD(a, 1, b, 1, &sum, vDSP_Length(a.count))
             return (sum / 2).squareRoot()       // (each pair is in the table twice)
         }
-        var unmeasured = false
-        var mismatched = false
-        distances = Array(repeating: Array(repeating: nil, count: count), count: count)
         let needsLengths = measure.needsBranchLengths
-        for i in 0..<count {
-            let mostGroups = Double(2 * max(taxa[i].count - (rooted ? 2 : 3), 0))
-            for j in i..<count {
-                guard taxaNumber[i] == taxaNumber[j] else { mismatched = true; continue }
-                if needsLengths && !(hasLengths[i] && hasLengths[j]) { unmeasured = true; continue }
-                if tooMuch { continue }
-                let distance: Double
-                switch measure {
-                case .robinsonFoulds, .normalizedRobinsonFoulds:
-                    var differing = 0
-                    groupBits.withUnsafeBufferPointer { bits in
-                        for word in 0..<words { differing += (bits[i * words + word] ^ bits[j * words + word]).nonzeroBitCount }
+        let mismatched = numberOfTaxa.count > 1
+        let unmeasured = needsLengths && hasLengths.contains(false)
+        // The distance between each two of the different trees (not a number where there is
+        // none). A row of the table at a time, the rows side by side: a row writes its own
+        // distances and no others.
+        let table = UnsafeMutablePointer<Double>.allocate(capacity: max(units * units, 1))
+        defer { table.deallocate() }
+        table.initialize(repeating: .nan, count: max(units * units, 1))
+        let taxaOfUnit = first.map { taxaNumber[$0] }, lengthsOfUnit = first.map { light[$0].hasLengths }
+        let taxaCount = first.map { light[$0].count }
+        if !tooMuch {
+            TreeComparison.forEach(of: units) { i in
+                let mostGroups = Double(2 * max(taxaCount[i] - (rooted ? 2 : 3), 0))
+                for j in i..<units {
+                    guard taxaOfUnit[i] == taxaOfUnit[j] else { continue }
+                    if needsLengths && !(lengthsOfUnit[i] && lengthsOfUnit[j]) { continue }
+                    let distance: Double
+                    switch measure {
+                    case .robinsonFoulds, .normalizedRobinsonFoulds:
+                        var differing = 0
+                        bitsOfGroups.withUnsafeBufferPointer { bits in
+                            for word in 0..<words { differing += (bits[i * words + word] ^ bits[j * words + word]).nonzeroBitCount }
+                        }
+                        if measure == .robinsonFoulds { distance = Double(differing) }
+                        else { distance = mostGroups > 0 ? Double(differing) / mostGroups : 0 }
+                    case .matchingSplit:
+                        distance = i == j ? 0 : shapes[i].matchingDistance(to: shapes[j], rooted: rooted)
+                    case .clusteringInformation:
+                        distance = i == j ? 0 : shapes[i].clusteringInformationDistance(to: shapes[j])
+                    case .quartet:
+                        var differing = 0
+                        quartets[i].withUnsafeBufferPointer { one in quartets[j].withUnsafeBufferPointer { other in
+                            for index in 0..<min(one.count, other.count) where one[index] != other[index] { differing += 1 }
+                        } }
+                        distance = Double(differing)
+                    case .pathDifference:
+                        distance = rootOfSquares(shapes[i].steps, shapes[j].steps)
+                    case .weightedRobinsonFoulds:
+                        distance = overBranches(i, j, squared: false)
+                    case .branchScore:
+                        distance = overBranches(i, j, squared: true).squareRoot()
+                    case .pathLengthDifference:
+                        distance = rootOfSquares(shapes[i].paths, shapes[j].paths)
                     }
-                    if measure == .robinsonFoulds { distance = Double(differing) }
-                    else { distance = mostGroups > 0 ? Double(differing) / mostGroups : 0 }
-                case .matchingSplit:
-                    distance = shapes[i].matchingDistance(to: shapes[j], rooted: rooted)
-                case .clusteringInformation:
-                    distance = shapes[i].clusteringInformationDistance(to: shapes[j])
-                case .quartet:
-                    var differing = 0
-                    quartets[i].withUnsafeBufferPointer { one in quartets[j].withUnsafeBufferPointer { other in
-                        for index in 0..<min(one.count, other.count) where one[index] != other[index] { differing += 1 }
-                    } }
-                    distance = Double(differing)
-                case .pathDifference:
-                    distance = rootOfSquares(shapes[i].steps, shapes[j].steps)
-                case .weightedRobinsonFoulds:
-                    distance = overBranches(i, j, squared: false)
-                case .branchScore:
-                    distance = overBranches(i, j, squared: true).squareRoot()
-                case .pathLengthDifference:
-                    distance = rootOfSquares(shapes[i].paths, shapes[j].paths)
+                    table[i * units + j] = distance
+                    table[j * units + i] = distance
                 }
-                distances[i][j] = distance
-                distances[j][i] = distance
+            }
+        }
+        // the table of all the trees: each has the distances of the different tree that it is
+        distances = TreeComparison.made(of: count) { i -> [Double?] in
+            let row = table + unitOf[i] * units
+            return (0..<count).map { j in
+                let distance = row[unitOf[j]]
+                return distance.isNaN ? nil : distance
             }
         }
         switch entries.count {
@@ -1377,6 +1468,9 @@ struct TreeComparison {
         }
         if tooMuch && entries.count > 1 {
             lines.append("There are too many trees, or too many taxa, to work out this distance in a reasonable time. Connect fewer trees, or choose another distance.")
+        }
+        if byPattern && units < count && units > 0 {
+            lines.append(units == 1 ? "All the trees have the same branching pattern." : "The \(count) trees have \(units) different branching patterns.")
         }
         if unmeasured { lines.append("Some trees have no branch lengths. No distance of this kind is given for such a tree.") }
         if mismatched { lines.append("Some trees are on different taxa. No distance is given between two such trees.") }
@@ -1414,7 +1508,8 @@ struct TreeComparison {
             let shown = written.prefix(8).joined(separator: "\n    ")
             return written.count > 8 ? shown + "\n    and \(written.count - 8) more" : shown
         }
-        let first = groups[i].subtracting(groups[j]), second = groups[j].subtracting(groups[i])
+        let groupsOfFirst = groups(i), groupsOfSecond = groups(j)
+        let first = groupsOfFirst.subtracting(groupsOfSecond), second = groupsOfSecond.subtracting(groupsOfFirst)
         if first.isEmpty && second.isEmpty { return "\(labels[i]) and \(labels[j]) have the same groups of taxa." }
         var parts: [String] = []
         if !first.isEmpty { parts.append("Groups of \(labels[i]) that \(labels[j]) has not:\n    " + list(first)) }
@@ -1486,6 +1581,12 @@ struct TreeSpace {
     /// What is said in place of the plot, where there is none.
     var message: String?
 
+    /// How many of the trees are at different places from one another.
+    private(set) var different = 0
+    /// Whether trees that are the same are placed as one (it is turned off to test that the
+    /// plot is the same either way).
+    static var mergesSameTrees = true
+
     init() { message = "A plot needs three trees or more." }
 
     init(distances: [[Double?]], scaling: TreeScaling = .classical, dimensions: Int = 2) {
@@ -1500,19 +1601,49 @@ struct TreeSpace {
         var kept = distances.indices.filter { distances[fullest][$0] != nil }
         kept = kept.filter { i in kept.allSatisfy { distances[i][$0] != nil } }
         leftOut = distances.count - kept.count
-        let n = kept.count
-        guard n >= 3 else { message = "A plot needs three trees or more."; return }
+        let all = kept.count
+        guard all >= 3 else { message = "A plot needs three trees or more."; return }
+        // Trees at no distance from one another, and at the same distances from the others, are
+        // at one place: only one of them is placed, and it counts for as many as there are of
+        // them. (Many trees of a chain or of a bootstrap are the same tree.)
+        var unitOf = Array(0..<all)         // which of the different trees each tree is
+        var first = Array(0..<all)          // a tree that is each of the different trees
+        if TreeSpace.mergesSameTrees {
+            var unitsOfRow: [Int: [Int]] = [:]
+            first = []
+            for i in 0..<all {
+                let row = distances[kept[i]]
+                var hasher = Hasher()
+                for j in kept { hasher.combine(row[j] ?? 0) }
+                let key = hasher.finalize()
+                let same = (unitsOfRow[key] ?? []).first { unit in
+                    let other = distances[kept[first[unit]]]
+                    return (row[kept[first[unit]]] ?? 0) == 0 && kept.allSatisfy { row[$0] == other[$0] }
+                }
+                if let same = same { unitOf[i] = same; continue }
+                unitsOfRow[key, default: []].append(first.count)
+                unitOf[i] = first.count
+                first.append(i)
+            }
+        }
+        different = first.count
+        let n = first.count
+        var weights = Array(repeating: 0.0, count: n)
+        for unit in unitOf { weights[unit] += 1 }
+        let roots = weights.map { $0.squareRoot() }
+        let total = Double(all)
         var delta = Array(repeating: 0.0, count: n * n)
-        for i in 0..<n { let row = distances[kept[i]]; for j in 0..<n { delta[i * n + j] = row[kept[j]] ?? 0 } }
-        // the squared distances, centered on the means of their rows and columns
+        for i in 0..<n { let row = distances[kept[first[i]]]; for j in 0..<n { delta[i * n + j] = row[kept[first[j]]] ?? 0 } }
+        // the squared distances, centered on the means of their rows and columns (each tree
+        // counted as often as it is there)
         var b = delta.map { -0.5 * $0 * $0 }
         var rowMeans = Array(repeating: 0.0, count: n)
         var mean = 0.0
-        for i in 0..<n { var sum = 0.0; for j in 0..<n { sum += b[i * n + j] }; rowMeans[i] = sum / Double(n) }
-        for i in 0..<n { mean += rowMeans[i] / Double(n) }
+        for i in 0..<n { var sum = 0.0; for j in 0..<n { sum += weights[j] * b[i * n + j] }; rowMeans[i] = sum / total }
+        for i in 0..<n { mean += weights[i] * rowMeans[i] / total }
         var trace = 0.0
         for i in 0..<n {
-            for j in 0..<n { b[i * n + j] += mean - rowMeans[i] - rowMeans[j] }
+            for j in 0..<n { b[i * n + j] = (b[i * n + j] + mean - rowMeans[i] - rowMeans[j]) * roots[i] * roots[j] }
             trace += b[i * n + i]
         }
         let (values, vectors) = TreeSpace.largest(3, of: b, size: n)
@@ -1523,21 +1654,25 @@ struct TreeSpace {
             shares[axis] = min(value / trace, 1)
             let root = value.squareRoot()
             for i in 0..<n {
-                let place = vectors[axis][i] * root
+                let place = vectors[axis][i] * root / roots[i]
                 if axis == 0 { x[i] = place } else if axis == 1 { y[i] = place } else { z[i] = place }
             }
         }
         if scaling == .nonMetric && trace > 0 {
             if self.dimensions == 2 { z = Array(repeating: 0.0, count: n) }
-            stress = TreeSpace.improveByOrder(x: &x, y: &y, z: &z, dimensions: self.dimensions, delta: delta, size: n)
+            stress = TreeSpace.improveByOrder(x: &x, y: &y, z: &z, dimensions: self.dimensions, delta: delta, size: n, weights: weights)
             shares = [0, 0, 0]
         }
+        // every tree is where the tree that it is the same as is
+        x = unitOf.map { x[$0] }
+        y = unitOf.map { y[$0] }
+        z = unitOf.map { z[$0] }
         TreeSpace.settle(&x)
         TreeSpace.settle(&y)
         TreeSpace.settle(&z)
         trees = kept
         axes = [x, y, z]
-        points = (0..<n).map { NSPoint(x: x[$0], y: y[$0]) }
+        points = (0..<all).map { NSPoint(x: x[$0], y: y[$0]) }
     }
 
     /// An axis can point either way: its largest part is made positive, so that the plot is always the same.
@@ -1633,23 +1768,34 @@ struct TreeSpace {
     /// between them agrees as well as it can with the order of the distances between the trees.
     /// Trees at the same distance are asked to be at the same distance in the plot. The points
     /// start where they are given, and the stress they end with is returned.
-    static func improveByOrder(x: inout [Double], y: inout [Double], z: inout [Double], dimensions: Int, delta: [Double], size n: Int) -> Double {
+    /// A point may stand for several trees that are the same (its weight): the outcome is then
+    /// what it would be with each of those trees as a point of its own, at that place.
+    static func improveByOrder(x: inout [Double], y: inout [Double], z: inout [Double], dimensions: Int, delta: [Double], size n: Int, weights given: [Double]? = nil) -> Double {
         let deep = dimensions == 3
         let pairCount = n * (n - 1) / 2
         guard pairCount > 0 else { return 0 }
+        let w = given ?? Array(repeating: 1.0, count: n)
+        let all = w.reduce(0, +)
+        // (the pairs of all the trees; those of trees that are the same are at no distance)
+        let allPairs = all * (all - 1) / 2
+        var samePairs = 0.0
+        for weight in w { samePairs += weight * (weight - 1) / 2 }
         // the pairs of trees, from the nearest to the farthest, and where the distance changes
         var first = [Int32](), second = [Int32](), far = [Double]()
         first.reserveCapacity(pairCount); second.reserveCapacity(pairCount); far.reserveCapacity(pairCount)
         for i in 0..<n { for j in (i + 1)..<max(n, i + 1) { first.append(Int32(i)); second.append(Int32(j)); far.append(delta[i * n + j]) } }
         let order = (0..<pairCount).sorted { far[$0] < far[$1] }
         let one = order.map { Int(first[$0]) }, other = order.map { Int(second[$0]) }
+        let weight = (0..<pairCount).map { w[one[$0]] * w[other[$0]] }
         var blockOfPair = Array(repeating: 0, count: pairCount)
         var blockSizes: [Double] = []
         for (place, pair) in order.enumerated() {
             if place == 0 || far[pair] > far[order[place - 1]] { blockSizes.append(0) }
             blockOfPair[place] = blockSizes.count - 1
-            blockSizes[blockSizes.count - 1] += 1
+            blockSizes[blockSizes.count - 1] += weight[place]
         }
+        // (trees that are the same are among those at no distance, if there are others)
+        if let nearest = order.first, far[nearest] <= 0 { blockSizes[0] += samePairs }
         let blocks = blockSizes.count
         var between = Array(repeating: 0.0, count: pairCount), fitted = Array(repeating: 0.0, count: blocks)
         var means = Array(repeating: 0.0, count: blocks)
@@ -1665,8 +1811,8 @@ struct TreeSpace {
                     let dz = deep ? z[one[place]] - z[other[place]] : 0
                     let d = (dx * dx + dy * dy + dz * dz).squareRoot()
                     between[place] = d
-                    means[blockOfPair[place]] += d
-                    total += d * d
+                    means[blockOfPair[place]] += weight[place] * d
+                    total += weight[place] * d * d
                 }
             } }
             // (neighbours that are out of order are pooled, each by the number of its pairs)
@@ -1686,7 +1832,7 @@ struct TreeSpace {
             for (index, span) in spans.enumerated() { for _ in 0..<span { fitted[block] = values[index]; block += 1 } }
             guard total > 0 else { return 0 }
             var apart = 0.0
-            for place in 0..<pairCount { let difference = between[place] - fitted[blockOfPair[place]]; apart += difference * difference }
+            for place in 0..<pairCount { let difference = between[place] - fitted[blockOfPair[place]]; apart += weight[place] * difference * difference }
             return (apart / total).squareRoot()
         }
 
@@ -1697,21 +1843,21 @@ struct TreeSpace {
             if stress < 1e-9 { break }
             // each point is moved to where the fitted distances would have it (the step of Guttman)
             var sumOfSquares = 0.0
-            for place in 0..<pairCount { let value = fitted[blockOfPair[place]]; sumOfSquares += value * value }
+            for place in 0..<pairCount { let value = fitted[blockOfPair[place]]; sumOfSquares += weight[place] * value * value }
             guard sumOfSquares > 0 else { break }
-            let scale = (Double(pairCount) / sumOfSquares).squareRoot()
+            let scale = (allPairs / sumOfSquares).squareRoot()
             for index in 0..<n { moveX[index] = 0; moveY[index] = 0; moveZ[index] = 0 }
             for place in 0..<pairCount where between[place] > 0 {
                 let ratio = fitted[blockOfPair[place]] * scale / between[place]
                 let i = one[place], j = other[place]
                 let dx = ratio * (x[i] - x[j]), dy = ratio * (y[i] - y[j])
-                moveX[i] += dx; moveX[j] -= dx
-                moveY[i] += dy; moveY[j] -= dy
-                if deep { let dz = ratio * (z[i] - z[j]); moveZ[i] += dz; moveZ[j] -= dz }
+                moveX[i] += w[j] * dx; moveX[j] -= w[i] * dx
+                moveY[i] += w[j] * dy; moveY[j] -= w[i] * dy
+                if deep { let dz = ratio * (z[i] - z[j]); moveZ[i] += w[j] * dz; moveZ[j] -= w[i] * dz }
             }
             let keptX = x, keptY = y, keptZ = z
-            for index in 0..<n { x[index] = moveX[index] / Double(n); y[index] = moveY[index] / Double(n) }
-            if deep { for index in 0..<n { z[index] = moveZ[index] / Double(n) } }
+            for index in 0..<n { x[index] = moveX[index] / all; y[index] = moveY[index] / all }
+            if deep { for index in 0..<n { z[index] = moveZ[index] / all } }
             let next = fit()
             if next > stress { x = keptX; y = keptY; z = keptZ; _ = fit(); break }
             let gained = stress - next
@@ -1720,12 +1866,12 @@ struct TreeSpace {
         }
         // the points about their middle, with the direction in which they are most spread out as the first axis
         if deep {
-            let middle = [x, y, z].map { $0.reduce(0, +) / Double(n) }
+            let middle = [x, y, z].map { axis in zip(axis, w).reduce(0) { $0 + $1.0 * $1.1 } / all }
             var spread = Array(repeating: 0.0, count: 9)
             for index in 0..<n {
                 x[index] -= middle[0]; y[index] -= middle[1]; z[index] -= middle[2]
                 let at = [x[index], y[index], z[index]]
-                for a in 0..<3 { for b in 0..<3 { spread[a * 3 + b] += at[a] * at[b] } }
+                for a in 0..<3 { for b in 0..<3 { spread[a * 3 + b] += w[index] * at[a] * at[b] } }
             }
             let (values, vectors) = eigen(of: spread, size: 3)
             let order = [0, 1, 2].sorted { values[$0] > values[$1] }
@@ -1736,11 +1882,11 @@ struct TreeSpace {
             }
             return stress
         }
-        let middleX = x.reduce(0, +) / Double(n), middleY = y.reduce(0, +) / Double(n)
+        let middleX = zip(x, w).reduce(0) { $0 + $1.0 * $1.1 } / all, middleY = zip(y, w).reduce(0) { $0 + $1.0 * $1.1 } / all
         var xx = 0.0, yy = 0.0, xy = 0.0
         for index in 0..<n {
             x[index] -= middleX; y[index] -= middleY
-            xx += x[index] * x[index]; yy += y[index] * y[index]; xy += x[index] * y[index]
+            xx += w[index] * x[index] * x[index]; yy += w[index] * y[index] * y[index]; xy += w[index] * x[index] * y[index]
         }
         let angle = 0.5 * atan2(2 * xy, xx - yy)
         let c = cos(angle), sn = sin(angle)
@@ -2299,14 +2445,7 @@ class CompareTrees: Connectable {
                 entries.append(TreeComparison.Entry(label: trees.count == 1 ? name : "\(name), tree \(index + 1)", tree: tree, source: name))
             }
         }
-        // (a distance that takes long to work out is worked out for fewer trees)
-        var most = CompareTrees.mostTrees
-        if entries.count > CompareTrees.fewestTreesPicked {
-            let taxa = entries.map { entry in entry.tree.tSequence.filter { $0.isLeaf }.count }.max() ?? 0
-            let affordable = TreeComparison.mostTrees(for: measure, taxa: taxa)
-            if affordable >= CompareTrees.fewestTreesPicked { most = min(most, affordable) }
-        }
-        let kept = CompareTrees.kept(of: entries.count, atMost: most)
+        let kept = CompareTrees.kept(of: entries.count)
         return (kept.count == entries.count ? entries : kept.map { entries[$0] }, entries.count - kept.count)
     }
 

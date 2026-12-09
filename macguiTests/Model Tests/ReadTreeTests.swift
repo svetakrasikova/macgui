@@ -2536,6 +2536,30 @@ class ReadTreeTests: XCTestCase {
         XCTAssertEqual(TreeSpacePlotView.axisTitle(1, share: nil), "Axis 1")
         XCTAssertEqual(TreeSpacePlotView.stressText(0.0834), "Stress 0.083")
 
+        // trees that are the same are placed as one, and the plot is what it would be otherwise
+        let repeated = (0..<90).map { spots[($0 * $0) % 17] }
+        for (distances, name) in [(table(repeated), "plane"), (table(repeated) { $0 * $0 * $0 }, "bent")] {
+            for scaling in [TreeScaling.classical, .nonMetric] {
+                for dimensions in [2, 3] {
+                    let merged = TreeSpace(distances: distances, scaling: scaling, dimensions: dimensions)
+                    TreeSpace.mergesSameTrees = false
+                    let apart = TreeSpace(distances: distances, scaling: scaling, dimensions: dimensions)
+                    TreeSpace.mergesSameTrees = true
+                    let what = "\(name), \(scaling), \(dimensions)"
+                    XCTAssertEqual(merged.different, Set((0..<90).map { ($0 * $0) % 17 }).count, what)
+                    XCTAssertEqual(apart.different, 90, what)
+                    XCTAssertEqual(merged.trees, apart.trees, what)
+                    let size = max(apart.axes[0].map { abs($0) }.max() ?? 1, 1e-9)
+                    for axis in 0..<3 {
+                        for tree in 0..<90 { XCTAssertEqual(merged.axes[axis][tree], apart.axes[axis][tree], accuracy: 1e-5 * size, "\(what), axis \(axis), tree \(tree)") }
+                        XCTAssertEqual(merged.shares[axis], apart.shares[axis], accuracy: 1e-8, what)
+                    }
+                    XCTAssertEqual(merged.stress ?? -1, apart.stress ?? -1, accuracy: 1e-6, what)
+                    XCTAssertEqual(merged.points[0], merged.points[17], "the same tree is at the same place")
+                }
+            }
+        }
+
         // many trees of a tool: compared quickly, placed, and not worked out again while they are the same
         XCTAssertEqual(CompareTrees.mostTrees, 5000)
         // more trees than that are thinned evenly from the first to the last
@@ -2565,16 +2589,49 @@ class ReadTreeTests: XCTestCase {
             XCTAssertEqual(compare.compare().fingerprint, comparison.fingerprint)
             XCTAssertNotEqual(comparison.fingerprint, 0)
         }
-        // with less time, a slow distance is worked out for fewer of the trees, taken evenly
-        let usualWork = TreeComparison.mostWork
-        TreeComparison.mostWork = 1.1e6
+        // trees that are the same are compared with the others only once
         compare.measure = .matchingSplit
-        let fewerTrees = compare.compare()
+        XCTAssertEqual(compare.compare().different, 3)
+        XCTAssertTrue(compare.compare().lines.contains("The 240 trees have 3 different branching patterns."), "\(compare.compare().lines)")
+        compare.measure = .branchScore
+        XCTAssertEqual(compare.compare().different, 240, "with branch lengths, no two trees are taken to be the same")
+        // with less time, a slow distance is worked out for fewer of the trees, taken evenly:
+        // as many as have no more different trees than there is time for
+        var kinds: [String] = []
+        var shuffle: UInt64 = 7
+        for _ in 0..<240 {
+            var seven = ["A", "B", "C", "D", "E", "F", "G"]
+            for last in stride(from: 6, to: 0, by: -1) {
+                shuffle = shuffle &* 6364136223846793005 &+ 1442695040888963407
+                seven.swapAt(last, Int(shuffle >> 33) % (last + 1))
+            }
+            kinds.append("((((\(seven[0]):1,\(seven[1]):1):1,\(seven[2]):1):1,\(seven[3]):1):1,\(seven[4]):1,(\(seven[5]):1,\(seven[6]):1):1);")
+        }
+        let crowd = ReadTree(frameOnCanvas: frame, analysis: analysis)
+        try crowd.read(try file("crowd.tre", kinds.joined(separator: "\n") + "\n"))
+        let judge = CompareTrees(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools += [crowd, judge]
+        analysis.arrows.append(try XCTUnwrap(Connection(to: judge, from: crowd, type: .treedata)))
+        judge.measure = .matchingSplit
+        let allTrees = judge.compare()
+        XCTAssertEqual(allTrees.labels.count, 240)
+        XCTAssertGreaterThan(allTrees.different, 100)
+        XCTAssertLessThan(allTrees.different, 240)
+        let usualWork = TreeComparison.mostWork
+        TreeComparison.mostWork = 343 * 1300        // (time for 50 different trees)
+        XCTAssertEqual(TreeComparison.mostTrees(for: .matchingSplit, taxa: 7), 50)
+        let fewerTrees = judge.compare()
         TreeComparison.mostWork = usualWork
-        XCTAssertEqual(fewerTrees.labels.count, 100)
-        XCTAssertEqual(fewerTrees.labels.last, "Read Tree, tree 238")
+        XCTAssertLessThan(fewerTrees.labels.count, 240)
+        XCTAssertLessThanOrEqual(fewerTrees.different, 50)
+        XCTAssertGreaterThan(fewerTrees.different, 25)
         XCTAssertNotNil(fewerTrees.distances[0][1])
-        XCTAssertTrue(fewerTrees.lines.contains("Only 100 of the 240 trees are compared. They are taken evenly from the first tree to the last."), "\(fewerTrees.lines)")
+        XCTAssertTrue(fewerTrees.lines.contains("Only \(fewerTrees.labels.count) of the 240 trees are compared. They are taken evenly from the first tree to the last."), "\(fewerTrees.lines)")
+        // the trees that are left have the distances they had among all the trees
+        for (i, label) in fewerTrees.labels.enumerated() {
+            let was = try XCTUnwrap(allTrees.labels.firstIndex(of: label))
+            XCTAssertEqual(fewerTrees.distances[i][0], allTrees.distances[was][0], label)
+        }
         compare.measure = .robinsonFoulds
         XCTAssertEqual(compare.compare().distances[0][2], 6)
         XCTAssertEqual(compare.compare().distances[0][1], 2)
@@ -3308,15 +3365,23 @@ class ReadTreeTests: XCTestCase {
                 let start = Date()
                 compare.measure = measure
                 let c = compare.compare()
-                print("TIMING taxa \(taxa) \(measure.title): \(c.labels.count) trees, \(Date().timeIntervalSince(start)) s; \(c.lines.joined(separator: " | "))")
+                print("TIMING taxa \(taxa) \(measure.title): \(c.labels.count) trees, \(c.different) different, \(Date().timeIntervalSince(start)) s; \(c.lines.joined(separator: " | "))")
             }
             compare.measure = .robinsonFoulds
             let c = compare.compare()
-            for scaling in [TreeScaling.classical, .nonMetric] {
-                let start = Date()
-                let space = TreeSpace(distances: c.distances, scaling: scaling)
-                print("TIMING taxa \(taxa) scaling \(scaling): \(Date().timeIntervalSince(start)) s \(space.message ?? "")")
+            // a sample in which the same trees come again and again: every tree is one of the first 300
+            let again = (0..<5000).map { i in (0..<5000).map { j in c.distances[(i * 7919) % 300][(j * 7919) % 300] } }
+            for (distances, name) in [(c.distances, "all different"), (again, "300 different")] {
+                for scaling in [TreeScaling.classical, .nonMetric] {
+                    for merges in [false, true] {
+                        TreeSpace.mergesSameTrees = merges
+                        let start = Date()
+                        let space = TreeSpace(distances: distances, scaling: scaling)
+                        print("TIMING taxa \(taxa) scaling \(scaling), \(name), \(merges ? "merged" : "apart"): \(space.different) placed, \(Date().timeIntervalSince(start)) s \(space.message ?? "")")
+                    }
+                }
             }
+            TreeSpace.mergesSameTrees = true
             let start = Date()
             let window = CompareTreesWindowController(tool: compare)
             window.showWindow(nil)
