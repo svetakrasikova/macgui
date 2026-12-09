@@ -195,6 +195,49 @@ class TreeSet: DataTool {
         return runs
     }
     
+    /// The trees that are passed on (without the burn-in of each run, and without the runs that
+    /// are not passed on), each with where it came from and its place there (from 0): "run 2"
+    /// for a tree of the second run of a chain, the name of the tool or file for a tree of
+    /// another tool when the set has trees of several. The origin is empty if all the trees of
+    /// the set have one origin.
+    var treesByOrigin: [(origin: String, place: Int, tree: Tree)] {
+        guard !trees.isEmpty else { return [] }
+        var stretches: [(start: Int, length: Int, origin: String)] = []
+        let starts = treeSourcesMap.count == trees.count ? treeSourcesMap.indices.filter { treeSourcesMap[$0] != 0 } : []
+        if starts.first == 0 {
+            var run = 0
+            for (n, start) in starts.enumerated() {
+                let length = (n + 1 < starts.count ? starts[n + 1] : trees.count) - start
+                let source = sources.first { $0.hashVal == treeSourcesMap[start] && $0.count == length }
+                let name = source?.tool.map { CompareTrees.name(of: $0) } ?? source?.key ?? ""
+                // (the trees of a search are not those of a run of a chain)
+                if source?.tool is Parsimony {
+                    stretches.append((start, length, starts.count > 1 ? name : ""))
+                } else if let lengths = source?.runLengths, lengths.reduce(0, +) == length, lengths.count > 1 {
+                    var offset = start
+                    for runLength in lengths {
+                        run += 1
+                        stretches.append((offset, runLength, starts.count > 1 && !name.isEmpty ? "\(name), run \(run)" : "run \(run)"))
+                        offset += runLength
+                    }
+                } else {
+                    run += 1
+                    stretches.append((start, length, starts.count > 1 ? (name.isEmpty ? "run \(run)" : name) : ""))
+                }
+            }
+        } else {
+            stretches = [(0, trees.count, "")]
+        }
+        let burnin = burninFlags, leftOut = leftOutFlags
+        var result: [(origin: String, place: Int, tree: Tree)] = []
+        for stretch in stretches {
+            for index in stretch.start..<(stretch.start + stretch.length) where !burnin[index] && !leftOut[index] {
+                result.append((stretch.origin, index - stretch.start, trees[index]))
+            }
+        }
+        return result
+    }
+
     /// The trees without the burn-in of each run, and without the runs that are not passed on:
     /// those that are summarized.
     var summarizedTrees: [Tree] {

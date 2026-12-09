@@ -200,6 +200,11 @@ extension Model {
             case let summary as TreeSetSummary:
                 sources.append(ModelTreeSource(tool: summary, trees: summary.givenTree.map { [$0] } ?? [], fileName: nil, isResult: true,
                                                isMadeByARun: summary.source.map(isFed) ?? false))
+            case let root as RootTool:
+                // (the trees of the tool before it, with another root: they are made when that tool makes its own)
+                let before = root.source
+                let byARun = before is Parsimony || (before as? TreeSet).map(isFed) ?? false || ((before as? TreeSetSummary)?.source).map(isFed) ?? false
+                sources.append(ModelTreeSource(tool: root, trees: root.trees, fileName: (before as? ReadTree)?.fileName, isResult: !(before is ReadTree), isMadeByARun: byARun))
             case let parsimony as Parsimony:
                 sources.append(ModelTreeSource(tool: parsimony, trees: parsimony.trees, fileName: nil, isResult: true, isMadeByARun: true))
             default:

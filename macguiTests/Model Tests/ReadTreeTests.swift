@@ -879,6 +879,263 @@ class ReadTreeTests: XCTestCase {
         XCTAssertFalse(search.trees.isEmpty)
     }
 
+    /// The trees that are compared are known by where they came from: each run of a chain in a
+    /// Tree Set is a source of its own (the points of a plot are colored by it), as is a tree
+    /// of another tool. The burn-in of each run is left out.
+    func testTheTreesThatAreComparedAreKnownByTheirRun() throws {
+        let analysis = Analysis(name: "sources")
+        keptAnalyses.append(analysis)
+        let mcmc = MCMC(frameOnCanvas: frame, analysis: analysis)
+        let treeSet = TreeSet(frameOnCanvas: frame, analysis: analysis)
+        let reader = ReadTree(frameOnCanvas: frame, analysis: analysis)
+        let root = RootTool(frameOnCanvas: frame, analysis: analysis)
+        let compare = CompareTrees(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [mcmc, treeSet, reader, root, compare]
+        analysis.arrows.append(try XCTUnwrap(Connection(to: treeSet, from: mcmc, type: .treedata)))
+        let forms = ["((A:1,B:1):1,C:1,(D:1,E:1):1);", "((A:1,C:1):1,B:1,(D:1,E:1):1);"]
+        // two runs of ten trees: the first run on one tree, the second on the other
+        let sampled = try (0..<20).map { try XCTUnwrap(TreeFileReader.trees(in: forms[$0 / 10]).first) }
+        treeSet.replaceTrees(from: mcmc, with: sampled, runLengths: [10, 10])
+        treeSet.burninFraction = 0.2
+        reader.take(try TreeFileReader.trees(in: "((A:1,D:1):1,B:1,(C:1,E:1):1);"), from: nil)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: compare, from: treeSet, type: .treedata)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: compare, from: reader, type: .treedata)))
+
+        var entries = compare.entries().entries
+        XCTAssertEqual(entries.count, 17, "eight trees of each run without its burn-in, and the tree that was read")
+        XCTAssertEqual(entries.map { $0.source }, Array(repeating: "Tree Set, run 1", count: 8) + Array(repeating: "Tree Set, run 2", count: 8) + ["Read Tree"])
+        XCTAssertEqual(entries[0].label, "Tree Set, run 1, tree 3", "the first two trees of the run are its burn-in")
+        XCTAssertEqual(entries[8].label, "Tree Set, run 2, tree 3")
+        XCTAssertEqual(entries[16].label, "Read Tree")
+        XCTAssertTrue(entries[8].tree === sampled[12])
+        let comparison = compare.compare()
+        XCTAssertEqual(Array(Set(comparison.sources)).sorted(), ["Read Tree", "Tree Set, run 1", "Tree Set, run 2"])
+
+        // the plot has a color for each of them
+        let plot = TreeSpacePlotView()
+        plot.space = TreeSpace(distances: comparison.distances)
+        plot.sources = comparison.sources
+        XCTAssertEqual(plot.distinctSources, ["Tree Set, run 1", "Tree Set, run 2", "Read Tree"])
+
+        // only one run is passed on: the trees of the other are not compared
+        treeSet.passedRun = 2
+        entries = compare.entries().entries
+        XCTAssertEqual(entries.map { $0.source }, Array(repeating: "Tree Set, run 2", count: 8) + ["Read Tree"])
+        treeSet.passedRun = 0
+
+        // a Tree Set of one run is one source, as it was
+        treeSet.replaceTrees(from: mcmc, with: Array(sampled.prefix(10)), runLengths: [10])
+        entries = compare.entries().entries
+        XCTAssertEqual(entries.map { $0.source }, Array(repeating: "Tree Set", count: 8) + ["Read Tree"])
+        XCTAssertEqual(entries[0].label, "Tree Set, tree 3")
+        treeSet.replaceTrees(from: mcmc, with: sampled, runLengths: [10, 10])
+
+        // through a Root Tool, the trees keep the run they came from
+        analysis.arrows.removeAll { $0.to === compare && $0.from === treeSet }
+        analysis.arrows.append(try XCTUnwrap(Connection(to: root, from: treeSet, type: .treedata)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: compare, from: root, type: .treedata)))
+        root.method = .midpoint
+        entries = compare.entries().entries
+        XCTAssertEqual(entries.map { $0.source }, ["Read Tree"] + Array(repeating: "Root, run 1", count: 8) + Array(repeating: "Root, run 2", count: 8))
+        XCTAssertEqual(entries[9].label, "Root, run 2, tree 3")
+        XCTAssertTrue(entries.dropFirst().allSatisfy { $0.tree.isRooted })
+
+        // a Tree Set with the trees of a chain and of a file: each by the tool it came from
+        treeSet.connectTreeData(from: reader)
+        let origins = treeSet.treesByOrigin
+        XCTAssertEqual(origins.count, 17)
+        XCTAssertEqual(origins.first?.origin, "MCMC, run 1")
+        XCTAssertEqual(origins[8].origin, "MCMC, run 2")
+        XCTAssertEqual(origins.last?.origin, "Read Tree")
+    }
+
+    // MARK: - Root Tool
+
+    /// A tree is rooted at its midpoint: halfway between the two taxa that are farthest apart.
+    func testATreeIsRootedAtItsMidpoint() throws {
+        let tree = try XCTUnwrap(TreeFileReader.trees(in: "((A:1,B:1):1,C:1,D:5);").first)
+        XCTAssertFalse(tree.isRooted)
+        let rooted = tree.rootedAtMidpoint()
+        XCTAssertTrue(rooted.isRooted)
+        XCTAssertEqual(Set(rooted.taxonNames), ["A", "B", "C", "D"])
+        // D is 7 from A and from B: the root is 3.5 from D, on the branch of D
+        let sides = rooted.root.descendants
+        let d = try XCTUnwrap(sides.first { $0.isLeaf })
+        XCTAssertEqual(d.name, "D")
+        XCTAssertEqual(d.branchLength, 3.5, accuracy: 1e-12)
+        XCTAssertEqual(try XCTUnwrap(sides.first { !$0.isLeaf }).branchLength, 1.5, accuracy: 1e-12)
+        func length(_ tree: Tree) -> Double { return tree.tSequence.filter { $0.ancestor != nil }.reduce(0) { $0 + $1.branchLength } }
+        XCTAssertEqual(length(rooted), length(tree), accuracy: 1e-12)
+        XCTAssertFalse(tree.isRooted, "the tree itself is left as it is")
+
+        // a tree that has a root is rooted again
+        let clock = try XCTUnwrap(TreeFileReader.trees(in: "((A:1,B:1):1,(C:4,D:1):1);").first)
+        let again = clock.rootedAtMidpoint()
+        XCTAssertTrue(again.isRooted)
+        let c = try XCTUnwrap(again.root.descendants.first { $0.isLeaf })
+        XCTAssertEqual(c.name, "C")
+        XCTAssertEqual(c.branchLength, 3.5, accuracy: 1e-12)     // C is 7 from A and from B
+        XCTAssertEqual(length(again), length(clock), accuracy: 1e-12)
+
+        // without branch lengths every branch counts the same, and the tree is given none
+        let bare = try XCTUnwrap(TreeFileReader.trees(in: "(((A,B),C),D,(E,F));").first)
+        let middle = bare.rootedAtMidpoint()
+        XCTAssertTrue(middle.isRooted)
+        XCTAssertEqual(middle.taxonNames.count, 6)
+        XCTAssertTrue(middle.tSequence.allSatisfy { $0.branchLength == 0 })
+        // (A and B are five branches from E and F: the root is in the middle of the third)
+        let groups = middle.root.descendants.map { Set($0.passDown().filter { $0.isLeaf }.map { $0.name }) }
+        XCTAssertTrue(groups.contains(["A", "B", "C"]), "\(groups)")
+    }
+
+    /// The root of a tree is removed: its two branches become one.
+    func testTheRootOfATreeIsRemoved() throws {
+        let tree = try XCTUnwrap(TreeFileReader.trees(in: "((A:1,B:1):2,(C:1,D:1):3);").first)
+        XCTAssertTrue(tree.isRooted)
+        let unrooted = tree.unrooted()
+        XCTAssertFalse(unrooted.isRooted)
+        XCTAssertEqual(unrooted.root.descendants.count, 3)
+        XCTAssertEqual(Set(unrooted.taxonNames), ["A", "B", "C", "D"])
+        let inner = unrooted.tSequence.filter { !$0.isLeaf && $0.ancestor != nil }
+        XCTAssertEqual(inner.map { $0.branchLength }, [5])
+        XCTAssertEqual(unrooted.tSequence.filter { $0.ancestor != nil }.reduce(0) { $0 + $1.branchLength }, 9, accuracy: 1e-12)
+        // a tree without a root is given back as it is
+        XCTAssertTrue(unrooted.unrooted() === unrooted)
+        // and rooted on an outgroup again, it is the tree it was
+        let back = unrooted.rooted(onOutgroup: ["C", "D"])
+        XCTAssertTrue(back.isRooted)
+        XCTAssertEqual(Set(back.root.descendants.map { Set($0.passDown().filter { $0.isLeaf }.map { $0.name }) }), [["A", "B"], ["C", "D"]])
+    }
+
+    /// A Root Tool gives on the trees of the tool before it with another root: to a Model Tool
+    /// and the other tools that ask for them, and to a Tree Set.
+    func testARootToolRootsTheTreesItIsGiven() throws {
+        let analysis = Analysis(name: "rooting")
+        keptAnalyses.append(analysis)
+        let reader = ReadTree(frameOnCanvas: frame, analysis: analysis)
+        let root = RootTool(frameOnCanvas: frame, analysis: analysis)
+        let treeSet = TreeSet(frameOnCanvas: frame, analysis: analysis)
+        let model = Model(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [reader, root, treeSet, model]
+        XCTAssertEqual(root.descriptiveName, "Root Tool")
+        XCTAssertNotNil(NSImage(named: root.name), "the tool has an icon")
+        XCTAssertEqual(HelpTopics.ofTools[.root], "root-tool")
+        XCTAssertEqual(root.unresolvedReasons, ["No tool with trees is connected to its inlet."])
+        XCTAssertTrue(root.trees.isEmpty)
+
+        reader.take(try TreeFileReader.trees(in: "((Human:1,Chimp:1):1,Gorilla:1,(Orangutan:1,Gibbon:5):1);"), from: nil)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: root, from: reader, type: .treedata)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: treeSet, from: root, type: .treedata)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: root, type: .treedata)))
+        XCTAssertTrue(root.unresolvedReasons.isEmpty)
+
+        // on the outgroup: with no data, the first taxon
+        XCTAssertEqual(root.method, .outgroup)
+        XCTAssertEqual(root.outgroup, ["Human"])
+        XCTAssertEqual(root.outgroupDescription, "Human (the first taxon)")
+        var given = try XCTUnwrap(root.trees.first)
+        XCTAssertTrue(given.isRooted)
+        XCTAssertTrue(given.root.descendants.contains { $0.isLeaf && $0.name == "Human" })
+        XCTAssertFalse(reader.trees[0].isRooted, "the trees of the tool before it are not changed")
+        XCTAssertTrue(root.trees.first === given, "the trees are not made again while nothing has changed")
+        XCTAssertEqual(treeSet.trees.count, 1)
+        XCTAssertTrue(treeSet.trees[0].isRooted)
+        XCTAssertEqual(model.inputTrees.count, 1)
+        XCTAssertTrue(model.inputTrees[0].isRooted)
+        XCTAssertEqual(analysis.upstreamOutgroup(of: treeSet), ["Human"], "the tools after it take its outgroup")
+
+        // an outgroup chosen on the tool
+        root.outgroupOverride = ["Orangutan", "Gibbon"]
+        given = try XCTUnwrap(root.trees.first)
+        XCTAssertEqual(Set(given.root.descendants.map { Set($0.passDown().filter { $0.isLeaf }.map { $0.name }) }),
+                       [["Orangutan", "Gibbon"], ["Human", "Chimp", "Gorilla"]])
+        XCTAssertEqual(root.outgroupDescription, "Orangutan, Gibbon (chosen here)")
+        XCTAssertTrue(treeSet.trees[0] === given, "the Tree Set is given the trees anew")
+
+        // at the midpoint: Gibbon is the taxon farthest from the others
+        root.method = .midpoint
+        given = try XCTUnwrap(root.trees.first)
+        XCTAssertTrue(given.isRooted)
+        let gibbon = try XCTUnwrap(given.root.descendants.first { $0.isLeaf })
+        XCTAssertEqual(gibbon.name, "Gibbon")
+        XCTAssertEqual(gibbon.branchLength, 4, accuracy: 1e-12)      // it is 8 from Human and from Chimp
+        XCTAssertTrue(treeSet.trees[0] === given)
+        XCTAssertTrue(model.inputTrees[0] === given)
+
+        // the tool before it reads other trees
+        reader.take(try TreeFileReader.trees(in: "((A:1,B:1):1,(C:1,D:1):1);\n((A:1,C:1):1,(B:1,D:1):1);"), from: nil)
+        XCTAssertEqual(root.trees.count, 2)
+        XCTAssertEqual(treeSet.trees.count, 2)
+        XCTAssertEqual(treeSet.trees.first?.taxonNames.count, 4)
+
+        // without a root
+        root.method = .unroot
+        XCTAssertTrue(reader.trees.allSatisfy { $0.isRooted })
+        XCTAssertTrue(root.trees.allSatisfy { !$0.isRooted })
+        XCTAssertTrue(treeSet.trees.allSatisfy { !$0.isRooted })
+        XCTAssertNil(analysis.upstreamOutgroup(of: treeSet), "a tool that does not root on an outgroup has none to give")
+
+        // the settings: a change is taken up at once, and Cancel puts it back
+        let settings = RootToolSettingsController(tool: root)
+        XCTAssertEqual(settings.methodPopUp.itemTitles, ["Root on the outgroup", "Root at the midpoint", "Remove the root"])
+        XCTAssertEqual(settings.methodPopUp.selectedTag(), RootTool.Method.unroot.rawValue)
+        XCTAssertFalse(settings.chooseOutgroupButton.isEnabled, "the outgroup is of no use to a tool that removes the root")
+        settings.methodPopUp.selectItem(withTag: RootTool.Method.outgroup.rawValue)
+        settings.changed(nil)
+        XCTAssertEqual(root.method, .outgroup)
+        XCTAssertTrue(settings.chooseOutgroupButton.isEnabled)
+        XCTAssertTrue(settings.outgroupLabel.stringValue.hasPrefix("Outgroup: "), settings.outgroupLabel.stringValue)
+        settings.restore()
+        XCTAssertEqual(root.method, .unroot)
+
+        // the tool is saved with its settings, and without the trees (they are those of the tool before it)
+        root.method = .midpoint
+        root.outgroupOverride = ["A"]
+        let data = try NSKeyedArchiver.archivedData(withRootObject: analysis, requiringSecureCoding: false)
+        let unarchiver = try NSKeyedUnarchiver(forReadingFrom: data)
+        unarchiver.requiresSecureCoding = false
+        let reopened = try XCTUnwrap(unarchiver.decodeObject(forKey: NSKeyedArchiveRootObjectKey) as? Analysis)
+        keptAnalyses.append(reopened)
+        let read = try XCTUnwrap(reopened.tools.compactMap { $0 as? RootTool }.first)
+        XCTAssertEqual(read.method, .midpoint)
+        XCTAssertEqual(read.outgroupOverride, ["A"])
+        XCTAssertEqual(read.trees.count, 2)
+        XCTAssertTrue(read.trees.allSatisfy { $0.isRooted })
+
+        // the arrow to the tool is removed: it has no trees to give
+        analysis.arrows.removeAll { $0.to === root }
+        XCTAssertTrue(root.trees.isEmpty)
+    }
+
+    /// A model that takes its tree as rooted says so of a starting tree without a root; with a
+    /// Root Tool before the Model Tool, the chain starts from the rooted tree.
+    func testARootedModelIsStartedFromATreeTheRootToolRooted() throws {
+        let library = ModelLibrary(downloadFolder: directory.appendingPathComponent("downloaded"))
+        let entry = try XCTUnwrap(library.model(withID: "RJ_NonReversible"))
+        let (model, reader) = try modelAnalysis(withData: true, connected: false)
+        let analysis = model.analysis
+        // a tree without a root, as neighbor joining makes it
+        reader.take(try TreeFileReader.trees(in: "((Human:0.1,Chimp:0.1):0.1,Gorilla:0.2,(Orangutan:0.15,Gibbon:0.4):0.15);"), from: nil)
+        let direct = try XCTUnwrap(Connection(to: model, from: reader, type: .treedata))
+        analysis.arrows.append(direct)
+        model.readRev(entry.text)
+        let unrooted = try ModelRevGenerator(model: model, dataDirectory: directory).generate()
+        XCTAssertEqual(unrooted.startingTreeNotes, ["The model takes tree as a rooted tree, and the tree it starts from has no root. Put a Root Tool before the Statistical Model Tool to root the tree."])
+
+        // the same tree through a Root Tool
+        let root = RootTool(frameOnCanvas: frame, analysis: analysis)
+        root.method = .midpoint
+        analysis.tools.append(root)
+        analysis.arrows.removeAll { $0 === direct }
+        analysis.arrows.append(try XCTUnwrap(Connection(to: root, from: reader, type: .treedata)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: root, type: .treedata)))
+        XCTAssertTrue(model.inputTrees[0].isRooted)
+        let rooted = try ModelRevGenerator(model: model, dataDirectory: directory).generate()
+        XCTAssertTrue(rooted.startingTreeNotes.isEmpty, "\(rooted.startingTreeNotes)")
+        XCTAssertTrue(rooted.text.contains("tree.setValue(tree_1)"), rooted.text)
+        _ = try build(model, named: "rj_rooted_by_tool")
+    }
+
     /// A neighbor-joining tree comes with the branch lengths of neighbor joining (not those of
     /// parsimony, the criterion PAUP* starts with): a model can start its chain from them.
     func testANeighborJoiningTreeHasItsBranchLengths() throws {

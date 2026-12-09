@@ -49,6 +49,12 @@ class Connection: NSObject, NSCoding {
                 _ = model
                 return
             }
+            // A Root Tool gives the trees on to the Tree Sets after it. (After this turn of the run loop:
+            // the arrow is not among those of the analysis yet.)
+            if let root = to as? RootTool {
+                DispatchQueue.main.async { [weak root] in root?.passOn() }
+                return
+            }
             // (a PAUP* Tool reads the trees it is given when it is run)
             guard let to = to as? TreeSet, let from = from as? DataTool else { return }
             to.connectTreeData(from: from)

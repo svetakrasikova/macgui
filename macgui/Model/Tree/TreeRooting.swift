@@ -111,31 +111,100 @@ extension Tree {
         let ingroupEnd = found.groupIsFar ? found.near : found.far
         guard let rootEdge = outgroupEnd.edges.first(where: { $0.to === ingroupEnd }) else { return self }
 
-        // build the rooted tree outward from the new root
-        func build(_ vertex: Vertex, from: Vertex, length: Double, label: String) -> Node {
-            let node = Node()
-            node.name = vertex.isLeaf ? vertex.name : label
-            node.branchLength = length
-            for edge in vertex.edges where edge.to !== from {
-                let child = build(edge.to, from: vertex, length: edge.length, label: edge.label)
-                child.ancestor = node
-                node.descendants.append(child)
-            }
-            return node
+        return tree(rootedBetween: outgroupEnd, and: ingroupEnd, lengths: (rootEdge.length / 2, rootEdge.length / 2), label: rootEdge.label)
+    }
+
+    /// A node of a new tree for a vertex, with all that is beyond it coming from another.
+    private func node(for vertex: Vertex, from: Vertex?, length: Double, label: String) -> Node {
+        let node = Node()
+        node.name = vertex.isLeaf ? vertex.name : label
+        node.branchLength = length
+        for edge in vertex.edges where edge.to !== from {
+            let child = self.node(for: edge.to, from: vertex, length: edge.length, label: edge.label)
+            child.ancestor = node
+            node.descendants.append(child)
         }
-        let newRoot = Node()
-        let outgroupSide = build(outgroupEnd, from: ingroupEnd, length: rootEdge.length / 2, label: "")
-        let ingroupSide = build(ingroupEnd, from: outgroupEnd, length: rootEdge.length / 2, label: rootEdge.label)
-        for side in [outgroupSide, ingroupSide] {
-            side.ancestor = newRoot
-            newRoot.descendants.append(side)
-        }
+        return node
+    }
+
+    /// The tree with the given node as its root.
+    private func tree(withRoot newRoot: Node) -> Tree {
         for (index, node) in newRoot.passDown().enumerated() {
             node.index = index
         }
-        let rooted = Tree(root: newRoot)
-        rooted.weight = weight
-        return rooted
+        let made = Tree(root: newRoot)
+        made.weight = weight
+        return made
+    }
+
+    /// The tree with a root on the branch between two vertices, at the given lengths from them.
+    /// The label of the branch (the support of its group) goes to the second, or to the first
+    /// if the second is a tip.
+    private func tree(rootedBetween first: Vertex, and second: Vertex, lengths: (Double, Double), label: String) -> Tree {
+        let newRoot = Node()
+        let firstSide = node(for: first, from: second, length: lengths.0, label: second.isLeaf ? label : "")
+        let secondSide = node(for: second, from: first, length: lengths.1, label: label)
+        for side in [firstSide, secondSide] {
+            side.ancestor = newRoot
+            newRoot.descendants.append(side)
+        }
+        return tree(withRoot: newRoot)
+    }
+
+    /// The tree rooted at its midpoint: a copy with a root halfway between the two taxa that
+    /// are farthest apart, measured along the branches.
+    ///
+    /// A branch with no length, or a length below zero, counts as zero. If no branch of the
+    /// tree has a length, every branch counts the same, and the root is put halfway along the
+    /// path with the most branches. A tree of fewer than three taxa is returned as it is.
+    func rootedAtMidpoint() -> Tree {
+        let vertices = unrootedGraph()
+        let leaves = vertices.filter { $0.isLeaf }
+        guard leaves.count >= 3, let start = leaves.first else { return self }
+        let hasLengths = vertices.contains { $0.edges.contains { $0.length > 0 && $0.length.isFinite } }
+        func span(_ length: Double) -> Double {
+            return hasLengths ? (length.isFinite && length > 0 ? length : 0) : 1
+        }
+        /// The tip farthest from a vertex, with the vertices on the way to it.
+        func farthest(from origin: Vertex) -> (distance: Double, path: [Vertex]) {
+            var best: (distance: Double, path: [Vertex]) = (-1, [])
+            var stack: [(vertex: Vertex, from: Vertex?, distance: Double, path: [Vertex])] = [(origin, nil, 0, [origin])]
+            while let (vertex, from, distance, path) = stack.popLast() {
+                if vertex.isLeaf && vertex !== origin && distance > best.distance { best = (distance, path) }
+                for edge in vertex.edges where edge.to !== from {
+                    stack.append((edge.to, vertex, distance + span(edge.length), path + [edge.to]))
+                }
+            }
+            return best
+        }
+        // (the tip farthest from any tip is one end of the longest path; the tip farthest from it is the other)
+        guard let end = farthest(from: start).path.last else { return self }
+        let longest = farthest(from: end)
+        guard longest.path.count >= 2 else { return self }
+        let half = longest.distance / 2
+        var covered = 0.0
+        for (near, far) in zip(longest.path, longest.path.dropFirst()) {
+            guard let edge = near.edges.first(where: { $0.to === far }) else { return self }
+            let length = span(edge.length)
+            if covered + length >= half || far === longest.path.last {
+                let toNear = min(max(half - covered, 0), length)
+                // (a tree without lengths is given none)
+                let lengths = hasLengths ? (toNear, length - toNear) : (0.0, 0.0)
+                return tree(rootedBetween: near, and: far, lengths: lengths, label: edge.label)
+            }
+            covered += length
+        }
+        return self
+    }
+
+    /// The tree without its root: a copy in which the two branches at the root are one branch,
+    /// as long as the two together, and the tree is written from a node within it. A tree that
+    /// has no root, or fewer than three taxa, is returned as it is.
+    func unrooted() -> Tree {
+        guard isRooted else { return self }
+        let vertices = unrootedGraph()
+        guard vertices.filter({ $0.isLeaf }).count >= 3, let base = vertices.first(where: { !$0.isLeaf }) else { return self }
+        return tree(withRoot: node(for: base, from: nil, length: 0, label: ""))
     }
 }
 
@@ -169,6 +238,10 @@ extension Analysis {
             guard visited.insert(ObjectIdentifier(current)).inserted else { continue }
             if let treeSet = current as? TreeSet {
                 return treeSet.outgroup
+            }
+            // (so may a Root Tool that roots the trees on an outgroup)
+            if let root = current as? RootTool, root.method == .outgroup {
+                return root.outgroup
             }
             if let data = current as? DataTool, let matrix = data.dataMatrices.first {
                 return matrix.outgroup

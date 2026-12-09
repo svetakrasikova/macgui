@@ -2426,6 +2426,21 @@ class CompareTrees: Connectable {
 
     /// The trees a tool gives, as they are now. A tool that sums up a Tree Set gives its one
     /// tree: the tree as it was last made (it is made now if it never was).
+    /// The trees a tool gives to be compared, each with where it came from within the tool and
+    /// its place there (from 0). A Tree Set gives its trees without their burn-in, by the run
+    /// of the chain (or the tool) each came from; a Root Tool gives the trees of the tool
+    /// before it, which keep where they came from. Of another tool, the origin is empty.
+    static func treesByOrigin(of source: Connectable) -> [(origin: String, place: Int, tree: Tree)] {
+        if let set = source as? TreeSet { return set.treesByOrigin }
+        if let root = source as? RootTool {
+            let rooted = root.trees
+            let before = root.source.map { treesByOrigin(of: $0) } ?? []
+            if before.count == rooted.count { return zip(before, rooted).map { ($0.origin, $0.place, $1) } }
+            return rooted.enumerated().map { ("", $0.offset, $0.element) }
+        }
+        return trees(of: source).enumerated().map { ("", $0.offset, $0.element) }
+    }
+
     static func trees(of source: Connectable) -> [Tree] {
         if let summary = source as? TreeSetSummary {
             if summary.givenTree == nil { summary.makeGivenTree() }
@@ -2453,9 +2468,11 @@ class CompareTrees: Connectable {
         }
         var entries: [TreeComparison.Entry] = []
         for (source, name) in zip(sources, names) {
-            let trees = CompareTrees.trees(of: source)
-            for (index, tree) in trees.enumerated() {
-                entries.append(TreeComparison.Entry(label: trees.count == 1 ? name : "\(name), tree \(index + 1)", tree: tree, source: name))
+            let trees = CompareTrees.treesByOrigin(of: source)
+            for (origin, place, tree) in trees {
+                // (the trees of each run of a chain, and of each tool a Tree Set has trees of, are a source of their own)
+                let from = origin.isEmpty ? name : "\(name), \(origin)"
+                entries.append(TreeComparison.Entry(label: trees.count == 1 ? name : "\(from), tree \(place + 1)", tree: tree, source: from))
             }
         }
         let kept = CompareTrees.kept(of: entries.count)

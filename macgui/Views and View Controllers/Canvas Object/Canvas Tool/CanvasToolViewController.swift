@@ -788,6 +788,9 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
                     (tool as? MDSTool)?.editSettings(in: view.window)
                 case .simulate?:
                     (tool as? Simulate)?.editSettings(in: view.window)
+                case .root?:
+                    // the information button sets how the trees are rooted; the magnifying glass shows them
+                    (tool as? RootTool)?.editSettings(in: view.window)
                 default:
                     self.presentAsModalWindow(sheetViewController)
                 }
@@ -878,7 +881,7 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
                 return true
             case .align:
                 return true
-            case .treeset, .readtree:
+            case .treeset, .readtree, .root:
                 return true
             case .mcmc:
                 return false

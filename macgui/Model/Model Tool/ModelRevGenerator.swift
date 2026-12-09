@@ -991,6 +991,11 @@ class ModelRevGenerator {
                             }
                         } else if start.inputTreeNumber != nil {
                             if let treeName = treeName(start, for: node) {
+                                // A tree that the model takes as rooted is not started from a tree without a root.
+                                if let number = start.inputTreeNumber, number >= 1, number <= model.inputTrees.count, !model.inputTrees[number - 1].isRooted,
+                                   node.node.type == "TimeTree" || (node.distribution.map { isRooted(node, $0) } ?? false) {
+                                    script.startingTreeNotes.append("The model takes \(target) as a rooted tree, and the tree it starts from has no root. Put a Root Tool before the Statistical Model Tool to root the tree.")
+                                }
                                 // A tree with branch lengths cannot start from a tree that has none, or has a
                                 // branch of length zero or less: such a tree is given lengths first.
                                 if treeKind(for: node) == "non-clock", node.distribution?.revName != "dnUniformTopology", plates.isEmpty,

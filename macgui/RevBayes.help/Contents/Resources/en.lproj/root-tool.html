@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Root Tool</title>
+<meta name="robots" content="index, anchors">
+<meta name="description" content="The Root Tool roots trees on an outgroup or at the midpoint, or removes the root.">
+<meta name="keywords" content="root, rooting, outgroup, midpoint rooting, unrooted tree, rooted tree, deroot, unroot">
+<link rel="stylesheet" href="help.css">
+</head>
+<body>
+<a name="root-tool"></a>
+<div class="nav"><a href="index.html">RevBayes Help</a> &rsaquo; Root Tool</div>
+<h1>Root Tool</h1>
+<p class="lead">This tool changes where the root of a tree is.</p>
+<p>Connect the red outlet of a tool that has trees to the red inlet of this tool. The trees can come from a Read Tree Tool, a PAUP* Tool, a Tree Set Tool, or a Tree Set Summary Tool. The Root Tool changes the root of every tree it is given, and passes the trees on through its red outlet. The trees of the tool before it are not changed. Press the magnifying glass to look at the trees.</p>
+<p>Press the <b>i</b> button on the tool to choose what the tool does. There are three choices:</p>
+<ul>
+<li><b>Root on the outgroup.</b> The root is put on the branch that separates the outgroup from the other taxa, halfway along that branch. The outgroup is the one set with the data. You can press <b>Choose...</b> to pick other taxa as the outgroup, and <b>Use the Data's</b> to go back. If the outgroup taxa do not form a group in the tree, the tree is rooted on the first outgroup taxon.</li>
+<li><b>Root at the midpoint.</b> The root is put halfway between the two taxa that are farthest apart, measured along the branches. If the tree has no branch lengths, every branch counts the same.</li>
+<li><b>Remove the root.</b> The two branches at the root become one branch, as long as the two together. A tree that has no root is passed on unchanged.</li>
+</ul>
+<p>A tree that already has a root is rooted again when you choose the outgroup or the midpoint.</p>
+<p>You will usually need this tool when a model takes a rooted tree and the tree you have is not rooted. For example, the neighbor-joining tree made by the PAUP* Tool is not rooted. A model in which the direction of time matters, such as a non-reversible model of substitution, needs a tree with a root. Put a Root Tool between the PAUP* Tool and the Statistical Model Tool.</p>
+</body>
+</html>

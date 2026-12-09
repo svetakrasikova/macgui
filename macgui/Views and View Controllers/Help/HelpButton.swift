@@ -209,7 +209,7 @@ enum HelpTopics {
         .align: "align", .concatenate: "concatenate", .bootstrap: "bootstrap", .model: "model-tool",
         .simulate: "simulate", .treeset: "tree-set", .parsimony: "parsimony", .loop: "loop", .mcmc: "mcmc-tool",
         .numberset: "number-set", .numbersetsummary: "number-set-summary", .treesetsummary: "tree-set-summary",
-        .numbersetdiagnose: "diagnose", .treesetdiagnose: "diagnose", .treecompare: "compare-trees", .mds: "mds",
+        .numbersetdiagnose: "diagnose", .treesetdiagnose: "diagnose", .treecompare: "compare-trees", .mds: "mds", .root: "root-tool",
     ]
 
     static func anchor(of tool: ToolObject?) -> String? {
