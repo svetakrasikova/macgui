@@ -280,7 +280,7 @@ class NumberSetDiagnose: Diagnose {
     override var connectionProblems: [String] {
         if source != nil { return [] }
         return [connectedTool is NumberSetSummary ? "The Number Set Summary tool it is connected to has no Number Set tool."
-                                                  : "No Number Set tool (or Number Set Summary tool) is connected to its inlet."]
+                                                  : "No Number Set tool (or Number Set Summary tool) is connected to its gray inlet."]
     }
 
     override var hasSamples: Bool {
@@ -415,10 +415,12 @@ class TreeSetDiagnose: Diagnose {
 
     init(frameOnCanvas: NSRect, analysis: Analysis) {
         super.init(name: ToolType.treesetdiagnose.rawValue, frameOnCanvas: frameOnCanvas, analysis: analysis)
+        self.inlets = [Connector(type: .treeDiagnosis)]
     }
 
     required init?(coder aDecoder: NSCoder) {
         super.init(coder: aDecoder)
+        inlets = Connector.withTreeDiagnosis(inlets)
         if aDecoder.containsValue(forKey: "maximumDeviation") {
             maximumDeviation = aDecoder.decodeDouble(forKey: "maximumDeviation")
             minimumFrequency = aDecoder.decodeDouble(forKey: "minimumFrequency")
@@ -444,7 +446,7 @@ class TreeSetDiagnose: Diagnose {
     override var connectionProblems: [String] {
         if source != nil { return [] }
         return [connectedTool is TreeSetSummary ? "The Tree Set Summary tool it is connected to has no Tree Set tool."
-                                                : "No Tree Set tool (or Tree Set Summary tool) is connected to its inlet."]
+                                                : "No Tree Set tool (or Tree Set Summary tool) is connected to its maroon inlet."]
     }
 
     override var hasSamples: Bool {

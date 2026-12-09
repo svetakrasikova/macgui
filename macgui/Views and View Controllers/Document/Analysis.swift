@@ -100,6 +100,23 @@ class Analysis: NSObject, NSCoding, NSCopying {
         name = aDecoder.decodeObject(forKey: Key.name.rawValue) as! String
         tools = aDecoder.decodeObject(forKey: Key.tools.rawValue) as! [ToolObject]
         arrows = aDecoder.decodeObject(forKey: Key.arrows.rawValue) as! [Connection]
+        // The arrows that carry trees to be checked were gray once, as those for parameters are.
+        // One between a tool of trees and a tool that checks trees is given its own color. A
+        // gray arrow could also join a tool of trees to a tool that checks parameters (or the
+        // other way about), which checks nothing: such an arrow is removed.
+        arrows.removeAll { arrow in
+            guard arrow.type == .diagnosis else { return false }
+            let fromTrees = arrow.from is TreeSet || arrow.from is TreeSetSummary
+            let toTrees = arrow.to is TreeSetDiagnose
+            if fromTrees && toTrees {
+                arrow.type = .treeDiagnosis
+                return false
+            }
+            guard fromTrees || toTrees else { return false }
+            arrow.from.outlets.first { $0.isConnected && ($0.type == .diagnosis || $0.type == .treeDiagnosis) }?.isConnected = false
+            arrow.to.inlets.first { $0.isConnected && ($0.type == .diagnosis || $0.type == .treeDiagnosis) }?.isConnected = false
+            return true
+        }
         notes = aDecoder.decodeObject(forKey: Key.notes.rawValue) as? String
         notebook = aDecoder.decodeObject(forKey: Key.notebook.rawValue) as? Data
         notebookPictureSizes = aDecoder.decodeObject(forKey: "notebookPictureSizes") as? [[Double]] ?? []

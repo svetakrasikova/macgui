@@ -306,7 +306,7 @@ class DocumentTests: XCTestCase {
         XCTAssertEqual(Connector.toolTip(type: .alignedData, isOutlet: true), "Outlet: aligned data\nDrag from here to a green inlet of another tool.")
         XCTAssertEqual(Connector.toolTip(type: .treedata, isOutlet: false), "Inlet: trees\nDrag an arrow here from a red outlet of another tool.")
         // every kind says something of its own
-        let kinds: [ConnectorType] = [.alignedData, .unalignedData, .treedata, .purple, .magenta, .orange, .readnumbers, .numberSummary, .taxa, .diagnosis]
+        let kinds: [ConnectorType] = [.alignedData, .unalignedData, .treedata, .purple, .magenta, .orange, .readnumbers, .numberSummary, .taxa, .diagnosis, .treeDiagnosis]
         XCTAssertEqual(Set(kinds.map { Connector.describe(type: $0).carries }).count, kinds.count)
         XCTAssertEqual(Set(kinds.map { Connector.describe(type: $0).color }).count, kinds.count)
 

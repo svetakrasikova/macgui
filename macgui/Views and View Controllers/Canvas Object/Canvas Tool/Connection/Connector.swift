@@ -32,6 +32,13 @@ class Connector: NSObject, NSCoding {
         isConnected = aDecoder.decodeBool(forKey: Key.isConnected.rawValue)
     }
 
+    /// The inlets or outlets of a tool for trees to be checked, as they are now: a tool saved
+    /// when they had the color of those for parameters (gray) is given them in their own.
+    static func withTreeDiagnosis(_ connectors: [Connector]) -> [Connector] {
+        for connector in connectors where connector.type == .diagnosis { connector.type = .treeDiagnosis }
+        return connectors
+    }
+
     /// What goes through a connector of a type, in a few words, and the name of its color.
     static func describe(type: ConnectorType) -> (carries: String, color: String) {
         switch type {
@@ -47,7 +54,8 @@ class Connector: NSObject, NSCoding {
         case .readnumbers: return ("tables of numbers", "cyan")
         case .numberSummary: return ("sampled parameters, to sum up", "brown")
         case .taxa: return ("taxa and their ages", "teal")
-        case .diagnosis: return ("samples, to check for convergence", "gray")
+        case .diagnosis: return ("sampled parameters, to check for convergence", "gray")
+        case .treeDiagnosis: return ("sampled trees, to check for convergence", "maroon")
         case .modelParameter: return ("a variable of the model", "black")
         case .generic: return ("anything", "clear")
         }
@@ -78,6 +86,7 @@ class Connector: NSObject, NSCoding {
         case .numberSummary: return NSColor.brown
         case .taxa: return NSColor.systemTeal
         case .diagnosis: return NSColor.darkGray
+        case .treeDiagnosis: return NSColor(calibratedRed: 0.50, green: 0.0, blue: 0.15, alpha: 1)
         case .generic: return NSColor.clear
         }
     }
@@ -97,8 +106,10 @@ enum ConnectorType: String {
     case numberSummary = "brown"
     /// From a Read Taxa tool to the Model Tool: the taxa of the analysis, with their ages.
     case taxa = "teal"
-    /// From a Number Set or Tree Set tool (or the tool that summarizes it) to a Diagnose tool.
+    /// From a Number Set tool (or the tool that summarizes it) to a Number Set Diagnostic Tool.
     case diagnosis = "gray"
+    /// From a Tree Set tool (or the tool that summarizes it) to a Tree Set Diagnostic Tool.
+    case treeDiagnosis
     /// From a PAUP* Tool to the PAUP* Tool that goes on in the same session of PAUP*: the
     /// criterion, and the trees and the estimates PAUP* holds in memory, are still there for it.
     /// (It is saved by the name of the color it had when it also carried the distances.)

@@ -18,7 +18,7 @@ class TreeSetSummary: Connectable {
     init(frameOnCanvas: NSRect, analysis: Analysis) {
         super.init(name: ToolType.treesetsummary.rawValue, frameOnCanvas: frameOnCanvas, analysis: analysis)
         self.inlets = [Connector(type: .treeSummary), Connector(type: .treedata)]
-        self.outlets = [Connector(type: .treedata), Connector(type: .parameterSamples), Connector(type: .diagnosis)]
+        self.outlets = [Connector(type: .treedata), Connector(type: .parameterSamples), Connector(type: .treeDiagnosis)]
     }
 
     required init?(coder aDecoder: NSCoder) {
@@ -36,7 +36,8 @@ class TreeSetSummary: Connectable {
         if !inlets.contains(where: { $0.type == .treedata }) { inlets.append(Connector(type: .treedata)) }
         // (nor an outlet for whether the tree that is looked for is in the credible set)
         if !outlets.contains(where: { $0.type == .parameterSamples }) { outlets.append(Connector(type: .parameterSamples)) }
-        if !outlets.contains(where: { $0.type == .diagnosis }) { outlets.append(Connector(type: .diagnosis)) }
+        outlets = Connector.withTreeDiagnosis(outlets)
+        if !outlets.contains(where: { $0.type == .treeDiagnosis }) { outlets.append(Connector(type: .treeDiagnosis)) }
         runsSeparately = aDecoder.decodeBool(forKey: "runsSeparately")
         if let name = aDecoder.decodeObject(forKey: "treeForStates") as? String, let choice = TreeForStates(rawValue: name) { treeForStates = choice }
         if aDecoder.containsValue(forKey: "level") { level = TreeSetSummary.acceptableLevel(aDecoder.decodeDouble(forKey: "level")) }

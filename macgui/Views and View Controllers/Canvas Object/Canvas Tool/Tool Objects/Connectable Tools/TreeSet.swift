@@ -354,7 +354,7 @@ class TreeSet: DataTool {
         super.init(name: ToolType.treeset.rawValue, frameOnCanvas: frameOnCanvas, analysis: analysis)
         
         self.inlets = [Connector(type: .treedata)]
-        self.outlets = [Connector(type: .orange), Connector(type: .treedata), Connector(type: .diagnosis)]
+        self.outlets = [Connector(type: .orange), Connector(type: .treedata), Connector(type: .treeDiagnosis)]
     }
     
     required init?(coder aDecoder: NSCoder) {
@@ -372,7 +372,8 @@ class TreeSet: DataTool {
         // (a Tree Set saved before its trees could be given to a Model Tool has no outlet for them)
         if !outlets.contains(where: { $0.type == .treedata }) { outlets.append(Connector(type: .treedata)) }
         // (nor, saved before there were Diagnose tools, one for those)
-        if !outlets.contains(where: { $0.type == .diagnosis }) { outlets.append(Connector(type: .diagnosis)) }
+        outlets = Connector.withTreeDiagnosis(outlets)
+        if !outlets.contains(where: { $0.type == .treeDiagnosis }) { outlets.append(Connector(type: .treeDiagnosis)) }
     }
     
     /// Which trees came from which tool is kept by a key made from the tool as

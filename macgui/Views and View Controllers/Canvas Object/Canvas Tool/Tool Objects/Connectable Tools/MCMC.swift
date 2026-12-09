@@ -1699,7 +1699,7 @@ class MCMC: DataTool {
         if samplesTree, let diagnosed = diagnosed, !diagnosed.kind.isOfStates, !analysis.arrows.contains(where: { $0.from === diagnosed && $0.to is TreeSetDiagnose }) {
             let diagnosis = TreeSetDiagnose(frameOnCanvas: trees.frameOnCanvas.offsetBy(dx: 2 * column, dy: 0), analysis: analysis)
             analysis.tools.append(diagnosis)
-            connect(diagnosed, diagnosis, .diagnosis)
+            connect(diagnosed, diagnosis, .treeDiagnosis)
             added.append(diagnosis)
         }
         return added

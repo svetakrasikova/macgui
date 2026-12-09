@@ -2828,7 +2828,7 @@ class MCMCToolTests: XCTestCase {
         analysis.arrows.append(try XCTUnwrap(Connection(to: summary, from: treeSet, type: .treeSummary)))
         analysis.arrows.append(try XCTUnwrap(Connection(to: summary, from: simulate, type: .treedata)))
         analysis.arrows.append(try XCTUnwrap(Connection(to: numbers, from: summary, type: .parameterSamples)))
-        XCTAssertEqual(summary.outlets.map { $0.type }, [.treedata, .parameterSamples, .diagnosis])
+        XCTAssertEqual(summary.outlets.map { $0.type }, [.treedata, .parameterSamples, .treeDiagnosis])
         for tool in [first, simulate, model!, mcmc!, treeSet, summary] as [Connectable] { loop.addEmbeddedNode(tool) }
         summary.kind = .credibleSet
         treeSet.burninFraction = 0
