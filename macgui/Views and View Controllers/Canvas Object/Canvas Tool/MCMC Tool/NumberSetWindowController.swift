@@ -193,7 +193,7 @@ class NumberSetWindowController: NSWindowController, NSTableViewDataSource, NSTa
         } else {
             let burnin = rows.filter { $0.isBurnin }.count
             statusLabel.stringValue = "\(rows.count) samples of \(traces.count) parameters from \(runs.count) \(runs.count == 1 ? "run" : "runs"). "
-                + "The first \(String(format: "%.0f", tool.burninFraction * 100))% of each run (\(burnin) samples, shown in grey) is burn-in and is not passed on; change it with the tool's information button."
+                + "The first \(String(format: "%.0f", tool.burninFraction * 100))% of each run (\(burnin) samples, shown in gray) is burn-in and is not passed on; change it with the tool's information button."
         }
     }
 

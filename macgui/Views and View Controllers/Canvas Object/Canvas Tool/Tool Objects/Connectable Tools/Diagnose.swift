@@ -939,9 +939,9 @@ enum TreeDistanceMeasure: Int, CaseIterable {
         case .pathDifference:
             return "For each pair of taxa, the number of branches between them is counted in both trees. The distance is the square root of the sum of the squared differences. The lengths of the branches and the place of the root are not used. (Steel and Penny, 1993.)"
         case .weightedRobinsonFoulds:
-            return "For each branch, the difference between its length in one tree and its length in the other; a branch that is in only one tree counts with its whole length. The distance is the sum of these differences. (Robinson and Foulds, 1979.)"
+            return "The smallest amount by which the branches must be lengthened or shortened to change one tree into the other. A branch that is in both trees is changed to its length in the other tree. A branch that is in only one tree is shortened to nothing, and a branch that is in only the other tree is grown to its whole length. The distance is the sum of these changes. (Robinson and Foulds, 1979.)"
         case .branchScore:
-            return "For each branch, the difference between its length in one tree and its length in the other; a branch that is in only one tree counts with its whole length. The distance is the square root of the sum of the squared differences. (Kuhner and Felsenstein, 1994.)"
+            return "Like the weighted Robinson–Foulds distance, but the change in the length of each branch is squared. The distance is the square root of the sum of the squared changes, so a few large changes count for more than many small ones. (Kuhner and Felsenstein, 1994.)"
         case .pathLengthDifference:
             return "For each pair of taxa, the lengths of the branches between them are added up in both trees. The distance is the square root of the sum of the squared differences. The place of the root is not used."
         }
@@ -1173,7 +1173,7 @@ struct TreeComparison {
     struct Entry {
         var label: String
         var tree: Tree
-        /// The tool the tree came from (the points of a plot are coloured by it).
+        /// The tool the tree came from (the points of a plot are colored by it).
         var source: String = ""
     }
 
@@ -1815,7 +1815,7 @@ struct TreeSpace {
                     total += weight[place] * d * d
                 }
             } }
-            // (neighbours that are out of order are pooled, each by the number of its pairs)
+            // (neighbors that are out of order are pooled, each by the number of its pairs)
             var values: [Double] = [], weights: [Double] = [], spans: [Int] = []
             for block in 0..<blocks {
                 values.append(means[block] / blockSizes[block]); weights.append(blockSizes[block]); spans.append(1)
@@ -1943,7 +1943,7 @@ struct TreeSpace {
     }
 }
 
-/// The plot of the trees of a comparison: a point for each tree, coloured by the tool it came from.
+/// The plot of the trees of a comparison: a point for each tree, colored by the tool it came from.
 class TreeSpacePlotView: NSView {
 
     var space = TreeSpace() { didSet { sourcesDidChange(); needsLayout = true; needsDisplay = true } }
@@ -1965,11 +1965,11 @@ class TreeSpacePlotView: NSView {
     var selected = IndexSet() { didSet { needsDisplay = true } }
     /// What is done when a point is clicked: the tree, and whether the Command key was down.
     var onClick: ((Int, Bool) -> Void)?
-    /// The colour behind the plot; nil for that of the window (light or dark, as the Mac is set).
+    /// The color behind the plot; nil for that of the window (light or dark, as the Mac is set).
     var background: NSColor? { didSet { needsDisplay = true } }
     /// How wide a point is.
     var dotSize: CGFloat = TreeSpacePlotView.usualDotSize { didSet { needsLayout = true; needsDisplay = true } }
-    /// The colours of the points of the tools that were given one; the others have the usual colours, in order.
+    /// The colors of the points of the tools that were given one; the others have the usual colors, in order.
     var dotColors: [String: NSColor] = [:] { didSet { needsDisplay = true } }
 
     static let usualDotSize: CGFloat = 8
@@ -1983,7 +1983,7 @@ class TreeSpacePlotView: NSView {
 
     /// Whether the points are shown in three dimensions, on all three axes, and can be turned with the mouse.
     var isThreeDimensional = false { didSet { needsLayout = true; needsDisplay = true } }
-    /// How the points are turned: the rows of a rotation, which takes the three axes to across, up and towards the viewer.
+    /// How the points are turned: the rows of a rotation, which takes the three axes to across, up and toward the viewer.
     private(set) var turn: [CGFloat] = TreeSpacePlotView.usualTurn { didSet { needsDisplay = true } }
 
     /// The view from a little to the right and above, so that all three axes are seen.
@@ -2122,13 +2122,13 @@ class TreeSpacePlotView: NSView {
     private var dragStart: NSPoint?
     private var lastDrag: NSPoint?
 
-    /// The colour of the points of a tool.
+    /// The color of the points of a tool.
     func color(ofSource source: String) -> NSColor {
         if let chosen = dotColors[source] { return chosen }
         return TreeSpacePlotView.colors[(numberOfSource[source] ?? 0) % TreeSpacePlotView.colors.count]
     }
 
-    /// The colours of what is written and ruled on the plot: dark on a light background, light on a dark one.
+    /// The colors of what is written and ruled on the plot: dark on a light background, light on a dark one.
     private var inks: (text: NSColor, strong: NSColor, rule: NSColor) {
         guard let background = background?.usingColorSpace(.deviceRGB) else { return (.secondaryLabelColor, .labelColor, .separatorColor) }
         let light = 0.299 * background.redComponent + 0.587 * background.greenComponent + 0.114 * background.blueComponent > 0.55
@@ -2359,7 +2359,8 @@ class CompareTrees: Connectable {
 
     /// No more trees than this are compared.
     static let mostTrees = 5000
-    /// No more trees than this are shown in the table (it has a row and a column for each).
+    /// No more trees than this are shown in the table (it has a row and a column for each):
+    /// of more, the table has the distances between the first of them.
     static let mostTreesInTable = 2000
     /// Fewer trees than this are not picked out of many: if a distance takes so long that not
     /// even these can be compared, none are.
@@ -2563,7 +2564,7 @@ extension CompareTrees {
         let alert = NSAlert()
         HelpButton.addHelp(to: alert, anchor: HelpTopics.anchor(of: self))
         alert.messageText = descriptiveName
-        alert.informativeText = "These settings say how the distances between the trees are worked out. The distances are shown by the magnifying glass on the tool."
+        alert.informativeText = "These settings determine how distances between trees are calculated. You can see the distances by pressing the magnifying glass on the tool."
         let settings = CompareTreesSettingsController(tool: self)
         alert.accessoryView = settings.view
         alert.addButton(withTitle: "OK")
@@ -2705,13 +2706,13 @@ class CompareTreesWindowController: NSWindowController, NSTableViewDataSource, N
         notesLabel.isHidden = comparison.lines.isEmpty
 
         // a column for the names of the trees, and one for each tree, by its number
-        // (a table of very many trees takes long to make and is of little use: there is none)
-        let tooMany = comparison.labels.count > CompareTrees.mostTreesInTable
-        if tooMany {
-            notesLabel.stringValue = (comparison.lines + ["There are too many trees (\(comparison.labels.count)) to show their distances in a table: a table has no more than \(CompareTrees.mostTreesInTable) trees. Press Copy or Export for the distances, or connect an MDS Tool to see the trees on a plot."]).joined(separator: "\n")
+        // (a table of very many trees takes long to make: it has the first of them only)
+        let shown = min(comparison.labels.count, CompareTrees.mostTreesInTable)
+        if shown < comparison.labels.count {
+            notesLabel.stringValue = (comparison.lines + ["There are too many trees to show all pairwise distances between them in a table. Only the distances between the first \(shown) trees are shown. Use the Copy or Export buttons to see all of the distances."]).joined(separator: "\n")
             notesLabel.isHidden = false
         }
-        let wanted = tooMany ? ["tree"] : ["tree"] + comparison.labels.indices.map { String($0) }
+        let wanted = ["tree"] + (0..<shown).map { String($0) }
         if table.tableColumns.map({ $0.identifier.rawValue }) != wanted {
             for tableColumn in table.tableColumns { table.removeTableColumn(tableColumn) }
             for id in wanted {
@@ -2738,7 +2739,7 @@ class CompareTreesWindowController: NSWindowController, NSTableViewDataSource, N
     /// Under the table: where the two trees that are selected differ.
     private func showDifference() {
         let selected = Array(table.selectedRowIndexes)
-        differenceLabel.isHidden = comparison.labels.count < 2 || comparison.labels.count > CompareTrees.mostTreesInTable
+        differenceLabel.isHidden = comparison.labels.count < 2
         if selected.count == 2 {
             differenceLabel.stringValue = comparison.disagreement(selected[0], selected[1])
             differenceLabel.textColor = .labelColor
@@ -2749,7 +2750,7 @@ class CompareTreesWindowController: NSWindowController, NSTableViewDataSource, N
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int {
-        return comparison.labels.count > CompareTrees.mostTreesInTable ? 0 : comparison.labels.count
+        return min(comparison.labels.count, CompareTrees.mostTreesInTable)
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
@@ -2809,7 +2810,7 @@ class CompareTreesWindowController: NSWindowController, NSTableViewDataSource, N
 struct MDSSubject {
     enum Kind { case nothing, trees, taxa }
     var kind = Kind.nothing
-    /// What each thing is called, and what it belongs to (the points are coloured by it).
+    /// What each thing is called, and what it belongs to (the points are colored by it).
     var labels: [String] = []
     var sources: [String] = []
     var distances: [[Double?]] = []
@@ -2849,8 +2850,8 @@ class MDSTool: Connectable {
     var axisPair: (Int, Int) {
         return scaling == .classical ? MDSTool.axisPairs[min(max(axisChoice, 0), 2)] : (0, 1)
     }
-    /// How the plot looks: the colour behind it (nil for that of the window), how wide a point
-    /// is, and the colours of the points of the tools that were given one.
+    /// How the plot looks: the color behind it (nil for that of the window), how wide a point
+    /// is, and the colors of the points of the tools that were given one.
     var background: NSColor? { didSet { if background != oldValue { settingsDidChange() } } }
     var dotSize: Double = Double(TreeSpacePlotView.usualDotSize) { didSet { if dotSize != oldValue { settingsDidChange() } } }
     var dotColors: [String: NSColor] = [:] { didSet { if dotColors != oldValue { settingsDidChange() } } }
@@ -3067,7 +3068,7 @@ extension MDSTool {
         let alert = NSAlert()
         HelpButton.addHelp(to: alert, anchor: HelpTopics.anchor(of: self))
         alert.messageText = descriptiveName
-        alert.informativeText = "These settings say how the plot is made. The plot is shown by the magnifying glass on the tool; its colours and the size of its points are set in its window."
+        alert.informativeText = "These settings say how the plot is made. The plot is shown by the magnifying glass on the tool; its colors and the size of its points are set in its window."
         let settings = MDSSettingsController(tool: self)
         alert.accessoryView = settings.view
         alert.addButton(withTitle: "OK")
@@ -3093,7 +3094,7 @@ class MDSWindowController: NSWindowController {
     let dimensionSwitch = NSSegmentedControl(labels: ["2D", "3D"], trackingMode: .selectOne, target: nil, action: nil)
     let backgroundWell = NSColorWell()
     let dotSizeSlider = NSSlider(value: Double(TreeSpacePlotView.usualDotSize), minValue: 2, maxValue: 24, target: nil, action: nil)
-    /// A colour for the points of each tool, in the order of the list on the plot.
+    /// A color for the points of each tool, in the order of the list on the plot.
     private(set) var dotWells: [NSColorWell] = []
     private let dotWellsRow = NSStackView()
     private let dotsLabel = NSTextField(labelWithString: "Dots:")
@@ -3114,7 +3115,7 @@ class MDSWindowController: NSWindowController {
     let turnHintLabel = NSTextField(wrappingLabelWithString: MDSWindowController.turnHint)
 
     static let noSource = "Connect a Compare Trees tool (olive) or a Distance Matrix tool (yellow) to an inlet, to plot its distances."
-    /// No more tools than this have a colour of their own to set.
+    /// No more tools than this have a color of their own to set.
     static let mostDotWells = 9
 
     static func selectTwo(_ many: String) -> String {
@@ -3143,7 +3144,7 @@ class MDSWindowController: NSWindowController {
         // how the plot looks
         backgroundWell.target = self
         backgroundWell.action = #selector(looksChanged(_:))
-        backgroundWell.toolTip = "The colour behind the plot"
+        backgroundWell.toolTip = "The color behind the plot"
         dotSizeSlider.target = self
         dotSizeSlider.action = #selector(looksChanged(_:))
         dotSizeSlider.toolTip = "How large the points are"
@@ -3157,7 +3158,7 @@ class MDSWindowController: NSWindowController {
         defaultsButton.action = #selector(restoreDefaultLooks(_:))
         defaultsButton.controlSize = .small
         defaultsButton.bezelStyle = .rounded
-        defaultsButton.toolTip = "Go back to the usual background, size and colours"
+        defaultsButton.toolTip = "Go back to the usual background, size and colors"
         dimensionSwitch.target = self
         dimensionSwitch.action = #selector(dimensionsChanged(_:))
         dimensionSwitch.toolTip = "2D: the plot on two axes. 3D: the plot on three axes; drag in it to turn it."
@@ -3249,7 +3250,7 @@ class MDSWindowController: NSWindowController {
         reload()
     }
 
-    /// The background, the size of the points or one of their colours was set.
+    /// The background, the size of the points or one of their colors was set.
     @objc func looksChanged(_ sender: Any?) {
         if sender as AnyObject? === backgroundWell { tool.background = backgroundWell.color }
         tool.dotSize = dotSizeSlider.doubleValue.rounded()
@@ -3289,7 +3290,7 @@ class MDSWindowController: NSWindowController {
         }
         for (well, source) in zip(dotWells, sources) {
             well.color = plotView.color(ofSource: source)
-            well.toolTip = sources.count > 1 ? "The colour of the points of \(source)" : "The colour of the points"
+            well.toolTip = sources.count > 1 ? "The color of the points of \(source)" : "The color of the points"
         }
         dotsLabel.isHidden = sources.isEmpty
         dotWellsRow.isHidden = sources.isEmpty

@@ -30,7 +30,7 @@ class Bootstrap: DataTool {
     }
 
     /// The alignments that arrive at the inlet. What the tool passes on is
-    /// these until it is run, and a resampled copy of each afterwards.
+    /// these until it is run, and a resampled copy of each afterward.
     private(set) var sourceMatrices: [DataMatrix] = []
 
     init(frameOnCanvas: NSRect, analysis: Analysis) {

@@ -56,7 +56,7 @@ final class ToolProgressBar: NSView {
 
 /// The sign that a tool is working when it cannot say how far it has got: a blue arc that
 /// turns, on a white disc, so that it shows against any tool. (The spinner of the system is
-/// thin grey spokes, which are lost on a grey picture.)
+/// thin gray spokes, which are lost on a gray picture.)
 final class ToolSpinner: NSView {
 
     var arcColor = NSColor.toolProgress

@@ -131,9 +131,9 @@ class TreeViewerTests: XCTestCase {
             let tree = try XCTUnwrap(carousel.currentItemView)
             let host = try XCTUnwrap(label.superview)
             XCTAssertTrue(host === carousel || host === viewer.view, when)
-            let centre = host.convert(NSPoint(x: carousel.bounds.midX, y: carousel.bounds.midY), from: carousel)
-            let pageRight = centre.x + tree.frame.width / 2 - 25
-            let pageTop = centre.y + tree.frame.height / 2 - 148
+            let center = host.convert(NSPoint(x: carousel.bounds.midX, y: carousel.bounds.midY), from: carousel)
+            let pageRight = center.x + tree.frame.width / 2 - 25
+            let pageTop = center.y + tree.frame.height / 2 - 148
             XCTAssertEqual(label.frame.maxX, pageRight, accuracy: 2, when)
             XCTAssertEqual(label.frame.minY - pageTop, label.frame.height, accuracy: 2, "one line of the label's font above the page, \(when)")
             XCTAssertTrue(host.bounds.contains(label.frame), "\(label.frame) in \(host.bounds), \(when)")
@@ -241,7 +241,7 @@ class TreeViewerTests: XCTestCase {
         }
     }
 
-    /// Jumping a long way (to the last of many trees, say) shows that tree with its neighbours beside it.
+    /// Jumping a long way (to the last of many trees, say) shows that tree with its neighbors beside it.
     /// While a chain runs the viewer is given more trees. The tree in the middle stays in the
     /// middle, whether the new trees come after it or (as those of an earlier run do) before it.
     func testTheViewerKeepsItsTreeWhenMoreTreesArrive() throws {
@@ -285,7 +285,7 @@ class TreeViewerTests: XCTestCase {
         XCTAssertEqual(carousel.currentItemIndex, 56, "the same tree, seven places further on")
         XCTAssertTrue(viewer.trees[carousel.currentItemIndex] === watched)
         XCTAssertEqual(viewer.positionText, "57/112")
-        // the trees are back in the window, the neighbours too
+        // the trees are back in the window, the neighbors too
         let shown = (carousel.indexesForVisibleItems as? [NSNumber])?.map { $0.intValue } ?? []
         XCTAssertTrue(shown.contains(56) && shown.contains(55) && shown.contains(57), "\(shown)")
         XCTAssertNotNil(carousel.itemView(at: 56)?.window)
@@ -346,7 +346,7 @@ class TreeViewerTests: XCTestCase {
         XCTAssertTrue(viewer.currentTreeIsBurnin, "of seventy, the first seven are burn-in: the fourth is now among them")
     }
 
-    func testJumpingFarShowsTheNeighboursToo() throws {
+    func testJumpingFarShowsTheNeighborsToo() throws {
         windowController.close()
         var newicks: [String] = []
         for i in 0..<60 { newicks.append(i % 2 == 0 ? "((A:1,B:1):1,(C:1,D:1):1);" : "(A:1,(B:1,(C:1,D:1):1):1);") }
@@ -371,11 +371,11 @@ class TreeViewerTests: XCTestCase {
         letTheCarouselSettle()
         let after = describe("settled")
         XCTAssertEqual(carousel.currentItemIndex, 59)
-        for neighbour in [58, 57] {
-            let found = try XCTUnwrap(after[neighbour], "tree \(neighbour + 1) is not loaded")
-            XCTAssertFalse(found.hidden, "tree \(neighbour + 1) is hidden")
+        for neighbor in [58, 57] {
+            let found = try XCTUnwrap(after[neighbor], "tree \(neighbor + 1) is not loaded")
+            XCTAssertFalse(found.hidden, "tree \(neighbor + 1) is hidden")
             XCTAssertTrue(found.inWindow)
-            XCTAssertLessThan(found.x, try XCTUnwrap(after[59]).x - 20, "tree \(neighbour + 1) is not to the left of the last tree")
+            XCTAssertLessThan(found.x, try XCTUnwrap(after[59]).x - 20, "tree \(neighbor + 1) is not to the left of the last tree")
         }
 
         // the same from the other end, to a tree in the middle
@@ -386,8 +386,8 @@ class TreeViewerTests: XCTestCase {
         XCTAssertGreaterThan(try XCTUnwrap(middle[30]).x, try XCTUnwrap(middle[29]).x + 20)
     }
 
-    /// The number of a tree that is in the burn-in is grey, not white.
-    func testTheNumberOfABurninTreeIsGrey() throws {
+    /// The number of a tree that is in the burn-in is gray, not white.
+    func testTheNumberOfABurninTreeIsGray() throws {
         windowController.isBurnin = { $0 < 2 }      // the first two of the six
         letTheCarouselSettle()
         viewer.updatePositionLabel()
@@ -451,8 +451,8 @@ class TreeViewerTests: XCTestCase {
         var minX = bitmap.pixelsWide, maxX = 0, minY = bitmap.pixelsHigh, maxY = 0
         for y in stride(from: 0, to: bitmap.pixelsHigh, by: 2) {
             for x in stride(from: 0, to: bitmap.pixelsWide, by: 2) {
-                guard let colour = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
-                if colour.redComponent < 0.5 && colour.alphaComponent > 0.5 {
+                guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
+                if color.redComponent < 0.5 && color.alphaComponent > 0.5 {
                     minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y)
                 }
             }
@@ -461,7 +461,7 @@ class TreeViewerTests: XCTestCase {
         XCTAssertEqual(corner.redComponent, 1.0, accuracy: 0.02, "the page is white")
         XCTAssertLessThan(maxX, bitmap.pixelsWide, "something was drawn")
         let width = Double(bitmap.pixelsWide), height = Double(bitmap.pixelsHigh)
-        XCTAssertEqual(Double(minX + maxX) / 2 / width, 0.5, accuracy: 0.08, "the tree is centred left to right")
+        XCTAssertEqual(Double(minX + maxX) / 2 / width, 0.5, accuracy: 0.08, "the tree is centered left to right")
         XCTAssertEqual(Double(minY + maxY) / 2 / height, 0.5, accuracy: 0.08, "and top to bottom")
         XCTAssertGreaterThan(Double(maxX - minX) / width, 0.7, "and fills most of the width")
         XCTAssertGreaterThan(Double(maxY - minY) / height, 0.7, "and most of the height")
@@ -519,9 +519,9 @@ class TreeViewerTests: XCTestCase {
     func testDoubleClickingATreeInTheCarouselOpensItsCloseUp() throws {
         letTheCarouselSettle()
         let window = try XCTUnwrap(carousel.window)
-        let centre = carousel.convert(NSPoint(x: carousel.bounds.midX, y: carousel.bounds.midY), to: nil)
+        let center = carousel.convert(NSPoint(x: carousel.bounds.midX, y: carousel.bounds.midY), to: nil)
         func mouse(_ type: NSEvent.EventType, clicks: Int) throws -> NSEvent {
-            return try XCTUnwrap(NSEvent.mouseEvent(with: type, location: centre, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            return try XCTUnwrap(NSEvent.mouseEvent(with: type, location: center, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                                     windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: clicks, pressure: 1))
         }
         // the tree in front faces the viewer, in the middle of the carousel
@@ -539,7 +539,7 @@ class TreeViewerTests: XCTestCase {
         var closeUpsOpened = 0
         let observer = NotificationCenter.default.addObserver(forName: NSWindow.willBeginSheetNotification, object: window, queue: nil) { _ in closeUpsOpened += 1 }
         defer { NotificationCenter.default.removeObserver(observer) }
-        let target = window.contentView?.hitTest(centre) ?? carousel
+        let target = window.contentView?.hitTest(center) ?? carousel
         target.mouseDown(with: try mouse(.leftMouseDown, clicks: 2))
         target.mouseUp(with: try mouse(.leftMouseUp, clicks: 2))
         let closeUp = try XCTUnwrap(viewer.closeUpWindowController, "a double-click on the tree in front opens its close-up (click count seen by the carousel: \(carousel.lastClickCount))")
@@ -556,7 +556,7 @@ class TreeViewerTests: XCTestCase {
 
     /// AppKit lays the views of the carousel out when it sees fit, and used to
     /// move each tree's anchor point to its corner as it did. The trees have
-    /// to stay where the carousel put them, in perspective, afterwards.
+    /// to stay where the carousel put them, in perspective, afterward.
     func testTreesStayInPlaceAfterAppKitLaysThemOut() throws {
         carousel.scrollToItem(at: 2, animated: false)
         letTheCarouselSettle()
@@ -567,8 +567,8 @@ class TreeViewerTests: XCTestCase {
 
         for case let view as NSView in carousel.visibleItemViews {
             let layer = try XCTUnwrap(view.superview?.layer)
-            XCTAssertEqual(layer.anchorPoint, CGPoint(x: 0.5, y: 0.5), "a tree is anchored at its centre")
-            XCTAssertEqual(layer.position.x, carousel.bounds.midX, accuracy: 0.5, "and placed from the centre of the carousel")
+            XCTAssertEqual(layer.anchorPoint, CGPoint(x: 0.5, y: 0.5), "a tree is anchored at its center")
+            XCTAssertEqual(layer.position.x, carousel.bounds.midX, accuracy: 0.5, "and placed from the center of the carousel")
         }
         let front = try XCTUnwrap(carousel.itemView(at: 2)?.superview?.layer)
         XCTAssertNotNil(front.hitTest(NSPoint(x: carousel.bounds.midX, y: carousel.bounds.midY)), "the tree in front is under the middle of the carousel")

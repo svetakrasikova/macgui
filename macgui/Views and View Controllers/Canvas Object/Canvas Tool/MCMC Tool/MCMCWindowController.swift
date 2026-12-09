@@ -829,7 +829,7 @@ class MCMCWindowController: NSWindowController {
         // (the heat and the swaps are of a run with several chains)
         heatStepField.isEnabled = tool.isCoupled && !tool.isRunning
         swapEveryField.isEnabled = tool.isCoupled && !tool.isRunning
-        // empty means the tool chooses; what it chooses is shown in grey
+        // empty means the tool chooses; what it chooses is shown in gray
         tuningField.stringValue = tool.tuningInterval > 0 ? String(tool.effectiveTuningInterval) : ""
         tuningField.placeholderString = tool.burnin > 0 ? "\(tool.effectiveTuningInterval) (automatic)" : "no burn-in"
         showMarginal()

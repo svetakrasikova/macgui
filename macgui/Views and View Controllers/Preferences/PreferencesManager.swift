@@ -232,12 +232,12 @@ class PreferencesManager {
     
     func registerDefaultPreferences() {
         userDefaults.register(defaults: self.preferences)
-        // (only the colours that have no value yet: a colour that was saved is kept when the
+        // (only the colors that have no value yet: a color that was saved is kept when the
         // application is opened again)
         storeDefaultColorSettings(replacingSaved: false)
     }
     
-    /// The original colours.
+    /// The original colors.
     static let defaultColors: [(key: PreferenceKey, color: NSColor)] = [
         (.modelCanvasBackgroundColor, .white),
         (.mainCanvasLoopBorderColor, .gray),
@@ -250,7 +250,7 @@ class PreferencesManager {
         (.canvasLoopBackgroundColor, .gray),
     ]
 
-    /// Sets the colours to the original ones: all of them, or only those that have no value.
+    /// Sets the colors to the original ones: all of them, or only those that have no value.
     func storeDefaultColorSettings(replacingSaved: Bool = true) {
         for (key, color) in PreferencesManager.defaultColors {
             if replacingSaved || userDefaults.color(forKey: key.rawValue) == nil {
@@ -265,11 +265,11 @@ class PreferencesManager {
     /// in that window puts them back.
     func noteSettingsForCancel() {
         cachedPreferences = [:]
-        let colours: [PreferenceKey] = [.mainCanvasBackgroundColor, .mainCanvasGridColor, .mainCanvasLoopBorderColor, .canvasLoopBackgroundColor,
+        let colors: [PreferenceKey] = [.mainCanvasBackgroundColor, .mainCanvasGridColor, .mainCanvasLoopBorderColor, .canvasLoopBackgroundColor,
                                         .canvasToolSelectionColor, .modelCanvasBackgroundColor, .modelCanvasArrowColor,
                                         .modelCanvasClampedNodeColor, .modelCanvasNodeBorderColor]
-        for key in colours {
-            if let colour = userDefaults.color(forKey: key.rawValue) { cachedPreferences[key.rawValue] = colour }
+        for key in colors {
+            if let color = userDefaults.color(forKey: key.rawValue) { cachedPreferences[key.rawValue] = color }
         }
         for key in preferences.keys {
             if let value = userDefaults.object(forKey: key) { cachedPreferences[key] = value }
@@ -303,7 +303,7 @@ class PreferencesManager {
             case PreferenceKey.mainCanvasLoopBorderColor.rawValue:
                 self.cachedPreferences[key] = mainCanvasLoopBorderColor
             default:
-                print("Unrecognised preference key")
+                print("Unrecognized preference key")
             }
         }
     }

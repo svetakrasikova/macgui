@@ -80,7 +80,7 @@ final class HelpButton: NSButton {
         // (Giving the window another view directly would take the controller from it.)
         let controller = window.contentViewController
         var frame = window.frame
-        // (a dialog is made taller by the strip, downwards, so that what it shows keeps its size and its place)
+        // (a dialog is made taller by the strip, downward, so that what it shows keeps its size and its place)
         if growing {
             frame.size.height += stripHeight
             frame.origin.y -= stripHeight

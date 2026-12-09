@@ -295,7 +295,7 @@ struct ParameterDistribution {
     var pointMass: (value: Double, probability: Double)?
 
     /// The prior probability of the value 1 of an indicator, or of the fixed value; and the Bayes
-    /// factor in its favour that the samples give, if both can be said.
+    /// factor in its favor that the samples give, if both can be said.
     var priorProbability: Double?
     var bayesFactor: Double?
 
@@ -438,12 +438,12 @@ struct ParameterDistribution {
             let n = run.count
             guard n >= 10 else { return [] }
             let mean = run.reduce(0, +) / Double(n)
-            let centred = run.map { $0 - mean }
-            let variance = centred.reduce(0) { $0 + $1 * $1 } / Double(n)
+            let centered = run.map { $0 - mean }
+            let variance = centered.reduce(0) { $0 + $1 * $1 } / Double(n)
             guard variance > 0 else { return [] }
             return (0...min(100, n / 3)).map { lag in
                 var sum = 0.0
-                for index in 0..<(n - lag) { sum += centred[index] * centred[index + lag] }
+                for index in 0..<(n - lag) { sum += centered[index] * centered[index + lag] }
                 return sum / Double(n) / variance
             }
         }
@@ -669,7 +669,7 @@ struct ParameterDistribution {
             let what = kind == .indicator ? "1" : (pointMass.map { ParameterDistribution.format($0.value) } ?? "the fixed value")
             text += String(format: " Prior probability of %@: %.3f.", what, prior)
             if let factor = bayesFactor {
-                text += factor >= 1 ? String(format: " Bayes factor %.3g in favour of %@.", factor, what)
+                text += factor >= 1 ? String(format: " Bayes factor %.3g in favor of %@.", factor, what)
                                     : String(format: " Bayes factor %.3g against %@.", 1 / factor, what)
             }
         }
@@ -756,11 +756,11 @@ final class ParameterDistributionView: NSView {
         guard let fraction = draggedBurnin else { return super.mouseUp(with: event) }
         draggedBurnin = nil
         needsDisplay = true
-        // (to a whole per cent, as the Number Set tool shows it)
+        // (to a whole percent, as the Number Set tool shows it)
         onBurninChange?((fraction * 100).rounded() / 100)
     }
 
-    /// The colours of the runs, in turn.
+    /// The colors of the runs, in turn.
     static let runColors: [NSColor] = [.systemBlue, .systemOrange, .systemGreen, .systemPurple, .systemRed, .systemTeal, .systemBrown, .systemPink]
 
     override var isFlipped: Bool { return false }
@@ -964,7 +964,7 @@ final class ParameterDistributionView: NSView {
     }
 
     /// The mean and the median, as lines across the plot with their names at the top.
-    private func drawCentre(_ d: ParameterDistribution, in rect: NSRect, x: (Double) -> CGFloat) {
+    private func drawCenter(_ d: ParameterDistribution, in rect: NSRect, x: (Double) -> CGFloat) {
         for (value, name, dashed) in [(d.mean, "mean", false), (d.median, "median", true)] where value.isFinite && d.position(value).isFinite {
             let at = x(d.position(value))
             guard at >= rect.minX - 0.5, at <= rect.maxX + 0.5 else { continue }
@@ -1050,7 +1050,7 @@ final class ParameterDistributionView: NSView {
             NSGraphicsContext.restoreGraphicsState()
             draw("prior (dashed)", at: NSPoint(x: plot.maxX - 4, y: plot.maxY - 26), align: .right)
         }
-        drawCentre(d, in: plot, x: x)
+        drawCenter(d, in: plot, x: x)
         if let pointer = pointer, plot.contains(pointer), !d.curve.isEmpty {
             let at = d.low + Double((pointer.x - plot.minX) / plot.width) * (d.high - d.low)
             if let readout = d.densityReadout(near: at) {
@@ -1092,7 +1092,7 @@ final class ParameterDistributionView: NSView {
             }
             draw("prior (dashed)", at: NSPoint(x: rect.maxX - 4, y: rect.maxY - 12), align: .right)
         }
-        if d.kind != .indicator { drawCentre(d, in: rect, x: x) }
+        if d.kind != .indicator { drawCenter(d, in: rect, x: x) }
         if let pointer = pointer, rect.contains(pointer) {
             let at = d.low + Double((pointer.x - rect.minX) / rect.width) * (d.high - d.low)
             if let bar = d.bars.first(where: { at >= $0.lower - 0.5 && at < $0.upper + 0.5 }) {
@@ -1112,7 +1112,7 @@ final class ParameterDistributionView: NSView {
         let x: (Int) -> CGFloat = { rect.minX + CGFloat($0) / CGFloat(longest - 1) * rect.width }
         let y: (Double) -> CGFloat = { rect.minY + CGFloat(($0 - low) / (high - low)) * rect.height }
         frame(rect)
-        // the burn-in of the longest run, greyed
+        // the burn-in of the longest run, grayed
         // (as it is being dragged, where it is dragged to)
         let burnin = draggedBurnin.map { Int($0 * Double(longest - 1)) } ?? d.burninLengths.max() ?? 0
         if burnin > 0 {

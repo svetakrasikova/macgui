@@ -106,7 +106,7 @@ class ModelPlateTests: XCTestCase {
         XCTAssertEqual(try alphaCandidates(for: pi), [])
     }
 
-    /// The colour of the canvas where an arrow from (200, 200) to (400, 300) passes, and beside it.
+    /// The color of the canvas where an arrow from (200, 200) to (400, 300) passes, and beside it.
     func pixels(of canvas: ModelCanvasViewController) throws -> (onArrow: NSColor, beside: NSColor) {
         let size = canvas.canvasView.bounds.size
         let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width), pixelsHigh: Int(size.height), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
@@ -122,9 +122,9 @@ class ModelPlateTests: XCTestCase {
         try connect(rate, to: x)
         RunLoop.current.run(until: Date().addingTimeInterval(0.3))
         XCTAssertEqual(canvas.children.compactMap { $0 as? ArrowViewController }.count, 1)
-        var colours = try pixels(of: canvas)
-        XCTAssertLessThan(colours.onArrow.redComponent, 0.3, "the arrow is drawn dark")
-        XCTAssertGreaterThan(colours.beside.redComponent, 0.7, "on a light canvas")
+        var colors = try pixels(of: canvas)
+        XCTAssertLessThan(colors.onArrow.redComponent, 0.3, "the arrow is drawn dark")
+        XCTAssertGreaterThan(colors.beside.redComponent, 0.7, "on a light canvas")
 
         windowController.close()
         let reopened = try XCTUnwrap(NSStoryboard.loadWC(StoryBoardName.modelTool) as? ModelToolWindowController)
@@ -135,8 +135,8 @@ class ModelPlateTests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(0.5))
         let reopenedCanvas = try XCTUnwrap((reopened.contentViewController as? ModelToolViewController)?.canvasViewController)
         XCTAssertEqual(reopenedCanvas.children.compactMap { $0 as? ArrowViewController }.count, 1)
-        colours = try pixels(of: reopenedCanvas)
-        XCTAssertLessThan(colours.onArrow.redComponent, 0.3, "the arrow is drawn again when the window is reopened")
+        colors = try pixels(of: reopenedCanvas)
+        XCTAssertLessThan(colors.onArrow.redComponent, 0.3, "the arrow is drawn again when the window is reopened")
     }
 
     /// A model built on the canvas, with a plate, keeps its edges and the

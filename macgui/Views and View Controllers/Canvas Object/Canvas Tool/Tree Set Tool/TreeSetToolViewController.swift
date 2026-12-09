@@ -259,7 +259,7 @@ class TreeSetToolViewController: InfoToolViewController, NSTableViewDelegate, NS
         divider.translatesAutoresizingMaskIntoConstraints = false
         divider.widthAnchor.constraint(equalTo: row.widthAnchor).isActive = true
         row.translatesAutoresizingMaskIntoConstraints = false
-        row.toolTip = "The first part of each run is burn-in: it is not passed on to a Tree Set Summary tool. The trees themselves are kept; in the viewer their number is shown in grey."
+        row.toolTip = "The first part of each run is burn-in: it is not passed on to a Tree Set Summary tool. The trees themselves are kept; in the viewer their number is shown in gray."
         view.addSubview(row)
         // the buttons used to follow the box directly
         var buttons: NSView?

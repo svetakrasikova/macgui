@@ -267,7 +267,7 @@ class TreeSetSummary: Connectable {
 
     /// Give those numbers to the Number Set tools connected to the outlet, adding them to the
     /// numbers given before: one of each for every time the analysis reaches the tool. In a
-    /// loop (data simulated, analysed, and the credible set made, on each pass) the Number Set
+    /// loop (data simulated, analyzed, and the credible set made, on each pass) the Number Set
     /// comes to hold a 1 or a 0 for each pass, whose mean is how often the tree was in the set.
     func recordCoverage() {
         guard let values = coverageValues() else { return }
@@ -846,7 +846,7 @@ class TreeSetSummary: Connectable {
 /// The trees are compared as unrooted trees. A branch of an unrooted tree
 /// divides the taxa in two; the division is identified by the side that does
 /// not hold the first taxon (in alphabetical order), so that the same branch
-/// is recognised however a tree happens to be rooted. The consensus is drawn
+/// is recognized however a tree happens to be rooted. The consensus is drawn
 /// rooted at that first taxon.
 struct MajorityRuleConsensus {
 
@@ -985,7 +985,7 @@ struct MajorityRuleConsensus {
 ///
 /// Two trees are the same tree if they have the same groups of taxa, whatever the lengths of
 /// their branches. Without roots, a group is known by the side of its branch that does not
-/// hold the first taxon (as for the consensus), so that a tree is recognised however it is
+/// hold the first taxon (as for the consensus), so that a tree is recognized however it is
 /// rooted. A tree counts by its weight.
 struct CredibleSetOfTrees {
 

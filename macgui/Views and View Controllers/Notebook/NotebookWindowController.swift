@@ -128,7 +128,7 @@ final class PlainBarButton: NSButton {
 }
 
 extension NSColor {
-    /// Text at its full strength: white in a dark window, black in a light one. (The colour
+    /// Text at its full strength: white in a dark window, black in a light one. (The color
     /// the system gives labels is a little fainter than that.)
     static let plainText = NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .white : .black

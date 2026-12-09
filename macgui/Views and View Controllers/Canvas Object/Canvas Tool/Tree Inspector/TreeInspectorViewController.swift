@@ -210,7 +210,7 @@ class TreeInspectorViewController: NSViewController, iCarouselDelegate, iCarouse
         return made
     }
     
-    /// The colour of the number of a tree that is in the burn-in.
+    /// The color of the number of a tree that is in the burn-in.
     static let burninColor = NSColor(white: 0.55, alpha: 1.0)
     
     /// Whether the tree in the middle is in the burn-in of its run.
@@ -270,7 +270,7 @@ class TreeInspectorViewController: NSViewController, iCarouselDelegate, iCarouse
         }
         positionLabel.stringValue = positionText
         positionLabel.isHidden = trees.isEmpty
-        // the number of a tree of the burn-in is grey
+        // the number of a tree of the burn-in is gray
         // (and that of a tree of a run that is not passed on)
         let inBurnin = currentTreeIsBurnin, leftOut = currentTreeIsLeftOut
         positionLabel.textColor = inBurnin || leftOut ? TreeInspectorViewController.burninColor : .white
@@ -278,21 +278,21 @@ class TreeInspectorViewController: NSViewController, iCarouselDelegate, iCarouse
             : (inBurnin ? "This tree is in the burn-in set on the Tree Set tool: it is not passed on to a Tree Set Summary tool." : nil)
         positionLabel.sizeToFit()
         
-        // the tree in the middle is centred in the carousel, at its own size;
+        // the tree in the middle is centered in the carousel, at its own size;
         // the page it is drawn on is smaller than that, with a clear margin around it
         let treeSize = carousel.currentItemView?.frame.size ?? carouselViewBackgroundImage?.size ?? NSSize(width: 300, height: 625)
         let margins = pageMargins
         // (worked out in the view the label is in, which is not always the one the carousel is in:
         // the window's help button puts a holder around the carousel)
         let host = positionLabel.superview ?? view
-        let centre = host.convert(NSPoint(x: carousel.bounds.midX, y: carousel.bounds.midY), from: carousel)
+        let center = host.convert(NSPoint(x: carousel.bounds.midX, y: carousel.bounds.midY), from: carousel)
         let size = positionLabel.frame.size
         // one line of the label's own font between it and the top edge of the page
         let font = positionLabel.font ?? NSFont.systemFont(ofSize: 13)
         let gap = (font.ascender - font.descender + font.leading).rounded(.up)
-        let x = centre.x + treeSize.width / 2 - margins.right * treeSize.width - size.width
-        let pageTop = treeSize.height / 2 - margins.top * treeSize.height     // above the centre
-        var y = host.isFlipped ? centre.y - pageTop - gap - size.height : centre.y + pageTop + gap
+        let x = center.x + treeSize.width / 2 - margins.right * treeSize.width - size.width
+        let pageTop = treeSize.height / 2 - margins.top * treeSize.height     // above the center
+        var y = host.isFlipped ? center.y - pageTop - gap - size.height : center.y + pageTop + gap
         // if the window leaves no room above the tree, the label stays inside the window
         y = min(max(y, host.bounds.minY + 2), host.bounds.maxY - size.height - 2)
         positionLabel.frame = NSRect(x: x.rounded(), y: y.rounded(), width: size.width, height: size.height)

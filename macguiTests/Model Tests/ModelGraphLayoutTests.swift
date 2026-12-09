@@ -79,14 +79,14 @@ class ModelGraphLayoutTests: XCTestCase {
         XCTAssertEqual(untangled.crossings, 0)
     }
 
-    func testNodesOfARowAreEvenlySpacedAndCentredOverTheirChildren() {
+    func testNodesOfARowAreEvenlySpacedAndCenteredOverTheirChildren() {
         // three parameters of one variable
         let edges = [(0, 3), (1, 3), (2, 3)]
         let result = layout(nodes: 4, edges: edges).arrange()
         assertTidy(result, edges: edges)
         let xs = [0, 1, 2].map { result.nodeFrames[$0].midX }.sorted()
         XCTAssertEqual(xs[1] - xs[0], xs[2] - xs[1], accuracy: 1.0, "evenly spaced")
-        XCTAssertEqual(result.nodeFrames[3].midX, xs[1], accuracy: 1.0, "the child is centred under its parents")
+        XCTAssertEqual(result.nodeFrames[3].midX, xs[1], accuracy: 1.0, "the child is centered under its parents")
     }
 
     func testAConstantSitsJustAboveWhatUsesIt() {

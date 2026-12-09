@@ -38,7 +38,7 @@ struct ModelGraphLayout {
 
     // MARK: - Spacing
 
-    /// The space between neighbouring nodes of a row.
+    /// The space between neighboring nodes of a row.
     var horizontalGap: CGFloat = 45
     /// The space between rows.
     var verticalGap: CGFloat = 55
@@ -169,7 +169,7 @@ struct ModelGraphLayout {
 
     // MARK: - Crossings
 
-    /// The number of pairs of arrows between neighbouring rows that cross.
+    /// The number of pairs of arrows between neighboring rows that cross.
     /// (An arrow that skips a row is counted where it leaves and arrives.)
     static func crossings(rows: [[Int]], layers: [Int], children: [[Int]]) -> Int {
         var position = Array(repeating: 0, count: layers.count)
@@ -203,7 +203,7 @@ struct ModelGraphLayout {
         var bestCount = ModelGraphLayout.crossings(rows: rows, layers: layers, children: children)
         guard rows.count > 1 else { return rows }
 
-        func sweep(_ order: [Int], neighbours: [[Int]]) {
+        func sweep(_ order: [Int], neighbors: [[Int]]) {
             for row in order {
                 var position = Array(repeating: 0.0, count: nodes.count)
                 for other in rows {
@@ -211,7 +211,7 @@ struct ModelGraphLayout {
                 }
                 var key: [Int: Double] = [:]
                 for (index, node) in rows[row].enumerated() {
-                    let linked = neighbours[node].filter { layers[$0] != row }
+                    let linked = neighbors[node].filter { layers[$0] != row }
                     key[node] = linked.isEmpty ? Double(index) : linked.reduce(0.0) { $0 + position[$1] } / Double(linked.count)
                 }
                 // a plate's nodes move together, at the average of their keys
@@ -233,8 +233,8 @@ struct ModelGraphLayout {
         }
 
         for _ in 0..<12 {
-            sweep(Array(1..<rows.count), neighbours: parents)
-            sweep(Array((0..<(rows.count - 1)).reversed()), neighbours: children)
+            sweep(Array(1..<rows.count), neighbors: parents)
+            sweep(Array((0..<(rows.count - 1)).reversed()), neighbors: children)
             let count = ModelGraphLayout.crossings(rows: rows, layers: layers, children: children)
             if count < bestCount {
                 bestCount = count
@@ -247,7 +247,7 @@ struct ModelGraphLayout {
 
     // MARK: - Coordinates
 
-    /// The space needed between two neighbours of a row: more where one is on a plate the other is not on.
+    /// The space needed between two neighbors of a row: more where one is on a plate the other is not on.
     private func gap(between a: Int, and b: Int, plateOf: [Int]) -> CGFloat {
         var gap = horizontalGap
         if plateOf[a] != plateOf[b] {
@@ -258,12 +258,12 @@ struct ModelGraphLayout {
     }
 
     /// Rows from the top down; in a row the nodes evenly spaced, then drawn
-    /// towards the nodes they are connected to without changing their order.
+    /// toward the nodes they are connected to without changing their order.
     private func assignCoordinates(rows: [[Int]], parents: [[Int]], children: [[Int]], plateOf: [Int]) -> [NSPoint] {
         var centers = Array(repeating: NSPoint.zero, count: nodes.count)
         let rowHeight = (nodes.map { $0.size.height }.max() ?? 50) + verticalGap + 2 * platePadding
 
-        // evenly spaced, each row centred on the same vertical line
+        // evenly spaced, each row centered on the same vertical line
         for (rowIndex, row) in rows.enumerated() {
             var x: CGFloat = 0
             for (index, node) in row.enumerated() {
@@ -276,7 +276,7 @@ struct ModelGraphLayout {
             for node in row { centers[node].x -= shift }
         }
 
-        // pull each node towards the middle of its neighbours, keeping order and spacing
+        // pull each node toward the middle of its neighbors, keeping order and spacing
         func relax(_ row: [Int]) {
             guard !row.isEmpty else { return }
             var wanted = row.map { node -> CGFloat in
@@ -389,7 +389,7 @@ struct ModelGraphLayout {
         return false
     }
 
-    /// Centre the graph in the canvas; if it is too large for the canvas, draw its rows and columns closer together
+    /// Center the graph in the canvas; if it is too large for the canvas, draw its rows and columns closer together
     /// (or, if it is not to be drawn closer, start it at the top left of the canvas, which grows to hold it).
     private func fit(centers: inout [NSPoint], plateFrames: inout [NSRect], scales: Bool = true) {
         func bounds() -> NSRect {

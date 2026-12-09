@@ -2560,6 +2560,27 @@ class ReadTreeTests: XCTestCase {
             }
         }
 
+        // more trees than a table has: the table has the distances between the first of them
+        XCTAssertEqual(CompareTrees.mostTreesInTable, 2000)
+        do {
+            let analysis = Analysis()
+            keptAnalyses.append(analysis)
+            let reader = ReadTree(frameOnCanvas: frame, analysis: analysis)
+            let two = ["((A:1,B:1):1,C:1,D:1);", "((A:1,C:1):1,B:1,D:1);"]
+            try reader.read(try file("more.tre", (0..<2003).map { two[$0 % 2] }.joined(separator: "\n") + "\n"))
+            let compare = CompareTrees(frameOnCanvas: frame, analysis: analysis)
+            analysis.tools = [reader, compare]
+            analysis.arrows.append(try XCTUnwrap(Connection(to: compare, from: reader, type: .treedata)))
+            let window = CompareTreesWindowController(tool: compare)
+            defer { window.close() }
+            window.reload()
+            XCTAssertEqual(window.comparison.labels.count, 2003)
+            XCTAssertEqual(window.numberOfRows(in: window.table), 2000)
+            XCTAssertEqual(window.table.tableColumns.count, 2001)
+            XCTAssertTrue(window.notesLabel.stringValue.hasSuffix("There are too many trees to show all pairwise distances between them in a table. Only the distances between the first 2000 trees are shown. Use the Copy or Export buttons to see all of the distances."), window.notesLabel.stringValue)
+            XCTAssertEqual(window.comparison.text.split(separator: "\n").filter { $0.hasPrefix("Read Tree, tree ") }.count, 2003, "all the distances are copied and exported")
+        }
+
         // many trees of a tool: compared quickly, placed, and not worked out again while they are the same
         XCTAssertEqual(CompareTrees.mostTrees, 5000)
         // more trees than that are thinned evenly from the first to the last
@@ -2752,7 +2773,7 @@ class ReadTreeTests: XCTestCase {
         window.looksChanged(window.dotSizeSlider)
         XCTAssertEqual(mds.dotSize, 14)
         XCTAssertEqual(window.plotView.dotSize, 14)
-        XCTAssertNil(mds.background.flatMap { _ in mds.dotColors["gene2"] }, "moving the slider gives the points no colour")
+        XCTAssertNil(mds.background.flatMap { _ in mds.dotColors["gene2"] }, "moving the slider gives the points no color")
         window.dotWells[0].color = .systemRed
         window.looksChanged(window.dotWells[0])
         XCTAssertEqual(mds.dotColors, ["gene2": .systemRed])

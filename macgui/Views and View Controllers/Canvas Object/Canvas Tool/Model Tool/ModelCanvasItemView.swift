@@ -131,7 +131,7 @@ extension ModelCanvasItemView {
     }
     
     
-    /// The name of the node, centred under it. It is written in a view of its
+    /// The name of the node, centered under it. It is written in a view of its
     /// own on the canvas, so that it can lie under the arrows and over the
     /// plates, and it takes no part in clicks or in the layout of the graph.
     func drawName(_ name: String?, color: NSColor) {
@@ -199,7 +199,7 @@ extension ModelCanvasItemView {
     static let nameDepth: CGFloat = -1
 
     static let nameFontSize: CGFloat = 11
-    /// Longer names are shortened in the middle, so that neighbours do not run into each other.
+    /// Longer names are shortened in the middle, so that neighbors do not run into each other.
     static let nameWidthLimit: CGFloat = 110
 
     func setLabelStringOn(_ textLayer: CATextLayer, label: String, plateIndex: String?) {

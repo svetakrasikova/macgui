@@ -790,7 +790,7 @@ class SummaryToolTests: XCTestCase {
         XCTAssertEqual(d.low, 0)
         XCTAssertTrue(d.curve.allSatisfy { $0.x >= 0 })
         XCTAssertEqual(area(d.curve), 1, accuracy: 0.03)
-        XCTAssertGreaterThan(try XCTUnwrap(d.curve.first).y, 0.8 * (d.curve.map { $0.y }.max() ?? 0), "the density is highest at zero, not falling towards it")
+        XCTAssertGreaterThan(try XCTUnwrap(d.curve.first).y, 0.8 * (d.curve.map { $0.y }.max() ?? 0), "the density is highest at zero, not falling toward it")
         try picture(of: d, named: "positive")
 
         // a probability (the model says so): the picture is of 0 to 1
@@ -823,7 +823,7 @@ class SummaryToolTests: XCTestCase {
         XCTAssertEqual(d.kind, .indicator)
         XCTAssertEqual(d.bars.map { $0.probability }, [0.2, 0.8])
         XCTAssertEqual(try XCTUnwrap(d.bayesFactor), 4, accuracy: 1e-9, "odds of 4 to 1 after, 1 to 1 before")
-        XCTAssertTrue(d.caption.contains("Posterior probability of 1: 0.800") && d.caption.contains("Bayes factor 4 in favour of 1"), d.caption)
+        XCTAssertTrue(d.caption.contains("Posterior probability of 1: 0.800") && d.caption.contains("Bayes factor 4 in favor of 1"), d.caption)
         try picture(of: d, named: "indicator")
         // (every sample the same way: no Bayes factor can be put on it)
         d = ParameterDistribution.make(of: ParameterTrace(name: "z", runs: [Array(repeating: 1.0, count: 50)]), burninFraction: 0, hint: ParameterHint(kind: .indicator, priorProbability: 0.5))
@@ -1013,7 +1013,7 @@ class SummaryToolTests: XCTestCase {
         }
         XCTAssertEqual(area(d.curve), 1, accuracy: 0.03)
         XCTAssertEqual(area(d.priorCurve), 1, accuracy: 0.06, "the prior and the posterior agree here: both are of the logarithm")
-        XCTAssertEqual(try XCTUnwrap(d.curve.max { $0.y < $1.y }).x, 0, accuracy: 0.25, "the logarithm of the samples is centred on 0")
+        XCTAssertEqual(try XCTUnwrap(d.curve.max { $0.y < $1.y }).x, 0, accuracy: 0.25, "the logarithm of the samples is centered on 0")
         XCTAssertEqual(d.position(100), 2)
         XCTAssertTrue(d.caption.contains("Drawn by its logarithm"), d.caption)
         try picture(of: d, named: "log")
@@ -1446,8 +1446,8 @@ class SummaryToolTests: XCTestCase {
         let comparison = ParameterComparison.make(of: traces, burninFraction: 0)
         XCTAssertEqual(comparison.rows.map { $0.name }, traces.map { $0.name })
         for (index, row) in comparison.rows.enumerated() {
-            let centre = Double(index + 1), sd = 0.3 * centre
-            XCTAssertEqual(row.median, centre, accuracy: 0.1 * centre)
+            let center = Double(index + 1), sd = 0.3 * center
+            XCTAssertEqual(row.median, center, accuracy: 0.1 * center)
             XCTAssertEqual(row.upper - row.lower, 2 * 1.96 * sd, accuracy: 0.2 * sd + 0.1)
             XCTAssertEqual(row.innerUpper - row.innerLower, 2 * 0.674 * sd, accuracy: 0.15 * sd + 0.05, "the middle half of a bell")
             XCTAssertTrue(row.innerLower >= row.lower && row.innerUpper <= row.upper)

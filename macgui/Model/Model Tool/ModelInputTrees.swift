@@ -41,7 +41,7 @@ extension Tree {
         // the node the tree is written from: the root if it has a tip, or else the first node that has one
         guard let start = ([root] + nodes).first(where: { node in node.descendants.contains { $0.isLeaf } }) else { return newick }
         let hasLengths = nodes.contains { $0.ancestor != nil && $0.branchLength != 0 }
-        /// What is beyond a node, coming to it from one of its neighbours, with the length of the branch between the two.
+        /// What is beyond a node, coming to it from one of its neighbors, with the length of the branch between the two.
         func text(_ node: Node, from previous: Node?) -> String {
             var beyond = node.descendants.filter { $0 !== previous }
             if let ancestor = node.ancestor, ancestor !== previous { beyond.append(ancestor) }

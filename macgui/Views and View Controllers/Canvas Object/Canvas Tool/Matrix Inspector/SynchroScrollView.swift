@@ -14,13 +14,13 @@ class SynchroScrollView: NSScrollView {
     
 
     func setSynchronizedScrollView(view: NSScrollView) {
-        self.stopSynchronising()
+        self.stopSynchronizing()
         self.synchronizedScrollView = view;
         synchronizedScrollView?.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(synchronizedViewContentBoundsDidChange), name: NSView.boundsDidChangeNotification, object:  synchronizedScrollView?.contentView)
     }
     
-    func stopSynchronising(){
+    func stopSynchronizing(){
         if let synchronizedScrollView = self.synchronizedScrollView {
             NotificationCenter.default.removeObserver(self, name: NSView.boundsDidChangeNotification, object: synchronizedScrollView.contentView)
         }

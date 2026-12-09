@@ -38,7 +38,7 @@ final class PuffEffect {
         return show(over: place, in: window)
     }
 
-    /// Shows a puff centred on a rectangle of the screen, above the given window.
+    /// Shows a puff centered on a rectangle of the screen, above the given window.
     @discardableResult
     static func show(over place: NSRect, in parent: NSWindow?) -> NSWindow? {
         guard !frames.isEmpty else { return nil }
@@ -132,24 +132,24 @@ final class PuffEffect {
         for ball in balls where frame <= ball.last {
             let distance = (ball.distance + 0.40 * step) * half
             let radius = ball.radius * (1 - 0.55 * step) * half
-            let centre = CGPoint(x: half + cos(ball.angle) * distance, y: half + sin(ball.angle) * distance)
-            draw(ballAt: centre, radius: radius, alpha: 1 - 0.55 * step, in: context)
+            let center = CGPoint(x: half + cos(ball.angle) * distance, y: half + sin(ball.angle) * distance)
+            draw(ballAt: center, radius: radius, alpha: 1 - 0.55 * step, in: context)
         }
         return context.makeImage()
     }
 
-    /// A ball of cloud: nearly white in the middle, grey towards its edge (so that it shows on
+    /// A ball of cloud: nearly white in the middle, gray toward its edge (so that it shows on
     /// white paper as well as on a dark window), and soft at the edge itself.
-    private static func draw(ballAt centre: CGPoint, radius: CGFloat, alpha: CGFloat, in context: CGContext) {
-        let colours = [NSColor(white: 0.99, alpha: alpha), NSColor(white: 0.93, alpha: alpha), NSColor(white: 0.70, alpha: alpha * 0.9), NSColor(white: 0.62, alpha: 0)]
+    private static func draw(ballAt center: CGPoint, radius: CGFloat, alpha: CGFloat, in context: CGContext) {
+        let colors = [NSColor(white: 0.99, alpha: alpha), NSColor(white: 0.93, alpha: alpha), NSColor(white: 0.70, alpha: alpha * 0.9), NSColor(white: 0.62, alpha: 0)]
         let places: [CGFloat] = [0, 0.55, 0.86, 1]
-        guard let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colours.map { $0.cgColor } as CFArray, locations: places) else { return }
+        guard let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors.map { $0.cgColor } as CFArray, locations: places) else { return }
         // (the light comes from above and to the left: the middle of the shading is a little that way)
-        let light = CGPoint(x: centre.x - radius * 0.18, y: centre.y + radius * 0.18)
+        let light = CGPoint(x: center.x - radius * 0.18, y: center.y + radius * 0.18)
         context.saveGState()
-        context.addEllipse(in: CGRect(x: centre.x - radius, y: centre.y - radius, width: radius * 2, height: radius * 2))
+        context.addEllipse(in: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
         context.clip()
-        context.drawRadialGradient(gradient, startCenter: light, startRadius: 0, endCenter: centre, endRadius: radius, options: [])
+        context.drawRadialGradient(gradient, startCenter: light, startRadius: 0, endCenter: center, endRadius: radius, options: [])
         context.restoreGState()
     }
 }

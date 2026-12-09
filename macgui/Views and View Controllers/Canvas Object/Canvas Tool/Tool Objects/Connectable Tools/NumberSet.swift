@@ -69,7 +69,7 @@ class NumberSet: Connectable {
         let alert = NSAlert()
         HelpButton.addHelp(to: alert, anchor: HelpTopics.anchor(of: self))
         alert.messageText = "Number Set Tool"
-        alert.informativeText = "The first part of each run is burn-in: it is not passed on to a Number Set Summary tool. The samples themselves are kept, and shown in grey in the viewer. The tools after this one are given the samples of all the runs of the chain, or of one run only."
+        alert.informativeText = "The first part of each run is burn-in: it is not passed on to a Number Set Summary tool. The samples themselves are kept, and shown in gray in the viewer. The tools after this one are given the samples of all the runs of the chain, or of one run only."
         let field = NSTextField(string: String(format: "%.0f", burninFraction * 100))
         field.alignment = .right
         field.frame = NSRect(x: 150, y: 0, width: 50, height: 22)

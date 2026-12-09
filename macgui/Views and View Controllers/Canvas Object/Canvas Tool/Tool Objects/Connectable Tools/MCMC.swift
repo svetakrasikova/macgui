@@ -827,7 +827,7 @@ class MCMC: DataTool {
             lines.append("mymodel.ignoreAllData()")
         }
         // The states recorded for the nodes of a tree are summed up on that
-        // tree afterwards (in a Tree Set Summary tool): a tree that is not
+        // tree afterward (in a Tree Set Summary tool): a tree that is not
         // sampled is written beside them, with the numbers of its nodes.
         let stateMonitors = customMonitors.filter { $0.isEnabled && $0.missingArguments.isEmpty && MCMC.stateMonitors.contains($0.revName) }
         if !stateMonitors.isEmpty {
@@ -859,7 +859,7 @@ class MCMC: DataTool {
         if screen.isEnabled {
             lines.append("monitors.append( mnScreen(printgen=\(max(screen.every, 1))) )")
         }
-        // every random variable of each sample, for simulating data from the posterior afterwards
+        // every random variable of each sample, for simulating data from the posterior afterward
         let simulates = simulatesFromPosterior && !(marginal.isEnabled && marginal.insteadOfChain)
         let variablesFile = outputDirectory.appendingPathComponent(MCMC.stochasticVariablesFileName)
         if simulates {
@@ -1134,7 +1134,7 @@ class MCMC: DataTool {
     /// It is not draw for draw the chain a single call would give, because
     /// RevBayes rebuilds its random schedule of moves on each call. Between
     /// segments the progress and the samples so far are passed on, and a
-    /// request to stop is honoured.
+    /// request to stop is honored.
     ///
     /// `resuming`: the last run is taken up again from where its state was last written (see
     /// `canResume`). Its files are kept and added to; the burn-in is not run again.
@@ -1934,7 +1934,7 @@ class MCMC: DataTool {
 
 /// Reads the files a chain writes as it writes them: each time it is asked, only what was added
 /// since it last looked. Used on one queue only. What it hands on is finished and is not changed
-/// afterwards, so it can be given to the main thread.
+/// afterward, so it can be given to the main thread.
 final class SampleReader {
 
     struct Samples {

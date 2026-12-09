@@ -257,7 +257,7 @@ class MCMCToolTests: XCTestCase {
             }
         }
         for edge in model.edges {
-            XCTAssertGreaterThan(edge.from.frameOnCanvas.midY, edge.to.frameOnCanvas.midY, "an arrow points upwards")
+            XCTAssertGreaterThan(edge.from.frameOnCanvas.midY, edge.to.frameOnCanvas.midY, "an arrow points upward")
         }
         XCTAssertEqual(model.plates.count, 3)
         for plate in model.plates {
@@ -2137,7 +2137,7 @@ class MCMCToolTests: XCTestCase {
         let zoom = try XCTUnwrap(analysisView.zoomPopUp)
         XCTAssertTrue(windowController.notebookButton === notebook)
         XCTAssertNotNil(notebook.image)
-        // the buttons: larger, their titles in the full colour of text when they can be used
+        // the buttons: larger, their titles in the full color of text when they can be used
         for button in buttons {
             XCTAssertEqual(button.controlSize, .large)
             let attributes = button.attributedTitle.attributes(at: 0, effectiveRange: nil)
@@ -2515,7 +2515,7 @@ class MCMCToolTests: XCTestCase {
         NotificationCenter.default.removeObserver(observer)
 
         XCTAssertEqual(replicatesSeen.count, 3)
-        XCTAssertEqual(Set(replicatesSeen).count, 3, "each pass analysed a different replicate")
+        XCTAssertEqual(Set(replicatesSeen).count, 3, "each pass analyzed a different replicate")
         XCTAssertEqual(treeSet.trees.count, 9, "three trees from each of three passes")
         let alpha = try XCTUnwrap(numbers.traces.first { $0.name == "alpha" })
         XCTAssertEqual(alpha.runs.map { $0.count }, [3, 3, 3], "the parameters of each pass are kept as a run of their own")
@@ -2758,7 +2758,7 @@ class MCMCToolTests: XCTestCase {
 
     /// How often the tree data were simulated on is in the credible set: Model → Simulate →
     /// Model → MCMC → Tree Set → Tree Set Summary, in a loop. On each pass data are simulated
-    /// and analysed, the credible set is made of the trees of that pass, and the summary gives
+    /// and analyzed, the credible set is made of the trees of that pass, and the summary gives
     /// a Number Set a 1 if the tree is in the set and a 0 if it is not.
     func testWhetherTheTrueTreeIsInTheCredibleSetOnEachPassOfALoop() throws {
         try buildGTRGamma()
@@ -3093,8 +3093,8 @@ class MCMCToolTests: XCTestCase {
         var blue = 0
         for x in 0..<disc.pixelsWide {
             for y in 0..<disc.pixelsHigh {
-                if let colour = disc.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), colour.alphaComponent > 0.9,
-                   colour.blueComponent > colour.redComponent + 0.25 { blue += 1 }
+                if let color = disc.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), color.alphaComponent > 0.9,
+                   color.blueComponent > color.redComponent + 0.25 { blue += 1 }
             }
         }
         XCTAssertGreaterThan(Double(blue), 0.15 * Double(disc.pixelsWide * disc.pixelsHigh), "with a blue arc")
@@ -3110,18 +3110,18 @@ class MCMCToolTests: XCTestCase {
         // what is drawn: a dark blue rectangle, to its very corners, on white
         let bitmap = try XCTUnwrap(bar.bitmapImageRepForCachingDisplay(in: bar.bounds))
         bar.cacheDisplay(in: bar.bounds, to: bitmap)
-        func colour(_ x: Int, _ y: Int) throws -> NSColor { return try XCTUnwrap(bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)) }
-        let corner = try colour(0, 0)
+        func color(_ x: Int, _ y: Int) throws -> NSColor { return try XCTUnwrap(bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)) }
+        let corner = try color(0, 0)
         XCTAssertEqual(corner.alphaComponent, 1.0, accuracy: 0.01, "the corners are square: the bar is drawn to its corner")
         XCTAssertGreaterThan(corner.blueComponent, corner.redComponent + 0.25, "with no line around it: the blue goes to the edge")
         XCTAssertEqual(bar.outlineWidth, 0)
-        let done = try colour(bitmap.pixelsWide / 4, bitmap.pixelsHigh / 2)
+        let done = try color(bitmap.pixelsWide / 4, bitmap.pixelsHigh / 2)
         XCTAssertGreaterThan(done.blueComponent, done.redComponent + 0.25, "the part that is done is blue")
         XCTAssertLessThan(done.brightnessComponent, 0.6, "and dark")
-        let toDo = try colour(bitmap.pixelsWide * 9 / 10, bitmap.pixelsHigh / 2)
+        let toDo = try color(bitmap.pixelsWide * 9 / 10, bitmap.pixelsHigh / 2)
         XCTAssertGreaterThan(toDo.brightnessComponent, 0.95, "the rest is white")
         XCTAssertEqual(bar.filledRect.width / bar.bounds.width, 0.6, accuracy: 0.03)
-        let farCorner = try colour(bitmap.pixelsWide - 1, bitmap.pixelsHigh - 1)
+        let farCorner = try color(bitmap.pixelsWide - 1, bitmap.pixelsHigh - 1)
         XCTAssertGreaterThan(farCorner.brightnessComponent, 0.95, "and the white goes to the other edge")
         XCTAssertEqual(bar.frame.height, 6, "a thin bar")
         XCTAssertEqual(bar.frame.midY, controller.view.bounds.midY, accuracy: 1, "across the middle of the tool")
@@ -3320,7 +3320,7 @@ class MCMCToolTests: XCTestCase {
     }
 
     /// Discarding the changes made in a node's editor puts the node back as it was.
-    func testCancellingANodeEditorKeepsItsValues() throws {
+    func testCancelingANodeEditorKeepsItsValues() throws {
         let rate = try constant("rate", "RealPos", 10)
         let editor = try XCTUnwrap(NSStoryboard.loadVC(.constantController) as? ModelConstantController)
         editor.modelNode = rate

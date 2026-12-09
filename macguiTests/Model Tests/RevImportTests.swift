@@ -515,7 +515,7 @@ class RevImportTests: XCTestCase {
         func plate(of name: String) throws -> Plate {
             return try XCTUnwrap(model.plates.first { $0.contains(node: try! node(name)) })
         }
-        XCTAssertEqual(try plate(of: "bl").upperRange, 7, "a loop counted downwards is the same plate")
+        XCTAssertEqual(try plate(of: "bl").upperRange, 7, "a loop counted downward is the same plate")
         XCTAssertEqual(try plate(of: "bl").rangeType, Plate.IteratorRange.numberBranches.rawValue, "the plate knows it is over the branches")
         XCTAssertEqual(try plate(of: "bl").numBranchesFunc, Plate.NumBrFunction.unrooted.rawValue)
         XCTAssertEqual(try plate(of: "w").upperRange, 7, "the size of a variable on a plate")

@@ -25,7 +25,7 @@ extension Tree {
     private final class Vertex {
         var name = ""
         var isLeaf = false
-        /// The label of the branch to each neighbour (the support of the
+        /// The label of the branch to each neighbor (the support of the
         /// group the branch stands for), and its length.
         var edges: [(to: Vertex, length: Double, label: String)] = []
     }
@@ -111,7 +111,7 @@ extension Tree {
         let ingroupEnd = found.groupIsFar ? found.near : found.far
         guard let rootEdge = outgroupEnd.edges.first(where: { $0.to === ingroupEnd }) else { return self }
 
-        // build the rooted tree outwards from the new root
+        // build the rooted tree outward from the new root
         func build(_ vertex: Vertex, from: Vertex, length: Double, label: String) -> Node {
             let node = Node()
             node.name = vertex.isLeaf ? vertex.name : label

@@ -308,8 +308,8 @@ class AnalysisViewController: NSViewController {
 }
 
 /// A button of the bar above the workspace. Its title is written in the full
-/// colour of text when the button can be used, so that it is plainly there,
-/// and greyed when it cannot.
+/// color of text when the button can be used, so that it is plainly there,
+/// and grayed when it cannot.
 final class BarButton: NSButton {
 
     static let titleFont = NSFont.systemFont(ofSize: 14, weight: .semibold)

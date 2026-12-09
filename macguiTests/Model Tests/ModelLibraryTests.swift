@@ -109,7 +109,7 @@ class ModelLibraryTests: XCTestCase {
                 seq.observedValue = nil     // the alignment of the tests is DNA
             }
 
-            // connecting the data afterwards gives the same model as having it from the start
+            // connecting the data afterward gives the same model as having it from the start
             waiting.alignedDataMatrices = [matrix]
             if entry.dataType == "DNA" {
                 try XCTUnwrap(waiting.nodes.first { $0.parameterName == "seq" }).observedValue = TypeBundle(dataMatrix: matrix)
@@ -340,7 +340,7 @@ class ModelLibraryTests: XCTestCase {
             let view = try XCTUnwrap(item.view as? ModelCanvasItemView)
             let node = try XCTUnwrap(item.tool as? ModelNode)
             XCTAssertEqual(view.nameLayer.string as? String, node.parameterName)
-            // the name is on the canvas itself, centred under the node
+            // the name is on the canvas itself, centered under the node
             let name = view.nameView
             XCTAssertTrue(name.superview === sheet)
             XCTAssertEqual(name.frame.midX, view.frame.midX, accuracy: 1)

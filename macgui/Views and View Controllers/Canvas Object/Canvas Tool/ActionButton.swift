@@ -46,12 +46,12 @@ class ActionButton: NSButton {
     
     var labelColor: NSColor? = NSColor.white
 
-    /// Whether the button shows when the pointer is not over it: its letter in grey, which
-    /// turns white on a grey disc when the pointer is over it. (Otherwise the letter has the
-    /// colour of the label, which on a pale loop is white, and cannot be seen.)
+    /// Whether the button shows when the pointer is not over it: its letter in gray, which
+    /// turns white on a gray disc when the pointer is over it. (Otherwise the letter has the
+    /// color of the label, which on a pale loop is white, and cannot be seen.)
     var isAlwaysVisible = false { didSet { needsLayout = true } }
 
-    /// The colour of the letter, for the state the button is in.
+    /// The color of the letter, for the state the button is in.
     private var infoColor: NSColor? {
         guard isAlwaysVisible else { return labelColor }
         return buttonState == .idle ? Appearance.gray : NSColor.white

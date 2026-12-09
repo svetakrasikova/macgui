@@ -120,8 +120,8 @@ class DocumentTests: XCTestCase {
         XCTAssertEqual(manager.mainCanvasBackroundColor, NSColor.white)
         XCTAssertTrue(manager.cachedPreferences.isEmpty)
 
-        // a colour that was saved is kept when the application is opened again (when the settings
-        // are made ready, as at launch); a colour that has no value gets the original one
+        // a color that was saved is kept when the application is opened again (when the settings
+        // are made ready, as at launch); a color that has no value gets the original one
         manager.mainCanvasBackroundColor = NSColor.red
         UserDefaults.standard.removeObject(forKey: PreferenceKey.mainCanvasGridColor.rawValue)
         manager.registerDefaultPreferences()
@@ -308,7 +308,7 @@ class DocumentTests: XCTestCase {
         // every kind says something of its own
         let kinds: [ConnectorType] = [.alignedData, .unalignedData, .treedata, .purple, .magenta, .orange, .readnumbers, .numberSummary, .taxa, .diagnosis]
         XCTAssertEqual(Set(kinds.map { Connector.describe(type: $0).carries }).count, kinds.count)
-        XCTAssertEqual(Set(kinds.map { Connector.describe(type: $0).colour }).count, kinds.count)
+        XCTAssertEqual(Set(kinds.map { Connector.describe(type: $0).color }).count, kinds.count)
 
         // on the canvas: each inlet and outlet of a tool has its tip
         let document = makeDocument()
@@ -439,7 +439,7 @@ class DocumentTests: XCTestCase {
         XCTAssertEqual(selected(), [])
         drag(NSRect(x: 600, y: 600, width: 50, height: 50))
         XCTAssertEqual(selected(), [])
-        // the arrow that runs upwards is taken by a thin box across it
+        // the arrow that runs upward is taken by a thin box across it
         drag(NSRect(x: 310, y: 240, width: 30, height: 4))
         XCTAssertEqual(selected(), ["arrow to mcmc"])
         // a box over two tools takes them and the arrow between them

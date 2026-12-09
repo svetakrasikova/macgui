@@ -32,8 +32,8 @@ class Connector: NSObject, NSCoding {
         isConnected = aDecoder.decodeBool(forKey: Key.isConnected.rawValue)
     }
 
-    /// What goes through a connector of a type, in a few words, and the name of its colour.
-    static func describe(type: ConnectorType) -> (carries: String, colour: String) {
+    /// What goes through a connector of a type, in a few words, and the name of its color.
+    static func describe(type: ConnectorType) -> (carries: String, color: String) {
         switch type {
         case .alignedData: return ("aligned data", "green")
         case .unalignedData: return ("unaligned sequences", "blue")
@@ -54,12 +54,12 @@ class Connector: NSObject, NSCoding {
     }
 
     /// What is shown when the mouse rests on an inlet or outlet of a tool: which it is, what it
-    /// carries, and what it goes with (an arrow joins an outlet to an inlet of the same colour).
+    /// carries, and what it goes with (an arrow joins an outlet to an inlet of the same color).
     static func toolTip(type: ConnectorType, isOutlet: Bool) -> String {
-        let (carries, colour) = describe(type: type)
+        let (carries, color) = describe(type: type)
         return isOutlet
-            ? "Outlet: \(carries)\nDrag from here to a \(colour) inlet of another tool."
-            : "Inlet: \(carries)\nDrag an arrow here from a \(colour) outlet of another tool."
+            ? "Outlet: \(carries)\nDrag from here to a \(color) inlet of another tool."
+            : "Inlet: \(carries)\nDrag an arrow here from a \(color) outlet of another tool."
     }
 
     static func getColor(type: ConnectorType) -> NSColor {
@@ -101,7 +101,7 @@ enum ConnectorType: String {
     case diagnosis = "gray"
     /// From a PAUP* Tool to the PAUP* Tool that goes on in the same session of PAUP*: the
     /// criterion, and the trees and the estimates PAUP* holds in memory, are still there for it.
-    /// (It is saved by the name of the colour it had when it also carried the distances.)
+    /// (It is saved by the name of the color it had when it also carried the distances.)
     case paupSession = "yellow"
     /// From a Distance Matrix tool to a tool that works on distances: the distance matrix.
     case paupDistances = "distances"

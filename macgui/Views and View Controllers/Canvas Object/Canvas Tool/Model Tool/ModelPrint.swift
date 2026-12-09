@@ -70,7 +70,7 @@ struct ModelPrintStyle: Codable, Equatable {
     var sizing: Sizing = .fit
     var inside: Inside = .symbol
     var below: Below = .name
-    /// Observed (clamped) variables with a grey fill, as is the custom for graphical models.
+    /// Observed (clamped) variables with a gray fill, as is the custom for graphical models.
     var shadesObserved = true
     var lineWidth: Double = 1
     var fontName = "Helvetica"
@@ -299,7 +299,7 @@ final class ModelPrintView: NSView {
     /// How much larger (or smaller) than on the canvas the graph is drawn on a page.
     private(set) var lastScale: CGFloat = 1
 
-    private func centred(_ text: String, at point: CGPoint, attributes: [NSAttributedString.Key: Any], onWhite: Bool = false) {
+    private func centered(_ text: String, at point: CGPoint, attributes: [NSAttributedString.Key: Any], onWhite: Bool = false) {
         let size = (text as NSString).size(withAttributes: attributes)
         if onWhite {
             // (what is written is not crossed by an arrow that passes behind it)
@@ -317,19 +317,19 @@ final class ModelPrintView: NSView {
         return path
     }
 
-    /// Where the line from the middle of a node towards a point leaves the node.
-    private func edge(of shape: ModelPrintGraph.Shape, frame: NSRect, towards point: CGPoint) -> CGPoint {
-        let centre = CGPoint(x: frame.midX, y: frame.midY)
-        let dx = point.x - centre.x, dy = point.y - centre.y
+    /// Where the line from the middle of a node toward a point leaves the node.
+    private func edge(of shape: ModelPrintGraph.Shape, frame: NSRect, toward point: CGPoint) -> CGPoint {
+        let center = CGPoint(x: frame.midX, y: frame.midY)
+        let dx = point.x - center.x, dy = point.y - center.y
         let distance = hypot(dx, dy)
-        guard distance > 0.001 else { return centre }
+        guard distance > 0.001 else { return center }
         if shape == .constant {
             // the side of the square the line goes through
             let along = min(abs(dx) > 0.001 ? (frame.width / 2) / abs(dx) : .greatestFiniteMagnitude, abs(dy) > 0.001 ? (frame.height / 2) / abs(dy) : .greatestFiniteMagnitude)
-            return CGPoint(x: centre.x + dx * along, y: centre.y + dy * along)
+            return CGPoint(x: center.x + dx * along, y: center.y + dy * along)
         }
         let radius = min(frame.width, frame.height) / 2
-        return CGPoint(x: centre.x + dx / distance * radius, y: centre.y + dy / distance * radius)
+        return CGPoint(x: center.x + dx / distance * radius, y: center.y + dy / distance * radius)
     }
 
     func drawPage(in page: NSRect) {
@@ -354,7 +354,7 @@ final class ModelPrintView: NSView {
             content.size.height -= 46
         }
         guard !graph.items.isEmpty else {
-            centred("The model has no variables yet.", at: CGPoint(x: content.midX, y: content.midY), attributes: nameAttributes)
+            centered("The model has no variables yet.", at: CGPoint(x: content.midX, y: content.midY), attributes: nameAttributes)
             return
         }
 
@@ -391,8 +391,8 @@ final class ModelPrintView: NSView {
         let head = max(5, 3 + lineWidth * 2.5) * min(max(scale, 0.6), 1.4)
         for arrow in graph.arrows where arrow.from != arrow.to {
             let a = frames[arrow.from], b = frames[arrow.to]
-            let start = edge(of: graph.items[arrow.from].shape, frame: a, towards: CGPoint(x: b.midX, y: b.midY))
-            let end = edge(of: graph.items[arrow.to].shape, frame: b, towards: CGPoint(x: a.midX, y: a.midY))
+            let start = edge(of: graph.items[arrow.from].shape, frame: a, toward: CGPoint(x: b.midX, y: b.midY))
+            let end = edge(of: graph.items[arrow.to].shape, frame: b, toward: CGPoint(x: a.midX, y: a.midY))
             let length = hypot(end.x - start.x, end.y - start.y)
             guard length > 1 else { continue }
             let ux = (end.x - start.x) / length, uy = (end.y - start.y) / length
@@ -432,7 +432,7 @@ final class ModelPrintView: NSView {
             black.setStroke()
             path.stroke()
 
-            let centre = CGPoint(x: frame.midX, y: frame.midY)
+            let center = CGPoint(x: frame.midX, y: frame.midY)
             switch style.inside {
             case .symbol where !item.symbol.isEmpty:
                 let size = max(frame.height * 0.36, 4)
@@ -443,7 +443,7 @@ final class ModelPrintView: NSView {
                     text.append(NSAttributedString(string: item.index, attributes: [.font: small, .foregroundColor: black, .baselineOffset: -size * 0.18]))
                 }
                 let measured = text.size()
-                text.draw(at: NSPoint(x: centre.x - measured.width / 2, y: centre.y - measured.height / 2))
+                text.draw(at: NSPoint(x: center.x - measured.width / 2, y: center.y - measured.height / 2))
             case .name where !item.name.isEmpty:
                 // as large as the node has room for, and no larger than the names are written
                 var size = CGFloat(style.fontSize)
@@ -453,7 +453,7 @@ final class ModelPrintView: NSView {
                     size -= 0.5
                     attributes[.font] = NSFont(name: style.fontName, size: size) ?? NSFont.systemFont(ofSize: size)
                 }
-                centred(shown, at: centre, attributes: attributes)
+                centered(shown, at: center, attributes: attributes)
             default:
                 break
             }
@@ -461,11 +461,11 @@ final class ModelPrintView: NSView {
             var y = frame.minY - 3 - lineHeight / 2
             // (a name that is written inside the node is not written under it again)
             if style.below != .nothing, style.inside != .name, !item.name.isEmpty {
-                centred(item.name, at: CGPoint(x: centre.x, y: y), attributes: nameAttributes, onWhite: true)
+                centered(item.name, at: CGPoint(x: center.x, y: y), attributes: nameAttributes, onWhite: true)
                 y -= lineHeight
             }
             if style.below == .nameAndSource, !item.source.isEmpty {
-                centred(item.source, at: CGPoint(x: centre.x, y: y + 1), attributes: sourceAttributes, onWhite: true)
+                centered(item.source, at: CGPoint(x: center.x, y: y + 1), attributes: sourceAttributes, onWhite: true)
             }
         }
     }
@@ -580,7 +580,7 @@ final class ModelPrintWindowController: NSWindowController, NSWindowDelegate, NS
         fontButton.target = self
         fontButton.action = #selector(chooseFont(_:))
         fontButton.bezelStyle = .rounded
-        shadeBox.toolTip = "A variable that is observed (clamped to data) is drawn with a grey fill, as is the custom for graphical models."
+        shadeBox.toolTip = "A variable that is observed (clamped to data) is drawn with a gray fill, as is the custom for graphical models."
         insidePopUp.toolTip = "The symbol is that of the canvas: the kind of value the variable has. The name is how graphical models are mostly drawn in papers; a long name is written smaller to fit."
         sizingPopUp.toolTip = "The graph is laid out as it is on the canvas: move its nodes there (or use Neaten) to change it."
 

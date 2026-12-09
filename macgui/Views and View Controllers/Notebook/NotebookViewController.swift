@@ -60,7 +60,7 @@ class NotebookViewController: NSViewController, NSTextViewDelegate {
     // MARK: - Printing
 
     /// What prints the notebook: its text, pictures and equations at the width of its page,
-    /// centred on the paper, on as many sheets as it takes. (How large the window shows it does not matter.)
+    /// centered on the paper, on as many sheets as it takes. (How large the window shows it does not matter.)
     func printOperation() -> NSPrintOperation {
         let info = (NSPrintInfo.shared.copy() as? NSPrintInfo) ?? NSPrintInfo()
         info.horizontalPagination = .fit
@@ -392,7 +392,7 @@ class NotebookViewController: NSViewController, NSTextViewDelegate {
         return (source, picture.range)
     }
 
-    /// The equations of the notebook are drawn in the colour of its text, light or dark as the
+    /// The equations of the notebook are drawn in the color of its text, light or dark as the
     /// window is. (What is kept in the document is a picture of each, in black, that says what
     /// it was written as.)
     func dressEquations() {
@@ -485,7 +485,7 @@ enum NotebookEquation {
     /// What the description of the picture of an equation starts with.
     static let marker = "RevBayes notebook equation, size "
 
-    /// The equation as a drawing (not a grid of points: it is sharp at any size), in a colour;
+    /// The equation as a drawing (not a grid of points: it is sharp at any size), in a color;
     /// with how far it reaches below the line of the text. Or what is wrong with the LaTeX.
     static func drawing(latex: String, fontSize: CGFloat, color: NSColor) -> (image: NSImage?, descent: CGFloat, error: String?) {
         let trimmed = latex.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -557,7 +557,7 @@ enum NotebookEquation {
     }
 
     /// Have what is in the text drawn by a cell of the notebook's own: an equation in the
-    /// colour of the text and at the size of the text it is in; a picture at the size it was
+    /// color of the text and at the size of the text it is in; a picture at the size it was
     /// given. (The cell AppKit gives a picture draws it at its own size, whatever it was given.)
     /// Returns whether the attachment was given such a cell now (false if it had one already).
     @discardableResult
@@ -618,7 +618,7 @@ final class PictureCell: NSTextAttachmentCell {
     }
 }
 
-/// Draws an equation in the text of the notebook, in the colour of the text and at the size
+/// Draws an equation in the text of the notebook, in the color of the text and at the size
 /// of the text it is in: a larger font makes a larger equation.
 final class EquationCell: NSTextAttachmentCell {
 
@@ -732,7 +732,7 @@ final class EquationEditor: NSObject, NSTextViewDelegate {
         showPreview()
     }
 
-    /// Show the sheet; the completion is given the LaTeX, or nil if it was cancelled.
+    /// Show the sheet; the completion is given the LaTeX, or nil if it was canceled.
     func begin(on window: NSWindow, completion: @escaping (String?) -> Void) {
         alert.beginSheetModal(for: window) { [self] response in
             completion(response == .alertFirstButtonReturn ? latex : nil)

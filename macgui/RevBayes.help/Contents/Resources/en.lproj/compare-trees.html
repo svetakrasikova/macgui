@@ -42,9 +42,9 @@
 <dt>Path difference</dt>
 <dd>For each pair of taxa, the number of branches on the path between them is counted in both trees. The distance is the square root of the sum of the squared differences. (Steel and Penny, 1993.)</dd>
 <dt>Weighted Robinson&ndash;Foulds</dt>
-<dd>For each branch, the length of the branch in one tree is subtracted from its length in the other tree. A branch that is in only one of the trees counts with its whole length. The distance is the sum of the absolute differences. The branches that lead to the tips are included. (Robinson and Foulds, 1979.)</dd>
+<dd>The smallest amount by which the branches must be lengthened or shortened to change one tree into the other. A branch that is in both trees is changed to its length in the other tree. A branch that is in only one tree is shortened to nothing, and a branch that is in only the other tree is grown to its whole length. The distance is the sum of these changes. The branches that lead to the tips are included. (Robinson and Foulds, 1979.)</dd>
 <dt>Branch score</dt>
-<dd>The same as the weighted Robinson&ndash;Foulds distance, except that the differences are squared before they are added up, and the distance is the square root of the sum. A few large differences therefore count for more than many small ones. (Kuhner and Felsenstein, 1994.)</dd>
+<dd>The same as the weighted Robinson&ndash;Foulds distance, except that the changes in the lengths are squared before they are added up, and the distance is the square root of the sum. A few large changes therefore count for more than many small ones. (Kuhner and Felsenstein, 1994.)</dd>
 <dt>Path length difference</dt>
 <dd>For each pair of taxa, the lengths of the branches on the path between them are added up in both trees. The distance is the square root of the sum of the squared differences.</dd>
 </dl>
@@ -57,7 +57,7 @@
 <h2>Things to remember</h2>
 <ul>
 <li>Two trees can only be compared if they have the same taxa. A dash is shown instead of a distance for two trees that have different taxa.</li>
-<li>A Tree Set tool gives every tree it holds. No more than 5000 trees are compared. If more are connected, 5000 of them are used. These are taken evenly from the first tree to the last, so a sample from an MCMC analysis is covered from beginning to end. The window tells you how many trees are compared. The table shows the distances of no more than 2000 trees. If more are compared, use <b>Copy</b> or <b>Export</b> to get the distances, or connect an MDS Tool to see the trees on a plot.</li>
+<li>A Tree Set tool gives every tree it holds. No more than 5000 trees are compared. If more are connected, 5000 of them are used. These are taken evenly from the first tree to the last, so a sample from an MCMC analysis is covered from beginning to end. The window tells you how many trees are compared. The table shows the distances of no more than 2000 trees. If more are compared, the table shows only the distances between the first 2000 of them. Use <b>Copy</b> or <b>Export</b> to see all of the distances, or connect an MDS Tool to see all of the trees on a plot.</li>
 <li>A Tree Set Summary tool gives its one summary tree.</li>
 </ul>
 </body>

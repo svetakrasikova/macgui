@@ -65,7 +65,7 @@ struct TreePrintStyle: Codable, Equatable {
     var proportional = true
     var showsScaleBar = true
     var lineWidth: Double = 1
-    /// The colour of the branches: red, green, blue, alpha.
+    /// The color of the branches: red, green, blue, alpha.
     var lineColor: [Double] = [0, 0, 0, 1]
 
     var fontName = "Helvetica"
@@ -514,12 +514,12 @@ final class TreePrintView: NSView {
         case .circular:
             let depths = TreePrintGeometry.depths(of: tree, proportional: proportional)
             let count = CGFloat(tips.tips.count)
-            let centre = CGPoint(x: content.midX, y: content.midY)
+            let center = CGPoint(x: content.midX, y: content.midY)
             let radius = max(min(content.width, content.height) / 2 - widestName - gap, min(content.width, content.height) / 6)
             pointsPerUnit = radius / depths.greatest
             func angle(_ node: Node) -> CGFloat { return 2 * .pi * (tips.place[ObjectIdentifier(node)] ?? 0) / max(count, 1) }
             func reach(_ node: Node) -> CGFloat { return (depths.depth[ObjectIdentifier(node)] ?? 0) / depths.greatest * radius }
-            func point(_ reach: CGFloat, _ angle: CGFloat) -> CGPoint { return CGPoint(x: centre.x + reach * cos(angle), y: centre.y + reach * sin(angle)) }
+            func point(_ reach: CGFloat, _ angle: CGFloat) -> CGPoint { return CGPoint(x: center.x + reach * cos(angle), y: center.y + reach * sin(angle)) }
             let nodes = TreePrintGeometry.nodes(of: tree)
             for node in nodes {
                 if let ancestor = node.ancestor {
@@ -530,7 +530,7 @@ final class TreePrintView: NSView {
                     let below = node.descendants.map { angle($0) }
                     if let first = below.min(), let last = below.max(), last > first {
                         lines.move(to: point(reach(node), first))
-                        lines.appendArc(withCenter: centre, radius: reach(node), startAngle: first * 180 / .pi, endAngle: last * 180 / .pi)
+                        lines.appendArc(withCenter: center, radius: reach(node), startAngle: first * 180 / .pi, endAngle: last * 180 / .pi)
                     }
                 }
             }
@@ -741,7 +741,7 @@ final class TreePrintWindowController: NSWindowController, NSWindowDelegate, NSF
             proportionalBox,
             scaleBarBox,
             row([label("Line width:"), widthSlider, widthLabel]),
-            row([label("Colour:"), colorWell]),
+            row([label("Color:"), colorWell]),
             head("Names of the taxa"),
             row([fontButton, label("Size:"), sizeField, sizeStepper]),
             row([italicBox, underscoresBox]),

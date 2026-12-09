@@ -72,7 +72,7 @@ class CanvasLoopViewController: ResizableCanvasObjectViewController {
         let label = loop.canvasLabel(range: range)
         resizableView.labelText = label.text
         resizableView.labelItalicIndices = [label.italic]
-        // (in the same type as the range: the size, the weight and the colour)
+        // (in the same type as the range: the size, the weight and the color)
         resizableView.labelColor = NSColor.black
         resizableView.labelIsBold = false
         resizableView.progress = loop.runProgress.map { CGFloat($0) }

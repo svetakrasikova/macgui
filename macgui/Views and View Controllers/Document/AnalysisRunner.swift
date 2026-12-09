@@ -309,11 +309,11 @@ struct AnalysisCheck {
         guard !tools.isEmpty else { return }
 
         // 2. the tools form one connected graph
-        var neighbours: [ObjectIdentifier: [ToolObject]] = [:]
+        var neighbors: [ObjectIdentifier: [ToolObject]] = [:]
         var upstream: [ObjectIdentifier: [ToolObject]] = [:]
         for arrow in analysis.arrows {
-            neighbours[ObjectIdentifier(arrow.from), default: []].append(arrow.to)
-            neighbours[ObjectIdentifier(arrow.to), default: []].append(arrow.from)
+            neighbors[ObjectIdentifier(arrow.from), default: []].append(arrow.to)
+            neighbors[ObjectIdentifier(arrow.to), default: []].append(arrow.from)
             upstream[ObjectIdentifier(arrow.to), default: []].append(arrow.from)
         }
         var reached = Set<ObjectIdentifier>()
@@ -324,9 +324,9 @@ struct AnalysisCheck {
             reached.insert(ObjectIdentifier(tool))
             while let next = queue.popLast() {
                 component.append(next)
-                for neighbour in neighbours[ObjectIdentifier(next)] ?? [] where !reached.contains(ObjectIdentifier(neighbour)) {
-                    reached.insert(ObjectIdentifier(neighbour))
-                    queue.append(neighbour)
+                for neighbor in neighbors[ObjectIdentifier(next)] ?? [] where !reached.contains(ObjectIdentifier(neighbor)) {
+                    reached.insert(ObjectIdentifier(neighbor))
+                    queue.append(neighbor)
                 }
             }
             components.append(component)

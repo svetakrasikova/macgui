@@ -24,7 +24,7 @@ class ResizableCanvasObjectView: MovingCanvasObjectView {
     
     var labelText: String?
 
-    /// The colour of the label, whether it is set heavier, and which of its characters are in italics.
+    /// The color of the label, whether it is set heavier, and which of its characters are in italics.
     var labelColor: NSColor = NSColor.black
     var labelIsBold = false
     var labelItalicIndices: [Int] = [0]

@@ -163,7 +163,7 @@ class NotebookTests: XCTestCase {
         XCTAssertFalse(notebook.scaleSelectedPicture(to: 2))
         XCTAssertEqual(notebook.pictureSizeButton?.isEnabled, false)
         let attachment = try XCTUnwrap(notebook.selectedAttachment?.attachment)
-        XCTAssertTrue(attachment.attachmentCell is EquationCell, "drawn in the colour of the text")
+        XCTAssertTrue(attachment.attachmentCell is EquationCell, "drawn in the color of the text")
         XCTAssertEqual(attachment.bounds, .zero)
 
         // it is as large as its text: a larger font makes a larger equation

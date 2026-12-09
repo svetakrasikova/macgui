@@ -27,15 +27,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
            let text = try? NSAttributedString(url: url, options: [.documentType: NSAttributedString.DocumentType.rtf], documentAttributes: nil) {
             credits.append(text)
         }
-        // (the file has no colours of its own; this one is right on a light and on a dark window)
+        // (the file has no colors of its own; this one is right on a light and on a dark window)
         credits.addAttribute(.foregroundColor, value: NSColor.labelColor, range: NSRange(location: 0, length: credits.length))
 
-        let centred = NSMutableParagraphStyle()
-        centred.alignment = .center
+        let centered = NSMutableParagraphStyle()
+        centered.alignment = .center
         let core = NSAttributedString(string: "RevBayes core \(coreBridge.coreVersion() ?? "")",
                                       attributes: [.font: NSFont.systemFont(ofSize: 10),
                                                    .foregroundColor: NSColor.secondaryLabelColor,
-                                                   .paragraphStyle: centred])
+                                                   .paragraphStyle: centered])
         credits.append(core)
         return credits
     }
