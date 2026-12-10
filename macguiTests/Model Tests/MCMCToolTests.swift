@@ -815,6 +815,44 @@ class MCMCToolTests: XCTestCase {
         for text in ["", "abc", "10,000", "1e6", "2.5", "99999999999999999999"] { XCTAssertEqual(MCMCWindowController.every(typed: text, keeping: 10), 10, text) }
     }
 
+    /// With the marginal likelihood estimated in place of sampling the chain, the chain is not
+    /// run: its settings cannot be changed in the window, and they are not judged before the run.
+    func testTheSettingsOfTheChainAreSetAsideWhenTheChainIsNotSampled() throws {
+        try buildGTRGamma()
+        XCTAssertTrue(mcmc.samplesChain)
+        XCTAssertEqual(mcmc.settingsProblems(), [])
+        let windowController = MCMCWindowController(tool: mcmc)
+        _ = windowController.window
+        windowController.showWhichSettingsApply()
+        let always = windowController.chainControls.filter { $0.isEnabled }
+        XCTAssertGreaterThanOrEqual(always.count, 9, "the generations, the burn-in, the runs, the monitors and so on")
+
+        // settings that would be refused of a chain that is sampled
+        for monitor in mcmc.monitors { monitor.isEnabled = false }
+        mcmc.stopAtPSRF = 1.01
+        XCTAssertTrue(mcmc.settingsProblems().contains("No monitor is switched on, so nothing would be recorded."))
+        XCTAssertTrue(mcmc.settingsProblems().contains { $0.contains("it takes two runs or more") })
+
+        let setting = MarginalLikelihoodSetting()
+        setting.isEnabled = true
+        setting.insteadOfChain = true
+        mcmc.marginal = setting
+        XCTAssertFalse(mcmc.samplesChain)
+        XCTAssertEqual(mcmc.settingsProblems(), [], "what the chain is not run with is not judged")
+        windowController.showWhichSettingsApply()
+        XCTAssertEqual(windowController.chainControls.filter { $0.isEnabled }.count, 0)
+
+        // the marginal likelihood after the chain: the chain is sampled again
+        let after = MarginalLikelihoodSetting()
+        after.isEnabled = true
+        mcmc.marginal = after
+        XCTAssertTrue(mcmc.samplesChain)
+        windowController.showWhichSettingsApply()
+        // (and one more than at first: with a rule to stop by, how often it is looked at)
+        XCTAssertEqual(windowController.chainControls.filter { $0.isEnabled }.count, always.count + 1)
+        XCTAssertFalse(mcmc.settingsProblems().isEmpty)
+    }
+
     func testAChainThatSamplesThePriorsAlone() throws {
         try buildGTRGamma()
         mcmc.generations = 200

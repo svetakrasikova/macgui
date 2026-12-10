@@ -1706,25 +1706,31 @@ class MCMC: DataTool {
     }
 
     /// What has to be put right before the tool can run. Empty if it is ready.
+    /// Whether the chain is sampled when the analysis is run. It is not when the marginal
+    /// likelihood is estimated in place of it: its settings and the monitors are then not used.
+    var samplesChain: Bool { return !(marginal.isEnabled && marginal.insteadOfChain) }
+
     func settingsProblems() -> [String] {
         guard let model = self.model else { return ["No Model Tool is connected to its inlet."] }
         var problems: [String] = []
-        if generations < 1 { problems.append("The number of generations must be at least 1.") }
-        if runs < 1 || runs > MCMC.mostRuns { problems.append("The number of runs must be from 1 to \(MCMC.mostRuns).") }
+        // (the settings of the chain are judged only when the chain is sampled)
+        let sampled = samplesChain
+        if sampled, generations < 1 { problems.append("The number of generations must be at least 1.") }
+        if sampled, runs < 1 || runs > MCMC.mostRuns { problems.append("The number of runs must be from 1 to \(MCMC.mostRuns).") }
         if !DataMatrix.revBayesReadsAlleleCounts, model.dataMatrices.contains(where: { $0.isAlleleCounts }) {
             problems.append("The model takes a file of allele counts. The RevBayes this application is built with stops when it reads one (readPoMoCountFile), so the analysis cannot be run here. The script can still be shown and saved.")
         }
-        if chains < 1 || chains > MCMC.mostChains { problems.append("The number of chains in a run must be from 1 to \(MCMC.mostChains).") }
-        if hasConvergenceRules, !monitors.contains(where: { $0.isEnabled && $0.kind == .parameters }) {
+        if sampled, chains < 1 || chains > MCMC.mostChains { problems.append("The number of chains in a run must be from 1 to \(MCMC.mostChains).") }
+        if sampled, hasConvergenceRules, !monitors.contains(where: { $0.isEnabled && $0.kind == .parameters }) {
             problems.append("To stop the chain when it has converged, RevBayes reads the parameters it has sampled: switch the monitor of the parameters on.")
         }
-        if stopAtPSRF > 0, runs < 2 { problems.append("The potential scale reduction factor compares runs: it takes two runs or more.") }
-        if stopAtPSRF > 0, stopAtPSRF <= 1 { problems.append("The potential scale reduction factor to stop at must be greater than 1 (1.01, say): it never falls below 1.") }
-        if isCoupled, heatStep <= 0 { problems.append("With more than one chain in a run, the heat step must be greater than 0: at 0 all the chains are the same.") }
-        if !monitors.contains(where: { $0.isEnabled && $0.kind != .screen }) {
+        if sampled, stopAtPSRF > 0, runs < 2 { problems.append("The potential scale reduction factor compares runs: it takes two runs or more.") }
+        if sampled, stopAtPSRF > 0, stopAtPSRF <= 1 { problems.append("The potential scale reduction factor to stop at must be greater than 1 (1.01, say): it never falls below 1.") }
+        if sampled, isCoupled, heatStep <= 0 { problems.append("With more than one chain in a run, the heat step must be greater than 0: at 0 all the chains are the same.") }
+        if sampled, !monitors.contains(where: { $0.isEnabled && $0.kind != .screen }) {
             problems.append("No monitor is switched on, so nothing would be recorded.")
         }
-        for custom in customMonitors where custom.isEnabled && !custom.missingArguments.isEmpty {
+        for custom in customMonitors where sampled && custom.isEnabled && !custom.missingArguments.isEmpty {
             problems.append("\(custom.revName) needs a value for \(custom.missingArguments.joined(separator: ", ")).")
         }
         // the moves can only be judged if the model is complete; if it is
@@ -1736,7 +1742,7 @@ class MCMC: DataTool {
         if variables.isEmpty {
             problems.append("The model has no random variable to sample.")
         }
-        if let problem = stateRecordingProblem() { problems.append(problem) }
+        if sampled, let problem = stateRecordingProblem() { problems.append(problem) }
         // A variable without a move is allowed, as it is in RevBayes: it keeps the value it
         // starts with (see `settingsWarnings`). With no move at all there is nothing to run.
         if !variables.isEmpty, variablesWithoutMoves(among: variables).count == variables.count {

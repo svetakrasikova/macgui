@@ -35,6 +35,10 @@ class MCMCWindowController: NSWindowController {
     private let stoneBurninField = NSTextField()
     private let stoneSampleField = NSTextField()
     private let marginalResultLabel = NSTextField(labelWithString: "")
+    /// Said while the chain is not sampled: which settings are then not used.
+    private let chainNote = NSTextField(wrappingLabelWithString: MCMCWindowController.chainNoteText)
+    private let monitorsNote = NSTextField(wrappingLabelWithString: "The chain is not sampled (see Model Testing), so the monitors are not used.")
+    static let chainNoteText = "The chain is not sampled, so its settings are not used: the generations, the burn-in, the runs and chains, the rules to stop by, the monitors, and the simulation of data from the posterior."
     // data simulated from the posterior
     private let simulateCheckbox = NSButton(checkboxWithTitle: "Simulate data from the posterior", target: nil, action: nil)
     private let thinningField = NSTextField()
@@ -355,7 +359,7 @@ class MCMCWindowController: NSWindowController {
         testsScrollView.borderType = .bezelBorder
         testsScrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: 120).isActive = true
         testsScrollView.setContentHuggingPriority(.defaultLow, for: .vertical)
-        let stack = NSStackView(views: [about, marginalCheckbox, marginalOnlyCheckbox, grid, marginalResultLabel, line, aboutSimulation, simulateCheckbox, simulationGrid, simulatedLabel, testsScrollView])
+        let stack = NSStackView(views: [about, marginalCheckbox, marginalOnlyCheckbox, chainNote, grid, marginalResultLabel, line, aboutSimulation, simulateCheckbox, simulationGrid, simulatedLabel, testsScrollView])
         for view in [line, aboutSimulation, testsScrollView] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             view.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32).isActive = true
@@ -411,13 +415,36 @@ class MCMCWindowController: NSWindowController {
         }
         marginalCheckbox.isEnabled = !tool.isRunning
         simulateCheckbox.state = tool.simulatesFromPosterior ? .on : .off
-        simulateCheckbox.isEnabled = !tool.isRunning
         thinningField.integerValue = tool.simulationThinning
-        thinningField.isEnabled = tool.simulatesFromPosterior && !tool.isRunning
+        showWhichSettingsApply()
         simulatedLabel.stringValue = tool.simulatedDataSetCount > 0 ? "The last run simulated \(tool.simulatedDataSetCount) data sets." : ""
         testsView.string = MCMCWindowController.text(of: tool.predictiveTests)
         testsScrollView.isHidden = tool.predictiveTests.isEmpty
         marginalResultLabel.stringValue = tool.marginalLikelihoodText.map { "Last estimate of the marginal likelihood (log): \($0)" } ?? "No estimate yet."
+    }
+
+    /// The fields of the chain, which are of no use while the chain is not sampled.
+    var chainControls: [NSControl] {
+        return [generationsField, burninField, runsField, tuningField, chainsField, heatStepField, swapEveryField,
+                stopESSField, stopPSRFField, stopMinutesField, checkEveryField, checkpointField, simulateCheckbox, thinningField, monitorsTable]
+    }
+
+    /// Enable the settings that are used. With the marginal likelihood estimated in place of
+    /// sampling the chain, the chain is not run: its settings, the monitors and the simulation
+    /// from the posterior cannot be changed, and a note says why.
+    func showWhichSettingsApply() {
+        let free = !tool.isRunning, sampled = tool.samplesChain
+        for field in [generationsField, burninField, runsField, tuningField, chainsField, stopESSField, stopPSRFField, stopMinutesField, checkpointField] {
+            field.isEnabled = free && sampled
+        }
+        heatStepField.isEnabled = free && sampled && tool.isCoupled
+        swapEveryField.isEnabled = free && sampled && tool.isCoupled
+        checkEveryField.isEnabled = free && sampled && tool.hasConvergenceRules
+        simulateCheckbox.isEnabled = free && sampled
+        thinningField.isEnabled = free && sampled && tool.simulatesFromPosterior
+        monitorsTable.isEnabled = sampled
+        chainNote.isHidden = sampled
+        monitorsNote.isHidden = sampled
     }
 
     /// Take the settings of the marginal likelihood from the tab; out-of-range values are corrected.
@@ -542,7 +569,10 @@ class MCMCWindowController: NSWindowController {
         let buttons = NSStackView(views: [addMonitor, removeMonitor, NSView()])
         buttons.orientation = .horizontal
         buttons.translatesAutoresizingMaskIntoConstraints = false
-        let view = tab([explanation, scrollView, buttons], stretching: scrollView)
+        monitorsNote.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+        monitorsNote.isHidden = true
+        let view = tab([explanation, monitorsNote, scrollView, buttons], stretching: scrollView)
+        monitorsNote.widthAnchor.constraint(equalTo: scrollView.widthAnchor).isActive = true
         explanation.widthAnchor.constraint(equalTo: scrollView.widthAnchor).isActive = true
         buttons.widthAnchor.constraint(equalTo: scrollView.widthAnchor).isActive = true
         return view
@@ -881,8 +911,8 @@ class MCMCWindowController: NSWindowController {
         let swap = max(swapEveryField.integerValue, 1)
         if tool.swapEvery != swap { tool.swapEvery = swap }
         // (the heat and the swaps are of a run with several chains)
-        heatStepField.isEnabled = tool.isCoupled
-        swapEveryField.isEnabled = tool.isCoupled
+        heatStepField.isEnabled = tool.isCoupled && tool.samplesChain
+        swapEveryField.isEnabled = tool.isCoupled && tool.samplesChain
         func typed(_ field: NSTextField) -> Double {
             let text = (field.currentEditor()?.string ?? field.stringValue).trimmingCharacters(in: .whitespaces)
             return max(Double(text.replacingOccurrences(of: ",", with: ".")) ?? field.doubleValue, 0)
@@ -896,7 +926,7 @@ class MCMCWindowController: NSWindowController {
         if tool.stopAfterMinutes != minutes { tool.stopAfterMinutes = minutes }
         let look = max(checkEveryField.integerValue, 1)
         if look != tool.effectiveCheckEvery { tool.checkEvery = look }
-        checkEveryField.isEnabled = tool.hasConvergenceRules
+        checkEveryField.isEnabled = tool.hasConvergenceRules && tool.samplesChain
         let typedCheckpoint = (checkpointField.currentEditor()?.string ?? checkpointField.stringValue).trimmingCharacters(in: .whitespaces)
         let checkpoint = typedCheckpoint.isEmpty ? 0 : max(Int(typedCheckpoint) ?? checkpointField.integerValue, 0)
         if tool.checkpointEvery != checkpoint { tool.checkpointEvery = checkpoint }
