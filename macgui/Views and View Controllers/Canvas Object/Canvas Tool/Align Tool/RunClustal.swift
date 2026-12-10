@@ -134,7 +134,7 @@ class RunAlignment {
             }
             // (a sequence MAFFT turned round is given a name that begins _R_: it gets its own name back)
             removesDirectionMarks = mafft.adjustsDirection
-            process.runBinary(binary: "/bin/bash", arguments: [script.path] + mafft.arguments + [inFile.path],
+            process.runBinary(binary: "/bin/bash", arguments: [script.path] + mafft.arguments(isNucleotide: [DataType.DNA, DataType.RNA].contains(dataMatrix.dataType) ? true : dataMatrix.dataType == .Protein ? false : nil) + [inFile.path],
                               environment: environment(adding: ["MAFFT_BINARIES": programs.path, "MAFFT_TMPDIR": exeDirURL.path]),
                               directory: exeDirURL, outputFile: outFile)
         case .tcoffee:
@@ -355,8 +355,17 @@ class MafftOptions: ProgramOptions {
     /// Whether sequences that run the other way are turned round (nucleotides).
     var adjustsDirection: Bool { get { return bool("adjustsDirection") } set { setOptionValue(newValue, for: "adjustsDirection") } }
 
-    /// What MAFFT is told, before the file of the sequences.
-    var arguments: [String] {
+    /// What MAFFT is told, before the file of the sequences, when nothing is known of the data.
+    var arguments: [String] { return arguments(isNucleotide: nil) }
+
+    /// What MAFFT is told, before the file of the sequences. `isNucleotide` says what the data
+    /// are, if that is known; the kind of sequences that is set in the window goes before it.
+    ///
+    /// MAFFT has one scoring matrix, and keeps the last it is told (found by running it:
+    /// "--bl 80 --kimura 20" scores proteins by JTT at 20 PAM). So only the matrix for the
+    /// kind of sequences is told. If the kind is not known, a matrix is told only when one of
+    /// the two menus has been changed and the other has not.
+    func arguments(isNucleotide: Bool?) -> [String] {
         var args: [String] = []
         let chosen = Strategy(rawValue: strategy) ?? .auto
         func iterations(_ own: Int) -> [String] { return ["--maxiterate", String(maxIterations > 0 ? maxIterations : own)] }
@@ -383,8 +392,14 @@ class MafftOptions: ProgramOptions {
         default: break
         }
         let protein = int("proteinMatrix"), nucleotide = int("nucleotideMatrix")
-        if MafftOptions.proteinMatrices.indices.contains(protein) { args += MafftOptions.proteinMatrices[protein].arguments }
-        if MafftOptions.nucleotideMatrices.indices.contains(nucleotide) { args += MafftOptions.nucleotideMatrices[nucleotide].arguments }
+        let proteinArguments = MafftOptions.proteinMatrices.indices.contains(protein) ? MafftOptions.proteinMatrices[protein].arguments : []
+        let nucleotideArguments = MafftOptions.nucleotideMatrices.indices.contains(nucleotide) ? MafftOptions.nucleotideMatrices[nucleotide].arguments : []
+        let nucleotides: Bool? = int("sequenceType") == 1 ? true : int("sequenceType") == 2 ? false : isNucleotide
+        switch nucleotides {
+        case true?: args += nucleotideArguments
+        case false?: args += proteinArguments
+        case nil: if proteinArguments.isEmpty || nucleotideArguments.isEmpty { args += proteinArguments + nucleotideArguments }
+        }
         if adjustsDirection { args += ["--adjustdirection"] }
         if bool("leavesGappyRegions") { args += ["--leavegappyregion"] }
         // (0 threads: as many as MAFFT finds processors)

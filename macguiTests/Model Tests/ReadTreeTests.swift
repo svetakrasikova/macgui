@@ -314,7 +314,20 @@ class ReadTreeTests: XCTestCase {
         tuned.setOptionValue(1, for: "nucleotideMatrix")
         tuned.setOptionValue(true, for: "leavesGappyRegions")
         tuned.setOptionValue(0, for: "threads")
-        XCTAssertEqual(tuned.arguments, ["--auto", "--amino", "--jtt", "100", "--kimura", "20", "--leavegappyregion", "--thread", "-1", "--inputorder", "--preservecase"])
+        // MAFFT has one scoring matrix and keeps the last it is told: only that of the kind of sequences is told
+        XCTAssertEqual(tuned.arguments, ["--auto", "--amino", "--jtt", "100", "--leavegappyregion", "--thread", "-1", "--inputorder", "--preservecase"])
+        XCTAssertEqual(tuned.arguments(isNucleotide: true), tuned.arguments, "the kind that is set in the window goes before what the data are")
+        tuned.setOptionValue(1, for: "sequenceType")
+        XCTAssertEqual(tuned.arguments, ["--auto", "--nuc", "--kimura", "20", "--leavegappyregion", "--thread", "-1", "--inputorder", "--preservecase"])
+        tuned.setOptionValue(0, for: "sequenceType")
+        XCTAssertTrue(tuned.arguments(isNucleotide: false).contains("--jtt"))
+        XCTAssertFalse(tuned.arguments(isNucleotide: false).contains("--kimura"))
+        XCTAssertTrue(tuned.arguments(isNucleotide: true).contains("--kimura"))
+        XCTAssertFalse(tuned.arguments(isNucleotide: true).contains("--jtt"))
+        // the kind is not known, and both menus are changed: neither matrix is told
+        XCTAssertFalse(tuned.arguments.contains("--jtt") || tuned.arguments.contains("--kimura"))
+        tuned.setOptionValue(0, for: "nucleotideMatrix")
+        XCTAssertTrue(tuned.arguments.contains("--jtt"), "one menu is changed: its matrix is told")
 
         let tcoffee = TCoffeeOptions()
         XCTAssertEqual(tcoffee.arguments, ["-outorder", "input"])
