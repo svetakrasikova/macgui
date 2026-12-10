@@ -1554,9 +1554,11 @@ class ReadTreeTests: XCTestCase {
         first.setLikelihood("mpartition", to: "")
         first.setLikelihood("genRclass", to: "ab")
         XCTAssertTrue(first.lsetString().contains("genRclass=(ab)"), first.lsetString())
-        XCTAssertFalse(second.lsetString(after: [first]).contains("genRclass"), second.lsetString(after: [first]))
+        // a tool after it that has no rate classes takes them away again, with the word PAUP* has for none
+        XCTAssertTrue(second.lsetString(after: [first]).contains("genRclass=fullrev"), second.lsetString(after: [first]))
+        XCTAssertFalse(second.lsetString().contains("genRclass"), "a tool by itself says nothing of them")
         first.setLikelihood("genRclass", to: "  ")
-        XCTAssertFalse(first.lsetString().contains("genRclass"), first.lsetString())
+        XCTAssertFalse(first.lsetString().contains("genRclass=("), first.lsetString())
 
         // site-specific rates need the name of their partition
         let rates = PaupOptions()

@@ -1375,6 +1375,9 @@ extension PaupOptions {
         default:
             // (a model partition that is taken away again: PAUP* knows no partition as none)
             if setting.key == "mpartition" && value.trimmingCharacters(in: .whitespaces).isEmpty { return "none" }
+            // (rate classes of standard data that are taken away again: PAUP* starts with fullrev,
+            // and takes that word to go back to it; found by running it)
+            if setting.key == "genRclass" && value.trimmingCharacters(in: .whitespaces).isEmpty { return "fullrev" }
             return setting.isParenthesized ? "(\(value))" : value
         }
     }
@@ -1382,7 +1385,7 @@ extension PaupOptions {
     /// Whether a setting that is typed has nothing in it that PAUP* could read, and PAUP* has no
     /// word for nothing there: empty rate classes. It is then not told, as PAUP* would stop at it.
     func likelihoodIsBlank(_ setting: PaupLikelihoodSetting) -> Bool {
-        guard setting.kind == .text, setting.key != "mpartition" else { return false }
+        guard setting.kind == .text, setting.key != "mpartition", setting.key != "genRclass" else { return false }
         return likelihood(setting.key).trimmingCharacters(in: .whitespaces).isEmpty
     }
 
