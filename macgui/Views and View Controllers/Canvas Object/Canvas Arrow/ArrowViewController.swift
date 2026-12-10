@@ -29,7 +29,15 @@ class ArrowViewController: CanvasObjectViewController, ArrowViewDelegate {
     }
     
     var color: NSColor {
-        return Connector.getColor(type: connection.type)
+        let chosen = (NSApp.delegate as? AppDelegate)?.preferencesManager.modelCanvasArrowColor
+        return ArrowViewController.color(of: connection.type, modelArrowColor: chosen)
+    }
+
+    /// The color of an arrow: that of its kind of connection, but an arrow of the model
+    /// canvas (from a parameter to a variable) has the "Arrow Color" of the settings.
+    static func color(of type: ConnectorType, modelArrowColor: NSColor?) -> NSColor {
+        if type == .modelParameter, let chosen = modelArrowColor { return chosen }
+        return Connector.getColor(type: type)
     }
     
     var endPoint: NSPoint {

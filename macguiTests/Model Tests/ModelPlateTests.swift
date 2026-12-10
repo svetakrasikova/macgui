@@ -123,8 +123,12 @@ class ModelPlateTests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(0.3))
         XCTAssertEqual(canvas.children.compactMap { $0 as? ArrowViewController }.count, 1)
         var colors = try pixels(of: canvas)
-        XCTAssertLessThan(colors.onArrow.redComponent, 0.3, "the arrow is drawn dark")
+        // (the arrow has the "Arrow Color" of the settings: gray, unless it has been changed)
+        let arrow = try XCTUnwrap(canvas.children.compactMap { $0 as? ArrowViewController }.first)
+        let drawn = try XCTUnwrap(arrow.color.usingColorSpace(.deviceRGB)).redComponent
+        XCTAssertEqual(colors.onArrow.redComponent, drawn, accuracy: 0.1, "the arrow is drawn in its color")
         XCTAssertGreaterThan(colors.beside.redComponent, 0.7, "on a light canvas")
+        XCTAssertGreaterThan(abs(colors.beside.redComponent - colors.onArrow.redComponent), 0.15, "and is seen on it")
 
         windowController.close()
         let reopened = try XCTUnwrap(NSStoryboard.loadWC(StoryBoardName.modelTool) as? ModelToolWindowController)
@@ -136,7 +140,7 @@ class ModelPlateTests: XCTestCase {
         let reopenedCanvas = try XCTUnwrap((reopened.contentViewController as? ModelToolViewController)?.canvasViewController)
         XCTAssertEqual(reopenedCanvas.children.compactMap { $0 as? ArrowViewController }.count, 1)
         colors = try pixels(of: reopenedCanvas)
-        XCTAssertLessThan(colors.onArrow.redComponent, 0.3, "the arrow is drawn again when the window is reopened")
+        XCTAssertEqual(colors.onArrow.redComponent, drawn, accuracy: 0.1, "the arrow is drawn again when the window is reopened")
     }
 
     /// A model built on the canvas, with a plate, keeps its edges and the

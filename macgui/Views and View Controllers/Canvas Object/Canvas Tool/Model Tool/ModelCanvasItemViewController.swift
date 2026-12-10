@@ -17,10 +17,17 @@ class ModelCanvasItemViewController: CanvasObjectViewController, ActionButtonDel
         guard var fillColor = preferencesManager.modelCanvasBackgroundColor
             else { return nil }
         guard let node = tool as? ModelNode else { return nil }
-        if node.clamped {
-            fillColor = fillColor.isLight() ?? true ? fillColor.darker(componentDelta: 0.2) : fillColor.lighter(componentDelta: 0.2)
-        }
+        fillColor = ModelCanvasItemViewController.fill(background: fillColor, clampedColor: preferencesManager.modelCanvasClampedNodeColor, isClamped: node.clamped)
         return fillColor
+    }
+
+    /// The fill of a node on the model canvas: the color of the canvas, or, for a variable
+    /// that is clamped to data, the "Clamped Node Color" of the settings. (If that color has
+    /// no value, a clamped variable is a shade away from the canvas.)
+    static func fill(background: NSColor, clampedColor: NSColor?, isClamped: Bool) -> NSColor {
+        guard isClamped else { return background }
+        if let clampedColor = clampedColor { return clampedColor }
+        return background.isLight() ?? true ? background.darker(componentDelta: 0.2) : background.lighter(componentDelta: 0.2)
     }
     
     var strokeColor: NSColor? {

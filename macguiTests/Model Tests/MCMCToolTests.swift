@@ -815,6 +815,18 @@ class MCMCToolTests: XCTestCase {
         for text in ["", "abc", "10,000", "1e6", "2.5", "99999999999999999999"] { XCTAssertEqual(MCMCWindowController.every(typed: text, keeping: 10), 10, text) }
     }
 
+    /// The two colors of the model canvas in the settings are used: a clamped variable is
+    /// filled with the one, and the arrows of the model are drawn in the other.
+    func testTheClampedNodeColorAndTheArrowColorOfTheSettingsAreUsed() {
+        typealias Item = ModelCanvasItemViewController
+        XCTAssertEqual(Item.fill(background: .white, clampedColor: .yellow, isClamped: true), .yellow)
+        XCTAssertEqual(Item.fill(background: .white, clampedColor: .yellow, isClamped: false), .white)
+        XCTAssertNotEqual(Item.fill(background: .white, clampedColor: nil, isClamped: true), .white, "no color: a shade away from the canvas")
+        XCTAssertEqual(ArrowViewController.color(of: .modelParameter, modelArrowColor: .blue), .blue)
+        XCTAssertEqual(ArrowViewController.color(of: .modelParameter, modelArrowColor: nil), Connector.getColor(type: .modelParameter))
+        XCTAssertEqual(ArrowViewController.color(of: .treedata, modelArrowColor: .blue), Connector.getColor(type: .treedata), "the arrows of the main canvas keep their colors")
+    }
+
     /// With the marginal likelihood estimated in place of sampling the chain, the chain is not
     /// run: its settings cannot be changed in the window, and they are not judged before the run.
     func testTheSettingsOfTheChainAreSetAsideWhenTheChainIsNotSampled() throws {
