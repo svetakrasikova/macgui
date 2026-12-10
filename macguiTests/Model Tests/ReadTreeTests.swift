@@ -1348,6 +1348,90 @@ class ReadTreeTests: XCTestCase {
         XCTAssertFalse(search.trees.isEmpty)
     }
 
+    /// The settings of a search that are typed take a word or a number, and nothing else: what
+    /// PAUP* would not read is refused when the field is left, and is not given to PAUP*.
+    func testTheTypedSettingsOfASearchAreChecked() throws {
+        func checked(_ text: String?, _ key: String) throws -> (value: String, problem: String?) {
+            return try XCTUnwrap(PaupOptions.checked(text, forKey: key), key)
+        }
+        // a word, as PAUP* spells it, or a number
+        XCTAssertEqual(try checked(" No ", "hsKeep").value, "no")
+        XCTAssertNil(try checked("NO", "hsKeep").problem)
+        XCTAssertEqual(try checked("no", "hsRearrLimit").value, "none")
+        XCTAssertEqual(try checked("Infinity", "hsReconLimit").value, "infinity")
+        XCTAssertEqual(try checked("ALL", "hsNBest").value, "all")
+        XCTAssertEqual(try checked(" 007 ", "hsNreps").value, "7")
+        XCTAssertEqual(try checked("1e3", "hsKeep").value, "1e3")
+        XCTAssertEqual(try checked("12.", "bbUpBound").value, "12")
+        XCTAssertEqual(try checked(".25", "dsPinvar").value, ".25")
+        XCTAssertNil(try checked("0", "hsNChuck").problem)
+        XCTAssertNil(try checked("0", "dsPinvar").problem)
+        // what is refused
+        let refused: [(String?, String)] = [
+            (nil, "hsNreps"), ("", "hsNreps"), ("abc", "hsNreps"), ("0", "hsNreps"), ("-1", "hsNreps"), ("1.5", "hsNreps"), ("1e3", "hsNreps"),
+            ("99999999999999999999", "hsNreps"), ("no", "hsNreps"), ("10; quit", "hsNreps"),
+            ("", "hsKeep"), ("-1", "hsKeep"), ("yes", "hsKeep"), ("0x10", "hsKeep"), ("nan", "hsKeep"), ("inf", "hsKeep"),
+            ("0", "hsRearrLimit"), ("0", "hsReconLimit"), ("0", "hsNBest"), ("0", "hsHold"), ("-1", "hsNChuck"), ("no", "hsNChuck"),
+            ("-0.5", "hsChuckScore"), ("", "bbUpBound"), ("no", "bbUpBound"), ("abc", "exKeep"), ("1,5", "bbKeep"),
+            ("1", "dsPinvar"), ("1.5", "dsPinvar"), ("-0.1", "dsPinvar"), ("", "dsPinvar"), ("abc", "dsPinvar"),
+        ]
+        for (text, key) in refused { XCTAssertNotNil(try checked(text, key).problem, "\(text ?? "nil") for \(key)") }
+        XCTAssertEqual(try checked("0", "hsNreps").problem, "Enter a whole number that is 1 or more.")
+        XCTAssertEqual(try checked("x", "hsKeep").problem, "Enter no, or a number that is 0 or more.")
+        XCTAssertEqual(try checked("x", "hsNBest").problem, "Enter all, or a whole number that is 1 or more.")
+        XCTAssertEqual(try checked("2", "dsPinvar").problem, "Enter none, or a number from 0 to less than 1.")
+        XCTAssertNil(PaupOptions.checked("abc", forKey: "hsSwap"), "not a setting that is typed")
+        // every rule starts from a value that it takes
+        for (key, rule) in PaupOptions.typedRules { XCTAssertNil(try checked(rule.factory, key).problem, key) }
+        let fresh = PaupOptions()
+        for (key, rule) in PaupOptions.typedRules { XCTAssertEqual(fresh.value(forKey: key) as? String, rule.factory, key) }
+
+        // the fields of the window check what is typed when they are left: each is bound through
+        // the options of its page, and asks for the check at once
+        let searches = try XCTUnwrap(NSStoryboard(name: "PaupSearch", bundle: nil).instantiateInitialController() as? NSTabViewController)
+        let page = try XCTUnwrap(searches.tabViewItems.compactMap { $0.viewController as? PaupSearchOptionsViewController }.first)
+        page.options = PaupOptions()
+        var typed: AnyObject? = "abc" as NSString
+        XCTAssertThrowsError(try page.validateValue(&typed, forKeyPath: "self.options.hsNreps")) { error in
+            XCTAssertEqual((error as NSError).localizedDescription, "Enter a whole number that is 1 or more.")
+        }
+        typed = nil
+        XCTAssertThrowsError(try page.validateValue(&typed, forKeyPath: "self.options.hsNreps"), "an empty field")
+        typed = " 25 " as NSString
+        XCTAssertNoThrow(try page.validateValue(&typed, forKeyPath: "self.options.hsNreps"))
+        XCTAssertEqual(typed as? String, "25", "what is typed is tidied")
+        func bound(in view: NSView) -> [(key: String, validates: Bool)] {
+            var found: [(key: String, validates: Bool)] = []
+            if let info = view.infoForBinding(.value), let path = info[.observedKeyPath] as? String, path.hasPrefix("self.options.") {
+                let options = info[.options] as? [NSBindingOption: Any]
+                found.append((String(path.dropFirst("self.options.".count)), (options?[.validatesImmediately] as? Bool) ?? false))
+            }
+            return found + view.subviews.flatMap { bound(in: $0) }
+        }
+        var seen: Set<String> = []
+        for item in searches.tabViewItems {
+            for field in bound(in: try XCTUnwrap(item.viewController?.view)) where PaupOptions.typedRules[field.key] != nil {
+                XCTAssertTrue(field.validates, field.key)
+                XCTAssertTrue(seen.insert(field.key).inserted, "\(field.key) is bound once")
+            }
+        }
+        XCTAssertEqual(seen, Set(PaupOptions.typedRules.keys).subtracting(["dsPinvar"]))
+
+        // what a document saved before the check holds is not given to PAUP*: PAUP* is told
+        // the value it starts with
+        let old = PaupOptions()
+        old.hsNreps = "abc"
+        old.hsKeep = ""
+        old.hsHold = "2; quit"
+        old.hsStartFromMemory = false
+        let search = old.searchMethodString()
+        XCTAssertTrue(search.contains(" NReps=10 ") && search.contains(" Keep=no ") && search.hasSuffix(" Hold=1;"), search)
+        old.dsPinvar = "1.5"
+        XCTAssertFalse(old.dsetString(part: .all).contains("pInvar"), old.dsetString(part: .all))
+        old.dsPinvar = "0.2"
+        XCTAssertTrue(old.dsetString(part: .all).contains(" pInvar=0.2 "), old.dsetString(part: .all))
+    }
+
     /// Neighbor joining makes a tree without a root. PAUP* writes it with two branches at its
     /// base, and the tool keeps it with three, so that it is not given on as a rooted tree.
     func testTheTreeOfNeighborJoiningIsKeptWithoutARoot() throws {

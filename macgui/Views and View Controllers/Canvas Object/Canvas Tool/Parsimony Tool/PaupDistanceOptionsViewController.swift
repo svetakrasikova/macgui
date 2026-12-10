@@ -59,7 +59,7 @@ class PaupDistanceOptionsViewController: NSViewController {
         super.viewDidAppear()
         if let options = self.options {
             setRates(options.dsRates)
-            setPinvar(isPinvarNone: options.dsPinvar == PaupOptions.DSPinvar.none.rawValue)
+            setPinvar(isPinvarNone: options.typed("dsPinvar") == PaupOptions.DSPinvar.none.rawValue)
         }
         enableSettingsOfThePart()
     }
@@ -149,7 +149,9 @@ class PaupDistanceOptionsViewController: NSViewController {
     
    
     @IBAction func setPropotionInvar(_ sender: NSComboBox) {
-        setPinvar(isPinvarNone: sender.indexOfSelectedItem == 0)
+        // (by what the box says: "none" can also be typed, and what cannot be taken is not a proportion)
+        let checked = PaupOptions.checked(sender.stringValue, forKey: "dsPinvar")
+        setPinvar(isPinvarNone: checked?.problem != nil || checked?.value == PaupOptions.DSPinvar.none.rawValue)
     }
     
     func setPinvar(isPinvarNone: Bool) {

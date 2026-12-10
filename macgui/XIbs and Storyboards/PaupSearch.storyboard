@@ -87,7 +87,11 @@
                                                             </objectValues>
                                                         </comboBoxCell>
                                                         <connections>
-                                                            <binding destination="o1c-aH-NTW" name="value" keyPath="self.options.bbKeep" id="OsA-lW-tIT"/>
+                                                            <binding destination="o1c-aH-NTW" name="value" keyPath="self.options.bbKeep" id="OsA-lW-tIT">
+                                                                <dictionary key="options">
+                                                                    <bool key="NSValidatesImmediately" value="YES"/>
+                                                                </dictionary>
+                                                            </binding>
                                                         </connections>
                                                     </comboBox>
                                                 </gridCell>
@@ -113,7 +117,11 @@
                                                             <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog"/>
                                                         </textFieldCell>
                                                         <connections>
-                                                            <binding destination="o1c-aH-NTW" name="value" keyPath="self.options.bbUpBound" id="s72-Rw-cKC"/>
+                                                            <binding destination="o1c-aH-NTW" name="value" keyPath="self.options.bbUpBound" id="s72-Rw-cKC">
+                                                                <dictionary key="options">
+                                                                    <bool key="NSValidatesImmediately" value="YES"/>
+                                                                </dictionary>
+                                                            </binding>
                                                         </connections>
                                                     </textField>
                                                 </gridCell>
@@ -255,7 +263,11 @@
                                                             </objectValues>
                                                         </comboBoxCell>
                                                         <connections>
-                                                            <binding destination="AH9-7E-L1A" name="value" keyPath="self.options.exKeep" id="2ux-X5-fhL"/>
+                                                            <binding destination="AH9-7E-L1A" name="value" keyPath="self.options.exKeep" id="2ux-X5-fhL">
+                                                                <dictionary key="options">
+                                                                    <bool key="NSValidatesImmediately" value="YES"/>
+                                                                </dictionary>
+                                                            </binding>
                                                         </connections>
                                                     </comboBox>
                                                 </gridCell>
@@ -410,7 +422,11 @@
                                                             </objectValues>
                                                         </comboBoxCell>
                                                         <connections>
-                                                            <binding destination="vLs-9c-63M" name="value" keyPath="self.options.hsKeep" id="gri-g9-pNz"/>
+                                                            <binding destination="vLs-9c-63M" name="value" keyPath="self.options.hsKeep" id="gri-g9-pNz">
+                                                                <dictionary key="options">
+                                                                    <bool key="NSValidatesImmediately" value="YES"/>
+                                                                </dictionary>
+                                                            </binding>
                                                         </connections>
                                                     </comboBox>
                                                 </gridCell>
@@ -528,14 +544,15 @@
                                                             <color key="textColor" name="controlTextColor" catalog="System" colorSpace="catalog"/>
                                                             <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog"/>
                                                             <objectValues>
-                                                                <string>No</string>
+                                                                <string>none</string>
                                                             </objectValues>
-                                                            <connections>
-                                                                <binding destination="vLs-9c-63M" name="value" keyPath="self.options.hsRearrLimit" id="C4E-vB-ihC"/>
-                                                            </connections>
                                                         </comboBoxCell>
                                                         <connections>
-                                                            <binding destination="vLs-9c-63M" name="value" keyPath="self.options.hsRearrLimit" id="QOj-dK-wdY"/>
+                                                            <binding destination="vLs-9c-63M" name="value" keyPath="self.options.hsRearrLimit" id="QOj-dK-wdY">
+                                                                <dictionary key="options">
+                                                                    <bool key="NSValidatesImmediately" value="YES"/>
+                                                                </dictionary>
+                                                            </binding>
                                                         </connections>
                                                     </comboBox>
                                                 </gridCell>
@@ -562,12 +579,13 @@
                                                                     <font key="font" metaFont="system"/>
                                                                     <color key="textColor" name="controlTextColor" catalog="System" colorSpace="catalog"/>
                                                                     <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog"/>
-                                                                    <connections>
-                                                                        <binding destination="vLs-9c-63M" name="value" keyPath="self.options.hsNChuck" id="16v-7V-Dfh"/>
-                                                                    </connections>
                                                                 </textFieldCell>
                                                                 <connections>
-                                                                    <binding destination="vLs-9c-63M" name="value" keyPath="self.options.hsNChuck" id="4tA-fd-7lm"/>
+                                                                    <binding destination="vLs-9c-63M" name="value" keyPath="self.options.hsNChuck" id="4tA-fd-7lm">
+                                                                        <dictionary key="options">
+                                                                            <bool key="NSValidatesImmediately" value="YES"/>
+                                                                        </dictionary>
+                                                                    </binding>
                                                                 </connections>
                                                             </textField>
                                                         </subviews>
@@ -604,7 +622,11 @@
                                                             </objectValues>
                                                         </comboBoxCell>
                                                         <connections>
-                                                            <binding destination="vLs-9c-63M" name="value" keyPath="self.options.hsReconLimit" id="5bi-oW-VL2"/>
+                                                            <binding destination="vLs-9c-63M" name="value" keyPath="self.options.hsReconLimit" id="5bi-oW-VL2">
+                                                                <dictionary key="options">
+                                                                    <bool key="NSValidatesImmediately" value="YES"/>
+                                                                </dictionary>
+                                                            </binding>
                                                         </connections>
                                                     </comboBox>
                                                 </gridCell>
@@ -633,7 +655,11 @@
                                                             </objectValues>
                                                         </comboBoxCell>
                                                         <connections>
-                                                            <binding destination="vLs-9c-63M" name="value" keyPath="self.options.hsChuckScore" id="M28-S9-J7L"/>
+                                                            <binding destination="vLs-9c-63M" name="value" keyPath="self.options.hsChuckScore" id="M28-S9-J7L">
+                                                                <dictionary key="options">
+                                                                    <bool key="NSValidatesImmediately" value="YES"/>
+                                                                </dictionary>
+                                                            </binding>
                                                         </connections>
                                                     </comboBox>
                                                 </gridCell>
@@ -662,7 +688,11 @@
                                                             </objectValues>
                                                         </comboBoxCell>
                                                         <connections>
-                                                            <binding destination="vLs-9c-63M" name="value" keyPath="self.options.hsNBest" id="n0c-GB-RrQ"/>
+                                                            <binding destination="vLs-9c-63M" name="value" keyPath="self.options.hsNBest" id="n0c-GB-RrQ">
+                                                                <dictionary key="options">
+                                                                    <bool key="NSValidatesImmediately" value="YES"/>
+                                                                </dictionary>
+                                                            </binding>
                                                         </connections>
                                                     </comboBox>
                                                 </gridCell>
@@ -784,7 +814,11 @@
                                                             <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog"/>
                                                         </textFieldCell>
                                                         <connections>
-                                                            <binding destination="vLs-9c-63M" name="value" keyPath="self.options.hsNreps" id="guI-og-IJS"/>
+                                                            <binding destination="vLs-9c-63M" name="value" keyPath="self.options.hsNreps" id="guI-og-IJS">
+                                                                <dictionary key="options">
+                                                                    <bool key="NSValidatesImmediately" value="YES"/>
+                                                                </dictionary>
+                                                            </binding>
                                                         </connections>
                                                     </textField>
                                                 </gridCell>
@@ -844,7 +878,11 @@
                                                             </objectValues>
                                                         </comboBoxCell>
                                                         <connections>
-                                                            <binding destination="vLs-9c-63M" name="value" keyPath="self.options.hsHold" id="h8c-89-tQp"/>
+                                                            <binding destination="vLs-9c-63M" name="value" keyPath="self.options.hsHold" id="h8c-89-tQp">
+                                                                <dictionary key="options">
+                                                                    <bool key="NSValidatesImmediately" value="YES"/>
+                                                                </dictionary>
+                                                            </binding>
                                                         </connections>
                                                     </comboBox>
                                                 </gridCell>

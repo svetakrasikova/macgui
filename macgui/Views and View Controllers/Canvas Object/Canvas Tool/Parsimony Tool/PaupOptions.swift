@@ -472,8 +472,8 @@ class PaupOptions: NSObject, NSCoding {
         if dsRates == DSRates.gamma.rawValue {
             str += " shape=\(String(describing: dsShape))"
         }
-        if dsPinvar != DSPinvar.none.rawValue {
-            str += " pInvar=\(String(describing: dsPinvar))"
+        if typed("dsPinvar") != DSPinvar.none.rawValue {
+            str += " pInvar=\(typed("dsPinvar"))"
             str += " removeFreq=\(String(describing: DSRemoveFreq(rawValue: dsRemoveFreq)!))"
             str += " estFreq=\(String(describing: DSEstFreq(rawValue: dsEstFreq)!))"
         }
@@ -534,7 +534,7 @@ class PaupOptions: NSObject, NSCoding {
 
             str += "Hsearch Start=stepwise"
             str += " AddSeq=\(String(describing: HSAddSeq(rawValue: hsAddSeq)!))"
-            str += " Hold=\(String(describing: hsHold))"
+            str += " Hold=\(typed("hsHold"))"
             str += " Swap=none NReps=1;"
 
         } else if searchMethod == SearchMethod.score.rawValue {
@@ -545,43 +545,43 @@ class PaupOptions: NSObject, NSCoding {
         } else if searchMethod == SearchMethod.exhaustive.rawValue {
         
             str += "Alltrees"
-            str +=  " Keep=\(exKeep)"
+            str +=  " Keep=\(typed("exKeep"))"
             str += ";"
         
         } else if searchMethod == SearchMethod.branchAndBound.rawValue {
         
             str += "Bandb"
-            str += " Keep=\(bbKeep)"
+            str += " Keep=\(typed("bbKeep"))"
             str += " Multrees=\(String(describing: BBMulTrees(rawValue: bbMulTrees)!))"
             str += " Addseq=\(String(describing: BBAddSeq(rawValue: bbAddSeq)!))"
-            str += " Upbound=\(bbUpBound)"
+            str += " Upbound=\(typed("bbUpBound"))"
             str += ";"
             
         } else {
         
             str += "Hsearch"
-            str += " Keep=\(hsKeep)"
+            str += " Keep=\(typed("hsKeep"))"
             str += " Swap=\(String(describing: HSSwap(rawValue: hsSwap)!))"
             str += " Multrees=\(String(describing: HSMulTrees(rawValue: hsMulTrees)!))"
-            str += " RearrLimit=\(hsRearrLimit)"
-            str += " ReconLimit=\(hsReconLimit)"
-            str += " NBest=\(hsNBest)"
+            str += " RearrLimit=\(typed("hsRearrLimit"))"
+            str += " ReconLimit=\(typed("hsReconLimit"))"
+            str += " NBest=\(typed("hsNBest"))"
             str += " Retain=\(String(describing: HSRetain(rawValue: hsRetain)!))"
             str += " AllSwap=\(String(describing: HSAllSwap(rawValue: hsAllSwap)!))"
             str += " UseNonMin=\(String(describing: HSUseNonMin(rawValue: hsUseNonMin)!))"
             str += " Steepest=\(String(describing: HSSteepest(rawValue: hsSteepest)!))"
-            str += " NChuck=\(hsNChuck)"
-            str += " ChuckScore=\(hsChuckScore)"
+            str += " NChuck=\(typed("hsNChuck"))"
+            str += " ChuckScore=\(typed("hsChuckScore"))"
             str += " AbortRep=\(String(describing: HSAbortRep(rawValue: hsAbortRep)!))"
             if treesInMemory && hsStartFromMemory {
                 // (the trees to start from are there: none are made by adding taxa, once or many times)
                 str += " Start=current"
             } else {
                 str += " Start=stepwise"
-                str += " NReps=\(hsNreps)"
+                str += " NReps=\(typed("hsNreps"))"
                 str += " Randomize=\(String(describing: HSRandomize(rawValue: hsRandomize)!))"
                 str += " AddSeq=\(String(describing: HSAddSeq(rawValue: hsAddSeq)!))"
-                str += " Hold=\(String(describing: hsHold))"
+                str += " Hold=\(typed("hsHold"))"
             }
             str += ";"
         }
@@ -591,40 +591,40 @@ class PaupOptions: NSObject, NSCoding {
     
     func holisticSearchSummary() -> [String] {
         var options: [String] = []
-        options.append("Keep: \(hsKeep)")
+        options.append("Keep: \(typed("hsKeep"))")
         options.append("Swap: \(String(describing: HSSwap(rawValue: hsSwap)!))")
         options.append("Multrees: \(String(describing: HSMulTrees(rawValue: hsMulTrees)!))")
-        options.append("RearrLimit: \(hsRearrLimit)")
-        options.append("ReconLimit: \(hsReconLimit)")
-        options.append("NBest: \(hsNBest)")
+        options.append("RearrLimit: \(typed("hsRearrLimit"))")
+        options.append("ReconLimit: \(typed("hsReconLimit"))")
+        options.append("NBest: \(typed("hsNBest"))")
         options.append("Retain: \(String(describing: HSRetain(rawValue: hsRetain)!))")
         options.append("AllSwap: \(String(describing: HSAllSwap(rawValue: hsAllSwap)!))")
         options.append("UseNonMin: \(String(describing: HSUseNonMin(rawValue: hsUseNonMin)!))")
         options.append("Steepest: \(String(describing: HSSteepest(rawValue: hsSteepest)!))")
-        options.append("NChuck: \(hsNChuck)")
-        options.append("ChuckScore: \(hsChuckScore)")
+        options.append("NChuck: \(typed("hsNChuck"))")
+        options.append("ChuckScore: \(typed("hsChuckScore"))")
         options.append("AbortRep: \(String(describing: HSAbortRep(rawValue: hsAbortRep)!))")
-        options.append("NReps: \(hsNreps)")
+        options.append("NReps: \(typed("hsNreps"))")
         options.append("Randomize: \(String(describing: HSRandomize(rawValue: hsRandomize)!))")
         options.append("AddSeq: \(String(describing: HSAddSeq(rawValue: hsAddSeq)!))")
-        options.append("Hold: \(String(describing: hsHold))")
+        options.append("Hold: \(typed("hsHold"))")
         return options
     }
     
     
     func branchAndBoundSearchSummary() -> [String] {
         var options: [String] = []
-        options.append("Keep: \(bbKeep)")
+        options.append("Keep: \(typed("bbKeep"))")
         options.append("Multrees: \(String(describing: BBMulTrees(rawValue: bbMulTrees)!))")
         options.append("Addseq: \(String(describing: BBAddSeq(rawValue: bbAddSeq)!))")
-        options.append("Upbound: \(bbUpBound)")
+        options.append("Upbound: \(typed("bbUpBound"))")
         return options
     }
     
     func exhaustiveSearchSummary() -> [String] {
         var options: [String] = []
         options.append("Alltrees")
-        options.append("Keep: \(exKeep)")
+        options.append("Keep: \(typed("exKeep"))")
         return options
     }
     
@@ -649,8 +649,8 @@ class PaupOptions: NSObject, NSCoding {
         if dsRates == DSRates.gamma.rawValue {
             options.append("Shape: \(String(describing: dsShape))")
         }
-        if dsPinvar != DSPinvar.none.rawValue {
-            options.append("PInvar: \(String(describing: dsPinvar))")
+        if typed("dsPinvar") != DSPinvar.none.rawValue {
+            options.append("PInvar: \(typed("dsPinvar"))")
             options.append("RemoveFreq: \(String(describing: DSRemoveFreq(rawValue: dsRemoveFreq)!))")
             options.append("EstimatedFreq: \(String(describing: DSEstFreq(rawValue: dsEstFreq)!))")
         }
@@ -903,6 +903,15 @@ extension PaupOptions {
         let domain = "UserInputValidationErrorDomain"
         let code = 0
         
+        // a setting that takes a word or a number: what is typed is tidied, or refused
+        if let checked = PaupOptions.checked(ioValue.pointee as? String, forKey: inKey) {
+            if let problem = checked.problem {
+                throw NSError(domain: domain, code: code, userInfo: [NSLocalizedDescriptionKey: problem])
+            }
+            ioValue.pointee = checked.value as NSString
+            return
+        }
+
         switch inKey {
         
         case CodingKeys.dsShape.rawValue:
@@ -917,6 +926,83 @@ extension PaupOptions {
             
         default: break
         }
+    }
+}
+
+
+
+
+// MARK: - Settings that are typed
+
+/// What may be typed for a setting of a search (and for the proportion of invariable sites of
+/// the distances): a word, or a number that is not below a least value. PAUP* is given what is
+/// typed as it is, so that what PAUP* would not read is refused when it is typed.
+struct PaupTypedRule {
+    /// The word that may be typed in place of a number, if there is one.
+    var word: String? = nil
+    /// Other spellings of the word that are taken for it.
+    var otherWords: [String] = []
+    /// Whether the number is a whole number.
+    var isWhole = true
+    /// The least the number may be.
+    var lowest = 1.0
+    /// What the number has to be below, if anything.
+    var below: Double? = nil
+    /// The value PAUP* starts with: what PAUP* is told when what the options hold is not valid.
+    let factory: String
+
+    /// What may be typed, in words.
+    var hint: String {
+        func plain(_ value: Double) -> String { return value == value.rounded() ? String(Int(value)) : String(value) }
+        var number = (isWhole ? "a whole number" : "a number") + " that is \(plain(lowest)) or more"
+        if let below = below { number = "a number from \(plain(lowest)) to less than \(plain(below))" }
+        if let word = word { return "Enter \(word), or \(number)." }
+        return "Enter \(number)."
+    }
+}
+
+extension PaupOptions {
+
+    static let typedRules: [String: PaupTypedRule] = [
+        "hsKeep": PaupTypedRule(word: "no", isWhole: false, lowest: 0, factory: "no"),
+        "bbKeep": PaupTypedRule(word: "no", isWhole: false, lowest: 0, factory: "no"),
+        "exKeep": PaupTypedRule(word: "no", isWhole: false, lowest: 0, factory: "no"),
+        "hsRearrLimit": PaupTypedRule(word: "none", otherWords: ["no"], factory: "none"),
+        "hsReconLimit": PaupTypedRule(word: "infinity", otherWords: ["inf"], factory: "8"),
+        "hsNBest": PaupTypedRule(word: "all", factory: "all"),
+        "hsNChuck": PaupTypedRule(lowest: 0, factory: "0"),
+        "hsChuckScore": PaupTypedRule(word: "no", isWhole: false, lowest: 0, factory: "no"),
+        "hsNreps": PaupTypedRule(factory: "10"),
+        "hsHold": PaupTypedRule(word: "no", factory: "1"),
+        "bbUpBound": PaupTypedRule(isWhole: false, lowest: 0, factory: "0.0"),
+        "dsPinvar": PaupTypedRule(word: "none", otherWords: ["no"], isWhole: false, lowest: 0, below: 1, factory: "none"),
+    ]
+
+    /// What is typed for a setting, tidied (without spaces at its ends, the word as PAUP* spells
+    /// it), or why it cannot be taken. Nil for a setting that is not one of those typed.
+    static func checked(_ text: String?, forKey key: String) -> (value: String, problem: String?)? {
+        guard let rule = typedRules[key] else { return nil }
+        var typed = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if let word = rule.word, ([word] + rule.otherWords).contains(typed.lowercased()) { return (word, nil) }
+        // (digits only: Double and Int would also read "0x10", "inf" and "nan")
+        let pattern = rule.isWhole ? "^[0-9]+$" : #"^([0-9]+\.?[0-9]*|\.[0-9]+)([eE][-+]?[0-9]+)?$"#
+        guard typed.range(of: pattern, options: .regularExpression) != nil, let number = Double(typed), number.isFinite,
+              number >= rule.lowest, rule.below.map({ number < $0 }) ?? true else { return (typed, rule.hint) }
+        if rule.isWhole {
+            guard let whole = Int(typed) else { return (typed, rule.hint) }
+            typed = String(whole)
+        } else if typed.hasSuffix(".") {
+            typed.removeLast()
+        }
+        return (typed, nil)
+    }
+
+    /// What PAUP* is told for a typed setting: what the options hold, or the value PAUP* starts
+    /// with when that is not valid (in a document that was saved before what is typed was checked).
+    func typed(_ key: String) -> String {
+        guard let rule = PaupOptions.typedRules[key] else { return "" }
+        guard let checked = PaupOptions.checked(value(forKey: key) as? String, forKey: key), checked.problem == nil else { return rule.factory }
+        return checked.value
     }
 }
 

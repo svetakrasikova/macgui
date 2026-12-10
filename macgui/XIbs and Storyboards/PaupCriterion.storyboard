@@ -592,7 +592,11 @@
                                                     </comboBoxCell>
                                                     <connections>
                                                         <action selector="setPropotionInvar:" target="0bP-UM-OVv" id="icQ-cF-sEv"/>
-                                                        <binding destination="0bP-UM-OVv" name="value" keyPath="self.options.dsPinvar" id="URr-yZ-INO"/>
+                                                        <binding destination="0bP-UM-OVv" name="value" keyPath="self.options.dsPinvar" id="URr-yZ-INO">
+                                                            <dictionary key="options">
+                                                                <bool key="NSValidatesImmediately" value="YES"/>
+                                                            </dictionary>
+                                                        </binding>
                                                     </connections>
                                                 </comboBox>
                                             </subviews>
