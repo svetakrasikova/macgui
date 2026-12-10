@@ -774,9 +774,20 @@ class ModelRevGenerator {
         return model.dataMatrices.filter { text.contains("@data:\($0.matrixName)@") }
     }
 
+    /// The plate over the alignments that a variable is on, if the variable is observed to be
+    /// an alignment and more than one is connected: each pass of the plate is then observed
+    /// to be the alignment of its number. (A variable whose data is made by a way of its own,
+    /// as a script that was read sets it, is observed as that way says.)
+    private func alignmentsPlate(of node: ModelNode) -> Plate? {
+        guard node.observedDataExpression == nil, (node.observedValue as? TypeBundle)?.value is DataMatrix, model.dataMatrices.count > 1 else { return nil }
+        return plates(of: node).compactMap { $0 as? Plate }.last { $0.rangeType == Plate.IteratorRange.numberMatrices.rawValue }
+    }
+
     private func matrices(usedBy node: ModelNode) -> [DataMatrix] {
         var list: [DataMatrix] = []
-        if let matrix = (node.observedValue as? TypeBundle)?.value as? DataMatrix { list.append(current(matrix)) }
+        // (a variable on a plate over the alignments is observed to be each of them in turn)
+        if alignmentsPlate(of: node) != nil { list.append(contentsOf: model.dataMatrices) }
+        if let matrix = (node.observedValue as? TypeBundle)?.value as? DataMatrix, !list.contains(where: { $0 === current(matrix) }) { list.append(current(matrix)) }
         if let matrix = (node.constantValue as? TypeBundle)?.value as? DataMatrix { list.append(current(matrix)) }
         if let matrix = node.startingValue?.value as? DataMatrix, !list.contains(where: { $0 === current(matrix) }) { list.append(current(matrix)) }
         for matrix in observedMatrices(of: node) where !list.contains(where: { $0 === matrix }) { list.append(matrix) }
@@ -948,6 +959,11 @@ class ModelRevGenerator {
                         } else {
                             problems.append("\(node.descriptiveName): it is observed to be \(expression.summary), which takes \(expression.matrixCount) matrices. Connect them to the Model Tool.")
                         }
+                    } else if observed.value is DataMatrix, let plate = alignmentsPlate(of: node) {
+                        // on a plate over the alignments: each pass is observed to be the alignment of its number
+                        let lower = max(plate.lowerRange, 1)
+                        let index = lower == 1 ? plate.index : "(\(plate.index) - \(lower - 1))"
+                        statements.append("\(target).clamp(\(partsVector(for: model.dataMatrices))[\(index)])")
                     } else if let matrix = observed.value as? DataMatrix, let dataName = dataNames[ObjectIdentifier(current(matrix))] {
                         statements.append("\(target).clamp(\(dataName))")
                     } else if observed.inputTreeNumbersByElement != nil {

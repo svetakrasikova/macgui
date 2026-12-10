@@ -3559,6 +3559,38 @@ class MCMCToolTests: XCTestCase {
         XCTAssertFalse(plate.takesSizeFromData)
     }
 
+    /// A data variable on a plate over the alignments is observed to be the alignment of each
+    /// pass, not the same one every time.
+    func testAVariableOnAPlateOverTheAlignmentsIsObservedToBeEachOfThem() throws {
+        try buildGTRGamma()
+        let seq = try XCTUnwrap(model.nodes.first { $0.observedValue != nil && ($0.observedValue as? TypeBundle)?.value is DataMatrix })
+        func text() throws -> String { return try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate().text }
+        let one = try text()
+        XCTAssertTrue(one.contains(".clamp(data_1)"), one)
+
+        // a second alignment, and the variable on a plate over the two
+        let second = directory.appendingPathComponent("second.nex")
+        try MCMCToolTests.alignment.write(to: second, atomically: true, encoding: .utf8)
+        readData.alignedDataMatrices += try readData.readMatrixDataTask(second)
+        readData.propagateData()
+        XCTAssertEqual(model.dataMatrices.count, 2)
+        let plate = Plate(frameOnCanvas: frame, analysis: analysis, index: "k")
+        plate.addEmbeddedNode(seq)
+        model.plates.append(plate)
+        plate.rangeType = Plate.IteratorRange.numberMatrices.rawValue
+        let two = try text()
+        XCTAssertTrue(two.contains("data_parts[1] <- data_1"), two)
+        XCTAssertTrue(two.contains("data_parts[2] <- data_2"), two)
+        XCTAssertTrue(two.contains("for (k in 1:2) {"), two)
+        XCTAssertTrue(two.contains(".clamp(data_parts[k])"), two)
+        XCTAssertFalse(two.contains(".clamp(data_1)"), two)
+
+        // a plate of a number that is typed is as it was: the alignment the variable was given
+        plate.rangeType = Plate.IteratorRange.number.rawValue
+        plate.upperRange = 2
+        XCTAssertTrue(try text().contains(".clamp(data_1)"))
+    }
+
     func testAPlateEditorDiscardsItsChanges() throws {
         let plate = Plate(frameOnCanvas: frame, analysis: analysis, index: "i")
         plate.upperRange = 4
