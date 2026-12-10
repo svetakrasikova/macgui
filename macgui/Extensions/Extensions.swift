@@ -413,3 +413,43 @@ extension NSAlert {
 
 
 
+
+
+// MARK: - Numbers that are typed
+
+/// Reading a number that was typed in a field. A field that is asked for its `doubleValue`
+/// gives 0 for what is not a number (an empty field, a word), and reads "1,000" as 1; a setting
+/// would then be changed by text that says nothing. These give no number for such text, so
+/// that the setting can keep the value it had.
+enum TypedNumber {
+
+    /// The number a text gives, if it gives one: in digits, with a point for the decimals.
+    static func number(_ text: String) -> Double? {
+        let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard typed.range(of: #"^-?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][-+]?[0-9]+)?$"#, options: .regularExpression) != nil,
+              let value = Double(typed), value.isFinite else { return nil }
+        return value
+    }
+
+    /// The whole number a text gives, if it gives one.
+    static func whole(_ text: String) -> Int? {
+        let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard typed.range(of: "^-?[0-9]+$", options: .regularExpression) != nil else { return nil }
+        return Int(typed)
+    }
+
+    /// A fraction as the percentage that is shown in a field: with the decimals it has, to
+    /// two places ("12.5", "50", "99.99"), so that it is read back as the fraction it was.
+    static func percent(_ fraction: Double) -> String {
+        return String(format: "%g", (fraction * 10000).rounded() / 100)
+    }
+}
+
+extension NSTextField {
+
+    /// The number typed in the field, if what is typed is a number.
+    var typedNumber: Double? { return TypedNumber.number(stringValue) }
+
+    /// The whole number typed in the field, if what is typed is one.
+    var typedWholeNumber: Int? { return TypedNumber.whole(stringValue) }
+}

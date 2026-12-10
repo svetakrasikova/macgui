@@ -327,7 +327,7 @@ class TreeSetSummary: Connectable {
 
     /// What the consensus is, in a few words.
     var consensusName: String {
-        return threshold <= 0.5 ? "Majority-rule consensus" : String(format: "Consensus of the groups in more than %.0f%% of the trees", threshold * 100)
+        return threshold <= 0.5 ? "Majority-rule consensus" : "Consensus of the groups in more than \(TypedNumber.percent(threshold))% of the trees"
     }
 
     /// Ask for the settings of the tool (the information button).
@@ -341,7 +341,7 @@ class TreeSetSummary: Connectable {
         let label = NSTextField(labelWithString: "Keep groups found in more than")
         label.frame = NSRect(x: 0, y: 3, width: 205, height: 17)
         label.alignment = .right
-        let field = NSTextField(string: String(format: "%.0f", threshold * 100))
+        let field = NSTextField(string: TypedNumber.percent(threshold))
         field.alignment = .right
         field.frame = NSRect(x: 210, y: 0, width: 46, height: 22)
         let percent = NSTextField(labelWithString: "% of the trees")
@@ -352,7 +352,7 @@ class TreeSetSummary: Connectable {
         let levelLabel = NSTextField(labelWithString: "The credible set holds")
         levelLabel.frame = NSRect(x: 0, y: 32, width: 205, height: 17)
         levelLabel.alignment = .right
-        let levelField = NSTextField(string: String(format: "%.4g", level * 100))
+        let levelField = NSTextField(string: TypedNumber.percent(level))
         levelField.alignment = .right
         levelField.frame = NSRect(x: 210, y: 29, width: 46, height: 22)
         let levelPercent = NSTextField(labelWithString: "% of the probability")
@@ -389,10 +389,11 @@ class TreeSetSummary: Connectable {
         if count > 0 || sampler != nil { alert.addButton(withTitle: "Save Tree…") }
         let apply: (NSApplication.ModalResponse) -> Void = { [weak self] response in
             guard response != .alertSecondButtonReturn else { return }
-            self?.threshold = TreeSetSummary.acceptable(field.doubleValue / 100.0)
+            // (what is not a number leaves the percentage as it was)
+            if let typed = field.typedNumber { self?.threshold = TreeSetSummary.acceptable(typed / 100.0) }
             self?.kind = Kind.allCases[max(kinds.indexOfSelectedItem, 0)]
             self?.options = optionsField.stringValue.trimmingCharacters(in: .whitespaces)
-            self?.level = TreeSetSummary.acceptableLevel(levelField.doubleValue / 100.0)
+            if let typed = levelField.typedNumber { self?.level = TreeSetSummary.acceptableLevel(typed / 100.0) }
             self?.runsSeparately = separately.state == .on
             self?.treeForStates = TreeForStates.allCases[max(drawn.indexOfSelectedItem, 0)]
             if response == .alertThirdButtonReturn { self?.saveTree() }
@@ -541,7 +542,7 @@ class TreeSetSummary: Connectable {
         if kind == .consensus {
             guard let consensus = consensus() else { throw SummaryError.noTrees }
             let title = threshold <= 0.5 ? "Majority-rule consensus of \(consensus.treeCount) trees"
-                : String(format: "Consensus of %d trees: groups in more than %.0f%% of them", consensus.treeCount, threshold * 100)
+                : "Consensus of \(consensus.treeCount) trees: groups in more than \(TypedNumber.percent(threshold))% of them"
             return (consensus.tree, consensus.treeCount, title)
         }
         if kind.isOfStates { return try stateTree() }

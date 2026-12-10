@@ -70,7 +70,7 @@ class NumberSet: Connectable {
         HelpButton.addHelp(to: alert, anchor: HelpTopics.anchor(of: self))
         alert.messageText = "Number Set Tool"
         alert.informativeText = "The first part of each run is burn-in: it is not passed on to a Number Set Summary tool. The samples themselves are kept, and shown in gray in the viewer. The tools after this one are given the samples of all the runs of the chain, or of one run only."
-        let field = NSTextField(string: String(format: "%.0f", burninFraction * 100))
+        let field = NSTextField(string: TypedNumber.percent(burninFraction))
         field.alignment = .right
         field.frame = NSRect(x: 150, y: 0, width: 50, height: 22)
         let label = NSTextField(labelWithString: "Burn-in to discard:")
@@ -103,7 +103,8 @@ class NumberSet: Connectable {
         alert.addButton(withTitle: "Cancel")
         let apply: (NSApplication.ModalResponse) -> Void = { [weak self] response in
             guard response == .alertFirstButtonReturn else { return }
-            self?.burninFraction = min(max(field.doubleValue / 100.0, 0.0), 0.9)
+            // (what is not a number leaves the burn-in as it was)
+            if let typed = field.typedNumber { self?.burninFraction = min(max(typed / 100.0, 0.0), 0.9) }
             self?.passedRun = max(runsPopUp.indexOfSelectedItem, 0)
         }
         if let window = window {

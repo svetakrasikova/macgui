@@ -704,7 +704,8 @@ final class ModelPrintWindowController: NSWindowController, NSWindowDelegate, NS
         style.showsPlateLabels = plateLabelsBox.state == .on
         style.showsLegend = legendBox.state == .on
         style.landscape = pagePopUp.indexOfSelectedItem == 1
-        style.margin = marginField.doubleValue
+        // (what is not a number leaves the margin as it was)
+        style.margin = marginField.typedNumber ?? style.margin
         style.showsTitle = titleBox.state == .on
         setStyle(style)
     }

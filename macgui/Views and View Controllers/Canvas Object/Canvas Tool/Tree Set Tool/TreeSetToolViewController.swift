@@ -283,7 +283,7 @@ class TreeSetToolViewController: InfoToolViewController, NSTableViewDelegate, NS
     
     private func showBurnin() {
         guard let treeset = self.treeset else { return }
-        burninField.stringValue = String(format: "%.0f", treeset.burninFraction * 100)
+        burninField.stringValue = TypedNumber.percent(treeset.burninFraction)
         let total = treeset.trees.count, discarded = treeset.burninFlags.filter { $0 }.count
         var said = total == 0 ? "No trees yet." : "\(discarded) of \(total) \(total == 1 ? "tree" : "trees") \(discarded == 1 ? "is" : "are") burn-in."
         if let described = treeset.runsDescription { said = "\(described). " + said }
@@ -313,7 +313,9 @@ class TreeSetToolViewController: InfoToolViewController, NSTableViewDelegate, NS
     /// Take the burn-in that was typed.
     @objc func burninEntered(_ sender: Any?) {
         guard let treeset = self.treeset else { return }
-        let fraction = min(max(burninField.doubleValue / 100.0, 0.0), 0.9)
+        // (what is not a number leaves the burn-in as it was, and the field says so again)
+        guard let typed = burninField.typedNumber else { showBurnin(); return }
+        let fraction = min(max(typed / 100.0, 0.0), 0.9)
         if abs(fraction - treeset.burninFraction) > 1e-9 { treeset.burninFraction = fraction }
         showBurnin()
     }

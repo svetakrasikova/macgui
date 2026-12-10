@@ -172,7 +172,8 @@ class Model: DataTool {
             let names = Model.taxonNames(from: namesField.stringValue)
             self.ownTaxaNames = names
             self.ownTaxaCount = names.isEmpty ? min(max(taxaField.integerValue, 0), 100000) : names.count
-            self.ownSites = min(max(sitesField.integerValue, 1), 100_000_000)
+            // (what is not a whole number leaves the number of sites as it was)
+            if let typed = sitesField.typedWholeNumber { self.ownSites = min(max(typed, 1), 100_000_000) }
             self.ownDataType = Model.ownDataTypes[max(kinds.indexOfSelectedItem, 0)]
             self.dimensionsDidChange()
         }

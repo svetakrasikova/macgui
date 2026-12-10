@@ -234,6 +234,44 @@ class SummaryToolTests: XCTestCase {
         controller.burninField.stringValue = "250"
         controller.burninEntered(nil)
         XCTAssertEqual(treeSet.burninFraction, 0.9, accuracy: 1e-9, "no more than nine tenths")
+        // a burn-in with decimals is shown with them, and is the same when it is entered again
+        controller.burninField.stringValue = "12.5"
+        controller.burninEntered(nil)
+        XCTAssertEqual(treeSet.burninFraction, 0.125, accuracy: 1e-9)
+        controller.burninEntered(nil)
+        XCTAssertEqual(controller.burninField.stringValue, "12.5")
+        XCTAssertEqual(treeSet.burninFraction, 0.125, accuracy: 1e-9)
+        // what is not a number leaves the burn-in as it was, and the field says so again
+        for text in ["", "abc", "1,000", "ten"] {
+            controller.burninField.stringValue = text
+            controller.burninEntered(nil)
+            XCTAssertEqual(treeSet.burninFraction, 0.125, accuracy: 1e-9, text)
+            XCTAssertEqual(controller.burninField.stringValue, "12.5", text)
+        }
+    }
+
+    /// A number that is typed is read from its digits. What is not a number gives none, so
+    /// that a setting keeps the value it had: a field asked for its number gives 0 for it.
+    func testANumberThatIsTypedIsReadFromItsDigits() {
+        XCTAssertEqual(TypedNumber.number(" 12.5 "), 12.5)
+        XCTAssertEqual(TypedNumber.number(".25"), 0.25)
+        XCTAssertEqual(TypedNumber.number("3."), 3)
+        XCTAssertEqual(TypedNumber.number("-2"), -2)
+        XCTAssertEqual(TypedNumber.number("1e3"), 1000)
+        for text in ["", " ", "abc", "1,000", "1,5", "0x10", "inf", "nan", "1e", "--1", "5 %"] { XCTAssertNil(TypedNumber.number(text), text) }
+        XCTAssertEqual(TypedNumber.whole(" 250 "), 250)
+        XCTAssertEqual(TypedNumber.whole("-3"), -3)
+        for text in ["", "abc", "1.5", "1e3", "1,000", "99999999999999999999"] { XCTAssertNil(TypedNumber.whole(text), text) }
+        XCTAssertEqual([0.5, 0.125, 0.9999, 0.667, 1.0, 0.0, 0.95].map { TypedNumber.percent($0) }, ["50", "12.5", "99.99", "66.7", "100", "0", "95"])
+        for fraction in [0.5, 0.125, 0.9999, 0.667, 0.95, 0.1] {
+            XCTAssertEqual(try XCTUnwrap(TypedNumber.number(TypedNumber.percent(fraction))) / 100, fraction, accuracy: 1e-12)
+        }
+        let field = NSTextField(string: "abc")
+        XCTAssertNil(field.typedNumber)
+        XCTAssertEqual(field.doubleValue, 0, "what the field itself gives")
+        field.stringValue = "7"
+        XCTAssertEqual(field.typedNumber, 7)
+        XCTAssertEqual(field.typedWholeNumber, 7)
     }
 
     // MARK: - Rooting

@@ -861,9 +861,10 @@ final class TreePrintWindowController: NSWindowController, NSWindowDelegate, NSF
         style.rotatesNames = rotateBox.state == .on
         style.showsNodeLabels = nodeLabelsBox.state == .on
         if nodeSizeField.doubleValue > 0 { style.nodeLabelSize = nodeSizeField.doubleValue }
-        style.supportThreshold = thresholdField.doubleValue
+        // (what is not a number leaves these as they were)
+        style.supportThreshold = thresholdField.typedNumber ?? style.supportThreshold
         style.landscape = pagePopUp.indexOfSelectedItem == 1
-        style.margin = marginField.doubleValue
+        style.margin = marginField.typedNumber ?? style.margin
         style.showsTitle = titleBox.state == .on
         setStyle(style)
     }

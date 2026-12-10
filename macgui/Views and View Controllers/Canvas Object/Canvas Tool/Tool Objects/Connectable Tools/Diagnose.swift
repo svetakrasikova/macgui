@@ -241,9 +241,8 @@ class Diagnose: Connectable {
         let apply: (NSApplication.ModalResponse) -> Void = { response in
             guard response == .alertFirstButtonReturn else { return }
             for (setting, field) in zip(settings, fields) {
-                let value = field.doubleValue
                 // (what is not a number, or is out of range, leaves the setting as it was)
-                if value.isFinite, setting.range.contains(value) { setting.apply(value) }
+                if let value = field.typedNumber, setting.range.contains(value) { setting.apply(value) }
             }
         }
         if let window = window {
