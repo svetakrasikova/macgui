@@ -2689,6 +2689,30 @@ class MCMCToolTests: XCTestCase {
         XCTAssertEqual(treeSearch.alignedDataMatrices.first?.matrixName, "simulated")
     }
 
+    /// Only the data are set aside for a simulation. A parameter that is clamped to a value
+    /// stays clamped: the data are drawn with that value, not with one from its prior.
+    func testSimulateKeepsWhatIsClampedBesidesTheData() throws {
+        try buildGTRGamma()
+        let alpha = try XCTUnwrap(model.nodes.first { $0.parameterName == "alpha" })
+        alpha.observedValue = TypeBundle(value: NSNumber(value: 0.25), type: alpha.node.type, dimension: 0, valueString: "0.25")
+        let simulate = Simulate(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools += [simulate]
+        analysis.arrows.append(try XCTUnwrap(Connection(to: simulate, from: model, type: .purple)))
+        XCTAssertEqual(simulate.unresolvedReasons, [])
+
+        let script = try simulate.script(outputDirectory: directory)
+        XCTAssertTrue(script.text.contains("alpha.clamp(0.25)"), script.text)
+        XCTAssertFalse(script.text.contains("seq.clamp("), "the data are drawn, not observed")
+        XCTAssertTrue(script.text.contains("nSites=40"), "with as many sites as the alignment")
+
+        // RevBayes draws the data with the parameter clamped
+        let drawn = try simulate.simulateAll()
+        XCTAssertEqual(drawn.matrices.first?.numTaxa, 5)
+        XCTAssertEqual(drawn.matrices.first?.getNumCharacters().1, 40)
+        XCTAssertFalse(drawn.values.contains { $0.name == "alpha" }, "a value that is fixed is not among those that were drawn")
+        XCTAssertTrue(drawn.values.contains { $0.name.hasPrefix("pi") })
+    }
+
     /// A model that is connected to no data is simulated from: it has taxa of its own, and its
     /// sequences, which are not observed, a number of sites. The tree and the values the data
     /// were simulated with go to a Tree Set and a Number Set tool.

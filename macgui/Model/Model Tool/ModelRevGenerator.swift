@@ -111,9 +111,17 @@ class ModelRevGenerator {
     /// Whether to propose a move for every random variable that is not observed.
     let includeMoves: Bool
 
-    /// For simulation: observed variables are not clamped to their data, so
-    /// that RevBayes draws a value for them from the model.
+    /// For simulation: the variables of character data are not clamped to their data, so
+    /// that RevBayes draws a value for them from the model. A tree or a parameter that is
+    /// clamped stays clamped: the data are drawn with the value it is given.
     var ignoreObservations: Bool = false
+
+    /// Whether what a variable is observed to be is set aside, for simulation: its data are
+    /// what is drawn.
+    func setsAsideObservation(of node: ModelNode) -> Bool {
+        guard ignoreObservations, let observed = node.observedValue as? TypeBundle else { return false }
+        return observed.value is DataMatrix || ModelRevGenerator.isCharacterData(node)
+    }
 
     /// For simulation: the number of sites of the data that are drawn, in place of what the
     /// model says. Nil to simulate as many as the model says.
@@ -930,7 +938,7 @@ class ModelRevGenerator {
                     problems.append("\(node.descriptiveName): its character is observed to be \(expression.summary). Connect the data to the Model Tool.")
                 }
             }
-            if isRandom, !ignoreObservations || node.observedValue == nil {
+            if isRandom, !setsAsideObservation(of: node) {
                 if let observed = node.observedValue as? TypeBundle {
                     if let expression = node.observedDataExpression, expression.isEachPart, observed.value is DataMatrix, plates.isEmpty,
                        expression.partModifiers.count == 1, let part = observedMatrices(of: node).first {
