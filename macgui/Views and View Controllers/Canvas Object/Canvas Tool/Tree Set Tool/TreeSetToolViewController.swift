@@ -355,8 +355,8 @@ class TreeSetToolViewController: InfoToolViewController, NSTableViewDelegate, NS
             panel.begin {
                 result in
                 if result == .OK {
-                    guard let fileURL = panel.url else { return }
-                    treeset.runBackgroundImportTask(url: fileURL)
+                    // (every file that was chosen, in the order of the panel)
+                    treeset.runBackgroundImportTask(urls: panel.urls)
                 }
             }
         }

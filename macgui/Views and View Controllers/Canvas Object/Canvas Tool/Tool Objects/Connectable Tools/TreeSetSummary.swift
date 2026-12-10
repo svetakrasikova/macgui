@@ -53,10 +53,34 @@ class TreeSetSummary: Connectable {
     /// model they came from.
     func makeGivenTree() {
         guard !kind.isOfStates, let made = try? summaryTree() else { return }
+        givenFrom = whatTheTreeIsMadeFrom
         if givenTree !== made.tree {
             givenTree = made.tree
             NotificationCenter.default.post(name: .didUpdateDocument, object: self)
         }
+    }
+
+    /// What the tree that is given was made from: the settings of the tool and the trees it
+    /// had. (Not kept with the document: the tree of a document that is opened is made again
+    /// when it is next asked for, if there are trees to make it from.)
+    private var givenFrom: String?
+
+    /// The settings and the trees a summary tree is made from now, as a text to compare.
+    var whatTheTreeIsMadeFrom: String {
+        let trees = self.trees
+        let last = trees.last.map { String(ObjectIdentifier($0).hashValue) } ?? "none"
+        let outgroup = source?.outgroup.joined(separator: ",") ?? ""
+        return [kind.rawValue, String(threshold), String(level), options, treeForStates.rawValue, String(trees.count), last, outgroup,
+                String(source?.keepsRootOfTrees ?? false)].joined(separator: "|")
+    }
+
+    /// The tree that is given, made again if the settings of the tool or the trees it sums up
+    /// have changed since it was made: a Root Tool or a Compare Trees tool behind this one
+    /// works on the tree the tool shows. (RevBayes makes some of these trees: it is not asked
+    /// while it is running a chain, and the tree is then the one made last.)
+    func currentGivenTree() -> Tree? {
+        if AnalysisRunner.runningAnalysis == nil, givenTree == nil || givenFrom != whatTheTreeIsMadeFrom { makeGivenTree() }
+        return givenTree
     }
 
     /// Which tree sums up the trees.
@@ -330,6 +354,27 @@ class TreeSetSummary: Connectable {
         return threshold <= 0.5 ? "Majority-rule consensus" : "Consensus of the groups in more than \(TypedNumber.percent(threshold))% of the trees"
     }
 
+    /// The settings of the sheet. Each is used by some kinds of summary only.
+    enum SheetSetting: CaseIterable { case threshold, level, options, treeForStates, runsSeparately }
+
+    /// Whether a setting is used by a kind of summary: the sheet lets it be changed only then.
+    static func uses(_ setting: SheetSetting, kind: Kind) -> Bool {
+        switch setting {
+        case .threshold: return kind == .consensus
+        case .level: return kind == .credibleSet
+        case .options: return kind == .map || kind == .mcc || kind.isOfStates
+        case .treeForStates: return kind.isOfStates
+        case .runsSeparately: return !kind.isOfStates
+        }
+    }
+
+    /// What the menu of the kinds does when a kind is chosen.
+    private final class KindChosen: NSObject {
+        let then: () -> Void
+        init(_ then: @escaping () -> Void) { self.then = then }
+        @objc func chosen(_ sender: Any?) { then() }
+    }
+
     /// Ask for the settings of the tool (the information button).
     func editSettings(in window: NSWindow?) {
         let alert = NSAlert()
@@ -384,10 +429,26 @@ class TreeSetSummary: Connectable {
         accessory.addSubview(optionsLabel)
         accessory.addSubview(optionsField)
         alert.accessoryView = accessory
+        // each setting can be changed only with the kinds of summary that use it
+        let chosen = KindChosen {
+            let kind = Kind.allCases[max(kinds.indexOfSelectedItem, 0)]
+            field.isEnabled = TreeSetSummary.uses(.threshold, kind: kind)
+            levelField.isEnabled = TreeSetSummary.uses(.level, kind: kind)
+            optionsField.isEnabled = TreeSetSummary.uses(.options, kind: kind)
+            drawn.isEnabled = TreeSetSummary.uses(.treeForStates, kind: kind)
+            separately.isEnabled = TreeSetSummary.uses(.runsSeparately, kind: kind)
+            for (labels, setting) in [([label, percent], SheetSetting.threshold), ([levelLabel, levelPercent], .level), ([optionsLabel], .options), ([drawnLabel], .treeForStates)] {
+                for text in labels { text.textColor = TreeSetSummary.uses(setting, kind: kind) ? .labelColor : .disabledControlTextColor }
+            }
+        }
+        kinds.target = chosen
+        kinds.action = #selector(KindChosen.chosen(_:))
+        chosen.then()
         alert.addButton(withTitle: "OK")
         alert.addButton(withTitle: "Cancel")
         if count > 0 || sampler != nil { alert.addButton(withTitle: "Save Tree…") }
         let apply: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            _ = chosen      // (kept while the sheet is shown)
             guard response != .alertSecondButtonReturn else { return }
             // (what is not a number leaves the percentage as it was)
             if let typed = field.typedNumber { self?.threshold = TreeSetSummary.acceptable(typed / 100.0) }
@@ -532,7 +593,7 @@ class TreeSetSummary: Connectable {
     }
 
     /// The tree last made by RevBayes, with what it was made of.
-    private var cached: (count: Int, last: ObjectIdentifier, tree: Tree, treeCount: Int)?
+    private var cached: (count: Int, last: ObjectIdentifier, rooting: String, tree: Tree, treeCount: Int)?
 
     /// The summary tree the tool is set to, with the number of trees it is of
     /// and a title for it. The MAP and MCC trees are made by RevBayes (which
@@ -554,10 +615,12 @@ class TreeSetSummary: Connectable {
         let trees = self.trees
         guard let source = source, let last = trees.last else { throw SummaryError.noTrees }
         let name = kind == .map ? "MAP tree" : "MCC tree"
-        if let cached = cached, cached.count == trees.count, cached.last == ObjectIdentifier(last) {
+        // (the tree is made again when the trees change, and when they are rooted another way)
+        let rooted = source.keepsRootOfTrees
+        let rooting = "\(rooted)|" + source.outgroup.joined(separator: ",")
+        if let cached = cached, cached.count == trees.count, cached.last == ObjectIdentifier(last), cached.rooting == rooting {
             return (cached.tree, cached.treeCount, "\(name) of \(cached.treeCount) trees")
         }
-        let rooted = source.keepsRootOfTrees
         var made: Tree?
         var said = ""
         // (trees without a root are drawn rooted on the outgroup; if RevBayes cannot root them so, they are left as they are)
@@ -565,7 +628,7 @@ class TreeSetSummary: Connectable {
             (made, said) = TreeSetSummary.revSummary(of: trees, function: kind.revName, options: options, rooted: rooted, outgroup: outgroup)
         }
         guard let tree = made else { throw SummaryError.failed(said) }
-        cached = (trees.count, ObjectIdentifier(last), tree, trees.count)
+        cached = (trees.count, ObjectIdentifier(last), rooting, tree, trees.count)
         return (tree, trees.count, "\(name) of \(trees.count) trees")
     }
 

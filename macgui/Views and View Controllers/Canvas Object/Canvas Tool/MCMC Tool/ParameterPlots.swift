@@ -583,8 +583,9 @@ final class JointPlotWindowController: SamplePlotWindowController {
     }
 
     override func makeJob() -> (() -> (() -> Void))? {
-        guard let source = tool.source, let x = source.traces.first(where: { $0.name == xParameter }),
-              let y = source.traces.first(where: { $0.name == yParameter }) else {
+        // (the runs the Number Set passes on: all of them, or the one it is set to)
+        guard let source = tool.source, let x = source.passedTraces.first(where: { $0.name == xParameter }),
+              let y = source.passedTraces.first(where: { $0.name == yParameter }) else {
             picture.joint = JointDistribution()
             captionLabel.stringValue = picture.joint.caption
             return nil
@@ -638,7 +639,8 @@ final class ComparisonWindowController: SamplePlotWindowController {
 
     override func makeJob() -> (() -> (() -> Void))? {
         guard let source = tool.source else { return nil }
-        let traces = parameters.compactMap { name in source.traces.first { $0.name == name } }
+        let passed = source.passedTraces
+        let traces = parameters.compactMap { name in passed.first { $0.name == name } }
         let burnin = source.burninFraction, kind = tool.intervalKind, level = tool.intervalLevel
         return {
             let made = ParameterComparison.make(of: traces, burninFraction: burnin, intervalKind: kind, intervalLevel: level)

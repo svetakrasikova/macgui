@@ -159,6 +159,72 @@ class SummaryToolTests: XCTestCase {
         XCTAssertFalse(kept.isEmpty)
     }
 
+    /// A Root Tool behind a Tree Set Summary works on the tree the summary makes now: the tree
+    /// is made again when the settings of the summary, or the trees it sums up, change.
+    func testTheTreeASummaryGivesFollowsItsSettings() throws {
+        let mcmc = MCMC(frameOnCanvas: frame, analysis: analysis)
+        let treeSet = TreeSet(frameOnCanvas: frame, analysis: analysis)
+        let summary = TreeSetSummary(frameOnCanvas: frame, analysis: analysis)
+        let root = RootTool(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [mcmc, treeSet, summary, root]
+        try connect(mcmc, to: treeSet, .treedata)
+        try connect(treeSet, to: summary, .treeSummary)
+        try connect(summary, to: root, .treedata)
+        // six trees with (A,B), four with (A,C): a group in 60% of the trees
+        let often = try (0..<6).map { _ in try Tree(newickString: "((A:1,B:1):1,(C:1,D:1):1,E:1);") }
+        let seldom = try (0..<4).map { _ in try Tree(newickString: "((A:1,C:1):1,(B:1,D:1):1,E:1);") }
+        treeSet.replaceTrees(from: mcmc, with: often + seldom, runLengths: [10])
+        treeSet.burninFraction = 0
+        func groups(_ tree: Tree?) -> Int { return tree.map { $0.tSequence.filter { !$0.isLeaf }.count } ?? -1 }
+
+        summary.threshold = 0.5
+        let majority = try XCTUnwrap(summary.currentGivenTree())
+        XCTAssertTrue(summary.currentGivenTree() === majority, "nothing has changed: the tree is not made again")
+        XCTAssertEqual(root.sourceTrees.count, 1)
+        // a threshold the group of 60% does not pass: the tree that is given has fewer groups
+        summary.threshold = 0.9
+        let strict = try XCTUnwrap(summary.currentGivenTree())
+        XCTAssertFalse(strict === majority, "the tree is made again when the threshold changes")
+        XCTAssertLessThan(groups(strict), groups(majority))
+        XCTAssertTrue(root.sourceTrees.first === strict || groups(root.sourceTrees.first) == groups(strict))
+        // the trees change (a burn-in that takes the first trees away)
+        summary.threshold = 0.5
+        let again = try XCTUnwrap(summary.currentGivenTree())
+        treeSet.burninFraction = 0.5
+        XCTAssertFalse(try XCTUnwrap(summary.currentGivenTree()) === again, "and when the trees it sums up change")
+
+        // each setting of the sheet is for some kinds of summary
+        typealias S = TreeSetSummary
+        XCTAssertTrue(S.uses(.threshold, kind: .consensus))
+        XCTAssertFalse(S.uses(.threshold, kind: .mcc))
+        XCTAssertTrue(S.uses(.level, kind: .credibleSet))
+        XCTAssertFalse(S.uses(.level, kind: .consensus))
+        XCTAssertTrue(S.uses(.options, kind: .map))
+        XCTAssertTrue(S.uses(.options, kind: .ancestralStates))
+        XCTAssertFalse(S.uses(.options, kind: .consensus))
+        XCTAssertFalse(S.uses(.options, kind: .credibleSet))
+        XCTAssertTrue(S.uses(.treeForStates, kind: .characterMap))
+        XCTAssertFalse(S.uses(.treeForStates, kind: .mcc))
+        XCTAssertTrue(S.uses(.runsSeparately, kind: .consensus))
+        XCTAssertFalse(S.uses(.runsSeparately, kind: .ancestralStates))
+    }
+
+    /// Every file that is chosen to be imported is read, in the order they were chosen.
+    func testEveryTreeFileThatIsChosenIsImported() throws {
+        let treeSet = TreeSet(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [treeSet]
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("macgui-import-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let first = directory.appendingPathComponent("first.tre"), second = directory.appendingPathComponent("second.tre")
+        try "#NEXUS\nbegin trees;\n   tree one = ((A:1,B:1):1,C:1,D:1);\n   tree two = ((A:1,C:1):1,B:1,D:1);\nend;\n".write(to: first, atomically: true, encoding: .utf8)
+        try "#NEXUS\nbegin trees;\n   tree three = ((A:1,D:1):1,B:1,C:1);\nend;\n".write(to: second, atomically: true, encoding: .utf8)
+        let done = expectation(description: "the files are read")
+        treeSet.runBackgroundImportTask(urls: [first, second]) { done.fulfill() }
+        wait(for: [done], timeout: 30)
+        XCTAssertEqual(treeSet.trees.count, 3, "two trees of the first file and one of the second")
+    }
+
     /// The Tree Set has a burn-in, like the Number Set: the first part of each
     /// run is kept and marked, but not passed on to a Tree Set Summary.
     func testTheTreeSetHasABurnin() throws {

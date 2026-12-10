@@ -2444,8 +2444,7 @@ class CompareTrees: Connectable {
 
     static func trees(of source: Connectable) -> [Tree] {
         if let summary = source as? TreeSetSummary {
-            if summary.givenTree == nil { summary.makeGivenTree() }
-            return summary.givenTree.map { [$0] } ?? []
+            return summary.currentGivenTree().map { [$0] } ?? []
         }
         return (source as? DataTool)?.trees ?? []
     }

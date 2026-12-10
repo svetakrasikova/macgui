@@ -64,8 +64,7 @@ class RootTool: DataTool {
         switch source {
         case let summary as TreeSetSummary:
             // (RevBayes makes some of these trees: it is not asked while it is running a chain)
-            if summary.givenTree == nil, AnalysisRunner.runningAnalysis == nil { summary.makeGivenTree() }
-            return summary.givenTree.map { [$0] } ?? []
+            return summary.currentGivenTree().map { [$0] } ?? []
         case let set as TreeSet:
             return set.summarizedTrees
         case let tool as DataTool:

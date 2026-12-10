@@ -513,26 +513,33 @@ class TreeSet: DataTool {
 //    }
 //
     func runBackgroundImportTask(url: URL) {
-        
-        var successfullyReadData = true
+        runBackgroundImportTask(urls: [url])
+    }
+
+    /// Read the trees of each file, one file after another, and add them to the tool in the
+    /// order of the files. A file that cannot be read is named; the others are still taken.
+    func runBackgroundImportTask(urls: [URL], finished: (() -> Void)? = nil) {
         DispatchQueue.global(qos: .background).async {
             [unowned self] in
-            do {
-                let readTrees = try readTreeDataTask(url)
-                
-                if !readTrees.isEmpty {
-                    DispatchQueue.main.async {
-                        importTreesFrom(url, trees: readTrees, overwrite: false)
-                    }
+            var read: [(url: URL, trees: [Tree])] = []
+            var failed: [String] = []
+            for url in urls {
+                do {
+                    let trees = try readTreeDataTask(url)
+                    if !trees.isEmpty { read.append((url, trees)) }
+                } catch {
+                    failed.append(url.lastPathComponent)
                 }
-            } catch {
-                successfullyReadData = false
             }
             DispatchQueue.main.async {
+                for file in read { importTreesFrom(file.url, trees: file.trees, overwrite: false) }
                 delegate?.endProgressIndicator()
-                if !successfullyReadData {
-                    runReadDataAlert(informativeText: "No trees could be imported. An error occurred while parsing the file(s).")
+                if !failed.isEmpty {
+                    let text = read.isEmpty ? "No trees could be imported. An error occurred while parsing the file(s)."
+                        : "No trees could be imported from \(failed.joined(separator: ", ")). An error occurred while parsing \(failed.count == 1 ? "the file" : "the files")."
+                    runReadDataAlert(informativeText: text)
                 }
+                finished?()
             }
         }
     }
