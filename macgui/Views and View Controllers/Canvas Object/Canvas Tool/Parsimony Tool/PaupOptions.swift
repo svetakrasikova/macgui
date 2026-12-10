@@ -1206,15 +1206,84 @@ struct PaupLikelihoodSetting {
         return String(format: "%g", left.rounded() / 1e6)
     }
 
+    /// The numbers a setting may be given: not below `lowest` (or, with `above`, more than it),
+    /// and less than `below` where there is one. A setting that is not here takes any number.
+    static let ranges: [String: (lowest: Double, above: Bool, below: Double?)] = [
+        "tratio": (0, true, nil), "rmatrix": (0, false, nil), "baseFreq": (0, true, 1),
+        "shape": (0, true, nil), "ncat": (1, false, nil), "pinvar": (0, false, 1), "gRateScale": (0, true, nil),
+        "initBrLen": (0, true, nil), "maxPass": (1, false, nil), "spToler": (0, true, nil), "dpToler": (0, true, nil),
+        "approxLim": (0, false, nil), "scoreDigits": (0, false, nil), "nthreads": (1, false, nil),
+        "clRescale": (0, true, nil), "useBeagle": (0, false, nil),
+    ]
+
+    /// The numbers the setting may be given, in words: "a number above 0", "a whole number that is 1 or more".
+    var rangeInWords: String? {
+        guard let range = PaupLikelihoodSetting.ranges[key] else { return nil }
+        func plain(_ value: Double) -> String { return value == value.rounded() ? String(Int(value)) : String(value) }
+        let number = isWhole ? "a whole number" : "a number"
+        if let below = range.below {
+            return range.above ? "\(number) above \(plain(range.lowest)) and less than \(plain(below))" : "\(number) from \(plain(range.lowest)) to less than \(plain(below))"
+        }
+        return range.above ? "\(number) above \(plain(range.lowest))" : "\(number) that is \(plain(range.lowest)) or more"
+    }
+
+    /// Why what is typed for the setting cannot be taken, if it cannot: it is not a number (a
+    /// whole number, where the setting is one), or it is a number the setting may not be given.
     func problem(withTyped text: String) -> String? {
         if isFree || isList { return nil }
-        let isNumber: (String) -> Bool = { self.isWhole ? Int($0) != nil : (Double($0) != nil && Double($0)!.isFinite) }
+        // (in digits: Double would also read "0x10", "inf" and "nan")
+        let pattern = isWhole ? "^-?[0-9]+$" : #"^-?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][-+]?[0-9]+)?$"#
+        func number(_ part: String) -> Double? {
+            guard part.range(of: pattern, options: .regularExpression) != nil, let value = Double(part), value.isFinite else { return nil }
+            if isWhole && Int(part) == nil { return nil }
+            return value
+        }
+        func isInRange(_ value: Double) -> Bool {
+            guard let range = PaupLikelihoodSetting.ranges[key] else { return true }
+            if range.above ? value <= range.lowest : value < range.lowest { return false }
+            return range.below.map { value < $0 } ?? true
+        }
         if !elements.isEmpty {
             let parts = text.split(separator: " ").map(String.init)
-            return parts.count == elements.count && parts.allSatisfy(isNumber) ? nil : "Enter a number in each field."
+            let values = parts.compactMap(number)
+            guard parts.count == elements.count, values.count == parts.count else { return "Enter a number in each field." }
+            if !values.allSatisfy(isInRange), let words = rangeInWords { return "Enter \(words) in each field." }
+            return nil
         }
-        if isNumber(text) { return nil }
-        return isWhole ? "Enter a whole number." : "Enter a number."
+        guard let value = number(text) else { return isWhole ? "Enter a whole number." : "Enter a number." }
+        if !isInRange(value), let words = rangeInWords { return "Enter \(words)." }
+        return nil
+    }
+
+    /// Whether the numbers typed for the setting leave nothing for the one that is not typed
+    /// (the frequency of the last base): they add up to 1 or more.
+    func leavesNoRemainder(_ text: String) -> Bool {
+        guard !remainder.isEmpty else { return false }
+        let values = text.split(separator: " ").compactMap { Double($0) }
+        return values.count == elements.count && values.reduce(0, +) > 1 - 5e-7
+    }
+}
+
+extension PaupOptions {
+
+    /// What is wrong with the numbers of the likelihood model that are typed, among the
+    /// settings that are used: for a document saved before what is typed was checked, and
+    /// for frequencies that are typed one at a time and do not yet add up to less than 1.
+    func likelihoodProblems() -> [String] {
+        guard criterion == Criteria.likelihood.rawValue else { return [] }
+        var problems: [String] = []
+        for setting in PaupLikelihoodSetting.all where likelihoodApplies(setting) && !likelihoodIsIncomplete(setting) {
+            var typed: String? = nil
+            if setting.kind == .number { typed = likelihood(setting.key) }
+            if setting.kind == .choiceOrValue, likelihood(setting.key) == PaupLikelihoodSetting.typed { typed = likelihoodTyped(setting.key) }
+            guard let text = typed else { continue }
+            if let problem = setting.problem(withTyped: text) {
+                problems.append("\(setting.label): \(problem)")
+            } else if setting.leavesNoRemainder(text) {
+                problems.append("\(setting.label): the values have to add up to less than 1.")
+            }
+        }
+        return problems
     }
 }
 

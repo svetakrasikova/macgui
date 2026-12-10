@@ -106,6 +106,9 @@ extension ToolObject {
                 if !missing.isEmpty {
                     return missing.map { "\($0.label) is set to Previous, but no PAUP* Tool before this one in the session estimates it." }
                 }
+                // (and a number of the likelihood model that PAUP* would not take)
+                let wrong = search.setsAssumptions ? search.options.likelihoodProblems() : []
+                if !wrong.isEmpty { return wrong }
             }
             // a PAUP* Tool that goes on in the session of another uses the data PAUP* has read
             if let search = self as? Parsimony, search.continuesSession {

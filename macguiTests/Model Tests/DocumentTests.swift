@@ -971,6 +971,54 @@ class DocumentTests: XCTestCase {
         XCTAssertEqual(PaupLikelihoodSetting.byKey["spToler"]!.problem(withTyped: "small"), "Enter a number.")
         XCTAssertEqual(PaupLikelihoodSetting.byKey["ncat"]!.problem(withTyped: "4.5"), "Enter a whole number.")
         XCTAssertEqual(PaupLikelihoodSetting.byKey["rmatrix"]!.problem(withTyped: "1 2 x 1 1"), "Enter a number in each field.")
+
+        // each number has its range, and is typed in digits
+        func problem(_ key: String, _ text: String) -> String? { return PaupLikelihoodSetting.byKey[key]!.problem(withTyped: text) }
+        for (key, text) in [("ncat", "1"), ("ncat", "8"), ("pinvar", "0"), ("pinvar", "0.999"), ("shape", "0.01"), ("shape", "1e2"), ("tratio", "2"),
+                            ("rmatrix", "0 1 2.5 1 1"), ("baseFreq", "0.3 0.2 0.2"), ("maxPass", "1"), ("dpToler", "1e-10"), ("approxLim", "0"),
+                            ("scoreDigits", "0"), ("nthreads", "4"), ("useBeagle", "0"), ("initBrLen", ".05"), ("gRateScale", "1")] {
+            XCTAssertNil(problem(key, text), "\(key) \(text)")
+        }
+        XCTAssertEqual(problem("ncat", "0"), "Enter a whole number that is 1 or more.")
+        XCTAssertEqual(problem("ncat", "-1"), "Enter a whole number that is 1 or more.")
+        XCTAssertEqual(problem("maxPass", "0"), "Enter a whole number that is 1 or more.")
+        XCTAssertEqual(problem("nthreads", "0"), "Enter a whole number that is 1 or more.")
+        XCTAssertEqual(problem("scoreDigits", "-2"), "Enter a whole number that is 0 or more.")
+        XCTAssertEqual(problem("pinvar", "1.5"), "Enter a number from 0 to less than 1.")
+        XCTAssertEqual(problem("pinvar", "1"), "Enter a number from 0 to less than 1.")
+        XCTAssertEqual(problem("pinvar", "-0.1"), "Enter a number from 0 to less than 1.")
+        XCTAssertEqual(problem("shape", "0"), "Enter a number above 0.")
+        XCTAssertEqual(problem("shape", "-1"), "Enter a number above 0.")
+        XCTAssertEqual(problem("tratio", "0"), "Enter a number above 0.")
+        XCTAssertEqual(problem("spToler", "0"), "Enter a number above 0.")
+        XCTAssertEqual(problem("rmatrix", "1 -2 1 1 1"), "Enter a number that is 0 or more in each field.")
+        XCTAssertEqual(problem("baseFreq", "0.3 0 0.2"), "Enter a number above 0 and less than 1 in each field.")
+        XCTAssertEqual(problem("baseFreq", "0.3 1.2 0.2"), "Enter a number above 0 and less than 1 in each field.")
+        XCTAssertEqual(problem("shape", "0x10"), "Enter a number.")
+        XCTAssertEqual(problem("shape", "inf"), "Enter a number.")
+        XCTAssertEqual(problem("shape", "nan"), "Enter a number.")
+        XCTAssertEqual(problem("ncat", "99999999999999999999"), "Enter a whole number.")
+        // every setting starts from a value it takes
+        for setting in PaupLikelihoodSetting.all where PaupLikelihoodSetting.ranges[setting.key] != nil {
+            XCTAssertNil(setting.problem(withTyped: setting.kind == .number ? setting.factory : setting.factoryTyped), setting.key)
+        }
+        XCTAssertEqual(Set(PaupLikelihoodSetting.ranges.keys).subtracting(PaupLikelihoodSetting.all.map { $0.key }), [])
+        // frequencies are typed one at a time, so that they may add up to 1 or more for a while:
+        // that is said in the window, and before a run; so is a number of an older document
+        let frequencies = PaupLikelihoodSetting.byKey["baseFreq"]!
+        XCTAssertTrue(frequencies.leavesNoRemainder("0.5 0.25 0.25"))
+        XCTAssertTrue(frequencies.leavesNoRemainder("0.5 0.4 0.25"))
+        XCTAssertFalse(frequencies.leavesNoRemainder("0.5 0.2 0.2"))
+        let checkedOptions = PaupOptions()
+        checkedOptions.criterion = PaupOptions.Criteria.likelihood.rawValue
+        XCTAssertEqual(checkedOptions.likelihoodProblems(), [])
+        checkedOptions.setLikelihood("baseFreq", to: PaupLikelihoodSetting.typed)
+        checkedOptions.setLikelihoodTyped("baseFreq", to: "0.5 0.25 0.25")
+        checkedOptions.setLikelihood("rates", to: "gamma")
+        checkedOptions.setLikelihood("ncat", to: "0")
+        XCTAssertEqual(Set(checkedOptions.likelihoodProblems()), ["Base frequencies: the values have to add up to less than 1.", "Rate categories: Enter a whole number that is 1 or more."])
+        checkedOptions.criterion = PaupOptions.Criteria.parsimony.rawValue
+        XCTAssertEqual(checkedOptions.likelihoodProblems(), [], "the settings are not used")
     }
 
     /// Every setting of the likelihood, distance and parsimony criteria says what it is for
@@ -1154,7 +1202,7 @@ class DocumentTests: XCTestCase {
         ofC.stringValue = "0.6"
         controller.fieldChanged(ofC)
         XCTAssertEqual(last.stringValue, "-0.1")
-        XCTAssertEqual(try row("baseFreq").note.stringValue, "The values add up to more than 1.")
+        XCTAssertEqual(try row("baseFreq").note.stringValue, "The values have to add up to less than 1.")
         ofC.stringValue = "0.25"
         controller.fieldChanged(ofC)
         XCTAssertTrue(try row("baseFreq").note.isHidden)

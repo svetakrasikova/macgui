@@ -424,8 +424,8 @@ class PaupLikelihoodOptionsViewController: NSViewController, NSTableViewDataSour
             } else if !applies {
                 row.note.stringValue = setting.usedWhen
                 row.note.textColor = .tertiaryLabelColor
-            } else if showsTyped(setting, value: value), (Double(row.remainderField?.stringValue ?? "") ?? 0) < 0 {
-                row.note.stringValue = "The values add up to more than 1."
+            } else if showsTyped(setting, value: value), setting.leavesNoRemainder(options.likelihoodTyped(setting.key)) {
+                row.note.stringValue = "The values have to add up to less than 1."
                 row.note.textColor = .systemRed
             } else if options.likelihoodIsIncomplete(setting) {
                 row.note.stringValue = "Enter the values, with a space between them."
