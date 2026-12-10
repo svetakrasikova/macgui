@@ -160,6 +160,18 @@ class Parsimony: DataTool, ResolveStateOnExecution {
         NotificationCenter.default.post(name: .didUpdateDocument, object: self)
     }
 
+    /// Why the tool cannot work on its distances: they are ratios of transitions to
+    /// transversions, which PAUP* shows and saves, and does not make or judge a tree by.
+    var ratioProblem: String? {
+        let usesDistances = task == .neighborJoining || takesDistances
+            || ((task == .search || task == .evaluate) && (criterion ?? options.criterion) == PaupOptions.Criteria.distance.rawValue)
+            || (task == nil && options.criterion == PaupOptions.Criteria.distance.rawValue)
+        guard usesDistances else { return nil }
+        let measure = task == nil ? options : distanceMatrixTool?.options
+        guard measure?.distancesAreRatios == true else { return nil }
+        return "The distances are ratios of transitions to transversions (Substitutions is set to tratio), and PAUP* does not make or judge a tree by those. Choose another setting for Substitutions\(task == nil ? "" : " in the Distance Matrix tool")."
+    }
+
     /// Put the settings of the search back to those of a new tool. What the tool does stays:
     /// a Neighbor Joining or Evaluate Trees tool is not made into a search.
     func resetSearchSettings() {

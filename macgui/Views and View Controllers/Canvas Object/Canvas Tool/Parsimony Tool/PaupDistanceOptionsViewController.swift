@@ -24,8 +24,32 @@ class PaupDistanceOptionsViewController: NSViewController {
     var BoxHeightConstraint = NSLayoutConstraint()
     
     var isDistanceWithoutShape: Bool {
-        return options?.dsDistance == PaupOptions.DSDistance.abs.rawValue ||
-        options?.dsDistance == PaupOptions.DSDistance.P.rawValue || options?.dsDistance == PaupOptions.DSDistance.logDet.rawValue
+        return options?.distanceAllowsGamma == false
+    }
+
+    /// The menu of a setting of the distances, found by the setting it is bound to.
+    func popUp(of setting: String) -> NSPopUpButton? {
+        func find(in view: NSView) -> NSPopUpButton? {
+            if let button = view as? NSPopUpButton, PaupDistanceOptionsViewController.settingName(of: button) == setting { return button }
+            return view.subviews.lazy.compactMap { find(in: $0) }.first
+        }
+        return isViewLoaded ? find(in: view) : nil
+    }
+
+    /// The menus of the rates and of the substitutions can be changed only with a distance
+    /// that takes more than one of their choices. With another distance PAUP* is told equal
+    /// rates and all substitutions, and the menus show that.
+    func enableByDistance() {
+        guard let options = options else { return }
+        if let rates = popUp(of: "dsRates") {
+            rates.isEnabled = options.distanceAllowsGamma
+            if !options.distanceAllowsGamma { rates.selectItem(at: PaupOptions.DSRates.equal.rawValue) } else { rates.selectItem(at: options.dsRates) }
+        }
+        if let substitutions = popUp(of: "dsSubst") {
+            substitutions.isEnabled = options.distanceSeparatesSubstitutions
+            if !options.distanceSeparatesSubstitutions { substitutions.selectItem(at: PaupOptions.DSSubst.all.rawValue) } else { substitutions.selectItem(at: options.dsSubst) }
+        }
+        setRates(options.dsRates)
     }
     
     var isRemoveFreqEqual: Bool {
@@ -58,7 +82,7 @@ class PaupDistanceOptionsViewController: NSViewController {
     override func viewDidAppear() {
         super.viewDidAppear()
         if let options = self.options {
-            setRates(options.dsRates)
+            enableByDistance()
             setPinvar(isPinvarNone: options.typed("dsPinvar") == PaupOptions.DSPinvar.none.rawValue)
         }
         enableSettingsOfThePart()
@@ -138,13 +162,9 @@ class PaupDistanceOptionsViewController: NSViewController {
     }
 
     @IBAction func selectDistance(_ sender: NSPopUpButton) {
-        let isGammaRates = options?.dsRates == PaupOptions.DSRates.gamma.rawValue
-        switch sender.indexOfSelectedItem {
-        case PaupOptions.DSDistance.P.rawValue: toggleShape(hide: isGammaRates)
-        case PaupOptions.DSDistance.abs.rawValue: toggleShape(hide: isGammaRates)
-        case PaupOptions.DSDistance.logDet.rawValue: toggleShape(hide: isGammaRates)
-        default: toggleShape(hide: false)
-        }
+        // (the binding has set the distance, or sets it now)
+        options?.dsDistance = sender.indexOfSelectedItem
+        enableByDistance()
     }
     
    

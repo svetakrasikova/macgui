@@ -1486,6 +1486,79 @@ class ReadTreeTests: XCTestCase {
         for index in costs { XCTAssertTrue(lines[index + 2].contains("NSValidatesImmediately"), lines[index]) }
     }
 
+    /// PAUP* stops at some settings together. They are not sent, or the run says why before it starts.
+    func testSettingsPaupWouldStopAtAreNotSent() throws {
+        // rates of a gamma distribution, and the transitions alone: only with the distances that take them
+        let options = PaupOptions()
+        options.dsRates = PaupOptions.DSRates.gamma.rawValue
+        options.dsSubst = PaupOptions.DSSubst.ti.rawValue
+        for distance in [PaupOptions.DSDistance.P, .abs, .total, .mean, .logDet] {
+            options.dsDistance = distance.rawValue
+            XCTAssertFalse(options.distanceAllowsGamma, "\(distance)")
+            XCTAssertTrue(options.dsetString(part: .measure).contains("rates=equal"), options.dsetString(part: .measure))
+            XCTAssertFalse(options.dsetString(part: .measure).contains("shape="), options.dsetString(part: .measure))
+        }
+        for distance in [PaupOptions.DSDistance.total, .mean, .TajNei, .logDet] {
+            options.dsDistance = distance.rawValue
+            XCTAssertFalse(options.distanceSeparatesSubstitutions, "\(distance)")
+            XCTAssertTrue(options.dsetString(part: .measure).contains("subst=all"), options.dsetString(part: .measure))
+        }
+        for distance in [PaupOptions.DSDistance.JC, .F81, .K2P, .F84, .HKY85, .K3P, .TamNei, .GTR] {
+            options.dsDistance = distance.rawValue
+            XCTAssertTrue(options.dsetString(part: .measure).contains("rates=gamma shape="), "\(distance)")
+            XCTAssertTrue(options.dsetString(part: .measure).contains("subst=ti"), "\(distance)")
+        }
+        options.dsDistance = PaupOptions.DSDistance.P.rawValue
+        XCTAssertTrue(options.dsetString(part: .measure).contains("subst=ti"), "P distances can count the transitions")
+        options.dsDistance = PaupOptions.DSDistance.TajNei.rawValue
+        XCTAssertTrue(options.dsetString(part: .measure).contains("rates=gamma"))
+
+        // ratios of transitions to transversions: PAUP* saves them, and makes no tree by them
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let distances = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .distanceMatrix)
+        let joining = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .neighborJoining)
+        analysis.tools = [distances, joining]
+        analysis.arrows.append(try XCTUnwrap(Connection(to: joining, from: distances, type: .paupDistances)))
+        distances.options.dsDistance = PaupOptions.DSDistance.K2P.rawValue
+        XCTAssertNil(joining.ratioProblem)
+        distances.options.dsSubst = PaupOptions.DSSubst.tratio.rawValue
+        XCTAssertTrue(distances.options.distancesAreRatios)
+        XCTAssertNil(distances.ratioProblem, "a Distance Matrix tool by itself shows the ratios")
+        XCTAssertTrue(try XCTUnwrap(joining.ratioProblem).contains("Choose another setting for Substitutions in the Distance Matrix tool."))
+        XCTAssertTrue(joining.unresolvedReasons.contains { $0.contains("ratios of transitions to transversions") }, "\(joining.unresolvedReasons)")
+        distances.options.dsDistance = PaupOptions.DSDistance.logDet.rawValue
+        XCTAssertNil(joining.ratioProblem, "with a distance that has no ratios PAUP* is told all substitutions")
+
+        // the likelihood model: a partition that is taken away is none; empty rate classes are not sent
+        let first = PaupOptions(), second = PaupOptions()
+        first.criterion = PaupOptions.Criteria.likelihood.rawValue
+        second.criterion = PaupOptions.Criteria.likelihood.rawValue
+        first.setLikelihood("mpartition", to: "genes")
+        XCTAssertTrue(first.lsetString().contains("mpartition=genes"), first.lsetString())
+        XCTAssertEqual(second.lsetString(after: [first]), "lset mpartition=none;")
+        XCTAssertEqual(second.lsetString(), "")
+        first.setLikelihood("mpartition", to: "")
+        first.setLikelihood("genRclass", to: "ab")
+        XCTAssertTrue(first.lsetString().contains("genRclass=(ab)"), first.lsetString())
+        XCTAssertFalse(second.lsetString(after: [first]).contains("genRclass"), second.lsetString(after: [first]))
+        first.setLikelihood("genRclass", to: "  ")
+        XCTAssertFalse(first.lsetString().contains("genRclass"), first.lsetString())
+
+        // site-specific rates need the name of their partition
+        let rates = PaupOptions()
+        rates.criterion = PaupOptions.Criteria.likelihood.rawValue
+        rates.setLikelihood("rates", to: "siteSpec")
+        rates.setLikelihood("siteRates", to: "partition")
+        XCTAssertEqual(rates.likelihoodProblems(), ["Site-specific rates from: type the name of the character partition, as it is defined in the data file."])
+        rates.setLikelihoodTyped("siteRates", to: "codons")
+        XCTAssertEqual(rates.likelihoodProblems(), [])
+        XCTAssertTrue(rates.lsetString().contains("siteRates=partition:codons"), rates.lsetString())
+        rates.setLikelihood("siteRates", to: "none")
+        rates.setLikelihoodTyped("siteRates", to: "")
+        XCTAssertEqual(rates.likelihoodProblems(), [])
+    }
+
     /// The settings of the distance criterion are kept with the document, the menu that
     /// collapses branches says what PAUP* is told, and Reset leaves the task of a tool.
     func testTheDistanceSettingsAreKeptAndResetLeavesTheTask() throws {

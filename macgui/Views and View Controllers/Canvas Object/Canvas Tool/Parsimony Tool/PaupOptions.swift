@@ -478,6 +478,32 @@ class PaupOptions: NSObject, NSCoding {
         }
     }
 
+    // What PAUP* takes with each distance (found by asking PAUP*): it stops at rates that follow
+    // a gamma distribution with the distances that are not corrected, and at a count of the
+    // transitions or the transversions alone with the distances that do not tell them apart.
+
+    /// Whether the rates can follow a gamma distribution with the distance that is chosen.
+    var distanceAllowsGamma: Bool {
+        let without: [DSDistance] = [.total, .mean, .abs, .P, .logDet, .Upholt, .NeiLiSite, .NeiLiFrag]
+        return !without.map { $0.rawValue }.contains(dsDistance)
+    }
+
+    /// Whether the transitions and the transversions can be counted apart with the distance.
+    var distanceSeparatesSubstitutions: Bool {
+        let without: [DSDistance] = [.total, .mean, .TajNei, .logDet, .Upholt, .NeiLiSite, .NeiLiFrag]
+        return !without.map { $0.rawValue }.contains(dsDistance)
+    }
+
+    /// The rates PAUP* is told: equal where the distance takes no others.
+    var ratesInEffect: Int { return distanceAllowsGamma ? dsRates : DSRates.equal.rawValue }
+
+    /// The substitutions PAUP* is told to count: all of them where the distance takes no others.
+    var substitutionsInEffect: Int { return distanceSeparatesSubstitutions ? dsSubst : DSSubst.all.rawValue }
+
+    /// Whether the distances are ratios of transitions to transversions. PAUP* shows and saves
+    /// them, and does not make or judge a tree by them.
+    var distancesAreRatios: Bool { return substitutionsInEffect == DSSubst.tratio.rawValue }
+
     func dsetString() -> String { return dsetString(part: .all) }
 
     func dsetString(part: DistancePart) -> String {
@@ -485,8 +511,8 @@ class PaupOptions: NSObject, NSCoding {
         var str : String = "dset"
         if part != .tree {
         str += " distance=\(String(describing: DSDistance(rawValue: dsDistance)!))"
-        str += " rates=\(String(describing: DSRates(rawValue: dsRates)!))"
-        if dsRates == DSRates.gamma.rawValue {
+        str += " rates=\(String(describing: DSRates(rawValue: ratesInEffect)!))"
+        if ratesInEffect == DSRates.gamma.rawValue {
             str += " shape=\(String(describing: dsShape))"
         }
         if typed("dsPinvar") != DSPinvar.none.rawValue {
@@ -503,7 +529,7 @@ class PaupOptions: NSObject, NSCoding {
         }
         }
         if part != .tree {
-        str += " subst=\(String(describing: DSSubst(rawValue: dsSubst)!))"
+        str += " subst=\(String(describing: DSSubst(rawValue: substitutionsInEffect)!))"
         str += " missDist=\(String(describing: DSMissDist(rawValue: dsMissDist)!))"
         }
         if part != .measure {
@@ -662,7 +688,7 @@ class PaupOptions: NSObject, NSCoding {
     func distanceSummary() -> [String] {
         var options: [String] = []
         options.append("Distance: \(String(describing: DSDistance(rawValue: dsDistance)!))")
-        options.append("Rates: \(String(describing: DSRates(rawValue: dsRates)!))")
+        options.append("Rates: \(String(describing: DSRates(rawValue: ratesInEffect)!))")
         if dsRates == DSRates.gamma.rawValue {
             options.append("Shape: \(String(describing: dsShape))")
         }
@@ -677,7 +703,7 @@ class PaupOptions: NSObject, NSCoding {
             options.append("Power: \(String(describing: dsPower))")
         }
         
-        options.append("Subst: \(String(describing: DSSubst(rawValue: dsSubst)!))")
+        options.append("Subst: \(String(describing: DSSubst(rawValue: substitutionsInEffect)!))")
         options.append("MissDist: \(String(describing: DSMissDist(rawValue: dsMissDist)!))")
         options.append("NegBrLen: \(String(describing: DSNegBrLen(rawValue: dsNegBrLen)!))")
         options.append("DCollapse: \(String(describing: DSDCollapse(rawValue: dsDCollapse)!))")
@@ -1279,7 +1305,7 @@ extension PaupOptions {
                 problems.append("\(setting.label): the values have to add up to less than 1.")
             }
         }
-        return problems
+        return problems + likelihoodNamesMissing()
     }
 }
 
@@ -1337,7 +1363,29 @@ extension PaupOptions {
         case .choiceOrName where setting.named.contains(value) && !typed.isEmpty:
             return "\(value):\(typed)"
         default:
+            // (a model partition that is taken away again: PAUP* knows no partition as none)
+            if setting.key == "mpartition" && value.trimmingCharacters(in: .whitespaces).isEmpty { return "none" }
             return setting.isParenthesized ? "(\(value))" : value
+        }
+    }
+
+    /// Whether a setting that is typed has nothing in it that PAUP* could read, and PAUP* has no
+    /// word for nothing there: empty rate classes. It is then not told, as PAUP* would stop at it.
+    func likelihoodIsBlank(_ setting: PaupLikelihoodSetting) -> Bool {
+        guard setting.kind == .text, setting.key != "mpartition" else { return false }
+        return likelihood(setting.key).trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    /// The settings that need a name that has not been typed: site-specific rates from a
+    /// character partition or a rate set. PAUP* stops at them.
+    func likelihoodNamesMissing() -> [String] {
+        guard criterion == Criteria.likelihood.rawValue else { return [] }
+        return PaupLikelihoodSetting.all.filter { setting in
+            likelihoodApplies(setting) && setting.kind == .choiceOrName && setting.named.contains(likelihood(setting.key))
+                && likelihoodTyped(setting.key).trimmingCharacters(in: .whitespaces).isEmpty
+        }.map { setting in
+            let choice = setting.choices.first { $0.value == likelihood(setting.key) }?.title ?? likelihood(setting.key)
+            return "\(setting.label): type the name of the \(choice.lowercased()), as it is defined in the data file."
         }
     }
 
@@ -1363,7 +1411,7 @@ extension PaupOptions {
     func likelihoodTold(after earlier: [PaupOptions]) -> [PaupLikelihoodSetting] {
         let before = earlier.filter { $0.criterion == Criteria.likelihood.rawValue }
         return PaupLikelihoodSetting.all.filter { setting in
-            guard likelihoodApplies(setting), !likelihoodIsIncomplete(setting) else { return false }
+            guard likelihoodApplies(setting), !likelihoodIsIncomplete(setting), !likelihoodIsBlank(setting) else { return false }
             return likelihoodIsChanged(setting) || before.contains { $0.likelihoodIsChanged(setting) }
         }
     }

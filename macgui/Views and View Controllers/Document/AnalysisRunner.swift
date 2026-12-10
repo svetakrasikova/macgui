@@ -109,6 +109,7 @@ extension ToolObject {
                 // (and a number of the likelihood model that PAUP* would not take)
                 let wrong = search.setsAssumptions ? search.options.likelihoodProblems() : []
                 if !wrong.isEmpty { return wrong }
+                if let ratios = search.ratioProblem { return [ratios] }
             }
             // a PAUP* Tool that goes on in the session of another uses the data PAUP* has read
             if let search = self as? Parsimony, search.continuesSession {
