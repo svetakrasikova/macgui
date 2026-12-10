@@ -53,15 +53,15 @@ class PaupParsimonyOptionsViewController: NSViewController {
         
     }
 
-    // A step matrix is used with DNA data only: its rows and columns are the four bases. While
-    // the tool has no DNA data (other data, or none connected yet) the menu cannot be changed,
-    // the costs are not shown, and the label says why.
+    // A step matrix is used with DNA or RNA data only: its rows and columns are the four bases.
+    // While the tool has no such data (other data, or none connected yet) the menu cannot be
+    // changed, the costs are not shown, and the label says why.
 
     /// Whether a step matrix can be used. Set from the data of the tool when the page is shown.
-    private(set) var dataIsDNA = true
+    private(set) var dataHasFourBases = true
 
     static let stepMatrixLabel = "Allow for step matrix:"
-    static let stepMatrixLabelWithoutDNA = "Step matrix (DNA data only):"
+    static let stepMatrixLabelWithoutBases = "Step matrix (DNA or RNA data only):"
 
     /// The menu that turns the step matrix on and off.
     var stepMatrixPopUp: NSPopUpButton? {
@@ -77,24 +77,34 @@ class PaupParsimonyOptionsViewController: NSViewController {
         return stepMatrixPopUp?.superview?.subviews.compactMap { $0 as? NSTextField }.first
     }
 
-    private func hidesGrid(_ options: PaupOptions) -> Bool {
-        return !dataIsDNA || options.psStepMatrix == PaupOptions.PSStepMatrix.no.rawValue
+    /// The labels of the fourth base, at the head of its row and of its column: T, or U for RNA.
+    var fourthBaseLabels: [NSTextField] {
+        guard isViewLoaded else { return [] }
+        return StepMatrixGrid.subviews.compactMap { $0 as? NSTextField }.filter { !$0.isEditable && ["T", "U"].contains($0.stringValue) }
     }
 
-    /// Set the menu and its label by the data of the tool. (`isDNA` is given by a test; in the
-    /// window it is asked of the tool. A page that is in no window of a tool is left as it is.)
-    func showWhetherAStepMatrixCanBeUsed(isDNA: Bool? = nil) {
-        guard let isDNA = isDNA ?? paupToolOfWindow?.dataIsDNA else { return }
-        dataIsDNA = isDNA
-        stepMatrixPopUp?.isEnabled = isDNA
-        stepMatrixLabel?.stringValue = isDNA ? PaupParsimonyOptionsViewController.stepMatrixLabel : PaupParsimonyOptionsViewController.stepMatrixLabelWithoutDNA
+    private func hidesGrid(_ options: PaupOptions) -> Bool {
+        return !dataHasFourBases || options.psStepMatrix == PaupOptions.PSStepMatrix.no.rawValue
+    }
+
+    /// Set the menu, its label and the names of the bases by the data of the tool. (`hasBases`
+    /// and `isRNA` are given by a test; in the window they are asked of the tool. A page that
+    /// is in no window of a tool is left as it is.)
+    func showWhetherAStepMatrixCanBeUsed(hasBases: Bool? = nil, isRNA: Bool? = nil) {
+        let tool = paupToolOfWindow
+        guard let hasBases = hasBases ?? tool?.dataHasFourBases else { return }
+        dataHasFourBases = hasBases
+        stepMatrixPopUp?.isEnabled = hasBases
+        stepMatrixLabel?.stringValue = hasBases ? PaupParsimonyOptionsViewController.stepMatrixLabel : PaupParsimonyOptionsViewController.stepMatrixLabelWithoutBases
+        let fourth = (isRNA ?? tool?.dataIsRNA ?? false) ? "U" : "T"
+        for label in fourthBaseLabels { label.stringValue = fourth }
         if let options = options { toggleGrid(hide: hidesGrid(options)) }
     }
-    
+
     @IBAction func stepMatrixToggle(_ sender: NSPopUpButton) {
         switch sender.indexOfSelectedItem {
         case 0: toggleGrid(hide: true)
-        case 1: toggleGrid(hide: !dataIsDNA)
+        case 1: toggleGrid(hide: !dataHasFourBases)
         default: break
         }
     }

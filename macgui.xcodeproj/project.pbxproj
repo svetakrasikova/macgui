@@ -45,7 +45,6 @@
 		144031CF261CCD86007D7BB7 /* FunctionController.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 144031CE261CCD86007D7BB7 /* FunctionController.storyboard */; };
 		144031D3261CCE22007D7BB7 /* ModelConstantController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 144031D2261CCE22007D7BB7 /* ModelConstantController.swift */; };
 		144031D8261CCEDE007D7BB7 /* ModelPaletteItemController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 144031D6261CCEDE007D7BB7 /* ModelPaletteItemController.swift */; };
-		144031E7261E62B5007D7BB7 /* OnlyNumbersFormatter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 144031E6261E62B5007D7BB7 /* OnlyNumbersFormatter.swift */; };
 		144031ED261F7AE0007D7BB7 /* ReadNumbers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 144031EC261F7AE0007D7BB7 /* ReadNumbers.swift */; };
 		144031F2261FC2B3007D7BB7 /* ResizableCanvasObjectView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 144031F1261FC2B3007D7BB7 /* ResizableCanvasObjectView.swift */; };
 		144031F6261FD0A7007D7BB7 /* CanvasLoopViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 144031F5261FD0A7007D7BB7 /* CanvasLoopViewController.swift */; };
@@ -291,7 +290,6 @@
 		144031CE261CCD86007D7BB7 /* FunctionController.storyboard */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; path = FunctionController.storyboard; sourceTree = "<group>"; };
 		144031D2261CCE22007D7BB7 /* ModelConstantController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelConstantController.swift; sourceTree = "<group>"; };
 		144031D6261CCEDE007D7BB7 /* ModelPaletteItemController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelPaletteItemController.swift; sourceTree = "<group>"; };
-		144031E6261E62B5007D7BB7 /* OnlyNumbersFormatter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OnlyNumbersFormatter.swift; path = macgui/Extensions/OnlyNumbersFormatter.swift; sourceTree = SOURCE_ROOT; };
 		144031EC261F7AE0007D7BB7 /* ReadNumbers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadNumbers.swift; sourceTree = "<group>"; };
 		144031F1261FC2B3007D7BB7 /* ResizableCanvasObjectView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResizableCanvasObjectView.swift; sourceTree = "<group>"; };
 		144031F5261FD0A7007D7BB7 /* CanvasLoopViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasLoopViewController.swift; sourceTree = "<group>"; };
@@ -660,7 +658,6 @@
 		1452356C220DF55C00A85186 /* Extensions */ = {
 			isa = PBXGroup;
 			children = (
-				144031E6261E62B5007D7BB7 /* OnlyNumbersFormatter.swift */,
 				14C618DD23DFC16C001FFFD6 /* Color.swift */,
 				145186E22428689800EA9070 /* Symbol.swift */,
 				147429DA22CBC8C300FF1963 /* Storyboards.swift */,
@@ -1432,7 +1429,6 @@
 				149F8B3323624E93003146FD /* DataMatrix.swift in Sources */,
 				1411BEE82208FE91009BEE1D /* Tool.swift in Sources */,
 				14E5857A22A6F08C00802691 /* CanvasObjectViewController.swift in Sources */,
-				144031E7261E62B5007D7BB7 /* OnlyNumbersFormatter.swift in Sources */,
 				149F8B3D23639E46003146FD /* DataTool.swift in Sources */,
 				14E22D51264DF8720090B860 /* ReadNumbersNavigatorViewController.swift in Sources */,
 				1471746B2668122400D921E6 /* Plate.swift in Sources */,

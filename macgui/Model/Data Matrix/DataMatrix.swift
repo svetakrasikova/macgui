@@ -19,6 +19,9 @@ enum DataType: String, Codable, CaseIterable {
     /// Counts (chromosome numbers, numbered areas): whole numbers from 0, read from a table.
     case NaturalNumbers = "NaturalNumbers"
     case Unknown = "Unknown"
+
+    /// Whether the states are the four bases: DNA or RNA. (A step matrix of parsimony is for such data.)
+    var hasFourBases: Bool { return self == .DNA || self == .RNA }
 }
 
 enum MatrixDataType: String {

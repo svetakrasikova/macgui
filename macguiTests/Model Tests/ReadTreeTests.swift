@@ -1487,24 +1487,24 @@ class ReadTreeTests: XCTestCase {
     }
 
     /// A step matrix of parsimony is given to PAUP* in the commands of the session, for DNA
-    /// data only; the menu of the window cannot be changed while the data is not DNA.
-    func testAStepMatrixIsUsedWithDNAData() throws {
+    /// or RNA data only; the menu of the window cannot be changed while the data is neither.
+    func testAStepMatrixIsUsedWithDNAOrRNAData() throws {
         let analysis = Analysis()
         keptAnalyses.append(analysis)
         let data = ReadData(frameOnCanvas: frame, analysis: analysis)
         let first = Parsimony.combined(frameOnCanvas: frame, analysis: analysis)
         let second = Parsimony.combined(frameOnCanvas: frame, analysis: analysis)
         analysis.tools = [data, first, second]
-        XCTAssertFalse(first.dataIsDNA, "no data is connected yet")
+        XCTAssertFalse(first.dataHasFourBases, "no data is connected yet")
         data.alignedDataMatrices = try data.readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
         analysis.arrows.append(try XCTUnwrap(Connection(to: first, from: data, type: .alignedData)))
         analysis.arrows.append(try XCTUnwrap(Connection(to: second, from: first, type: .paupSession)))
-        XCTAssertTrue(first.dataIsDNA, "the data of the tool before it, before it is passed on")
+        XCTAssertTrue(first.dataHasFourBases, "the data of the tool before it, before it is passed on")
         first.alignedDataMatrices = data.alignedDataMatrices
         let matrix = try XCTUnwrap(first.alignedDataMatrices.first)
         XCTAssertEqual(matrix.dataType, .DNA)
-        XCTAssertTrue(first.dataIsDNA)
-        XCTAssertTrue(second.dataIsDNA, "a tool that goes on in the session works on the same data")
+        XCTAssertTrue(first.dataHasFourBases)
+        XCTAssertTrue(second.dataHasFourBases, "a tool that goes on in the session works on the same data")
         func script() -> String { return RunPaup().script(dataMatrix: matrix, steps: first.session.map { $0.step }) }
         func lines() -> [String] { return script().components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) } }
 
@@ -1541,9 +1541,18 @@ class ReadTreeTests: XCTestCase {
         XCTAssertFalse(script().contains("usertype"), script())
         first.options.criterion = PaupOptions.Criteria.parsimony.rawValue
 
-        // data that is not DNA: PAUP* is not given the matrix
+        // RNA data: the fourth base is u, which is what PAUP* knows it by
+        matrix.dataType = .RNA
+        XCTAssertTrue(first.dataHasFourBases)
+        XCTAssertTrue(first.dataIsRNA)
+        XCTAssertTrue(lines().contains("usertype macgui stepmatrix=4 a c g u 0 2 1 2.5 2 0 2.5 1 1 2.5 0 2 2.5 1 2 0; ctype macgui:all;"), script())
+        XCTAssertFalse(script().contains("a c g t"), script())
+        matrix.dataType = .DNA
+        XCTAssertFalse(first.dataIsRNA)
+
+        // data that is neither: PAUP* is not given the matrix
         matrix.dataType = .Protein
-        XCTAssertFalse(first.dataIsDNA)
+        XCTAssertFalse(first.dataHasFourBases)
         XCTAssertFalse(script().contains("usertype"), script())
         XCTAssertFalse(script().contains("ctype"), script())
         matrix.dataType = .DNA
@@ -1556,14 +1565,18 @@ class ReadTreeTests: XCTestCase {
         let popUp = try XCTUnwrap(page.stepMatrixPopUp)
         let label = try XCTUnwrap(page.stepMatrixLabel)
         XCTAssertEqual(label.stringValue, "Allow for step matrix:")
-        page.showWhetherAStepMatrixCanBeUsed(isDNA: true)
+        page.showWhetherAStepMatrixCanBeUsed(hasBases: true, isRNA: false)
         XCTAssertTrue(popUp.isEnabled)
         XCTAssertFalse(page.StepMatrixGrid.isHidden)
-        page.showWhetherAStepMatrixCanBeUsed(isDNA: false)
+        XCTAssertEqual(page.fourthBaseLabels.map { $0.stringValue }, ["T", "T"])
+        page.showWhetherAStepMatrixCanBeUsed(hasBases: true, isRNA: true)
+        XCTAssertEqual(page.fourthBaseLabels.map { $0.stringValue }, ["U", "U"])
+        XCTAssertTrue(popUp.isEnabled)
+        page.showWhetherAStepMatrixCanBeUsed(hasBases: false, isRNA: false)
         XCTAssertFalse(popUp.isEnabled)
         XCTAssertTrue(page.StepMatrixGrid.isHidden)
-        XCTAssertEqual(label.stringValue, "Step matrix (DNA data only):")
-        page.showWhetherAStepMatrixCanBeUsed(isDNA: true)
+        XCTAssertEqual(label.stringValue, "Step matrix (DNA or RNA data only):")
+        page.showWhetherAStepMatrixCanBeUsed(hasBases: true, isRNA: false)
         XCTAssertTrue(popUp.isEnabled)
         XCTAssertEqual(label.stringValue, "Allow for step matrix:")
         XCTAssertFalse(page.StepMatrixGrid.isHidden)

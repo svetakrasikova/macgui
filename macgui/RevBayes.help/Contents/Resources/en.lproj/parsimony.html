@@ -64,7 +64,7 @@
 <a name="parsimony-step-matrix"></a>
 <h2>The step matrix of parsimony</h2>
 <p>When the criterion is parsimony, every change between two character states costs one step. You can give the changes different costs with a step matrix. Set <b>Allow for step matrix</b> to yes, and enter the costs. A row is the base a change starts from, and a column is the base it ends at. Each cost is a number that is 0 or more. A change from a base to the same base costs 0, and you cannot change that.</p>
-<p>A step matrix is used with DNA data only, because its rows and columns are the four bases. If the data of the tool is not DNA, or no data is connected yet, you cannot change the setting, and its label says <i>Step matrix (DNA data only)</i>.</p>
+<p>A step matrix is used with DNA or RNA data only, because its rows and columns are the four bases. With RNA data the fourth base is shown as U. If the data of the tool is neither DNA nor RNA, or no data is connected yet, you cannot change the setting, and its label says <i>Step matrix (DNA or RNA data only)</i>.</p>
 <p>The costs should obey the triangle inequality: a change from one base to another should not cost more than going by way of a third base. If they do not, PAUP* adjusts the costs so that they do, and says so in its output. Press the magnifying glass on the tool that searches to read what PAUP* printed.</p>
 
 <a name="parsimony-likelihood"></a>

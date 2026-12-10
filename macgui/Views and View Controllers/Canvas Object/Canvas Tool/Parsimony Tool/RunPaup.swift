@@ -566,11 +566,11 @@ class RunPaup {
             }
             if step.setsAssumptions {
                 commands.append(options.methodsAssumptionsString(after: steps[..<index].filter { $0.setsAssumptions }.map { $0.options }, distancePart: step.distancePart))
-                // The step matrix of parsimony, for DNA data: its rows and columns are the four
+                // The step matrix of parsimony, for DNA or RNA data: its rows and columns are the four
                 // bases. A tool that sets parsimony without one takes away that of a tool before it.
                 if options.criterion == PaupOptions.Criteria.parsimony.rawValue {
-                    if options.asksForStepMatrix && dataMatrix.dataType == .DNA {
-                        commands.append(options.stepMatrixString())
+                    if options.asksForStepMatrix && dataMatrix.dataType.hasFourBases {
+                        commands.append(options.stepMatrixString(for: dataMatrix.dataType))
                         usesStepMatrix = true
                     } else if usesStepMatrix {
                         commands.append(PaupOptions.noStepMatrixString)

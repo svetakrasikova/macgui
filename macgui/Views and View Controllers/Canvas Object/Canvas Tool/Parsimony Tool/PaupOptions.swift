@@ -437,21 +437,22 @@ class PaupOptions: NSObject, NSCoding {
     static let stepMatrixName = "macgui"
 
     /// Whether the tool asks for parsimony with a step matrix. (PAUP* is given the matrix for
-    /// DNA data only: its four states are those of the rows and columns.)
+    /// DNA or RNA data only: the four bases are the states of its rows and columns.)
     var asksForStepMatrix: Bool {
         return criterion == Criteria.parsimony.rawValue && psStepMatrix != PSStepMatrix.no.rawValue
     }
 
     /// The commands that give PAUP* the step matrix and have every character changed by its
     /// costs: the cost of a change from the state of the row to the state of the column.
-    func stepMatrixString() -> String {
+    /// (PAUP* knows the fourth base of RNA data as u, and does not take t for it.)
+    func stepMatrixString(for dataType: DataType = .DNA) -> String {
         let sm = self.psStepMatrixVal
         let rows = [[sm.aa, sm.ac, sm.ag, sm.at], [sm.ca, sm.cc, sm.cg, sm.ct], [sm.ga, sm.gc, sm.gg, sm.gt], [sm.ta, sm.tc, sm.tg, sm.tt]]
         // (a cost that is not 0 or more, in a document saved before the costs were checked, is 0; no change costs nothing)
         let costs = rows.enumerated().map { row, values in
             values.enumerated().map { column, cost in row == column || !cost.isFinite || cost < 0 ? "0" : String(format: "%g", cost) }.joined(separator: " ")
         }
-        return "usertype \(PaupOptions.stepMatrixName) stepmatrix=4 a c g t " + costs.joined(separator: " ") + "; ctype \(PaupOptions.stepMatrixName):all;"
+        return "usertype \(PaupOptions.stepMatrixName) stepmatrix=4 a c g \(dataType == .RNA ? "u" : "t") " + costs.joined(separator: " ") + "; ctype \(PaupOptions.stepMatrixName):all;"
     }
 
     /// The command that has every character changed at the cost of one step again.
@@ -642,7 +643,7 @@ class PaupOptions: NSObject, NSCoding {
     
     func parsimonySummary() -> [String] {
         var options: [String] = []
-        options.append("Step matrix: \(String(describing: PSStepMatrix(rawValue: psStepMatrix)!))" + (psStepMatrix != PSStepMatrix.no.rawValue ? " (used with DNA data)" : ""))
+        options.append("Step matrix: \(String(describing: PSStepMatrix(rawValue: psStepMatrix)!))" + (psStepMatrix != PSStepMatrix.no.rawValue ? " (used with DNA or RNA data)" : ""))
         return options
     }
     
@@ -1481,7 +1482,7 @@ extension PaupOptions {
         "dsMissDist": "What is done with a distance that cannot be calculated, because two sequences are too different or share too few sites. Infer estimates it from the other distances. Ignore leaves that pair out.",
         "dsNegBrLen": "What is done with a branch whose estimated length is negative: prohibit negative lengths, allow them, set them to zero, or set them to their absolute value.",
         "dsDCollapse": "Collapse a branch whose length is zero, so that the tree has a polytomy there.",
-        "psStepMatrix": "Whether the changes between character states have different costs. With no, every change costs one step. With yes, the cost of each change is taken from the step matrix you enter. A step matrix is used with DNA data only.",
+        "psStepMatrix": "Whether the changes between character states have different costs. With no, every change costs one step. With yes, the cost of each change is taken from the step matrix you enter. A step matrix is used with DNA or RNA data only.",
         "psStepMatrixVal": "The step matrix: the cost of a change from the base of the row to the base of the column. A cost is a number that is 0 or more.",
     ]
 

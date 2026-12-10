@@ -395,11 +395,17 @@ class Parsimony: DataTool, ResolveStateOnExecution {
         return analysis.upstreamMatrix(of: head).map { [$0] } ?? []
     }
 
-    /// Whether the data PAUP* reads is DNA: a step matrix can then be used. (False while no
-    /// data is connected.)
-    var dataIsDNA: Bool {
+    /// Whether the data PAUP* reads is DNA or RNA: a step matrix can then be used. (False
+    /// while no data is connected.)
+    var dataHasFourBases: Bool {
         let matrices = sessionMatrices
-        return !matrices.isEmpty && matrices.allSatisfy { $0.dataType == .DNA }
+        return !matrices.isEmpty && matrices.allSatisfy { $0.dataType.hasFourBases }
+    }
+
+    /// Whether the data PAUP* reads is RNA: the fourth base is then U.
+    var dataIsRNA: Bool {
+        let matrices = sessionMatrices
+        return !matrices.isEmpty && matrices.allSatisfy { $0.dataType == .RNA }
     }
 
     /// The tools of the session this tool is in, in the order PAUP* does them.
