@@ -61,6 +61,12 @@
 <h2>When PAUP* stops at an error</h2>
 <p>If PAUP* stops at an error, the run stops and tells you which tool of the session it stopped at, and what PAUP* said. The tools before it keep their trees. The tools after it were not reached.</p>
 
+<a name="parsimony-step-matrix"></a>
+<h2>The step matrix of parsimony</h2>
+<p>When the criterion is parsimony, every change between two character states costs one step. You can give the changes different costs with a step matrix. Set <b>Allow for step matrix</b> to yes, and enter the costs. A row is the base a change starts from, and a column is the base it ends at. Each cost is a number that is 0 or more. A change from a base to the same base costs 0, and you cannot change that.</p>
+<p>A step matrix is used with DNA data only, because its rows and columns are the four bases. If the data of the tool is not DNA, or no data is connected yet, you cannot change the setting, and its label says <i>Step matrix (DNA data only)</i>.</p>
+<p>The costs should obey the triangle inequality: a change from one base to another should not cost more than going by way of a third base. If they do not, PAUP* adjusts the costs so that they do, and says so in its output. Press the magnifying glass on the tool that searches to read what PAUP* printed.</p>
+
 <a name="parsimony-likelihood"></a>
 <h2>The likelihood model</h2>
 <p>When the criterion is maximum likelihood, press <b>Edit options</b> to set the model. The settings are the options of the <code>lset</code> command of PAUP*. They are shown a group at a time. Choose a group from the list on the left; its settings appear on the right, one to a row. Each row shows what the setting is, the keyword PAUP* uses for it, and its value.</p>

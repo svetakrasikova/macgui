@@ -387,6 +387,21 @@ class Parsimony: DataTool, ResolveStateOnExecution {
         return head
     }
 
+    /// The alignments PAUP* reads when the tool is run: those of the first tool of its
+    /// session, or, before they have been passed on, that of the tool the data comes from.
+    var sessionMatrices: [DataMatrix] {
+        let head = sessionHead
+        if !head.alignedDataMatrices.isEmpty { return head.alignedDataMatrices }
+        return analysis.upstreamMatrix(of: head).map { [$0] } ?? []
+    }
+
+    /// Whether the data PAUP* reads is DNA: a step matrix can then be used. (False while no
+    /// data is connected.)
+    var dataIsDNA: Bool {
+        let matrices = sessionMatrices
+        return !matrices.isEmpty && matrices.allSatisfy { $0.dataType == .DNA }
+    }
+
     /// The tools of the session this tool is in, in the order PAUP* does them.
     var session: [Parsimony] {
         var tools = [sessionHead]

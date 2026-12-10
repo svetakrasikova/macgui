@@ -1432,6 +1432,143 @@ class ReadTreeTests: XCTestCase {
         XCTAssertTrue(old.dsetString(part: .all).contains(" pInvar=0.2 "), old.dsetString(part: .all))
     }
 
+    /// The shape of the gamma distribution of the distances, and the costs of the step matrix,
+    /// are checked when their fields are left: the shape is a number above 0, a cost a number
+    /// that is 0 or more, and the cost of no change 0.
+    func testTheShapeAndTheCostsOfTheCriterionAreChecked() throws {
+        let options = PaupOptions()
+        func refused(_ value: AnyObject?, _ key: String, on object: NSObject) -> String? {
+            var typed = value
+            do { try object.validateValue(&typed, forKey: key); return nil } catch { return (error as NSError).localizedDescription }
+        }
+        for text in ["abc", "", "0", "-1", "0x10", "nan", "inf", "1,5", "1e-60"] {
+            XCTAssertEqual(refused(text as NSString, "dsShape", on: options), "Enter a number above 0.", text)
+        }
+        XCTAssertEqual(refused(nil, "dsShape", on: options), "Enter a number above 0.", "an empty field")
+        var shape: AnyObject? = " 0.75 " as NSString
+        XCTAssertNoThrow(try options.validateValue(&shape, forKey: "dsShape"))
+        XCTAssertEqual((shape as? NSNumber)?.floatValue, 0.75)
+        options.setValue(shape, forKey: "dsShape")
+        XCTAssertEqual(options.dsShape, 0.75)
+
+        let matrix = options.psStepMatrixVal
+        for text in ["abc", "", "-1", "1,5", "nan"] {
+            XCTAssertEqual(refused(text as NSString, "ac", on: matrix), "Enter a number that is 0 or more.", text)
+        }
+        XCTAssertEqual(refused(nil, "tg", on: matrix), "Enter a number that is 0 or more.")
+        XCTAssertEqual(refused("1" as NSString, "aa", on: matrix), "The value must be equal to 0.0")
+        XCTAssertEqual(refused("abc" as NSString, "gg", on: matrix), "The value must be equal to 0.0")
+        XCTAssertNil(refused("0" as NSString, "cc", on: matrix))
+        XCTAssertNil(refused("0.0" as NSString, "tt", on: matrix))
+        var cost: AnyObject? = "2.5" as NSString
+        XCTAssertNoThrow(try matrix.validateValue(&cost, forKey: "ga"))
+        XCTAssertEqual((cost as? NSNumber)?.doubleValue, 2.5)
+        // through the page of the window, as the fields are bound
+        let page = PaupParsimonyOptionsViewController()
+        page.options = options
+        var typed: AnyObject? = "x" as NSString
+        XCTAssertThrowsError(try page.validateValue(&typed, forKeyPath: "self.options.psStepMatrixVal.ct")) { error in
+            XCTAssertEqual((error as NSError).localizedDescription, "Enter a number that is 0 or more.")
+        }
+        typed = "3" as NSString
+        XCTAssertNoThrow(try page.validateValue(&typed, forKeyPath: "self.options.psStepMatrixVal.ct"))
+        XCTAssertEqual((typed as? NSNumber)?.doubleValue, 3)
+        let distancePage = PaupDistanceOptionsViewController()
+        distancePage.options = options
+        typed = "abc" as NSString
+        XCTAssertThrowsError(try distancePage.validateValue(&typed, forKeyPath: "self.options.dsShape"))
+        // every cost of the window asks for the check
+        let text = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("macgui/XIbs and Storyboards/PaupCriterion.storyboard"), encoding: .utf8)
+        let lines = text.components(separatedBy: "\n")
+        let costs = lines.indices.filter { lines[$0].contains("keyPath=\"self.options.psStepMatrixVal.") }
+        XCTAssertEqual(costs.count, 16)
+        for index in costs { XCTAssertTrue(lines[index + 2].contains("NSValidatesImmediately"), lines[index]) }
+    }
+
+    /// A step matrix of parsimony is given to PAUP* in the commands of the session, for DNA
+    /// data only; the menu of the window cannot be changed while the data is not DNA.
+    func testAStepMatrixIsUsedWithDNAData() throws {
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let data = ReadData(frameOnCanvas: frame, analysis: analysis)
+        let first = Parsimony.combined(frameOnCanvas: frame, analysis: analysis)
+        let second = Parsimony.combined(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [data, first, second]
+        XCTAssertFalse(first.dataIsDNA, "no data is connected yet")
+        data.alignedDataMatrices = try data.readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: first, from: data, type: .alignedData)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: second, from: first, type: .paupSession)))
+        XCTAssertTrue(first.dataIsDNA, "the data of the tool before it, before it is passed on")
+        first.alignedDataMatrices = data.alignedDataMatrices
+        let matrix = try XCTUnwrap(first.alignedDataMatrices.first)
+        XCTAssertEqual(matrix.dataType, .DNA)
+        XCTAssertTrue(first.dataIsDNA)
+        XCTAssertTrue(second.dataIsDNA, "a tool that goes on in the session works on the same data")
+        func script() -> String { return RunPaup().script(dataMatrix: matrix, steps: first.session.map { $0.step }) }
+        func lines() -> [String] { return script().components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) } }
+
+        // without a step matrix PAUP* is told nothing of one
+        XCTAssertFalse(script().contains("usertype"), script())
+        XCTAssertFalse(script().contains("ctype"), script())
+        XCTAssertFalse(script().contains("begin assumptions"), script())
+
+        // with one: its costs, by the rows, and every character is changed by them; before the search
+        first.options.psStepMatrix = PaupOptions.PSStepMatrix.yes.rawValue
+        let costs = first.options.psStepMatrixVal
+        (costs.ac, costs.ca, costs.gt, costs.tg) = (2, 2, 2, 2)
+        (costs.ag, costs.ga, costs.ct, costs.tc) = (1, 1, 1, 1)
+        (costs.at, costs.ta, costs.cg, costs.gc) = (2.5, 2.5, 2.5, 2.5)
+        let command = "usertype macgui stepmatrix=4 a c g t 0 2 1 2.5 2 0 2.5 1 1 2.5 0 2 2.5 1 2 0; ctype macgui:all;"
+        XCTAssertEqual(first.options.stepMatrixString(), command)
+        let withMatrix = lines()
+        let given = try XCTUnwrap(withMatrix.firstIndex(of: command), script())
+        XCTAssertLessThan(try XCTUnwrap(withMatrix.firstIndex { $0.hasPrefix("execute ") }), given)
+        XCTAssertLessThan(given, try XCTUnwrap(withMatrix.firstIndex { $0.hasPrefix("Hsearch") }))
+        XCTAssertTrue(script().hasSuffix("quit;\nend;"), "nothing comes after the commands")
+        // the second tool sets parsimony without one: the costs are one step again
+        XCTAssertEqual(withMatrix.filter { $0 == PaupOptions.noStepMatrixString }.count, 1, script())
+        XCTAssertLessThan(given, try XCTUnwrap(withMatrix.firstIndex(of: PaupOptions.noStepMatrixString)))
+        // a cost that is not 0 or more, of an older document, is given as 0; so is that of no change
+        costs.ac = -4
+        costs.aa = 3
+        XCTAssertTrue(first.options.stepMatrixString().contains(" a c g t 0 0 1 2.5 2 0 "), first.options.stepMatrixString())
+        costs.ac = 2
+        costs.aa = 0
+        // by likelihood the matrix is not asked for
+        first.options.criterion = PaupOptions.Criteria.likelihood.rawValue
+        XCTAssertFalse(first.options.asksForStepMatrix)
+        XCTAssertFalse(script().contains("usertype"), script())
+        first.options.criterion = PaupOptions.Criteria.parsimony.rawValue
+
+        // data that is not DNA: PAUP* is not given the matrix
+        matrix.dataType = .Protein
+        XCTAssertFalse(first.dataIsDNA)
+        XCTAssertFalse(script().contains("usertype"), script())
+        XCTAssertFalse(script().contains("ctype"), script())
+        matrix.dataType = .DNA
+
+        // the page of the window: the menu, its label and the costs follow the data
+        let pages = try XCTUnwrap(NSStoryboard(name: "PaupCriterion", bundle: nil).instantiateInitialController() as? NSTabViewController)
+        let page = try XCTUnwrap(pages.tabViewItems.compactMap { $0.viewController as? PaupParsimonyOptionsViewController }.first)
+        page.options = first.options
+        _ = page.view
+        let popUp = try XCTUnwrap(page.stepMatrixPopUp)
+        let label = try XCTUnwrap(page.stepMatrixLabel)
+        XCTAssertEqual(label.stringValue, "Allow for step matrix:")
+        page.showWhetherAStepMatrixCanBeUsed(isDNA: true)
+        XCTAssertTrue(popUp.isEnabled)
+        XCTAssertFalse(page.StepMatrixGrid.isHidden)
+        page.showWhetherAStepMatrixCanBeUsed(isDNA: false)
+        XCTAssertFalse(popUp.isEnabled)
+        XCTAssertTrue(page.StepMatrixGrid.isHidden)
+        XCTAssertEqual(label.stringValue, "Step matrix (DNA data only):")
+        page.showWhetherAStepMatrixCanBeUsed(isDNA: true)
+        XCTAssertTrue(popUp.isEnabled)
+        XCTAssertEqual(label.stringValue, "Allow for step matrix:")
+        XCTAssertFalse(page.StepMatrixGrid.isHidden)
+    }
+
     /// Neighbor joining makes a tree without a root. PAUP* writes it with two branches at its
     /// base, and the tool keeps it with three, so that it is not given on as a rooted tree.
     func testTheTreeOfNeighborJoiningIsKeptWithoutARoot() throws {

@@ -195,7 +195,11 @@
                                                                     <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog"/>
                                                                 </textFieldCell>
                                                                 <connections>
-                                                                    <binding destination="JaO-E1-7n4" name="value" keyPath="self.options.psStepMatrixVal.ac" id="2iJ-YN-RKZ"/>
+                                                                    <binding destination="JaO-E1-7n4" name="value" keyPath="self.options.psStepMatrixVal.ac" id="2iJ-YN-RKZ">
+                                                                        <dictionary key="options">
+                                                                            <bool key="NSValidatesImmediately" value="YES"/>
+                                                                        </dictionary>
+                                                                    </binding>
                                                                 </connections>
                                                             </textField>
                                                         </gridCell>
@@ -208,7 +212,11 @@
                                                                     <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog"/>
                                                                 </textFieldCell>
                                                                 <connections>
-                                                                    <binding destination="JaO-E1-7n4" name="value" keyPath="self.options.psStepMatrixVal.ag" id="4rO-LD-hLV"/>
+                                                                    <binding destination="JaO-E1-7n4" name="value" keyPath="self.options.psStepMatrixVal.ag" id="4rO-LD-hLV">
+                                                                        <dictionary key="options">
+                                                                            <bool key="NSValidatesImmediately" value="YES"/>
+                                                                        </dictionary>
+                                                                    </binding>
                                                                 </connections>
                                                             </textField>
                                                         </gridCell>
@@ -221,7 +229,11 @@
                                                                     <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog"/>
                                                                 </textFieldCell>
                                                                 <connections>
-                                                                    <binding destination="JaO-E1-7n4" name="value" keyPath="self.options.psStepMatrixVal.at" id="M1p-b5-e5z"/>
+                                                                    <binding destination="JaO-E1-7n4" name="value" keyPath="self.options.psStepMatrixVal.at" id="M1p-b5-e5z">
+                                                                        <dictionary key="options">
+                                                                            <bool key="NSValidatesImmediately" value="YES"/>
+                                                                        </dictionary>
+                                                                    </binding>
                                                                 </connections>
                                                             </textField>
                                                         </gridCell>
@@ -244,7 +256,11 @@
                                                                     <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog"/>
                                                                 </textFieldCell>
                                                                 <connections>
-                                                                    <binding destination="JaO-E1-7n4" name="value" keyPath="self.options.psStepMatrixVal.ca" id="vGZ-w0-7lb"/>
+                                                                    <binding destination="JaO-E1-7n4" name="value" keyPath="self.options.psStepMatrixVal.ca" id="vGZ-w0-7lb">
+                                                                        <dictionary key="options">
+                                                                            <bool key="NSValidatesImmediately" value="YES"/>
+                                                                        </dictionary>
+                                                                    </binding>
                                                                 </connections>
                                                             </textField>
                                                         </gridCell>
@@ -274,7 +290,11 @@
                                                                     <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog"/>
                                                                 </textFieldCell>
                                                                 <connections>
-                                                                    <binding destination="JaO-E1-7n4" name="value" keyPath="self.options.psStepMatrixVal.cg" id="THR-8v-fPS"/>
+                                                                    <binding destination="JaO-E1-7n4" name="value" keyPath="self.options.psStepMatrixVal.cg" id="THR-8v-fPS">
+                                                                        <dictionary key="options">
+                                                                            <bool key="NSValidatesImmediately" value="YES"/>
+                                                                        </dictionary>
+                                                                    </binding>
                                                                 </connections>
                                                             </textField>
                                                         </gridCell>
@@ -287,7 +307,11 @@
                                                                     <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog"/>
                                                                 </textFieldCell>
                                                                 <connections>
-                                                                    <binding destination="JaO-E1-7n4" name="value" keyPath="self.options.psStepMatrixVal.ct" id="Cf2-QS-h37"/>
+                                                                    <binding destination="JaO-E1-7n4" name="value" keyPath="self.options.psStepMatrixVal.ct" id="Cf2-QS-h37">
+                                                                        <dictionary key="options">
+                                                                            <bool key="NSValidatesImmediately" value="YES"/>
+                                                                        </dictionary>
+                                                                    </binding>
                                                                 </connections>
                                                             </textField>
                                                         </gridCell>
@@ -310,7 +334,11 @@
                                                                     <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog"/>
                                                                 </textFieldCell>
                                                                 <connections>
-                                                                    <binding destination="JaO-E1-7n4" name="value" keyPath="self.options.psStepMatrixVal.ga" id="3gh-78-XKu"/>
+                                                                    <binding destination="JaO-E1-7n4" name="value" keyPath="self.options.psStepMatrixVal.ga" id="3gh-78-XKu">
+                                                                        <dictionary key="options">
+                                                                            <bool key="NSValidatesImmediately" value="YES"/>
+                                                                        </dictionary>
+                                                                    </binding>
                                                                 </connections>
                                                             </textField>
                                                         </gridCell>
@@ -323,7 +351,11 @@
                                                                     <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog"/>
                                                                 </textFieldCell>
                                                                 <connections>
-                                                                    <binding destination="JaO-E1-7n4" name="value" keyPath="self.options.psStepMatrixVal.gc" id="iUQ-eC-E7w"/>
+                                                                    <binding destination="JaO-E1-7n4" name="value" keyPath="self.options.psStepMatrixVal.gc" id="iUQ-eC-E7w">
+                                                                        <dictionary key="options">
+                                                                            <bool key="NSValidatesImmediately" value="YES"/>
+                                                                        </dictionary>
+                                                                    </binding>
                                                                 </connections>
                                                             </textField>
                                                         </gridCell>
@@ -353,7 +385,11 @@
                                                                     <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog"/>
                                                                 </textFieldCell>
                                                                 <connections>
-                                                                    <binding destination="JaO-E1-7n4" name="value" keyPath="self.options.psStepMatrixVal.gt" id="Frj-g0-ejs"/>
+                                                                    <binding destination="JaO-E1-7n4" name="value" keyPath="self.options.psStepMatrixVal.gt" id="Frj-g0-ejs">
+                                                                        <dictionary key="options">
+                                                                            <bool key="NSValidatesImmediately" value="YES"/>
+                                                                        </dictionary>
+                                                                    </binding>
                                                                 </connections>
                                                             </textField>
                                                         </gridCell>
@@ -376,7 +412,11 @@
                                                                     <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog"/>
                                                                 </textFieldCell>
                                                                 <connections>
-                                                                    <binding destination="JaO-E1-7n4" name="value" keyPath="self.options.psStepMatrixVal.ta" id="v5s-0f-KGY"/>
+                                                                    <binding destination="JaO-E1-7n4" name="value" keyPath="self.options.psStepMatrixVal.ta" id="v5s-0f-KGY">
+                                                                        <dictionary key="options">
+                                                                            <bool key="NSValidatesImmediately" value="YES"/>
+                                                                        </dictionary>
+                                                                    </binding>
                                                                 </connections>
                                                             </textField>
                                                         </gridCell>
@@ -389,7 +429,11 @@
                                                                     <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog"/>
                                                                 </textFieldCell>
                                                                 <connections>
-                                                                    <binding destination="JaO-E1-7n4" name="value" keyPath="self.options.psStepMatrixVal.tc" id="enb-Lr-Flc"/>
+                                                                    <binding destination="JaO-E1-7n4" name="value" keyPath="self.options.psStepMatrixVal.tc" id="enb-Lr-Flc">
+                                                                        <dictionary key="options">
+                                                                            <bool key="NSValidatesImmediately" value="YES"/>
+                                                                        </dictionary>
+                                                                    </binding>
                                                                 </connections>
                                                             </textField>
                                                         </gridCell>
@@ -402,7 +446,11 @@
                                                                     <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog"/>
                                                                 </textFieldCell>
                                                                 <connections>
-                                                                    <binding destination="JaO-E1-7n4" name="value" keyPath="self.options.psStepMatrixVal.tg" id="C4b-q0-iBx"/>
+                                                                    <binding destination="JaO-E1-7n4" name="value" keyPath="self.options.psStepMatrixVal.tg" id="C4b-q0-iBx">
+                                                                        <dictionary key="options">
+                                                                            <bool key="NSValidatesImmediately" value="YES"/>
+                                                                        </dictionary>
+                                                                    </binding>
                                                                 </connections>
                                                             </textField>
                                                         </gridCell>

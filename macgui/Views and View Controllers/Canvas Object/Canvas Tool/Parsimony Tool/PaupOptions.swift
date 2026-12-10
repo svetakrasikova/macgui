@@ -433,17 +433,29 @@ class PaupOptions: NSObject, NSCoding {
         return str
     }
     
+    /// The name PAUP* knows the step matrix of the tool by.
+    static let stepMatrixName = "macgui"
+
+    /// Whether the tool asks for parsimony with a step matrix. (PAUP* is given the matrix for
+    /// DNA data only: its four states are those of the rows and columns.)
+    var asksForStepMatrix: Bool {
+        return criterion == Criteria.parsimony.rawValue && psStepMatrix != PSStepMatrix.no.rawValue
+    }
+
+    /// The commands that give PAUP* the step matrix and have every character changed by its
+    /// costs: the cost of a change from the state of the row to the state of the column.
     func stepMatrixString() -> String {
         let sm = self.psStepMatrixVal
-        var smString = "\tusertype stepmatrix =4\n"
-        smString += "\t\t[a c g t]\n"
-        smString += "\t\t\(sm.aa) \(sm.ac) \(sm.ag) \(sm.at)"
-        smString += "\t\t\(sm.ca) \(sm.cc) \(sm.cg) \(sm.ct)"
-        smString += "\t\t\(sm.ga) \(sm.gc) \(sm.gg) \(sm.gt)"
-        smString += "\t\t\(sm.ta) \(sm.tc) \(sm.tg) \(sm.tt)"
-        smString += ";"
-        return smString
+        let rows = [[sm.aa, sm.ac, sm.ag, sm.at], [sm.ca, sm.cc, sm.cg, sm.ct], [sm.ga, sm.gc, sm.gg, sm.gt], [sm.ta, sm.tc, sm.tg, sm.tt]]
+        // (a cost that is not 0 or more, in a document saved before the costs were checked, is 0; no change costs nothing)
+        let costs = rows.enumerated().map { row, values in
+            values.enumerated().map { column, cost in row == column || !cost.isFinite || cost < 0 ? "0" : String(format: "%g", cost) }.joined(separator: " ")
+        }
+        return "usertype \(PaupOptions.stepMatrixName) stepmatrix=4 a c g t " + costs.joined(separator: " ") + "; ctype \(PaupOptions.stepMatrixName):all;"
     }
+
+    /// The command that has every character changed at the cost of one step again.
+    static let noStepMatrixString = "ctype unord:all;"
 
  
     /// The parts of the distance settings: how the distances between the taxa are calculated
@@ -630,7 +642,7 @@ class PaupOptions: NSObject, NSCoding {
     
     func parsimonySummary() -> [String] {
         var options: [String] = []
-        options.append("AllowStepMatrix: \(String(describing: PSStepMatrix(rawValue: psStepMatrix)!))")
+        options.append("Step matrix: \(String(describing: PSStepMatrix(rawValue: psStepMatrix)!))" + (psStepMatrix != PSStepMatrix.no.rawValue ? " (used with DNA data)" : ""))
         return options
     }
     
@@ -845,51 +857,29 @@ class NeucleotideMatrix : NSObject, NSCoding {
         coder.encode(tt, forKey: CodingKeys.tt.rawValue)
     }
   
-    override func validateValue(_ ioValue: AutoreleasingUnsafeMutablePointer<AnyObject?>, forKeyPath inKeyPath: String) throws {
-        let domain = "UserInputValidationErrorDomain"
-        let code = 0
-        
-        switch inKeyPath {
-        
-        case CodingKeys.aa.rawValue:
-            if let s = ioValue.pointee as? String {
-                if Double(s) != 0 {
-                    let userInfo = [NSLocalizedDescriptionKey: "The value must be equal to 0.0"]
-                    throw NSError(domain: domain,
-                                  code: code,
-                                  userInfo: userInfo)
-                }
-            }
-        case CodingKeys.cc.rawValue:
-            if let s = ioValue.pointee as? String {
-                if Double(s) != 0 {
-                    let userInfo = [NSLocalizedDescriptionKey: "The value must be equal to 0.0"]
-                    throw NSError(domain: domain,
-                                  code: code,
-                                  userInfo: userInfo)
-                }
-            }
-        case CodingKeys.gg.rawValue:
-            if let s = ioValue.pointee as? String {
-                if Double(s) != 0 {
-                    let userInfo = [NSLocalizedDescriptionKey: "The value must be equal to 0.0"]
-                    throw NSError(domain: domain,
-                                  code: code,
-                                  userInfo: userInfo)
-                }
-            }
-        case CodingKeys.tt.rawValue:
-            if let s = ioValue.pointee as? String {
-                if Double(s) != 0 {
-                    let userInfo = [NSLocalizedDescriptionKey: "The value must be equal to 0.0"]
-                    throw NSError(domain: domain,
-                                  code: code,
-                                  userInfo: userInfo)
-                }
-            }
-            
-        default: break
+    /// A cost that is typed is checked when its field is left. A change from a state to
+    /// itself costs nothing; a change to another state costs a number that is 0 or more.
+    /// What is not such a number is refused, and the field keeps what was typed.
+    override func validateValue(_ ioValue: AutoreleasingUnsafeMutablePointer<AnyObject?>, forKey inKey: String) throws {
+        let states = ["a", "c", "g", "t"]
+        guard inKey.count == 2, let from = inKey.first, let to = inKey.last, states.contains(String(from)), states.contains(String(to)) else {
+            return try super.validateValue(ioValue, forKey: inKey)
         }
+        var cost: Double? = nil
+        if let text = ioValue.pointee as? String { cost = TypedNumber.number(text) }
+        else if let number = ioValue.pointee as? NSNumber { cost = number.doubleValue.isFinite ? number.doubleValue : nil }
+        let problem: String?
+        if from == to { problem = cost == 0 ? nil : "The value must be equal to 0.0" }
+        else { problem = (cost ?? -1) >= 0 ? nil : "Enter a number that is 0 or more." }
+        if let problem = problem {
+            throw NSError(domain: "UserInputValidationErrorDomain", code: 0, userInfo: [NSLocalizedDescriptionKey: problem])
+        }
+        ioValue.pointee = NSNumber(value: cost ?? 0)
+    }
+
+    override func validateValue(_ ioValue: AutoreleasingUnsafeMutablePointer<AnyObject?>, forKeyPath inKeyPath: String) throws {
+        if inKeyPath.contains(".") { return try super.validateValue(ioValue, forKeyPath: inKeyPath) }
+        try validateValue(ioValue, forKey: inKeyPath)
     }
 }
   
@@ -915,15 +905,16 @@ extension PaupOptions {
         switch inKey {
         
         case CodingKeys.dsShape.rawValue:
-            if let s = ioValue.pointee as? String, let shape = Double(s) {
-                if shape <= 0 {
-                    let userInfo = [NSLocalizedDescriptionKey: "The shape value must be greater than 0.0"]
-                    throw NSError(domain: domain,
-                                  code: code,
-                                  userInfo: userInfo)
-                }
+            // the shape of the gamma distribution: a number above 0, in digits. (What is not a
+            // number would be stored as 0.)
+            var shape: Double? = nil
+            if let text = ioValue.pointee as? String { shape = TypedNumber.number(text) }
+            else if let number = ioValue.pointee as? NSNumber { shape = number.doubleValue }
+            guard let valid = shape, valid > 0, Float(valid).isFinite, Float(valid) > 0 else {
+                throw NSError(domain: domain, code: code, userInfo: [NSLocalizedDescriptionKey: "Enter a number above 0."])
             }
-            
+            ioValue.pointee = NSNumber(value: Float(valid))
+
         default: break
         }
     }
@@ -1490,8 +1481,8 @@ extension PaupOptions {
         "dsMissDist": "What is done with a distance that cannot be calculated, because two sequences are too different or share too few sites. Infer estimates it from the other distances. Ignore leaves that pair out.",
         "dsNegBrLen": "What is done with a branch whose estimated length is negative: prohibit negative lengths, allow them, set them to zero, or set them to their absolute value.",
         "dsDCollapse": "Collapse a branch whose length is zero, so that the tree has a polytomy there.",
-        "psStepMatrix": "Whether the changes between character states have different costs. With no, every change costs one step. With yes, the cost of each change is taken from the step matrix you enter.",
-        "psStepMatrixVal": "The step matrix: the cost of a change from the state of the row to the state of the column.",
+        "psStepMatrix": "Whether the changes between character states have different costs. With no, every change costs one step. With yes, the cost of each change is taken from the step matrix you enter. A step matrix is used with DNA data only.",
+        "psStepMatrixVal": "The step matrix: the cost of a change from the base of the row to the base of the column. A cost is a number that is 0 or more.",
     ]
 
     /// What each setting of a search is for, by the name the options hold it under.

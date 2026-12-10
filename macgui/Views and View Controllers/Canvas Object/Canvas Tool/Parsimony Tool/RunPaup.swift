@@ -548,6 +548,8 @@ class RunPaup {
         let dataFileURL: URL  =  FileManager.createDataFileURL(dataFileName: dataMatrix.matrixName)
 
         var commands: [String] = []
+        // (whether PAUP* has been told to change the characters by a step matrix)
+        var usesStepMatrix = false
         for (index, step) in steps.enumerated() {
             let options = step.options
             // (a comment PAUP* prints: what it prints after it is of this step)
@@ -564,6 +566,17 @@ class RunPaup {
             }
             if step.setsAssumptions {
                 commands.append(options.methodsAssumptionsString(after: steps[..<index].filter { $0.setsAssumptions }.map { $0.options }, distancePart: step.distancePart))
+                // The step matrix of parsimony, for DNA data: its rows and columns are the four
+                // bases. A tool that sets parsimony without one takes away that of a tool before it.
+                if options.criterion == PaupOptions.Criteria.parsimony.rawValue {
+                    if options.asksForStepMatrix && dataMatrix.dataType == .DNA {
+                        commands.append(options.stepMatrixString())
+                        usesStepMatrix = true
+                    } else if usesStepMatrix {
+                        commands.append(PaupOptions.noStepMatrixString)
+                        usesStepMatrix = false
+                    }
+                }
             }
             if case .distances = step.kind {
                 commands.append(options.dsetString(part: .measure))
@@ -595,17 +608,7 @@ class RunPaup {
             }
         }
         commands.append("quit;")
-        var script = "begin paup;\n" + commands.map { "    " + $0 }.joined(separator: "\n") + "\nend;"
-
-        for options in steps.filter({ $0.setsAssumptions }).map({ $0.options }) where options.psStepMatrix != PaupOptions.PSStepMatrix.no.rawValue {
-            script += """
-
-            begin assumptions;
-                \(options.stepMatrixString())
-            end;
-            """
-        }
-        return script
+        return "begin paup;\n" + commands.map { "    " + $0 }.joined(separator: "\n") + "\nend;"
     }
 
     func createExeScript(dataMatrix: DataMatrix, steps: [PaupStep]) throws -> String {
