@@ -326,6 +326,14 @@ struct PaupStep {
         case .action, .distances: return false
         }
     }
+    /// The trees PAUP* saved for the step, as the tool keeps them. Neighbor joining makes a
+    /// tree without a root, and PAUP* writes it with two branches at its base (the first
+    /// taxon, and the rest): it is kept with three, as a tree without a root is.
+    func kept(_ trees: [Tree]) -> [Tree] {
+        guard options.searchMethod == PaupOptions.SearchMethod.neighborJoining.rawValue else { return trees }
+        return trees.map { $0.unrooted() }
+    }
+
     /// Whether PAUP* saves the trees it holds when the step is done.
     var savesTrees: Bool {
         switch kind {
@@ -574,6 +582,10 @@ class RunPaup {
                     // would write the lengths of the criterion in force (parsimony's, say) instead.
                     commands.append(String(method.dropLast()) + " TreeFile=\(outputFileURL.path) Replace=yes;")
                 } else {
+                    // PAUP* does not start a search from rooted trees (a tree that was given with a
+                    // root, and scored): the trees in memory lose their roots first. (PAUP* passes
+                    // over the command when they have none.)
+                    if options.isSearch && treesInMemory { commands.append("DerootTrees;") }
                     commands.append(method)
                     // (a search says only the score of the best tree: the trees it found are scored, so that
                     // the tool can show the score of each and, with likelihood, the estimates of the model)

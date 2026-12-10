@@ -532,7 +532,7 @@ class Parsimony: DataTool, ResolveStateOnExecution {
             DispatchQueue.global(qos: .background).async {
                 // (a search that found nothing leaves no file of trees)
                 let found: [[Tree]] = tools.indices.map { step in
-                    wasStopped ? [] : ((try? TreeFileReader.trees(at: paup.treesURL(ofStep: step, of: tools.count))) ?? [])
+                    wasStopped ? [] : steps[step].kept((try? TreeFileReader.trees(at: paup.treesURL(ofStep: step, of: tools.count))) ?? [])
                 }
                 let distances: [[PaupDistanceMatrix]] = tools.indices.map { step in
                     tools[step].task == .distanceMatrix && !wasStopped ? paup.distances(ofStep: step) : []

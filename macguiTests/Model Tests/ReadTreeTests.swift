@@ -1348,6 +1348,30 @@ class ReadTreeTests: XCTestCase {
         XCTAssertFalse(search.trees.isEmpty)
     }
 
+    /// Neighbor joining makes a tree without a root. PAUP* writes it with two branches at its
+    /// base, and the tool keeps it with three, so that it is not given on as a rooted tree.
+    func testTheTreeOfNeighborJoiningIsKeptWithoutARoot() throws {
+        let written = try TreeFileReader.trees(in: "#NEXUS\nbegin trees;\ntree nj = [&U] (A:0.1,(B:0.02,(C:0.02,(D:0.03,E:0.14):0.23):0.06):0.03);\nend;\n")
+        XCTAssertEqual(written.count, 1)
+        XCTAssertTrue(written[0].isRooted, "two branches at the base")
+
+        let joining = PaupOptions()
+        joining.searchMethod = PaupOptions.SearchMethod.neighborJoining.rawValue
+        let kept = PaupStep(options: joining).kept(written)
+        XCTAssertEqual(kept.count, 1)
+        XCTAssertFalse(kept[0].isRooted)
+        XCTAssertEqual(Set(kept[0].taxonNames), ["A", "B", "C", "D", "E"])
+        XCTAssertTrue(RunPaup.treesFile(kept).contains("[&U]"))
+        // the branch to the first taxon is as long as the two at the base were together
+        let a = try XCTUnwrap(kept[0].tSequence.first { $0.isLeaf && $0.name == "A" })
+        XCTAssertEqual(a.branchLength, 0.13, accuracy: 1e-12)
+        XCTAssertEqual(kept[0].tSequence.filter { $0.ancestor != nil }.reduce(0) { $0 + $1.branchLength }, 0.63, accuracy: 1e-12)
+
+        // the trees of another task are kept as PAUP* wrote them
+        let search = PaupStep(options: PaupOptions()).kept(written)
+        XCTAssertTrue(search[0] === written[0])
+    }
+
     /// A heuristic search that has trees to start from starts from them: those of the tool
     /// before it in the session, or those a tree tool gives it.
     func testASearchStartsFromTheTreesInMemory() throws {
@@ -1387,6 +1411,12 @@ class ReadTreeTests: XCTestCase {
         XCTAssertFalse(script().contains("GetTrees"))
         XCTAssertTrue(searches(script())[0].contains("Start=stepwise"))
         XCTAssertTrue(searches(script())[1].contains("Start=current"))
+        // PAUP* does not start a search from rooted trees: the trees in memory lose their roots
+        // before the search of the second tool; the first tool holds none
+        let lines = script().components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        XCTAssertEqual(lines.filter { $0 == "DerootTrees;" }.count, 1, script())
+        let deroot = try XCTUnwrap(lines.firstIndex(of: "DerootTrees;"))
+        XCTAssertTrue(lines[deroot + 1].hasPrefix("Hsearch") && lines[deroot + 1].contains("Start=current"), script())
         second.options.hsStartFromMemory = false
         XCTAssertTrue(searches(script())[1].contains("Start=stepwise"))
 
@@ -1516,7 +1546,7 @@ class ReadTreeTests: XCTestCase {
         let matrix = try XCTUnwrap(tree.alignedDataMatrices.first)
         let script = RunPaup().script(dataMatrix: matrix, steps: tree.session.map { PaupStep(options: $0.options) })
         XCTAssertTrue(script.contains("lset NST=6 rmatrix=estimate rates=gamma shape=estimate;\n    Lscores all;"), script)
-        XCTAssertTrue(script.contains("lset NST=6 rmatrix=previous rates=gamma shape=previous;\n    Hsearch"), script)
+        XCTAssertTrue(script.contains("lset NST=6 rmatrix=previous rates=gamma shape=previous;\n    DerootTrees;\n    Hsearch"), script)
 
         // the window: Previous can be chosen where there is an estimate
         let controller = PaupLikelihoodOptionsViewController()
