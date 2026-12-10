@@ -3674,6 +3674,33 @@ class ReadTreeTests: XCTestCase {
         XCTAssertEqual(CanvasLoopViewController.count(from: " 250 "), 250)
         XCTAssertNil(CanvasLoopViewController.count(from: "0"))
         XCTAssertNil(CanvasLoopViewController.count(from: "ten"))
+
+        // the count is a whole number from 1 to the most a loop may be given, in digits
+        XCTAssertEqual(Loop.count(from: "1000000"), 1_000_000)
+        for text in ["", "abc", "-1", "0", "1.5", "1e3", "1,000", "0x10", "1000001", "99999999999999999999"] {
+            XCTAssertNil(Loop.count(from: text), text)
+            XCTAssertNil(CanvasLoopViewController.count(from: text), text)
+        }
+        // typed in the window of the loop, it is checked when the field is left
+        var typed: AnyObject? = "abc" as NSString
+        XCTAssertThrowsError(try inner.validateValue(&typed, forKey: "upperRange")) { error in
+            XCTAssertEqual((error as NSError).localizedDescription, "Enter a whole number from 1 to 1,000,000.")
+        }
+        typed = nil
+        XCTAssertThrowsError(try inner.validateValue(&typed, forKey: "upperRange"), "an empty field")
+        typed = NSNumber(value: 0)
+        XCTAssertThrowsError(try inner.validateValue(&typed, forKey: "upperRange"))
+        typed = " 12 " as NSString
+        XCTAssertNoThrow(try inner.validateValue(&typed, forKey: "upperRange"))
+        XCTAssertEqual(typed as? NSNumber, 12)
+        XCTAssertEqual(inner.upperRange, 3, "checking changes nothing")
+        // a count beyond the most, in a document saved before the check, is said before a run;
+        // the passes of loops inside loops do not overflow
+        inner.upperRange = Int.max
+        outer.upperRange = Int.max
+        XCTAssertTrue(inner.unresolvedReasons.contains("The loop can be passed through 1,000,000 times at most."), "\(inner.unresolvedReasons)")
+        inner.upperRange = 3
+        outer.upperRange = 2
     }
 
     /// A bootstrap: the alignment is resampled and searched on each pass of a loop, and the Tree

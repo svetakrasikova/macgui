@@ -203,7 +203,11 @@ DQ
                                                     </textFieldCell>
                                                     <connections>
                                                         <binding destination="vAX-Ig-4xC" name="editable" keyPath="self.enableValueEdit" id="efd-xc-gOo"/>
-                                                        <binding destination="vAX-Ig-4xC" name="value" keyPath="self.loop.upperRange" id="nfw-fG-LeB"/>
+                                                        <binding destination="vAX-Ig-4xC" name="value" keyPath="self.loop.upperRange" id="nfw-fG-LeB">
+                                                            <dictionary key="options">
+                                                                <bool key="NSValidatesImmediately" value="YES"/>
+                                                            </dictionary>
+                                                        </binding>
                                                     </connections>
                                                 </textField>
                                             </subviews>

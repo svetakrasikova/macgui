@@ -114,10 +114,10 @@ class CanvasLoopViewController: ResizableCanvasObjectViewController {
         return AnalysisRunner.runningAnalysis === analysis
     }
 
-    /// The number of passes that a text gives, if it gives one: a whole number, 1 or more.
+    /// The number of passes that a text gives, if it gives one: a whole number, from 1 to the
+    /// most a loop may be given.
     static func count(from text: String) -> Int? {
-        guard let count = Int(text.trimmingCharacters(in: .whitespaces)), count >= 1 else { return nil }
-        return count
+        return Loop.count(from: text)
     }
 
     /// Take the field away, and with `commit` give the loop the count that was typed.

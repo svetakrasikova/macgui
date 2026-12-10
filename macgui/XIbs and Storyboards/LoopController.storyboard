@@ -118,7 +118,11 @@ DQ
                                                                 <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog"/>
                                                             </textFieldCell>
                                                             <connections>
-                                                                <binding destination="K6x-tJ-NWH" name="value" keyPath="self.loop.upperRange" id="x2s-MG-JyN"/>
+                                                                <binding destination="K6x-tJ-NWH" name="value" keyPath="self.loop.upperRange" id="x2s-MG-JyN">
+                                                                    <dictionary key="options">
+                                                                        <bool key="NSValidatesImmediately" value="YES"/>
+                                                                    </dictionary>
+                                                                </binding>
                                                             </connections>
                                                         </textField>
                                                     </subviews>

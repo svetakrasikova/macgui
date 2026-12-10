@@ -47,6 +47,34 @@ class Loop: ToolObject {
         }
     }
 
+    // MARK: - The count that is typed
+
+    /// The most passes a loop may be given. (A run is laid out pass by pass before it starts.)
+    static let mostPasses = 1_000_000
+
+    /// What to type for the count, in words.
+    static let countHint = "Enter a whole number from 1 to 1,000,000."
+
+    /// The count that a text gives, if it gives one: a whole number from 1 to the most there may be.
+    static func count(from text: String) -> Int? {
+        let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard typed.range(of: "^[0-9]+$", options: .regularExpression) != nil, let count = Int(typed), count >= 1, count <= mostPasses else { return nil }
+        return count
+    }
+
+    /// The count typed in the window of the loop (or of a plate of a model) is checked when
+    /// the field is left: what is not a count is refused, and the field keeps what was typed.
+    override func validateValue(_ ioValue: AutoreleasingUnsafeMutablePointer<AnyObject?>, forKey inKey: String) throws {
+        guard inKey == CodingKeys.upperRange.rawValue else { return try super.validateValue(ioValue, forKey: inKey) }
+        var count: Int? = nil
+        if let text = ioValue.pointee as? String { count = Loop.count(from: text) }
+        else if let number = ioValue.pointee as? NSNumber { count = Loop.count(from: number.stringValue) }
+        guard let valid = count else {
+            throw NSError(domain: "UserInputValidationErrorDomain", code: 0, userInfo: [NSLocalizedDescriptionKey: Loop.countHint])
+        }
+        ioValue.pointee = NSNumber(value: valid)
+    }
+
     // MARK: - The pass a run is on
 
     /// Where a run is in the loop. It is not saved with the document.

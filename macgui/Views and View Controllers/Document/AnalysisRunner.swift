@@ -130,6 +130,7 @@ extension ToolObject {
             var reasons: [String] = []
             if loop.embeddedNodes.isEmpty { reasons.append("The loop has no tools in it.") }
             if loop.upperRange < 1 { reasons.append("The loop has to be passed through at least once.") }
+            if loop.upperRange > Loop.mostPasses { reasons.append("The loop can be passed through 1,000,000 times at most.") }
             return reasons
         case let tool as Simulate:
             return tool.settingsProblems()
@@ -374,7 +375,7 @@ struct AnalysisCheck {
             var count = max(loop.upperRange, 1)
             var current = loop
             while let outer = current.outerLoop {
-                count *= max(outer.upperRange, 1)
+                count = count.multipliedReportingOverflow(by: max(outer.upperRange, 1)).overflow ? Int.max : count * max(outer.upperRange, 1)
                 current = outer
             }
             return count
@@ -524,7 +525,7 @@ class AnalysisRunner {
             var outermost = loop, passesWithOuter = max(loop.upperRange, 1)
             while let outer = outermost.outerLoop {
                 outermost = outer
-                passesWithOuter *= max(outer.upperRange, 1)
+                passesWithOuter = passesWithOuter.multipliedReportingOverflow(by: max(outer.upperRange, 1)).overflow ? Int.max : passesWithOuter * max(outer.upperRange, 1)
             }
             if outermost === block {
                 loop.runState = .running(pass: loop.pass(atFlatPass: pass, inner: count / max(passesWithOuter, 1)), of: max(loop.upperRange, 1))
