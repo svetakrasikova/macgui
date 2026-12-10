@@ -183,10 +183,28 @@ class ModelToolWindowController: InspectorWindowController {
         }
         // what the script says of the analysis goes to the MCMC Tools the model is connected to
         var summaryToolsAdded = 0
+        var settingsNote = ""
         if !imported.nodes.isEmpty, let settings = model.scriptAnalysis {
+            // An MCMC Tool that is as it was made takes them. One whose settings have been changed is asked about.
+            let outcome = model.giveScriptAnalysis(settings) { changed in
+                let alert = NSAlert()
+                alert.messageText = changed == 1 ? "Replace the settings of the MCMC Tool with those of \(name)?"
+                    : "Replace the settings of the \(changed) MCMC Tools with those of \(name)?"
+                alert.informativeText = "The script says how its chain is run: its length, the number of runs and chains, what is recorded and how often. "
+                    + (changed == 1 ? "The MCMC Tool connected to the Model Tool has settings that were changed." : "The MCMC Tools connected to the Model Tool have settings that were changed.")
+                    + " What the script does not say is left as it is."
+                alert.addButton(withTitle: "Replace")
+                alert.addButton(withTitle: "Keep Mine")
+                return alert.runModal() == .alertFirstButtonReturn
+            }
+            if outcome.taken > 0 {
+                settingsNote = outcome.taken == 1 ? "The MCMC Tool took the settings of the chain from the script." : "\(outcome.taken) MCMC Tools took the settings of the chain from the script."
+            }
+            if outcome.kept > 0 {
+                settingsNote += (settingsNote.isEmpty ? "" : " ") + (outcome.kept == 1 ? "The settings of the MCMC Tool were kept." : "The settings of \(outcome.kept) MCMC Tools were kept.")
+            }
             for arrow in model.analysis.arrows where arrow.from === model {
                 guard let sampler = arrow.to as? MCMC else { continue }
-                sampler.adopt(settings)
                 // the trees the script makes of its samples after the chain: a Tree Set and its summaries, in the workspace
                 summaryToolsAdded += sampler.addTreeSummaryTools(for: settings).count
             }
@@ -212,6 +230,7 @@ class ModelToolWindowController: InspectorWindowController {
         let alert = NSAlert()
         alert.messageText = imported.nodes.isEmpty ? "No model was found in \(name)." : "The model was read from \(name)."
         alert.informativeText = imported.nodes.isEmpty && imported.notes.isEmpty ? "The script defines no variables." : imported.summary
+        if !settingsNote.isEmpty { alert.informativeText += "\n\n" + settingsNote }
         if summaryToolsAdded > 0 {
             alert.informativeText += "\n\nThe script sums up the sampled trees after its chain. A Tree Set tool and \(summaryToolsAdded - 1 == 1 ? "a Tree Set Summary tool" : "\(summaryToolsAdded - 1) Tree Set Summary tools") for that were added to the workspace, after the MCMC Tool."
         }

@@ -198,6 +198,22 @@ class Model: DataTool {
 
     /// What the script the model was read from says of the analysis (the length of the chain, what is
     /// recorded, joint moves), for an MCMC Tool connected to the Model Tool to take up. Nil if it says nothing.
+    /// Give what a script says of the analysis to the MCMC Tools the model is connected to. A
+    /// tool that is as it was made takes it. Tools whose settings have been changed take it
+    /// only if `replaceChanged` says so: it is asked once, with the number of such tools.
+    @discardableResult
+    func giveScriptAnalysis(_ settings: RevAnalysisSettings, replaceChanged: (Int) -> Bool) -> (taken: Int, kept: Int) {
+        let samplers = analysis.arrows.filter { $0.from === self }.compactMap { $0.to as? MCMC }
+        let changed = samplers.filter { !$0.hasDefaultSettings }
+        let replaces = changed.isEmpty ? false : replaceChanged(changed.count)
+        var taken = 0
+        for sampler in samplers where replaces || sampler.hasDefaultSettings {
+            sampler.adopt(settings)
+            taken += 1
+        }
+        return (taken, samplers.count - taken)
+    }
+
     var scriptAnalysis: RevAnalysisSettings? {
         didSet { NotificationCenter.default.post(name: .didUpdateDocument, object: self) }
     }

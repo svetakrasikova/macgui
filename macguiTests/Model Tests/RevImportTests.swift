@@ -115,6 +115,46 @@ class RevImportTests: XCTestCase {
         XCTAssertEqual(settings.customMonitors.map { $0.revName }, ["mnFile"])
     }
 
+    /// What a script says of its chain goes to an MCMC Tool that is as it was made. A tool whose
+    /// settings were changed keeps them, unless it is said that they are to be replaced.
+    func testTheSettingsOfAnMCMCToolThatWereChangedAreNotReplacedUnasked() throws {
+        let frame = NSRect(x: 0, y: 0, width: 50, height: 50)
+        let untouched = MCMC(frameOnCanvas: frame, analysis: analysis)
+        let changed = MCMC(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools += [untouched, changed]
+        analysis.arrows.append(try XCTUnwrap(Connection(to: untouched, from: model, type: .purple)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: changed, from: model, type: .purple)))
+        changed.generations = 777
+        XCTAssertTrue(untouched.hasDefaultSettings)
+        XCTAssertFalse(changed.hasDefaultSettings)
+        let script = """
+        rate ~ dnExponential(10)
+        moves[1] = mvScale(rate, weight=1.0)
+        monitors[1] = mnScreen(printgen=50)
+        mymodel = model(rate)
+        mymcmc = mcmc(mymodel, monitors, moves)
+        mymcmc.run(generations=4321)
+        """
+        XCTAssertTrue(model.readRev(script).problems.isEmpty)
+        let settings = try XCTUnwrap(model.scriptAnalysis)
+        XCTAssertEqual(settings.generations, 4321)
+
+        var asked: [Int] = []
+        var outcome = model.giveScriptAnalysis(settings) { count in asked.append(count); return false }
+        XCTAssertEqual(asked, [1], "asked once, of the one tool that was changed")
+        XCTAssertEqual(untouched.generations, 4321)
+        XCTAssertEqual(changed.generations, 777, "the settings that were entered are kept")
+        XCTAssertEqual(outcome.taken, 1)
+        XCTAssertEqual(outcome.kept, 1)
+
+        // both tools have settings of their own now: they are replaced when that is the answer
+        outcome = model.giveScriptAnalysis(settings) { count in asked.append(count); return true }
+        XCTAssertEqual(asked, [1, 2])
+        XCTAssertEqual(changed.generations, 4321)
+        XCTAssertEqual(outcome.taken, 2)
+        XCTAssertEqual(outcome.kept, 0)
+    }
+
     func testASampleWithoutAStateForANodeIsNotHandedToRevBayes() {
         // (RevBayes records no state for one node under dnGLHBDSP, and stops when it sums such samples up)
         XCTAssertNil(TreeSetSummary.columnWithoutState(in: "Iteration\tend_1\tend_2\tend_3\n0\t1\t0\t1\n10\t1\t1\t1\n"))
