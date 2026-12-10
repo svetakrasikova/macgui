@@ -1779,7 +1779,28 @@ class ReadTreeTests: XCTestCase {
         XCTAssertEqual(lines.filter { $0 == "DerootTrees;" }.count, 1, script())
         let deroot = try XCTUnwrap(lines.firstIndex(of: "DerootTrees;"))
         XCTAssertTrue(lines[deroot + 1].hasPrefix("Hsearch") && lines[deroot + 1].contains("Start=current"), script())
+        // The settings of how starting trees are made are not used by the second tool: they are
+        // not sent, not listed, and cannot be changed on the page of the search.
+        XCTAssertFalse(first.searchStartsFromMemory)
+        XCTAssertTrue(second.searchStartsFromMemory)
+        XCTAssertFalse(searches(script())[1].contains("NReps="))
+        let listed = second.options.holisticSearchSummary(startsFromMemory: true)
+        XCTAssertEqual(listed.last, "Start: the trees in memory")
+        XCTAssertFalse(listed.contains { $0.hasPrefix("NReps") || $0.hasPrefix("Randomize") || $0.hasPrefix("AddSeq") || $0.hasPrefix("Hold") })
+        XCTAssertTrue(second.options.holisticSearchSummary().contains { $0.hasPrefix("NReps") })
+        let searchPages = try XCTUnwrap(NSStoryboard(name: "PaupSearch", bundle: nil).instantiateInitialController() as? NSTabViewController)
+        let heuristicPage = try XCTUnwrap(searchPages.tabViewItems.compactMap { $0.viewController as? PaupSearchOptionsViewController }.first { page in
+            page.options = second.options
+            _ = page.view
+            return page.controlsOfStartingTrees.count == 4
+        })
+        XCTAssertTrue(heuristicPage.controlsOfStartingTrees.allSatisfy { $0.isEnabled })
+        heuristicPage.enableSettingsOfStartingTrees(false)
+        XCTAssertTrue(heuristicPage.controlsOfStartingTrees.allSatisfy { !$0.isEnabled && ($0.toolTip ?? "").hasPrefix("Not used") })
+        heuristicPage.enableSettingsOfStartingTrees(true)
+        XCTAssertTrue(heuristicPage.controlsOfStartingTrees.allSatisfy { $0.isEnabled && !($0.toolTip ?? "").hasPrefix("Not used") })
         second.options.hsStartFromMemory = false
+        XCTAssertFalse(second.searchStartsFromMemory)
         XCTAssertTrue(searches(script())[1].contains("Start=stepwise"))
 
         // a tree tool gives the first tool a tree: PAUP* reads it after the data, and the search starts from it

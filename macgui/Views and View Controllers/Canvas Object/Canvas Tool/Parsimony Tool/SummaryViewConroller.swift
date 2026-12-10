@@ -49,7 +49,7 @@ class SummaryViewConroller: NSViewController {
     func optionsByType(_ type: SummaryType) -> [String] {
         if let options = self.options {
             switch type {
-            case .heuristicSearch: return options.holisticSearchSummary()
+            case .heuristicSearch: return options.holisticSearchSummary(startsFromMemory: paupToolOfWindow?.searchStartsFromMemory ?? false)
             case .branchAndBoundSearch: return options.branchAndBoundSearchSummary()
             case .exhaustiveSearch: return options.exhaustiveSearchSummary()
             case .likelihood: return options.likelihoodSummary()

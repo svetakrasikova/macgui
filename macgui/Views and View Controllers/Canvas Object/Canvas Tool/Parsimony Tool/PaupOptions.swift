@@ -632,7 +632,13 @@ class PaupOptions: NSObject, NSCoding {
         return str
     }
     
-    func holisticSearchSummary() -> [String] {
+    /// The settings of a heuristic search that are of the trees it starts from when it makes
+    /// them by adding taxa. They are not used by a search that starts from trees in memory.
+    static let settingsOfStartingTrees = ["hsNreps", "hsRandomize", "hsAddSeq", "hsHold"]
+
+    /// (`startsFromMemory`: the search starts from the trees PAUP* holds, so that the settings
+    /// of how starting trees are made are not used, and are not listed.)
+    func holisticSearchSummary(startsFromMemory: Bool = false) -> [String] {
         var options: [String] = []
         options.append("Keep: \(typed("hsKeep"))")
         options.append("Swap: \(String(describing: HSSwap(rawValue: hsSwap)!))")
@@ -647,6 +653,10 @@ class PaupOptions: NSObject, NSCoding {
         options.append("NChuck: \(typed("hsNChuck"))")
         options.append("ChuckScore: \(typed("hsChuckScore"))")
         options.append("AbortRep: \(String(describing: HSAbortRep(rawValue: hsAbortRep)!))")
+        if startsFromMemory {
+            options.append("Start: the trees in memory")
+            return options
+        }
         options.append("NReps: \(typed("hsNreps"))")
         options.append("Randomize: \(String(describing: HSRandomize(rawValue: hsRandomize)!))")
         options.append("AddSeq: \(String(describing: HSAddSeq(rawValue: hsAddSeq)!))")

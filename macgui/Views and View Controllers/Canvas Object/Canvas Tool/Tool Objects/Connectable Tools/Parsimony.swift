@@ -356,6 +356,12 @@ class Parsimony: DataTool, ResolveStateOnExecution {
 
     /// Whether PAUP* holds trees when it comes to this tool: those of the tool before it in
     /// the session, or those the tool is given.
+    /// Whether the tool is a heuristic search that starts from the trees PAUP* holds: there
+    /// are such trees, and the search is set to start from them.
+    var searchStartsFromMemory: Bool {
+        return options.searchMethod == PaupOptions.SearchMethod.heuristic.rawValue && options.hsStartFromMemory && hasTreesInMemory
+    }
+
     var hasTreesInMemory: Bool {
         if !treeSources.isEmpty { return true }
         let tools = session
