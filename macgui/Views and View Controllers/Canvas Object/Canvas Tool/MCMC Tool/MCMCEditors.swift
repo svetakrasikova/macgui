@@ -174,7 +174,7 @@ class JointMoveEditor: FormSheetController {
             directions.append(directionPopups[index].indexOfSelectedItem == 0)
         }
         guard chosen.count >= 2, let revName = kindPopup.titleOfSelectedItem else { return nil }
-        return JointMoveSetting(revName: revName, weight: max(weightField.doubleValue, 0.01), variables: chosen, directions: directions)
+        return JointMoveSetting(revName: revName, weight: max(MCMCWindowController.weight(typed: weightField.stringValue, keeping: 1), 0.01), variables: chosen, directions: directions)
     }
 }
 
@@ -208,6 +208,7 @@ class CustomMonitorEditor: FormSheetController {
         descriptionLabel.preferredMaxLayoutWidth = 330
         addRow("", descriptionLabel)
         everyField.integerValue = every
+        everyField.tag = every      // (what the monitor is given when what is typed is not a number)
         everyField.alignment = .right
         everyField.widthAnchor.constraint(equalToConstant: 70).isActive = true
         addRow("Every (generations):", everyField)
@@ -275,6 +276,6 @@ class CustomMonitorEditor: FormSheetController {
                 if !text.isEmpty { arguments[parameter.name] = text }
             }
         }
-        return CustomMonitorSetting(revName: kindPopup.titleOfSelectedItem ?? "", every: max(everyField.integerValue, 1), arguments: arguments)
+        return CustomMonitorSetting(revName: kindPopup.titleOfSelectedItem ?? "", every: MCMCWindowController.every(typed: everyField.stringValue, keeping: max(everyField.tag, 1)), arguments: arguments)
     }
 }

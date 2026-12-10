@@ -801,6 +801,20 @@ class MCMCToolTests: XCTestCase {
         XCTAssertEqual([essField.stringValue, minutesField.stringValue], ["1000", "1440"])
     }
 
+    /// What is typed in a cell of the moves or of the monitors is read from its digits. What is
+    /// not a number leaves the cell as it was: "10,000" is not read as 10, and a word does not
+    /// leave a move out.
+    func testTheCellsOfTheMovesAndMonitorsKeepTheirValueWhenTextIsNotANumber() {
+        XCTAssertEqual(MCMCWindowController.weight(typed: "2.5", keeping: 1), 2.5)
+        XCTAssertEqual(MCMCWindowController.weight(typed: " 0 ", keeping: 1), 0, "a move can be left out on purpose")
+        XCTAssertEqual(MCMCWindowController.weight(typed: "-3", keeping: 1), 0)
+        for text in ["", "abc", "0,5", "1,000", "two"] { XCTAssertEqual(MCMCWindowController.weight(typed: text, keeping: 4), 4, text) }
+        XCTAssertEqual(MCMCWindowController.every(typed: "10000", keeping: 10), 10000)
+        XCTAssertEqual(MCMCWindowController.every(typed: "0", keeping: 10), 1)
+        XCTAssertEqual(MCMCWindowController.every(typed: "-5", keeping: 10), 1)
+        for text in ["", "abc", "10,000", "1e6", "2.5", "99999999999999999999"] { XCTAssertEqual(MCMCWindowController.every(typed: text, keeping: 10), 10, text) }
+    }
+
     func testAChainThatSamplesThePriorsAlone() throws {
         try buildGTRGamma()
         mcmc.generations = 200

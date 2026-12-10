@@ -737,6 +737,19 @@ class MCMCWindowController: NSWindowController {
         reloadMoves()
     }
 
+    /// The weight of a move that is typed in a cell: a number, 0 or more (0 leaves the move
+    /// out). What is not a number leaves the weight as it was: a cell asked for its number
+    /// would give 0 for it, and the move would be left out.
+    static func weight(typed text: String, keeping weight: Double) -> Double {
+        return TypedNumber.number(text).map { max($0, 0) } ?? weight
+    }
+
+    /// The generations between two samples of a monitor that are typed in a cell: a whole
+    /// number, 1 or more. What is not one ("10,000", a word) leaves the number as it was.
+    static func every(typed text: String, keeping every: Int) -> Int {
+        return TypedNumber.whole(text).map { max($0, 1) } ?? every
+    }
+
     @objc private func cellEdited(_ sender: NSControl) {
         guard let table = sender.enclosingTableView else { return }
         let row = table.row(for: sender)
@@ -747,14 +760,14 @@ class MCMCWindowController: NSWindowController {
             let setting = tool.jointMoves[row - tool.moves.count]
             switch id {
             case .enabled: setting.isEnabled = (sender as? NSButton)?.state == .on
-            case .weight: setting.weight = max(sender.doubleValue, 0)
+            case .weight: setting.weight = MCMCWindowController.weight(typed: sender.stringValue, keeping: setting.weight)
             default: break
             }
         } else if table === monitorsTable, row >= tool.monitors.count, row - tool.monitors.count < tool.customMonitors.count {
             let setting = tool.customMonitors[row - tool.monitors.count]
             switch id {
             case .enabled: setting.isEnabled = (sender as? NSButton)?.state == .on
-            case .every: setting.every = max(sender.integerValue, 1)
+            case .every: setting.every = MCMCWindowController.every(typed: sender.stringValue, keeping: setting.every)
             default: break
             }
         } else if table === movesTable, row < tool.moves.count {
@@ -766,7 +779,7 @@ class MCMCWindowController: NSWindowController {
                 // the options were those of the move that was there
                 if chosen != setting.revName { setting.options = "" }
                 setting.revName = chosen
-            case .weight: setting.weight = max(sender.doubleValue, 0)
+            case .weight: setting.weight = MCMCWindowController.weight(typed: sender.stringValue, keeping: setting.weight)
             case .options: setting.options = MCMCWindowController.tidyOptions(sender.stringValue)
             default: break
             }
@@ -774,7 +787,7 @@ class MCMCWindowController: NSWindowController {
             let setting = tool.monitors[row]
             switch id {
             case .enabled: setting.isEnabled = (sender as? NSButton)?.state == .on
-            case .every: setting.every = max(sender.integerValue, 1)
+            case .every: setting.every = MCMCWindowController.every(typed: sender.stringValue, keeping: setting.every)
             default: break
             }
         }
