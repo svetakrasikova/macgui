@@ -936,13 +936,13 @@
                                                 </textField>
                                                 <popUpButton verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="wrq-Ov-VLv">
                                                     <rect key="frame" x="265" y="-4" width="257" height="25"/>
-                                                    <popUpButtonCell key="cell" type="push" title="yes" bezelStyle="rounded" alignment="left" lineBreakMode="truncatingTail" state="on" borderStyle="borderAndBezel" imageScaling="proportionallyDown" inset="2" selectedItem="lmN-Xa-cdl" id="5aS-3e-fdJ" userLabel="dcollapse">
+                                                    <popUpButtonCell key="cell" type="push" title="no" bezelStyle="rounded" alignment="left" lineBreakMode="truncatingTail" state="on" borderStyle="borderAndBezel" imageScaling="proportionallyDown" inset="2" selectedItem="cK1-v3-E6r" id="5aS-3e-fdJ" userLabel="dcollapse">
                                                         <behavior key="behavior" lightByBackground="YES" lightByGray="YES"/>
                                                         <font key="font" metaFont="menu"/>
                                                         <menu key="menu" id="NC7-x0-mc1">
                                                             <items>
-                                                                <menuItem title="yes" state="on" id="lmN-Xa-cdl"/>
-                                                                <menuItem title="no" id="cK1-v3-E6r"/>
+                                                                <menuItem title="no" state="on" id="cK1-v3-E6r"/>
+                                                                <menuItem title="yes" id="lmN-Xa-cdl"/>
                                                             </items>
                                                         </menu>
                                                     </popUpButtonCell>

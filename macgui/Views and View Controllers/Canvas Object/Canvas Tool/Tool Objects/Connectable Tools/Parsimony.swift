@@ -160,6 +160,14 @@ class Parsimony: DataTool, ResolveStateOnExecution {
         NotificationCenter.default.post(name: .didUpdateDocument, object: self)
     }
 
+    /// Put the settings of the search back to those of a new tool. What the tool does stays:
+    /// a Neighbor Joining or Evaluate Trees tool is not made into a search.
+    func resetSearchSettings() {
+        let method = options.searchMethod
+        options.revertSearchToFactorySettings()
+        if task != .search { options.searchMethod = method }
+    }
+
     // MARK: - What the tool works on
 
     /// Whether the tool works on a distance matrix: a Neighbor Joining tool, and a Criterion

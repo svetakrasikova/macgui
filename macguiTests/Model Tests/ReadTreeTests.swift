@@ -1486,6 +1486,48 @@ class ReadTreeTests: XCTestCase {
         for index in costs { XCTAssertTrue(lines[index + 2].contains("NSValidatesImmediately"), lines[index]) }
     }
 
+    /// The settings of the distance criterion are kept with the document, the menu that
+    /// collapses branches says what PAUP* is told, and Reset leaves the task of a tool.
+    func testTheDistanceSettingsAreKeptAndResetLeavesTheTask() throws {
+        let options = PaupOptions()
+        options.dsObjective = PaupOptions.DSObjective.me.rawValue
+        options.dsEstFreq = PaupOptions.DSEstFreq.constant.rawValue
+        options.dsDCollapse = PaupOptions.DSDCollapse.yes.rawValue
+        let data = try NSKeyedArchiver.archivedData(withRootObject: options, requiringSecureCoding: false)
+        let unarchiver = try NSKeyedUnarchiver(forReadingFrom: data)
+        unarchiver.requiresSecureCoding = false
+        let read = try XCTUnwrap(unarchiver.decodeObject(forKey: NSKeyedArchiveRootObjectKey) as? PaupOptions)
+        XCTAssertEqual(read.dsObjective, PaupOptions.DSObjective.me.rawValue)
+        XCTAssertEqual(read.dsEstFreq, PaupOptions.DSEstFreq.constant.rawValue)
+        XCTAssertEqual(read.dsDCollapse, PaupOptions.DSDCollapse.yes.rawValue)
+        XCTAssertTrue(read.dsetString(part: .all).contains("objective=me"), read.dsetString(part: .all))
+        XCTAssertTrue(read.dsetString(part: .all).contains("dCollapse=yes"), read.dsetString(part: .all))
+
+        // the menu: its items are in the order of the values, so that "yes" tells PAUP* yes
+        let text = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("macgui/XIbs and Storyboards/PaupCriterion.storyboard"), encoding: .utf8)
+        let lines = text.components(separatedBy: "\n")
+        let binding = try XCTUnwrap(lines.firstIndex { $0.contains("keyPath=\"self.options.dsDCollapse\"") })
+        let items = lines[(binding - 12)..<binding].filter { $0.contains("<menuItem ") }
+        XCTAssertEqual(items.count, 2)
+        XCTAssertTrue(items[PaupOptions.DSDCollapse.no.rawValue].contains("title=\"no\""), items.joined())
+        XCTAssertTrue(items[PaupOptions.DSDCollapse.yes.rawValue].contains("title=\"yes\""), items.joined())
+
+        // Reset: the settings go back, the task stays
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let joining = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .neighborJoining)
+        XCTAssertEqual(joining.options.searchMethod, PaupOptions.SearchMethod.neighborJoining.rawValue)
+        joining.options.hsNreps = "25"
+        joining.resetSearchSettings()
+        XCTAssertEqual(joining.options.searchMethod, PaupOptions.SearchMethod.neighborJoining.rawValue)
+        XCTAssertEqual(joining.options.hsNreps, PaupOptions().hsNreps)
+        let search = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .search)
+        search.options.searchMethod = PaupOptions.SearchMethod.exhaustive.rawValue
+        search.resetSearchSettings()
+        XCTAssertEqual(search.options.searchMethod, PaupOptions.SearchMethod.heuristic.rawValue)
+    }
+
     /// A step matrix of parsimony is given to PAUP* in the commands of the session, for DNA
     /// or RNA data only; the menu of the window cannot be changed while the data is neither.
     func testAStepMatrixIsUsedWithDNAOrRNAData() throws {

@@ -269,6 +269,8 @@ class PaupOptions: NSObject, NSCoding {
         coder.encode(dsShape, forKey: CodingKeys.dsShape.rawValue)
         coder.encode(dsPinvar, forKey: CodingKeys.dsPinvar.rawValue)
         coder.encode(dsRemoveFreq, forKey: CodingKeys.dsRemoveFreq.rawValue)
+        coder.encode(dsEstFreq, forKey: CodingKeys.dsEstFreq.rawValue)
+        coder.encode(dsObjective, forKey: CodingKeys.dsObjective.rawValue)
         coder.encode(dsAllSitesMean, forKey: CodingKeys.dsAllSitesMean.rawValue)
         coder.encode(dsSubst, forKey: CodingKeys.dsSubst.rawValue)
         coder.encode(dsMissDist, forKey: CodingKeys.dsMissDist.rawValue)
@@ -319,6 +321,8 @@ class PaupOptions: NSObject, NSCoding {
         dsEstFreq = coder.decodeInteger(forKey: CodingKeys.dsEstFreq.rawValue)
         dsAllSitesMean = coder.decodeInteger(forKey: CodingKeys.dsAllSitesMean.rawValue)
         
+        // (a document saved before the objective was kept has none: it is the one a new tool has)
+        dsObjective     = coder.containsValue(forKey: CodingKeys.dsObjective.rawValue) ? coder.decodeInteger(forKey: CodingKeys.dsObjective.rawValue) : DSObjective.lsFit0.rawValue
         dsSubst         = coder.decodeInteger(forKey: CodingKeys.dsSubst.rawValue)
         dsMissDist      = coder.decodeInteger(forKey: CodingKeys.dsMissDist.rawValue)
         dsNegBrLen      = coder.decodeInteger(forKey: CodingKeys.dsNegBrLen.rawValue)

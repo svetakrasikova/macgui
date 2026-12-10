@@ -195,7 +195,7 @@ class PaupOverviewViewController: NSViewController {
         if let tablessWindowController = view.window?.windowController as? TablessWindowController, let parsimony = tablessWindowController.tool as? Parsimony, let options = self.options {
             
             if self.type == PaupTablessViewItems.PaupSearch.rawValue {
-                parsimony.options.revertSearchToFactorySettings()
+                parsimony.resetSearchSettings()
                 searchMethodPopup.selectItem(at: options.searchMethod)
             } else {
                 // (the settings go back to what they were at first; the criterion too, where it can be changed)
