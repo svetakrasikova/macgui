@@ -802,7 +802,7 @@ class MCMC: DataTool {
         let sampled = Set(modelScript.sampledVariables.map { $0.name })
         var jointLines: [String] = []
         for (index, move) in jointMoves.enumerated() where move.isEnabled && move.weight > 0 {
-            let members = zip(move.variables, move.directions).filter { sampled.contains($0.0) }
+            let members = MCMC.members(of: move, among: sampled)
             guard members.count >= 2 else { continue }
             let name = "joint_move_\(index + 1)"
             jointLines.append("\(name) = \(move.revName)(weight=\(ModelRevGenerator.number(move.weight)))")
@@ -1754,10 +1754,40 @@ class MCMC: DataTool {
     /// The sampled variables that no move is switched on for, by name: neither a move of
     /// their own nor a move on several variables.
     private func variablesWithoutMoves(among variables: [SampledVariable]) -> [String] {
-        let jointlyMoved = Set(jointMoves.filter { $0.isEnabled && $0.weight > 0 && $0.variables.count >= 2 }.flatMap { $0.variables })
+        // (a move on several variables counts only if it is written: two of its variables are still sampled)
+        let sampled = Set(variables.map { $0.name })
+        let jointlyMoved = Set(jointMoves.filter { $0.isEnabled && $0.weight > 0 }.map { MCMC.members(of: $0, among: sampled) }
+            .filter { $0.count >= 2 }.flatMap { $0.map { $0.0 } })
         return variables.filter { variable in
             !jointlyMoved.contains(variable.name) && !moves.contains(where: { $0.variable == variable.name && $0.isEnabled && $0.weight > 0 })
         }.map { $0.name }
+    }
+
+    /// The variables of a move on several variables that the model samples now, each with its
+    /// direction. The move is written with these, and is left out if there are fewer than two.
+    static func members(of move: JointMoveSetting, among sampled: Set<String>) -> [(String, Bool)] {
+        return zip(move.variables, move.directions).filter { sampled.contains($0.0) }.map { ($0.0, $0.1) }
+    }
+
+    /// What is to be said of the moves on several variables: a move that has lost variables
+    /// (they have left the model, or are observed now) is used with those that are left, or
+    /// is not used if fewer than two are left.
+    func jointMoveWarnings(among variables: [SampledVariable]) -> [String] {
+        let sampled = Set(variables.map { $0.name })
+        var warnings: [String] = []
+        for move in jointMoves where move.isEnabled && move.weight > 0 {
+            let kept = MCMC.members(of: move, among: sampled).map { $0.0 }
+            let lost = move.variables.filter { !sampled.contains($0) }
+            guard !lost.isEmpty || kept.count < 2 else { continue }
+            let names = lost.joined(separator: ", ")
+            let reason = lost.isEmpty ? "" : (lost.count == 1 ? "\(names) is not a sampled variable of the model" : "\(names) are not sampled variables of the model")
+            if kept.count >= 2 {
+                warnings.append("The move \(move.revName) on \(move.variables.joined(separator: ", ")): \(reason), so the move is used on \(kept.joined(separator: ", ")) only.")
+            } else {
+                warnings.append("The move \(move.revName) on \(move.variables.joined(separator: ", ")) is not used: " + (reason.isEmpty ? "it takes two variables or more." : "\(reason), and it takes two variables or more."))
+            }
+        }
+        return warnings
     }
 
     /// What the user should know before the tool is run, though it can run: a variable that
@@ -1769,8 +1799,9 @@ class MCMC: DataTool {
         let without = variablesWithoutMoves(among: variables)
         // (a starting tree that is given branch lengths, because it has none of its own)
         let treeNotes = (try? ModelRevGenerator(model: model, dataDirectory: FileManager.default.temporaryDirectory, includeMoves: false).generate())?.startingTreeNotes ?? []
-        guard without.count < variables.count else { return treeNotes }
-        return without.map { "No move is switched on for \($0), so it keeps its starting value throughout the run." } + treeNotes
+        let jointNotes = jointMoveWarnings(among: variables)
+        guard without.count < variables.count else { return jointNotes + treeNotes }
+        return jointNotes + without.map { "No move is switched on for \($0), so it keeps its starting value throughout the run." } + treeNotes
     }
 
     /// What is wrong with how the states of a character are recorded, if the tree they are of is

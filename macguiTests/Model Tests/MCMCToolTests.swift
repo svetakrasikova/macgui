@@ -2497,7 +2497,20 @@ class MCMCToolTests: XCTestCase {
         // a variable moved only by the joint move still counts as having a move
         mcmc.moves = mcmc.moves.filter { $0.variable != "alpha" }
         XCTAssertEqual(mcmc.unresolvedReasons, [])
-        XCTAssertEqual(mcmc.settingsWarnings(), [])
+        // (and it is said that the move has lost a variable)
+        let shortened = "The move mvUpDownScale on alpha, bl, gone: gone is not a sampled variable of the model, so the move is used on alpha, bl only."
+        XCTAssertEqual(mcmc.settingsWarnings(), [shortened])
+        mcmc.jointMoves = [JointMoveSetting(revName: "mvUpDownScale", weight: 3, variables: ["alpha", "bl"], directions: [true, false])]
+        XCTAssertEqual(mcmc.settingsWarnings(), [], "a move that has all its variables: nothing to say")
+        // a move that is left with one variable is not written: it is said, and its variable has no move
+        mcmc.jointMoves = [JointMoveSetting(revName: "mvUpDownScale", weight: 3, variables: ["alpha", "gone"], directions: [true, false])]
+        XCTAssertFalse(try mcmc.script(outputDirectory: directory).text.contains("joint_move_1"))
+        XCTAssertEqual(mcmc.settingsWarnings(), [
+            "The move mvUpDownScale on alpha, gone is not used: gone is not a sampled variable of the model, and it takes two variables or more.",
+            "No move is switched on for alpha, so it keeps its starting value throughout the run."])
+        // (a move that is switched off is not spoken of)
+        mcmc.jointMoves[0].isEnabled = false
+        XCTAssertEqual(mcmc.settingsWarnings(), ["No move is switched on for alpha, so it keeps its starting value throughout the run."])
         mcmc.jointMoves = []
         XCTAssertEqual(mcmc.unresolvedReasons, [])
         XCTAssertEqual(mcmc.settingsWarnings(), ["No move is switched on for alpha, so it keeps its starting value throughout the run."])
