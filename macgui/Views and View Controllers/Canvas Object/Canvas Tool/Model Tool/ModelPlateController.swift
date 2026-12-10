@@ -43,12 +43,12 @@ class ModelPlateController: LoopController {
                     if change.oldValue != Plate.IteratorRange.number.rawValue {
                         plate.upperRange = 1
                     }
-                case Plate.IteratorRange.numberMatrices.rawValue:
-                    plate.upperRange = matricesCount
                 case Plate.IteratorRange.numberBranches.rawValue:
                     plate.setNumBranchesUpperRange()
                 default:
-                   break
+                    // (the alignments, the characters or the taxa: as many as the data has now)
+                    _ = matricesCount
+                    plate.followData(self.matrices ?? [])
                 }
             },
             plate.observe(\Plate.numBranchesFunc, options: [.old, .new]) {(plate, change) in

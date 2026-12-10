@@ -82,6 +82,35 @@ class Plate: Loop {
     }
     
     
+    /// The size of a plate over the alignments, the characters or the taxa, as the data of the
+    /// model is now. Nothing for a plate of another kind, and nothing while the data does not
+    /// give one number: no alignment, or, for the characters and the taxa, more than one.
+    func sizeFromData(_ matrices: [DataMatrix]) -> Int? {
+        switch rangeType {
+        case IteratorRange.numberMatrices.rawValue:
+            return matrices.isEmpty ? nil : matrices.count
+        case IteratorRange.numberChar.rawValue:
+            guard matrices.count == 1 else { return nil }
+            return matrices[0].numberOfCharactersToInt(numberOfCharacters: matrices[0].getNumCharacters())
+        case IteratorRange.numberTaxa.rawValue:
+            guard matrices.count == 1 else { return nil }
+            return matrices[0].numTaxa
+        default:
+            return nil
+        }
+    }
+
+    /// Whether the size of the plate comes from the alignments, the characters or the taxa.
+    var takesSizeFromData: Bool {
+        return [IteratorRange.numberMatrices, .numberChar, .numberTaxa].map { $0.rawValue }.contains(rangeType)
+    }
+
+    /// Set the size of such a plate from the data, so that what the plate shows, prints and
+    /// loops over is the same number.
+    func followData(_ matrices: [DataMatrix]) {
+        if let size = sizeFromData(matrices), size >= 1, size != upperRange { upperRange = size }
+    }
+
     func setNumBranchesUpperRange() {
         guard let numTaxa = self.assignedNumTaxa else { return }
         let rooted = self.numBranchesFunc == Plate.NumBrFunction.rooted.rawValue

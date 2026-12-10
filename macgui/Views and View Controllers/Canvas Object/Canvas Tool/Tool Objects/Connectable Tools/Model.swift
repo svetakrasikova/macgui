@@ -266,6 +266,8 @@ class Model: DataTool {
                 plate.setNumBranchesUpperRange()
             }
         }
+        // a plate over the alignments, the characters or the taxa has as many passes as there are now
+        for plate in plates { plate.followData(dataMatrices) }
     }
     
    

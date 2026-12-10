@@ -47,7 +47,11 @@ class ModelStochasticVariableController: ModelVariableController {
                 updatePlateRange(size, clampedRange: true)
             }
         case .off:
-            updatePlateRange((1,1), clampedRange: false)
+            // (the plates go back to one pass only if the list that was clamped had set their
+            // size; a size that was typed, or that comes from the data, is left)
+            if (node.observedValue as? TypeBundle)?.numberBundleSize != nil {
+                updatePlateRange((1,1), clampedRange: false)
+            }
             node.changeObservedValueTo(nil)
         default: break
         }
@@ -63,7 +67,8 @@ class ModelStochasticVariableController: ModelVariableController {
             plate.upperRange = newRange.0
             smallestLoopVC.toggleUpperRangeEdit(enable: !clampedRange)
             smallestLoopVC.view.needsLayout = true
-            if let outerPlate = plate.outerLoop {
+            // (a list of one dimension says nothing of the plate around this one)
+            if let outerPlate = plate.outerLoop, newRange.1 >= 1 {
                 outerPlate.upperRange = newRange.1
                 let outerLoopVC = canvasVC.findVCByTool(outerPlate) as? ModelCanvasPlateViewController
                 outerLoopVC?.toggleUpperRangeEdit(enable: !clampedRange)

@@ -3515,6 +3515,50 @@ class MCMCToolTests: XCTestCase {
         XCTAssertTrue(alpha.distributionParameters.first as? ModelNode === rateNode)
     }
 
+    /// A plate over the taxa, the characters or the alignments has as many passes as the data
+    /// has now, in the script and in what the plate says of itself.
+    func testAPlateOverTheDataTakesItsSizeFromTheData() throws {
+        let matrix = try XCTUnwrap(model.alignedDataMatrices.first)
+        let value = try constant("x", "RealPos", 1)
+        let plate = Plate(frameOnCanvas: frame, analysis: analysis, index: "i")
+        plate.upperRange = 3        // (what was there before the kind of range was chosen)
+        plate.addEmbeddedNode(value)
+        model.plates.append(plate)
+        func loops() throws -> String { return try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate().text }
+        XCTAssertTrue(try loops().contains("for (i in 1:3) {"))
+
+        plate.rangeType = Plate.IteratorRange.numberTaxa.rawValue
+        XCTAssertEqual(plate.sizeFromData(model.dataMatrices), 5)
+        XCTAssertTrue(try loops().contains("for (i in 1:5) {"))
+        plate.rangeType = Plate.IteratorRange.numberChar.rawValue
+        XCTAssertEqual(plate.sizeFromData(model.dataMatrices), 40)
+        XCTAssertTrue(try loops().contains("for (i in 1:40) {"))
+        plate.rangeType = Plate.IteratorRange.numberMatrices.rawValue
+        XCTAssertTrue(try loops().contains("for (i in 1:1) {"))
+        XCTAssertEqual(plate.upperRange, 3, "the script does not wait for the plate to be told")
+
+        // the plate is told when its editor sets the kind, and it then shows and prints that number
+        plate.followData(model.dataMatrices)
+        XCTAssertEqual(plate.upperRange, 1)
+        plate.rangeType = Plate.IteratorRange.numberChar.rawValue
+        plate.followData(model.dataMatrices)
+        XCTAssertEqual(plate.upperRange, 40)
+        XCTAssertTrue(ModelPrintGraph.label(of: plate).contains("40"), ModelPrintGraph.label(of: plate))
+
+        // two alignments: there are two of them, and the characters of neither are meant
+        XCTAssertEqual(plate.sizeFromData([matrix, matrix]), nil)
+        plate.rangeType = Plate.IteratorRange.numberMatrices.rawValue
+        XCTAssertEqual(plate.sizeFromData([matrix, matrix]), 2)
+        plate.followData([matrix, matrix])
+        XCTAssertEqual(plate.upperRange, 2)
+        // a plate of a number that is typed is left
+        plate.rangeType = Plate.IteratorRange.number.rawValue
+        plate.upperRange = 7
+        plate.followData(model.dataMatrices)
+        XCTAssertEqual(plate.upperRange, 7)
+        XCTAssertFalse(plate.takesSizeFromData)
+    }
+
     func testAPlateEditorDiscardsItsChanges() throws {
         let plate = Plate(frameOnCanvas: frame, analysis: analysis, index: "i")
         plate.upperRange = 4

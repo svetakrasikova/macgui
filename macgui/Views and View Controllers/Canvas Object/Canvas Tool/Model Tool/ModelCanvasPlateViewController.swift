@@ -62,6 +62,11 @@ class ModelCanvasPlateViewController: ResizableCanvasObjectViewController {
      }
     
     override func actionButtonClicked(_ button: ActionButton) {
+        // (the alignments as they are now, not as they were when the editor was first opened)
+        if let model = self.model {
+            plateController.matrices = model.dataMatrices
+            (self.tool as? Plate)?.followData(model.dataMatrices)
+        }
         self.presentAsModalWindow(plateController)
     }
     

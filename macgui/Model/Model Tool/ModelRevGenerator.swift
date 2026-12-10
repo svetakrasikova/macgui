@@ -1089,6 +1089,15 @@ class ModelRevGenerator {
     /// tree takes its size from its alignment as that is now.
     private func size(of plate: Loop) -> Int {
         guard let plate = plate as? Plate, plate.rangeType == Plate.IteratorRange.numberBranches.rawValue else {
+            // a plate over the alignments, the characters or the taxa takes its size from the data as that is now
+            if let plate = plate as? Plate, plate.takesSizeFromData {
+                if let size = plate.sizeFromData(model.dataMatrices), size >= 1 { return size }
+                if plate.rangeType == Plate.IteratorRange.numberTaxa.rawValue, model.usesOwnTaxa, model.ownTaxa.count >= 1 { return model.ownTaxa.count }
+                let over = plate.rangeType == Plate.IteratorRange.numberMatrices.rawValue ? "the alignments: connect an alignment to the Model Tool"
+                    : "the \(plate.rangeType == Plate.IteratorRange.numberTaxa.rawValue ? "taxa" : "characters") of an alignment: connect one alignment to the Model Tool"
+                let reason = "The plate with index \(plate.index) is over \(over) so that their number is known."
+                if !problems.contains(reason) { problems.append(reason) }
+            }
             return max(plate.upperRange, 1)
         }
         guard let matrix = plate.assignedMatrix.map({ current($0) }) ?? onlyMatrix else {
