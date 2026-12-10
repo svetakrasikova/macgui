@@ -781,6 +781,24 @@ class MCMCToolTests: XCTestCase {
         essField.stringValue = ""
         NotificationCenter.default.post(name: NSControl.textDidChangeNotification, object: essField)
         XCTAssertEqual(mcmc.stopAtESS, 0)
+
+        // A number of a thousand or more is shown without a separator of thousands. The fields
+        // are read back from their text when another field is typed in, and "1,000" was read as 1.
+        let all = fields(in: try XCTUnwrap(windowController.window?.contentView))
+        let minutesField = try XCTUnwrap(all.first { $0.toolTip?.contains("srMaxTime") ?? false })
+        let heatField = try XCTUnwrap(all.first { $0.toolTip?.contains("deltaHeat") ?? false })
+        essField.doubleValue = 1000
+        minutesField.doubleValue = 1440
+        heatField.doubleValue = 1250.5
+        XCTAssertEqual([essField.stringValue, minutesField.stringValue], ["1000", "1440"])
+        XCTAssertEqual(heatField.stringValue, "1250.5")
+        NotificationCenter.default.post(name: NSControl.textDidChangeNotification, object: essField)
+        XCTAssertEqual(mcmc.stopAtESS, 1000)
+        XCTAssertEqual(mcmc.stopAfterMinutes, 1440)
+        XCTAssertEqual(mcmc.heatStep, 1250.5)
+        windowController.commitSettings()
+        XCTAssertEqual([mcmc.stopAtESS, mcmc.stopAfterMinutes, mcmc.heatStep], [1000, 1440, 1250.5])
+        XCTAssertEqual([essField.stringValue, minutesField.stringValue], ["1000", "1440"])
     }
 
     func testAChainThatSamplesThePriorsAlone() throws {

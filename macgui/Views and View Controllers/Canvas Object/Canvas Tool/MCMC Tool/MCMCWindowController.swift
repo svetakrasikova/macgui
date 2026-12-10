@@ -108,6 +108,8 @@ class MCMCWindowController: NSWindowController {
         heatFormatter.numberStyle = .decimal
         heatFormatter.minimum = 0
         heatFormatter.maximumFractionDigits = 4
+        // (no separator of thousands: the field is read back from its text, and "1,000" would be read as 1)
+        heatFormatter.usesGroupingSeparator = false
         heatStepField.formatter = heatFormatter
         heatStepField.alignment = .right
         heatStepField.target = self
@@ -120,6 +122,7 @@ class MCMCWindowController: NSWindowController {
             amount.numberStyle = .decimal
             amount.minimum = 0
             amount.maximumFractionDigits = 4
+            amount.usesGroupingSeparator = false
             field.formatter = amount
             field.placeholderString = "not asked for"
         }
