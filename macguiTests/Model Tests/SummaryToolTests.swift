@@ -645,7 +645,28 @@ class SummaryToolTests: XCTestCase {
         treeSummary.threshold = 0.8
         XCTAssertEqual(try groups(), ["CDE"], "the group in three of the four trees is no longer kept")
         XCTAssertEqual(treeSummary.consensusName, "Consensus of the groups in more than 80% of the trees")
-        XCTAssertEqual(TreeSetSummary.acceptable(0.2), 0.5, "with less than half, the groups need not fit in one tree")
+        // less than half can be asked for: the groups are then taken from the most frequent, and a
+        // group is kept if it fits with those kept before it
+        XCTAssertEqual(TreeSetSummary.acceptable(0.2), 0.2)
+        XCTAssertEqual(TreeSetSummary.acceptable(-1), 0)
+        XCTAssertEqual(TreeSetSummary.acceptable(2), 0.9999)
+        let few = try ["((A,B),(C,D),(E,F));", "((A,B),(C,D),(E,F));", "((A,C),(B,D),(E,F));", "((A,C),(B,E),(D,F));", "((A,D),(B,C),(E,F));"].map { try Tree(newickString: $0) }
+        func kept(_ threshold: Double) throws -> [String] {
+            return try XCTUnwrap(MajorityRuleConsensus(trees: few, threshold: threshold)).groups.map { $0.taxa.joined() + String(format: " %.0f", 100 * $0.frequency) }
+        }
+        // (without roots, a group is the side of its branch without A: AB is CDEF, AC is BDEF, AD is BCEF)
+        XCTAssertEqual(try kept(0.5), ["EF 80"])
+        // (AC and AB are in as many trees, and AC, that is BDEF, is first by the names of its taxa;
+        // AB, that is CDEF, and CD do not fit with it and are left out, though they are in 40%)
+        XCTAssertEqual(try kept(0.3), ["EF 80", "BDEF 40"])
+        XCTAssertEqual(try kept(0), ["EF 80", "BDEF 40", "BD 20"])
+        XCTAssertEqual(try kept(0.45), ["EF 80"])
+        let resolved = try XCTUnwrap(MajorityRuleConsensus(trees: few, threshold: 0)).tree
+        XCTAssertEqual(resolved.tSequence.filter { $0.isLeaf }.count, 6)
+        XCTAssertEqual(resolved.tSequence.filter { !$0.isLeaf && $0.ancestor != nil }.count, 3, "the tree is fully resolved")
+        treeSummary.threshold = 0.25
+        XCTAssertEqual(treeSummary.consensusName, "Consensus of the compatible groups in more than 25% of the trees")
+        treeSummary.threshold = 0.8
         let data = try NSKeyedArchiver.archivedData(withRootObject: analysis!, requiringSecureCoding: false)
         let restored = try XCTUnwrap((NSKeyedUnarchiver.unarchiveObject(with: data) as? Analysis)?.tools.last as? TreeSetSummary)
         XCTAssertEqual(restored.threshold, 0.8)

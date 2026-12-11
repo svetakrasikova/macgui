@@ -18,7 +18,7 @@
 <h2>Kinds of summary</h2>
 <dl>
 <dt>Consensus tree</dt>
-<dd>A tree that contains the groups of taxa found in more than a certain fraction of the sampled trees. For a majority rule consensus tree the fraction is one half. You can use a larger fraction if you want a more conservative tree. The fraction of the sampled trees that have a group is an approximation of the posterior probability of the group.</dd>
+<dd>A tree that contains the groups of taxa found in more than a certain fraction of the sampled trees. For a majority rule consensus tree the fraction is one half. You can use a larger fraction if you want a more conservative tree. Any two groups that are in more than half of the trees fit on one tree. With a smaller fraction this is not guaranteed, so the groups are taken in order, from the most frequent to the least, and a group is kept only if it fits on the tree with the groups already kept. A fraction of 0 gives the most resolved tree that can be made this way. The fraction of the sampled trees that have a group is an approximation of the posterior probability of the group.</dd>
 <dt>MAP tree</dt>
 <dd>The maximum a posteriori tree. This is the tree that was sampled most often.</dd>
 <dt>MCC tree</dt>

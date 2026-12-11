@@ -340,18 +340,20 @@ class TreeSetSummary: Connectable {
 
     /// A group is in the consensus if it is in more than this share of the
     /// trees: a half for the majority-rule consensus, more for a stricter one.
-    /// (With less than a half, the groups need not fit in one tree.)
+    /// With less than a half the groups need not fit in one tree: they are taken in the order
+    /// of how many trees have them, and a group is kept if it fits with those kept before it.
     var threshold: Double = 0.5 {
         didSet { NotificationCenter.default.post(name: .didUpdateDocument, object: self) }
     }
 
     static func acceptable(_ threshold: Double) -> Double {
-        return min(max(threshold, 0.5), 0.9999)
+        return min(max(threshold, 0), 0.9999)
     }
 
     /// What the consensus is, in a few words.
     var consensusName: String {
-        return threshold <= 0.5 ? "Majority-rule consensus" : "Consensus of the groups in more than \(TypedNumber.percent(threshold))% of the trees"
+        if threshold == 0.5 { return "Majority-rule consensus" }
+        return "Consensus of the \(threshold < 0.5 ? "compatible " : "")groups in more than \(TypedNumber.percent(threshold))% of the trees"
     }
 
     /// The settings of the sheet. Each is used by some kinds of summary only.
@@ -382,7 +384,7 @@ class TreeSetSummary: Connectable {
         alert.messageText = "Tree Set Summary"
         let count = trees.count
         let about = source == nil ? "No Tree Set tool is connected." : (count == 1 ? "The Tree Set tool gives 1 tree, after its burn-in." : "The Tree Set tool gives \(count) trees, after its burn-in.")
-        alert.informativeText = "This tool summarizes the trees of a Tree Set tool as a single tree or as a credible set of trees. Choose the kind of summary from the menu. You can see the result by pressing the magnifying glass on the tool.\n\nConsensus tree: the tree with the groups of taxa that are found in more than a given percentage of the trees. More than 50% gives the majority-rule consensus; a higher percentage gives a stricter one.\n\nMAP and MCC trees: the MAP tree is the tree that was sampled most often. The MCC tree is the sampled tree whose groups have the highest support. RevBayes makes these two trees, and the options for RevBayes apply to them.\n\nAncestral states and character histories: the states or histories of a character that the MCMC Tool recorded in its last run (with the monitor mnJoint\u{00AD}Conditional\u{00AD}Ancestral\u{00AD}State or mnStochastic\u{00AD}Character\u{00AD}Map), summarized on the tree of the model. If the tree was also sampled, they are summarized over the sampled trees and drawn on their MCC or MAP tree. The trees and the states must then be recorded at the same interval of generations.\n\nCredible set: the most frequently sampled trees that together hold a given percentage of the probability. To see whether the set holds a tree of your own (the tree the data were simulated on, for example), connect the tool that has that tree to the second inlet.\n\nIf the chain was run several times, you can also summarize each run on its own to see whether the runs agree. The magnifying glass then shows a tree for each run.\n\n\(about)\(kind == .credibleSet && count > 0 ? "\n\n" + credibleSetReport : "")"
+        alert.informativeText = "This tool summarizes the trees of a Tree Set tool as a single tree or as a credible set of trees. Choose the kind of summary from the menu. You can see the result by pressing the magnifying glass on the tool.\n\nConsensus tree: the tree with the groups of taxa that are found in more than a given percentage of the trees. More than 50% gives the majority-rule consensus; a higher percentage gives a stricter one. With a lower percentage, the groups are taken from the most frequent to the least, and a group is kept only if it fits on the tree with the groups already kept; 0% gives the most resolved tree.\n\nMAP and MCC trees: the MAP tree is the tree that was sampled most often. The MCC tree is the sampled tree whose groups have the highest support. RevBayes makes these two trees, and the options for RevBayes apply to them.\n\nAncestral states and character histories: the states or histories of a character that the MCMC Tool recorded in its last run (with the monitor mnJoint\u{00AD}Conditional\u{00AD}Ancestral\u{00AD}State or mnStochastic\u{00AD}Character\u{00AD}Map), summarized on the tree of the model. If the tree was also sampled, they are summarized over the sampled trees and drawn on their MCC or MAP tree. The trees and the states must then be recorded at the same interval of generations.\n\nCredible set: the most frequently sampled trees that together hold a given percentage of the probability. To see whether the set holds a tree of your own (the tree the data were simulated on, for example), connect the tool that has that tree to the second inlet.\n\nIf the chain was run several times, you can also summarize each run on its own to see whether the runs agree. The magnifying glass then shows a tree for each run.\n\n\(about)\(kind == .credibleSet && count > 0 ? "\n\n" + credibleSetReport : "")"
         let label = NSTextField(labelWithString: "Keep groups found in more than")
         label.frame = NSRect(x: 0, y: 3, width: 205, height: 17)
         label.alignment = .right
@@ -602,8 +604,8 @@ class TreeSetSummary: Connectable {
     func summaryTree() throws -> (tree: Tree, treeCount: Int, title: String) {
         if kind == .consensus {
             guard let consensus = consensus() else { throw SummaryError.noTrees }
-            let title = threshold <= 0.5 ? "Majority-rule consensus of \(consensus.treeCount) trees"
-                : "Consensus of \(consensus.treeCount) trees: groups in more than \(TypedNumber.percent(threshold))% of them"
+            let title = threshold == 0.5 ? "Majority-rule consensus of \(consensus.treeCount) trees"
+                : "Consensus of \(consensus.treeCount) trees: \(threshold < 0.5 ? "compatible " : "")groups in more than \(TypedNumber.percent(threshold))% of them"
             return (consensus.tree, consensus.treeCount, title)
         }
         if kind.isOfStates { return try stateTree() }
@@ -930,14 +932,16 @@ struct MajorityRuleConsensus {
     let isRooted: Bool
 
     /// - Parameter threshold: a group is kept if it is in more than this
-    ///   share of the trees; a half or more.
+    ///   share of the trees. With a half or more, any two such groups fit in one tree. With less,
+    ///   the groups are taken from the most frequent to the least, and a group is kept if it
+    ///   fits with those kept before it (it is within one of them, holds it, or shares no taxon).
     /// - Parameter outgroup: the taxa the consensus of trees without a root
     ///   is drawn rooted on; the first taxon in alphabetical order if none.
     /// - Parameter rooted: the trees have roots of their own, which are kept:
     ///   the groups counted are those below each branch, and the consensus
     ///   has its root where the trees have theirs.
     init?(trees: [Tree], threshold: Double = 0.5, outgroup: [String] = [], rooted: Bool = false) {
-        let threshold = max(threshold, 0.5)
+        let threshold = max(threshold, 0)
         isRooted = rooted
         guard let first = trees.first else { return nil }
         let taxa = first.tSequence.filter { $0.isLeaf }.map { $0.name }.sorted()
@@ -1002,8 +1006,25 @@ struct MajorityRuleConsensus {
         guard used > 0, total > 0 else { return nil }
 
         // those in more than half of the trees (or more than the share asked for); any two of them fit in one tree
-        let majority = counts.filter { $0.value > total * threshold * (1 + 1e-12) }
-            .sorted { $0.value == $1.value ? $0.key.count > $1.key.count : $0.value > $1.value }
+        // (groups in as many trees are taken in an order that is the same every time: the larger
+        // first, then by the names of their taxa)
+        let frequent = counts.filter { $0.value > total * threshold * (1 + 1e-12) }
+            .map { (key: $0.key, value: $0.value, names: $0.key.sorted()) }
+            .sorted { a, b in
+                if a.value != b.value { return a.value > b.value }
+                if a.key.count != b.key.count { return a.key.count > b.key.count }
+                return a.names.lexicographicallyPrecedes(b.names)
+            }
+        // With less than half, two groups may not fit in one tree: a group is kept if, with each
+        // group kept before it, it shares no taxon or one is within the other. (Without roots a
+        // group is the side of its branch without the reference taxon, so the same holds.)
+        var majority: [(key: Set<String>, value: Double)] = []
+        for group in frequent {
+            let fits = threshold >= 0.5 || majority.allSatisfy { kept in
+                kept.key.isDisjoint(with: group.key) || kept.key.isSubset(of: group.key) || group.key.isSubset(of: kept.key)
+            }
+            if fits { majority.append((group.key, group.value)) }
+        }
         groups = majority.map { ($0.key.sorted(), $0.value / total) }
         treeCount = used
 
