@@ -231,6 +231,7 @@
 		C0FFEE000000000000000A10 /* macgui/Model/Tree/TreeFileReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A0F /* macgui/Model/Tree/TreeFileReader.swift */; };
 		C0FFEE000000000000000A12 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/ReadTree.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A11 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/ReadTree.swift */; };
 		C0FFEE000000000000000A14 /* macguiTests/Model Tests/ReadTreeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A13 /* macguiTests/Model Tests/ReadTreeTests.swift */; };
+		DF17E4062EF0000100DF17E4 /* macguiTests/Model Tests/PartitionToolTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF17E4052EF0000100DF17E4 /* macguiTests/Model Tests/PartitionToolTests.swift */; };
 		C0FFEE000000000000000A16 /* macgui/Model/Model Tool/ModelInputTrees.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A15 /* macgui/Model/Model Tool/ModelInputTrees.swift */; };
 		C0FFEE000000000000000A18 /* macgui/Model/Model Tool/ModelExtras.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A17 /* macgui/Model/Model Tool/ModelExtras.swift */; };
 		C0FFEE000000000000000A1A /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreeViewOptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A19 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreeViewOptions.swift */; };
@@ -484,6 +485,7 @@
 		C0FFEE000000000000000A0F /* macgui/Model/Tree/TreeFileReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = macgui/Model/Tree/TreeFileReader.swift; sourceTree = SOURCE_ROOT; };
 		C0FFEE000000000000000A11 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/ReadTree.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/ReadTree.swift"; sourceTree = SOURCE_ROOT; };
 		C0FFEE000000000000000A13 /* macguiTests/Model Tests/ReadTreeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macguiTests/Model Tests/ReadTreeTests.swift"; sourceTree = SOURCE_ROOT; };
+		DF17E4052EF0000100DF17E4 /* macguiTests/Model Tests/PartitionToolTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macguiTests/Model Tests/PartitionToolTests.swift"; sourceTree = SOURCE_ROOT; };
 		C0FFEE000000000000000A15 /* macgui/Model/Model Tool/ModelInputTrees.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Model/Model Tool/ModelInputTrees.swift"; sourceTree = SOURCE_ROOT; };
 		C0FFEE000000000000000A17 /* macgui/Model/Model Tool/ModelExtras.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Model/Model Tool/ModelExtras.swift"; sourceTree = SOURCE_ROOT; };
 		C0FFEE000000000000000A19 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreeViewOptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreeViewOptions.swift"; sourceTree = SOURCE_ROOT; };
@@ -644,6 +646,7 @@
 			children = (
 				144BE141239B07BA0001B2EF /* DataMatrixTests.swift */,
 				C0FFEE000000000000000A13 /* macguiTests/Model Tests/ReadTreeTests.swift */,
+				DF17E4052EF0000100DF17E4 /* macguiTests/Model Tests/PartitionToolTests.swift */,
 				C0FFEE000000000000000A07 /* DocumentTests.swift */,
 				C0FFEE000000000000000A03 /* ModelLibraryTests.swift */,
 				C0FFEE0000000000000000F9 /* RevImportTests.swift */,
@@ -1471,6 +1474,7 @@
 			files = (
 				144BE142239B07BA0001B2EF /* DataMatrixTests.swift in Sources */,
 				C0FFEE000000000000000A14 /* macguiTests/Model Tests/ReadTreeTests.swift in Sources */,
+				DF17E4062EF0000100DF17E4 /* macguiTests/Model Tests/PartitionToolTests.swift in Sources */,
 				C0FFEE000000000000000A08 /* DocumentTests.swift in Sources */,
 				C0FFEE000000000000000A04 /* ModelLibraryTests.swift in Sources */,
 				C0FFEE0000000000000000FA /* RevImportTests.swift in Sources */,

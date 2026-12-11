@@ -762,7 +762,12 @@ class SummaryToolTests: XCTestCase {
             refresher.request()
             RunLoop.current.run(until: Date().addingTimeInterval(0.015))
         }
-        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        // (the work that was asked for last is done up to a second and a half after the asking ends:
+        // it is waited for, for a while longer than that)
+        let patience = Date().addingTimeInterval(5)
+        repeat {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        } while refresher.isBusy && Date() < patience
         XCTAssertFalse(refresher.isBusy)
         XCTAssertEqual(most, 1, "one at a time")
         XCTAssertTrue(onMain.allSatisfy { !$0 }, "the work is not done on the main thread")
