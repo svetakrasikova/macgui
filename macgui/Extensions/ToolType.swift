@@ -19,6 +19,7 @@ enum ToolType: String, CaseIterable {
     case align
     case concatenate
     case datafilter
+    case partition
     case model
     case mcmc
     case simulate
@@ -49,6 +50,8 @@ extension CanvasViewController {
             return Concatenate(frameOnCanvas: frame, analysis: analysis)
         case .datafilter:
             return DataFilter(frameOnCanvas: frame, analysis: analysis)
+        case .partition:
+            return DataPartition(frameOnCanvas: frame, analysis: analysis)
         case .readdata:
             return ReadData(frameOnCanvas: frame, analysis: analysis)
         case .readtree:
@@ -103,6 +106,8 @@ extension ToolType {
             return "Concatenate Tool"
         case .datafilter:
             return "Data Filter Tool"
+        case .partition:
+            return "Partition Tool"
         case .readdata:
             return "Read Data Tool"
         case .readtree:

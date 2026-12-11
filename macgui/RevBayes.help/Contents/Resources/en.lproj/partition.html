@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Partition Tool</title>
+<meta name="robots" content="index, anchors">
+<meta name="description" content="The Partition Tool divides the sites of an alignment into subsets.">
+<meta name="keywords" content="partition, subset, character set, charset, codon position, partitioned data, genes, sites">
+<link rel="stylesheet" href="help.css">
+</head>
+<body>
+<a name="partition"></a>
+<div class="nav"><a href="index.html">RevBayes Help</a> &rsaquo; Partition Tool</div>
+<h1>Partition Tool</h1>
+<p class="lead">This tool divides the sites of an alignment into subsets and passes each subset on as an alignment of its own.</p>
+<p>Use this tool when different parts of an alignment should have different models: for example, the genes of a concatenated alignment, or the codon positions of a protein-coding gene. A <a href="model-tool.html">Statistical Model Tool</a> takes every alignment it is given as one part of the data, so each subset can have its own model.</p>
+<p>Connect the green outlet of a tool that has aligned data to the green inlet of this tool. The subsets are passed on through the green outlet. A tool that you have not set changes nothing: the alignment is passed on as it came.</p>
+<p>Press the <b>i</b> button on the tool to make the subsets. The subsets are passed on as soon as you press OK. Press the magnifying glass to see the alignments that are passed on.</p>
+<h2>The window</h2>
+<p>The window has two lists. The <b>Sites</b> list on the left has a row for each site of the alignment, with the number of the site and the name of the subset the site is in. The second column is empty for a site that is in no subset. The <b>Subsets</b> list on the right has a row for each subset, with its name and the number of sites in it. It is empty until you add a subset.</p>
+<p>To make a subset:</p>
+<ol>
+<li>Click <b>+</b> under the Subsets list. A subset is added and selected.</li>
+<li>Select sites in the Sites list. You can select them with the mouse, or have them selected by number or by codon position (see below).</li>
+<li>Click the arrow that points to the right. The selected sites are put into the selected subset.</li>
+</ol>
+<p>A site is in one subset at most. If you put a site into a subset and the site is already in another subset, it is taken out of the other subset.</p>
+<p>To take sites out of their subsets, select them in the Sites list and click the arrow that points to the left.</p>
+<p>To change the name of a subset, double-click the name and type a new one. A name cannot have a space in it, and two subsets cannot have the same name. To remove a subset, select it and click <b>&minus;</b>. Its sites are then in no subset.</p>
+<p>The subsets are passed on in the order of the list. To change the order, drag a row of the Subsets list to another place. The order matters for a model that takes the first alignment as its first part, the second alignment as its second part, and so on.</p>
+<h2>Selecting sites by number or by codon position</h2>
+<p>The lower part of the window selects sites in the Sites list for you. Selecting changes no subset. Select a subset and click the arrow that points to the right to put the selected sites into it.</p>
+<dl>
+<dt>Range</dt>
+<dd>Type the numbers of the sites, as numbers and ranges of numbers, and click <b>Select</b>. For example, <code>1-500 720-900</code> selects sites 1 through 500 and sites 720 through 900. The first site is 1.</dd>
+<dt>Codon Position</dt>
+<dd>Choose a position (1st, 2nd, 3rd, or 1st and 2nd) and click <b>Select</b>. If you type nothing in the field, the positions are counted along the whole alignment: site 1 is a first position, site 2 a second position, site 3 a third position, site 4 a first position, and so on. If the gene is only part of the alignment, type its sites in the field. The positions are then counted along those sites. For example, with <code>501-1400</code>, site 501 is a first position.</dd>
+</dl>
+<h2>What is passed on</h2>
+<ul>
+<li>Each subset that has sites is passed on as an alignment. The alignment has the name of the subset, and all of the taxa.</li>
+<li>The sites that are in no subset are passed on together as one more alignment, after the others. Its name is the name of the original alignment followed by <code>_unassigned</code>. No site is deleted by this tool. (To delete sites, use a <a href="data-filter.html">Data Filter Tool</a> before this one.)</li>
+<li>A subset that has no sites is not passed on.</li>
+<li>If no subset has sites, the alignment is passed on as it came.</li>
+</ul>
+<p>The line at the bottom of the window tells you how many subsets there are and how many sites are in no subset. <b>Remove All Subsets</b> returns the tool to passing the alignment on as it came.</p>
+<h2>Things to know</h2>
+<ul>
+<li>If several alignments arrive at the tool, a menu at the top of the window chooses the alignment whose sites are shown. Each alignment has its own subsets. An alignment that has no subsets is passed on as it came.</li>
+<li>The tool divides alignments of DNA, RNA, and amino acids. An alignment of another kind of data is passed on as it came.</li>
+<li>The subsets are kept when the data changes. If you read a different alignment into the tool before this one, the same site numbers are used for it.</li>
+<li>The tool does not read the character sets of a NEXUS file. Make the subsets in the window.</li>
+<li>A model from the model library uses as many alignments as it was written for. For example, &ldquo;A model for each gene&rdquo; uses two.</li>
+</ul>
+</body>
+</html>

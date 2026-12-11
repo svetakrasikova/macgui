@@ -150,14 +150,34 @@ class DataFilter: DataTool {
         return (ofTaxa, ofSites)
     }
 
+    /// A new alignment of some of the taxa and some of the sites (counted from 0) of an alignment,
+    /// whose sequences are given as `rows(of:)` gives them. Nil if a sequence cannot be written again.
+    static func cut(_ matrix: DataMatrix, named name: String, taxa: [String], rows: [[Character]], keptTaxa: [Int], keptSites: [Int]) -> DataMatrix? {
+        let made = DataMatrix(name: name)
+        made.dataFileName = matrix.dataFileName
+        made.stateLabels = matrix.stateLabels
+        let names = keptTaxa.map { taxa[$0] }
+        made.outgroupTaxa = matrix.outgroupTaxa.filter { names.contains($0) }
+        for taxon in keptTaxa {
+            let text = String(keptSites.map { rows[taxon][$0] })
+            let taxonData: TaxonData?
+            switch matrix.dataType {
+            case .DNA: taxonData = try? TaxonDataDNA(taxonName: taxa[taxon], nucleotideString: text)
+            case .RNA: taxonData = try? TaxonDataRNA(taxonName: taxa[taxon], nucleotideString: text)
+            case .Protein: taxonData = try? TaxonDataProtein(taxonName: taxa[taxon], aminoAcidString: text)
+            default: taxonData = nil
+            }
+            guard let data = taxonData, (try? made.addTaxonData(taxonData: data)) != nil else { return nil }
+        }
+        return made
+    }
+
     /// What is left of an alignment when the taxa and the sites that were chosen are deleted.
     static func filter(_ matrix: DataMatrix, settings: Settings) -> Outcome {
         let (taxa, rows, length) = DataFilter.rows(of: matrix)
         var outcome = Outcome(source: matrix, matrix: matrix, taxa: taxa, siteCount: length, keptTaxa: taxa, keptSites: Array(0..<length),
                               isFiltered: kinds.contains(matrix.dataType))
         guard outcome.isFiltered, !settings.changesNothing else { return outcome }
-        let kind = matrix.dataType
-
         let chosenSites = Set((settings.deletedSites[matrix.matrixName] ?? []).map { $0 - 1 })
         let keptTaxa = taxa.indices.filter { !settings.deletedTaxa.contains(taxa[$0]) }
         let keptSites = (0..<length).filter { !chosenSites.contains($0) }
@@ -172,25 +192,11 @@ class DataFilter: DataTool {
 
         // (the alignment keeps its name, so that a model that refers to the alignment by name
         // takes what is left of it in its place)
-        let made = DataMatrix(name: matrix.matrixName)
-        made.dataFileName = matrix.dataFileName
-        made.stateLabels = matrix.stateLabels
-        made.outgroupTaxa = matrix.outgroupTaxa.filter { outcome.keptTaxa.contains($0) }
-        for taxon in keptTaxa {
-            let text = String(keptSites.map { rows[taxon][$0] })
-            let taxonData: TaxonData?
-            switch kind {
-            case .DNA: taxonData = try? TaxonDataDNA(taxonName: taxa[taxon], nucleotideString: text)
-            case .RNA: taxonData = try? TaxonDataRNA(taxonName: taxa[taxon], nucleotideString: text)
-            case .Protein: taxonData = try? TaxonDataProtein(taxonName: taxa[taxon], aminoAcidString: text)
-            default: taxonData = nil
-            }
-            guard let data = taxonData, (try? made.addTaxonData(taxonData: data)) != nil else {
-                // (a sequence that could not be written again: the alignment is passed on as it came)
-                outcome.keptTaxa = taxa
-                outcome.keptSites = Array(0..<length)
-                return outcome
-            }
+        guard let made = DataFilter.cut(matrix, named: matrix.matrixName, taxa: taxa, rows: rows, keptTaxa: keptTaxa, keptSites: keptSites) else {
+            // (a sequence that could not be written again: the alignment is passed on as it came)
+            outcome.keptTaxa = taxa
+            outcome.keptSites = Array(0..<length)
+            return outcome
         }
         outcome.matrix = made
         return outcome

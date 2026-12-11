@@ -781,6 +781,9 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
                 case .datafilter?:
                     // the information button chooses the taxa and sites to delete; the magnifying glass shows what is left
                     (tool as? DataFilter)?.editSettings(in: view.window)
+                case .partition?:
+                    // the information button makes the subsets; the magnifying glass shows the alignments they are passed on as
+                    (tool as? DataPartition)?.editSettings(in: view.window)
                 case .numbersetdiagnose?, .treesetdiagnose?:
                     (tool as? Diagnose)?.editSettings(in: view.window)
                 case .treecompare?:
@@ -888,7 +891,7 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
                 return true
             case .mcmc:
                 return false
-            case .bootstrap, .simulate, .concatenate, .datafilter:
+            case .bootstrap, .simulate, .concatenate, .datafilter, .partition:
                 return true
             case .parsimony:
                 return false

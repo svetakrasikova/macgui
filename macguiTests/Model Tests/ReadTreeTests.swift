@@ -916,6 +916,224 @@ class ReadTreeTests: XCTestCase {
         XCTAssertEqual(reopened.taxaPane.includedTable.tableColumns.first?.title, "Taxon")
     }
 
+    /// The Partition Tool cuts an alignment into subsets of its sites, and passes each subset on
+    /// as an alignment of its own.
+    func testThePartitionToolCutsAnAlignmentIntoSubsets() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("macgui-test-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try ("#NEXUS\nbegin data;\n   dimensions ntax=3 nchar=12;\n   format datatype=dna missing=? gap=-;\n   matrix\n"
+            + "   A ACGTACGTACGT\n   B AAACCCGGGTTT\n   C TTTTGGGGCC-?\n   ;\nend;\n")
+            .write(to: folder.appendingPathComponent("gene.nex"), atomically: true, encoding: .utf8)
+        try ">A\nMKVLW\n>B\nMKXLW\n>C\nM--LW\n".write(to: folder.appendingPathComponent("protein.fasta"), atomically: true, encoding: .utf8)
+
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let data = ReadData(frameOnCanvas: frame, analysis: analysis)
+        let tool = DataPartition(frameOnCanvas: frame, analysis: analysis)
+        let after = Bootstrap(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [data, tool, after]
+        let read = try data.readMatrixDataTask(folder)
+        XCTAssertEqual(read.map { $0.matrixName }, ["gene", "protein"])
+        data.alignedDataMatrices = read
+        XCTAssertEqual(tool.summary, "No alignments have arrived at the tool yet.")
+        try tool.connectAlignedData(from: data)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: tool, from: data, type: .alignedData)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: after, from: tool, type: .alignedData)))
+        data.propagateData()
+        func sequence(_ matrix: DataMatrix?, _ taxon: String) -> String? { return matrix?.getTaxonData(name: taxon)?.characterDataString() }
+
+        // a tool that has not been set passes the alignments on as they came
+        XCTAssertTrue(tool.settings.changesNothing)
+        XCTAssertEqual(tool.dataMatrices.count, 2)
+        XCTAssertTrue(tool.dataMatrices[0] === read[0])
+        XCTAssertTrue(tool.dataMatrices[1] === read[1])
+        XCTAssertEqual(tool.summary, "gene: 12 sites in no subset, passed on as it came.\nprotein: 5 sites in no subset, passed on as it came.")
+        XCTAssertTrue(AnalysisCheck(analysis: analysis).canRun, AnalysisCheck(analysis: analysis).report)
+
+        // codon positions: counted along the sites that are given
+        XCTAssertEqual(DataPartition.sites(atCodonPosition: 1, among: Array(1...12)), [1, 4, 7, 10])
+        XCTAssertEqual(DataPartition.sites(atCodonPosition: 3, among: Array(1...12)), [3, 6, 9, 12])
+        XCTAssertEqual(DataPartition.sites(atCodonPosition: 2, among: [5, 6, 7, 20, 21]), [6, 21])
+
+        // two subsets, and sites that are in neither
+        var settings = DataPartition.Settings()
+        settings.subsets["gene"] = [DataPartition.Subset(name: "pos12", sites: [1, 2, 4, 5, 7, 8]), DataPartition.Subset(name: "pos3", sites: [3, 6, 9])]
+        tool.settings = settings
+        XCTAssertEqual(tool.dataMatrices.map { $0.matrixName }, ["pos12", "pos3", "gene_unassigned", "protein"])
+        XCTAssertEqual(sequence(tool.dataMatrices[0], "A"), "ACTAGT")
+        XCTAssertEqual(sequence(tool.dataMatrices[0], "B"), "AACCGG")
+        XCTAssertEqual(sequence(tool.dataMatrices[1], "A"), "GCA")
+        XCTAssertEqual(sequence(tool.dataMatrices[1], "C"), "TGC")
+        XCTAssertEqual(sequence(tool.dataMatrices[2], "A"), "CGT")
+        XCTAssertEqual(tool.dataMatrices[0].getTaxaNames(), ["A", "B", "C"])
+        XCTAssertEqual(tool.dataMatrices[0].dataType, .DNA)
+        XCTAssertTrue(tool.dataMatrices[3] === read[1], "an alignment that has no subsets is passed on as it came")
+        XCTAssertEqual(tool.outcomes[0].unassigned, [10, 11, 12])
+        XCTAssertEqual(tool.summary, "gene: 2 subsets of 12 sites; 3 sites are in no subset, and passed on as gene_unassigned.\nprotein: 5 sites in no subset, passed on as it came.")
+        // the tools after this one are given the subsets, each as an alignment (a model takes each as a part)
+        XCTAssertEqual(after.alignedDataComingIn().map { $0.matrixName }, ["pos12", "pos3", "gene_unassigned", "protein"])
+        XCTAssertTrue(AnalysisCheck(analysis: analysis).canRun, AnalysisCheck(analysis: analysis).report)
+
+        // every site in a subset: nothing more is passed on; a subset with no sites is not passed on
+        settings.subsets["gene"] = [DataPartition.Subset(name: "first", sites: Array(1...6)), DataPartition.Subset(name: "none", sites: []),
+                                    DataPartition.Subset(name: "second", sites: Array(7...12))]
+        tool.settings = settings
+        XCTAssertEqual(tool.dataMatrices.map { $0.matrixName }, ["first", "second", "protein"])
+        XCTAssertEqual(sequence(tool.dataMatrices[1], "C"), "GGCC-N")
+        XCTAssertEqual(tool.summary.components(separatedBy: "\n").first, "gene: 2 subsets of 12 sites; every site is in a subset. 1 subset has no sites, and is not passed on.")
+        // a site in two subsets is in the first only; a site the alignment does not have is left out
+        settings.subsets["gene"] = [DataPartition.Subset(name: "a", sites: [1, 2, 3]), DataPartition.Subset(name: "b", sites: [3, 4, 40])]
+        XCTAssertEqual(DataPartition.subsets(of: "gene", siteCount: 12, in: settings).map { $0.sites }, [[1, 2, 3], [4]])
+        // subsets with no sites at all: as it came
+        settings.subsets["gene"] = [DataPartition.Subset(name: "a", sites: [])]
+        tool.settings = settings
+        XCTAssertTrue(tool.dataMatrices[0] === read[0])
+        // protein is cut too
+        settings.subsets = ["protein": [DataPartition.Subset(name: "start", sites: [1, 2])]]
+        tool.settings = settings
+        XCTAssertEqual(tool.dataMatrices.map { $0.matrixName }, ["gene", "start", "protein_unassigned"])
+        XCTAssertEqual(sequence(tool.dataMatrices[1], "A"), "MK")
+
+        // names
+        let names = ["gene", "protein"]
+        XCTAssertNil(DataPartition.problem(withName: "exons", forSubset: nil, of: "gene", in: settings, sources: names))
+        XCTAssertEqual(DataPartition.problem(withName: "", forSubset: nil, of: "gene", in: settings, sources: names), "A subset has to have a name.")
+        XCTAssertEqual(DataPartition.problem(withName: "my genes", forSubset: nil, of: "gene", in: settings, sources: names), "The name of a subset cannot have a space in it. Use _ in its place.")
+        XCTAssertEqual(DataPartition.problem(withName: "start", forSubset: nil, of: "gene", in: settings, sources: names), "There is a subset named start already.")
+        XCTAssertNil(DataPartition.problem(withName: "start", forSubset: 0, of: "protein", in: settings, sources: names), "a subset may keep its name")
+        XCTAssertEqual(DataPartition.problem(withName: "gene_unassigned", forSubset: nil, of: "gene", in: settings, sources: names), "The name gene_unassigned is used for the sites that are in no subset.")
+        XCTAssertEqual(DataPartition.newName(for: "gene", in: settings, sources: names), "gene_1")
+        XCTAssertEqual(DataPartition.newName(for: "protein", in: settings, sources: names), "protein_2")
+
+        // saved and read again, the tool has its subsets and what it passes on
+        settings = DataPartition.Settings()
+        settings.subsets["gene"] = [DataPartition.Subset(name: "pos3", sites: [3, 6, 9, 12]), DataPartition.Subset(name: "pos12", sites: [1, 2, 4, 5, 7, 8, 10, 11])]
+        tool.settings = settings
+        let archived = try NSKeyedArchiver.archivedData(withRootObject: tool, requiringSecureCoding: false)
+        let unarchiver = try NSKeyedUnarchiver(forReadingFrom: archived)
+        unarchiver.requiresSecureCoding = false
+        let copy = try XCTUnwrap(unarchiver.decodeObject(forKey: NSKeyedArchiveRootObjectKey) as? DataPartition)
+        XCTAssertEqual(copy.settings, settings)
+        XCTAssertEqual(copy.dataMatrices.map { $0.matrixName }, ["pos3", "pos12", "protein"], "in the order of the subsets")
+        XCTAssertEqual(copy.sourceMatrices.map { $0.matrixName }, ["gene", "protein"])
+        XCTAssertEqual(copy.outcomes.first?.matrices.count, 2)
+
+        // the tool is on the strip of tools, with its picture, its name and its page of help
+        XCTAssertTrue(ToolType.allCases.contains(.partition))
+        XCTAssertNotNil(NSImage(named: ToolType.partition.rawValue))
+        XCTAssertEqual(tool.descriptiveName, "Partition Tool")
+        XCTAssertEqual(HelpTopics.ofTools[.partition], "partition")
+        XCTAssertTrue(tool.producesDataWhenRun)
+
+        // the window: the sites on the left, each with its subset, and the subsets on the right
+        let sheet = DataPartitionSheet(sources: read, settings: DataPartition.Settings())
+        XCTAssertGreaterThan(sheet.panel.frame.height, sheet.panel.frame.width, "the window is taller than it is wide")
+        XCTAssertEqual(sheet.matrixPopUp.itemTitles, ["gene", "protein"])
+        XCTAssertEqual(sheet.numberOfRows(in: sheet.sitesTable), 12)
+        XCTAssertEqual(sheet.numberOfRows(in: sheet.subsetsTable), 0, "the right list is empty until a subset is added")
+        XCTAssertEqual(sheet.sitesHeading.stringValue, "Sites (12)")
+        XCTAssertEqual(sheet.subsetsHeading.stringValue, "Subsets (0)")
+        XCTAssertEqual(sheet.selectors.tabViewItems.map { $0.label }, ["Range", "Codon Position"])
+        XCTAssertEqual(sheet.summaryLabel.stringValue, "gene: 12 sites in no subset, passed on as it came.")
+        XCTAssertFalse(sheet.assignButton.isEnabled)
+        XCTAssertFalse(sheet.unassignButton.isEnabled)
+        XCTAssertFalse(sheet.removeButton.isEnabled)
+        XCTAssertFalse(sheet.resetButton.isEnabled)
+
+        // add a subset, pick sites out by codon position, and click the arrow
+        sheet.addSubset(nil)
+        XCTAssertEqual(sheet.subsets.map { $0.name }, ["gene_1"])
+        XCTAssertEqual(sheet.subsetsTable.selectedRow, 0, "the new subset is selected")
+        XCTAssertTrue(sheet.resetButton.isEnabled)
+        XCTAssertEqual(sheet.summaryLabel.stringValue, "gene: no subset has sites yet (12 of 12 sites are in no subset), so it is passed on as it came.")
+        XCTAssertFalse(sheet.assignButton.isEnabled, "no sites are selected")
+        sheet.codonPopUp.selectItem(at: 3)
+        sheet.selectByCodonPosition(nil)
+        XCTAssertEqual(sheet.selectedSites, [1, 2, 4, 5, 7, 8, 10, 11])
+        XCTAssertEqual(sheet.note.stringValue, "8 sites selected. Select a subset and click the arrow.")
+        XCTAssertTrue(sheet.subsets[0].sites.isEmpty, "selecting changes no subset")
+        XCTAssertTrue(sheet.assignButton.isEnabled)
+        sheet.assignSelected(nil)
+        XCTAssertEqual(sheet.subsets[0].sites, [1, 2, 4, 5, 7, 8, 10, 11])
+        XCTAssertEqual(sheet.note.stringValue, "8 sites put into gene_1.")
+        XCTAssertEqual(sheet.subset(ofSite: 1), "gene_1")
+        XCTAssertNil(sheet.subset(ofSite: 3))
+        XCTAssertTrue(sheet.unassignButton.isEnabled)
+        XCTAssertTrue(sheet.rename(subset: 0, to: "pos12"))
+        XCTAssertEqual(sheet.subset(ofSite: 1), "pos12")
+
+        // a second subset: the third positions of a part of the alignment
+        sheet.addSubset(nil)
+        XCTAssertEqual(sheet.subsets.map { $0.name }, ["pos12", "gene_2"])
+        sheet.codonPopUp.selectItem(at: 2)
+        sheet.codonField.stringValue = "1-9"
+        sheet.selectByCodonPosition(nil)
+        XCTAssertEqual(sheet.selectedSites, [3, 6, 9])
+        sheet.assignSelected(nil)
+        XCTAssertFalse(sheet.rename(subset: 1, to: "pos12"), "a name that another subset has is refused")
+        XCTAssertEqual(sheet.note.stringValue, "There is a subset named pos12 already.")
+        XCTAssertEqual(sheet.subsets[1].name, "gene_2")
+        XCTAssertTrue(sheet.rename(subset: 1, to: " pos3 "))
+        XCTAssertEqual(sheet.subsets[1].name, "pos3")
+        XCTAssertEqual(sheet.summaryLabel.stringValue, "gene: 2 subsets of 12 sites; 1 site is in no subset, and passed on as gene_unassigned.")
+        sheet.codonField.stringValue = "1-90"
+        sheet.selectByCodonPosition(nil)
+        XCTAssertEqual(sheet.note.stringValue, "Type numbers and ranges from 1 to 12, such as 1-900, or nothing for all of the sites.")
+
+        // by number; a site that is put into a subset is taken out of the one it was in
+        sheet.rangeField.stringValue = "10-12"
+        sheet.selectByRange(nil)
+        XCTAssertEqual(sheet.selectedSites, [10, 11, 12])
+        sheet.assignSelected(nil)
+        XCTAssertEqual(sheet.subsets.map { $0.sites }, [[1, 2, 4, 5, 7, 8], [3, 6, 9, 10, 11, 12]])
+        sheet.rangeField.stringValue = "0-3"
+        sheet.selectByRange(nil)
+        XCTAssertEqual(sheet.note.stringValue, "Type numbers and ranges from 1 to 12, such as 1-30 45.")
+        // the other arrow takes sites out of their subsets
+        sheet.unassign(sites: [1, 12])
+        XCTAssertEqual(sheet.subsets.map { $0.sites }, [[2, 4, 5, 7, 8], [3, 6, 9, 10, 11]])
+        XCTAssertNil(sheet.subset(ofSite: 12))
+
+        // the order of the subsets is the order they are passed on
+        sheet.moveSubset(from: 1, to: 0)
+        XCTAssertEqual(sheet.subsets.map { $0.name }, ["pos3", "pos12"])
+        XCTAssertEqual(sheet.subsetsTable.selectedRow, 0)
+        sheet.moveSubset(from: 0, to: 2)
+        XCTAssertEqual(sheet.subsets.map { $0.name }, ["pos12", "pos3"])
+
+        // the other alignment has subsets of its own
+        sheet.matrixPopUp.selectItem(at: 1)
+        sheet.matrixChosen(sheet.matrixPopUp)
+        XCTAssertEqual(sheet.numberOfRows(in: sheet.sitesTable), 5)
+        XCTAssertTrue(sheet.subsets.isEmpty)
+        sheet.addSubset(nil)
+        XCTAssertEqual(sheet.subsets.map { $0.name }, ["protein_1"])
+        sheet.removeSubset(nil)
+        XCTAssertTrue(sheet.subsets.isEmpty)
+        sheet.matrixPopUp.selectItem(at: 0)
+        sheet.matrixChosen(sheet.matrixPopUp)
+        XCTAssertEqual(sheet.subsets.map { $0.name }, ["pos12", "pos3"])
+
+        // removing a subset leaves its sites in none; OK gives the settings
+        var given: DataPartition.Settings?
+        sheet.run(in: nil) { given = $0 }
+        sheet.ok(nil)
+        XCTAssertEqual(given?.subsets, ["gene": [DataPartition.Subset(name: "pos12", sites: [2, 4, 5, 7, 8]), DataPartition.Subset(name: "pos3", sites: [3, 6, 9, 10, 11])]])
+        sheet.subsetsTable.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        sheet.removeSubset(nil)
+        XCTAssertEqual(sheet.subsets.map { $0.name }, ["pos3"])
+        XCTAssertNil(sheet.subset(ofSite: 2))
+        sheet.reset(nil)
+        XCTAssertTrue(sheet.settings.changesNothing)
+        XCTAssertEqual(sheet.numberOfRows(in: sheet.subsetsTable), 0)
+
+        // a window that is opened on a tool that has subsets shows them
+        let reopened = DataPartitionSheet(sources: read, settings: settings)
+        XCTAssertEqual(reopened.subsets.map { $0.name }, ["pos3", "pos12"])
+        XCTAssertEqual(reopened.subset(ofSite: 3), "pos3")
+    }
+
     /// The credible set of trees: the trees sampled most often, as few as hold 95% (or another
     /// share) of the probability; and whether a tree of the user's own is among them.
     func testTheCredibleSetOfTrees() throws {

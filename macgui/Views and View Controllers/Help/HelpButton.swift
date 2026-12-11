@@ -206,7 +206,7 @@ enum HelpTopics {
     /// The page about a tool, by the tool's kind.
     static let ofTools: [ToolType: String] = [
         .readdata: "read-data", .readtree: "read-tree", .readtaxa: "read-taxa", .readnumbers: "read-numbers",
-        .align: "align", .concatenate: "concatenate", .datafilter: "data-filter", .bootstrap: "bootstrap", .model: "model-tool",
+        .align: "align", .concatenate: "concatenate", .datafilter: "data-filter", .partition: "partition", .bootstrap: "bootstrap", .model: "model-tool",
         .simulate: "simulate", .treeset: "tree-set", .parsimony: "parsimony", .loop: "loop", .mcmc: "mcmc-tool",
         .numberset: "number-set", .numbersetsummary: "number-set-summary", .treesetsummary: "tree-set-summary",
         .numbersetdiagnose: "diagnose", .treesetdiagnose: "diagnose", .treecompare: "compare-trees", .mds: "mds", .root: "root-tool",
