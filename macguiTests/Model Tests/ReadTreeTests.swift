@@ -5286,6 +5286,9 @@ class ReadTreeTests: XCTestCase {
             chain.generations = 40
             chain.burnin = 0
             chain.sampleEvery = 10
+            // (a seed, so that the run is the same each time: with a seed of the moment RevBayes
+            // now and then finds no state to start the second chain from, and the test fails)
+            chain.seed = 4711
         }
         treeSet.burninFraction = 0.2
         _ = second.readRev(secondScript)
