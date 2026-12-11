@@ -6208,6 +6208,21 @@ class ReadTreeTests: XCTestCase {
         XCTAssertFalse(treeSet.drawsBranchLengths)
         picture("tree-lengths-off.png")
         closeUp.setDrawsBranchLengths(true)
+        // the option is changed with the checkbox of the close-up: the small trees of the viewer
+        // behind it are drawn the new way at once, and its own checkbox follows
+        for state in [NSControl.StateValue.off, .on] {
+            closeUp.branchLengthBox.state = state
+            closeUp.branchLengthsToggled(closeUp.branchLengthBox)
+            let shown = carousel.visibleItemViews.compactMap { $0 as? TreeSetView }
+            XCTAssertFalse(shown.isEmpty)
+            for small in shown {
+                XCTAssertEqual(small.tree.drawsBranchLengths, state == .on)
+                XCTAssertFalse(small.needsDisplay, "the small tree was not drawn again")
+            }
+            XCTAssertEqual(viewer.branchLengthBox.state, state)
+            XCTAssertEqual(closeUp.tree.drawsBranchLengths, state == .on)
+            XCTAssertEqual(treeSet.drawsBranchLengths, state == .on)
+        }
         closeUp.dismiss(nil)
         if let content = window.window?.contentView, let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) {
             content.cacheDisplay(in: content.bounds, to: bitmap)

@@ -172,7 +172,12 @@ class TreeCloseUpWindowController: NSWindowController {
 
     @objc func branchLengthsToggled(_ sender: NSButton) {
         setDrawsBranchLengths(sender.state == .on)
+        onDrawsBranchLengthsChosen?(sender.state == .on)
     }
+
+    /// Called when the option is changed here, in the close-up: the viewer the close-up was
+    /// opened from draws its trees the same way at once.
+    var onDrawsBranchLengthsChosen: ((Bool) -> Void)?
 
     /// Draw the branches by their lengths, or all tips at one height; the choice is kept.
     func setDrawsBranchLengths(_ flag: Bool) {

@@ -338,6 +338,9 @@ class TreeInspectorViewController: NSViewController, iCarouselDelegate, iCarouse
             if abs(tree.weight - 1) > 1e-9 { title += String(format: " (weight %.3g)", tree.weight) }
         }
         let controller = TreeCloseUpWindowController(tree: shown, title: title, options: options)
+        // (the option is changed in the close-up: the small trees behind it follow, not only
+        // those that are scrolled to later)
+        controller.onDrawsBranchLengthsChosen = { [weak self] flag in self?.setDrawsBranchLengths(flag) }
         closeUpWindowController = controller
         if let parent = view.window, let sheet = controller.window {
             // nearly as large as the viewer

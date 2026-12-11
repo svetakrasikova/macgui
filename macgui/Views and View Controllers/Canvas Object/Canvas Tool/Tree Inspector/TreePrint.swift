@@ -643,7 +643,7 @@ final class TreePrintWindowController: NSWindowController, NSWindowDelegate, NSF
     /// Shown while the root is at the top. (It is not printed.)
     let rootRemark = NSTextField(wrappingLabelWithString: TreePrintWindowController.rootAtTopRemark)
     static let rootAtTopRemark = "Rooted as a computer scientist would have it. Next time you pass a tree, have a look at which way its branches point."
-    let proportionalBox = NSButton(checkboxWithTitle: "As long as their lengths", target: nil, action: nil)
+    let proportionalBox = NSButton(checkboxWithTitle: "Proportional to their lengths", target: nil, action: nil)
     let scaleBarBox = NSButton(checkboxWithTitle: "Scale bar", target: nil, action: nil)
     let widthSlider = NSSlider(value: 1, minValue: 0.25, maxValue: 6, target: nil, action: nil)
     let widthLabel = NSTextField(labelWithString: "")
@@ -713,7 +713,7 @@ final class TreePrintWindowController: NSWindowController, NSWindowDelegate, NSF
         fontButton.target = self
         fontButton.action = #selector(chooseFont(_:))
         fontButton.bezelStyle = .rounded
-        proportionalBox.toolTip = "Draw each branch as long as its length says. Without it, the tips are in a line (and the branches of a tree without a root are all as long)."
+        proportionalBox.toolTip = "Draw each branch proportional to its length. Without it, the tips are in a line (and the branches of a tree without a root are all as long)."
         thresholdField.toolTip = "A label that is a number below this is not shown: the support of a group, say."
         alignBox.toolTip = "For the layouts with the tips in a column or a row."
         rotateBox.toolTip = "For the layouts with the tips around the tree. Without it, the names are written level."
