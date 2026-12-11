@@ -141,6 +141,8 @@ class MatrixInspectorViewController: NSSplitViewController, MatrixNavigatorViewC
     func setOutgroup(_ taxa: [String], of matrix: DataMatrix) {
         guard matrix.outgroupTaxa != taxa else { return }
         matrix.outgroupTaxa = taxa
+        // (the tools after this one that make alignments of their own from this one make them again)
+        ((view.window?.windowController as? InspectorWindowController)?.tool as? DataTool)?.passOnAlignedDataAgain()
         NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
         updateOutgroupButton()
     }

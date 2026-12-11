@@ -110,6 +110,18 @@ class DataTool: Connectable {
         }
     }
     
+    /// Give the alignments the tool holds to the tools after it again. This is done when
+    /// something of an alignment is changed that is not in its sequences (its outgroup): a
+    /// tool after this one that makes alignments of its own from these (a Data Filter, a
+    /// Partition Tool, a Concatenate Tool) then makes them again, and they have the change.
+    func passOnAlignedDataAgain() {
+        let aligned = alignedDataMatrices + unalignedDataMatrices.filter { $0.homologyEstablished }
+        for connection in analysis.arrows where connection.type == .alignedData && connection.from === self {
+            guard let neighbor = connection.to as? DataTool else { continue }
+            neighbor.propagateAlignedData(data: neighbor.takesDataOfEveryConnectedTool ? neighbor.alignedDataComingIn() : aligned)
+        }
+    }
+
     func propagateUnalignedData(data: [DataMatrix] = []){
         self.unalignedDataMatrices = data
         if !self.connectedOutlets.isEmpty  {

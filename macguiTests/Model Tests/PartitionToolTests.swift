@@ -798,4 +798,29 @@ class PartitionToolTests: XCTestCase {
         XCTAssertTrue(Tutorials.tutorials(in: PartitionToolTests.cynmixDocument.deletingLastPathComponent()).contains { $0.topic == "partition_tool" && $0.name == "cynmix" })
         XCTAssertEqual(Tutorials.title(ofTopic: "partition_tool"), "partition tool")
     }
+
+    // MARK: - The outgroup
+
+    /// An outgroup that is chosen in the tool before this one, after the subsets were made, is
+    /// the outgroup of the subsets, and of what the tools after this one make of them.
+    func testAnOutgroupChosenLaterReachesTheSubsetsAndTheToolsAfterThem() throws {
+        let (analysis, read, partition, model, _) = try cynmixAnalysis()
+        let filter = DataFilter(frameOnCanvas: frame, analysis: analysis)
+        try connect(partition, to: filter)
+        let matrix = try XCTUnwrap(read.dataMatrices.first)
+        XCTAssertTrue(matrix.getActiveTaxaNames().contains("Paramblynotus"))
+        XCTAssertNotEqual(partition.dataMatrices.first?.outgroup, ["Paramblynotus"])
+
+        matrix.outgroupTaxa = ["Paramblynotus"]
+        read.passOnAlignedDataAgain()
+
+        XCTAssertEqual(partition.dataMatrices.count, 11)
+        for subset in partition.dataMatrices { XCTAssertEqual(subset.outgroup, ["Paramblynotus"], subset.matrixName) }
+        XCTAssertEqual(filter.dataMatrices.count, 11)
+        for subset in filter.dataMatrices { XCTAssertEqual(subset.outgroup, ["Paramblynotus"], subset.matrixName) }
+        // the model still has its eleven alignments
+        XCTAssertTrue(model.isResolved)
+        XCTAssertTrue(model.unusedAlignments.isEmpty)
+        XCTAssertTrue(AnalysisCheck(analysis: analysis).canRun, AnalysisCheck(analysis: analysis).report)
+    }
 }

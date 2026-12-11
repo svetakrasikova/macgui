@@ -98,6 +98,7 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
             _matrixInspectorWindowController = NSStoryboard.loadWC(StoryBoardName.matrixInspector) as? InspectorWindowController
             _matrixInspectorWindowController!.dataMatrices = (self.tool as! DataTool).dataMatrices
             _matrixInspectorWindowController!.toolType = self.tool?.descriptiveName
+            _matrixInspectorWindowController!.tool = self.tool as? Connectable
         }
         return _matrixInspectorWindowController!
     }
