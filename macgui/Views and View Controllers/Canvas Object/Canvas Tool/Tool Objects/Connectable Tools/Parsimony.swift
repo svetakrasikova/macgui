@@ -520,6 +520,22 @@ class Parsimony: DataTool, ResolveStateOnExecution {
         return tools.count == 1 ? "PAUP* stopped: \(problem)" : "PAUP* stopped at tool \(index + 1) of the \(tools.count) of the session: \(problem)"
     }
 
+    /// The alignments PAUP* reads for this tool, the first of its session. The subsets of a
+    /// Partition tool that is connected to the tool are not read one by one: the alignment they
+    /// were cut from is read whole, with the subsets as a character partition (named "subsets"),
+    /// so that PAUP* does one analysis of all of its sites and its settings can use the partition.
+    func dataForPaup(_ data: [DataMatrix]) -> (data: [DataMatrix], sets: [String: String]) {
+        var read = data
+        var sets: [String: String] = [:]
+        for arrow in analysis.arrows where arrow.type == .alignedData && arrow.to === self {
+            guard let partition = arrow.from as? DataPartition else { continue }
+            let whole = partition.wholeAlignments(inPlaceOf: read)
+            read = whole.data
+            sets.merge(whole.sets) { first, _ in first }
+        }
+        return (read, sets)
+    }
+
     /// Run the session this tool is in, from its first tool. Each tool takes the trees PAUP*
     /// held when its part was done. `finished` is told whether every tool got trees.
     func runSession(finished: ((Bool) -> Void)? = nil) throws {
@@ -608,7 +624,9 @@ class Parsimony: DataTool, ResolveStateOnExecution {
         }
 
         do {
-            try paup.runPaupOnDirectory(dataMatrices: data, steps: steps, completion: completionHandler)
+            let read = tools[0].dataForPaup(data)
+            paup.setsBlocks = read.sets
+            try paup.runPaupOnDirectory(dataMatrices: read.data, steps: steps, completion: completionHandler)
         } catch {
             watch.invalidate()
             tools[0].showWorking(false)

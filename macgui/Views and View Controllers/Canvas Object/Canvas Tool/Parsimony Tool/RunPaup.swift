@@ -406,6 +406,10 @@ class RunPaup {
         }
     }
     
+    /// For an alignment that a Partition tool has cut (by its name): the block of sets that is
+    /// written after its data, which tells PAUP* of the subsets as a character partition.
+    var setsBlocks: [String: String] = [:]
+
     /// The names of the files of the matrices PAUP* was started on.
     private(set) var matrixFileNames: [String] = []
 
@@ -477,10 +481,8 @@ class RunPaup {
 
         let paupPath = paup.path
 
-        let dataFileURL = FileManager.createDataFileURL(dataFileName: dataMatrix.matrixName)
-        
         do {
-            try dataMatrix.writeNexusFile(dataFileURL: dataFileURL)
+            try writeDataFile(of: dataMatrix)
         } catch {
             throw RunBinaryError.writeError
         }
@@ -504,6 +506,19 @@ class RunPaup {
         
     }
     
+    /// Write the file PAUP* reads an alignment from: the alignment and, if a Partition tool
+    /// has cut it, its subsets as character sets and a character partition.
+    @discardableResult
+    func writeDataFile(of dataMatrix: DataMatrix) throws -> URL {
+        let dataFileURL = FileManager.createDataFileURL(dataFileName: dataMatrix.matrixName)
+        try dataMatrix.writeNexusFile(dataFileURL: dataFileURL)
+        if let sets = setsBlocks[dataMatrix.matrixName] {
+            let written = try String(contentsOf: dataFileURL, encoding: .utf8)
+            try (written + sets).write(to: dataFileURL, atomically: true, encoding: .utf8)
+        }
+        return dataFileURL
+    }
+
     func createExeScript(dataMatrix: DataMatrix, options: PaupOptions) throws -> String {
         return try createExeScript(dataMatrix: dataMatrix, steps: [PaupStep(options: options)])
     }

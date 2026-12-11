@@ -150,6 +150,61 @@ class DataPartition: DataTool {
         return outcome
     }
 
+    // MARK: - For PAUP*
+
+    /// The name of the character partition PAUP* is given when it reads an alignment that this
+    /// tool has cut: the name to type as the model partition, or for the site-specific rates.
+    static let paupPartitionName = "subsets"
+
+    /// A name as it is written in a NEXUS file: between quotes if it has punctuation in it.
+    static func nexusName(_ name: String) -> String {
+        if name.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "." }) { return name }
+        return "'" + name.replacingOccurrences(of: "'", with: "''") + "'"
+    }
+
+    /// The pieces an alignment is cut into, with their sites (counted from 1): the subsets that
+    /// have sites, and the sites that are in no subset. Empty if the alignment is passed on as it came.
+    static func pieces(of matrix: DataMatrix, settings: Settings) -> [Subset] {
+        let outcome = parts(of: matrix, settings: settings)
+        guard outcome.isChanged else { return [] }
+        var pieces = subsets(of: matrix.matrixName, siteCount: outcome.siteCount, in: settings).filter { !$0.sites.isEmpty }
+        if !outcome.unassigned.isEmpty { pieces.append(Subset(name: unassignedName(of: matrix.matrixName), sites: outcome.unassigned)) }
+        return pieces
+    }
+
+    /// The block of a NEXUS file that tells PAUP* of the subsets of an alignment: a character set
+    /// for each, and a character partition (named `paupPartitionName`) of all of them. Every
+    /// site is in one of them: PAUP* does not take a partition that leaves a site out.
+    static func setsBlock(for pieces: [Subset]) -> String {
+        var text = "begin sets;\n"
+        for piece in pieces { text += "   charset \(nexusName(piece.name)) = \(DataFilter.text(ofSites: piece.sites));\n" }
+        text += "   charpartition \(paupPartitionName) = " + pieces.map { "\(nexusName($0.name)):\(nexusName($0.name))" }.joined(separator: ", ") + ";\n"
+        return text + "end;\n"
+    }
+
+    /// The alignments PAUP* reads in place of those the tool passes on: an alignment that was
+    /// cut is read whole, with its subsets as a character partition, so that one analysis is of
+    /// all of its sites. (A model of RevBayes takes each subset as an alignment; PAUP* takes one
+    /// alignment and a partition of it.)
+    /// - Parameter data: the alignments a PAUP* tool has, some of them the subsets this tool passes on.
+    /// - Returns: the alignments to read, and the block of sets of each that was cut (by its name).
+    func wholeAlignments(inPlaceOf data: [DataMatrix]) -> (data: [DataMatrix], sets: [String: String]) {
+        var data = data
+        var sets: [String: String] = [:]
+        for outcome in outcomes where outcome.isChanged {
+            let names = outcome.matrices.map { $0.matrixName }
+            let places = data.indices.filter { names.contains(data[$0].matrixName) }
+            // (only if the tool has every subset of the alignment, and no other alignment of the same name)
+            guard places.count == names.count, let first = places.first, !data.contains(where: { $0.matrixName == outcome.source.matrixName }) else { continue }
+            let pieces = DataPartition.pieces(of: outcome.source, settings: settings)
+            guard !pieces.isEmpty else { continue }
+            data[first] = outcome.source
+            for place in places.dropFirst().reversed() { data.remove(at: place) }
+            sets[outcome.source.matrixName] = DataPartition.setsBlock(for: pieces)
+        }
+        return (data, sets)
+    }
+
     /// The sites of one codon position (1, 2 or 3) among a list of sites: the first site of the
     /// list is at position 1, the second at 2, the third at 3, the fourth at 1 again, and so on.
     static func sites(atCodonPosition position: Int, among sites: [Int]) -> [Int] {

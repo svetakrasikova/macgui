@@ -1019,6 +1019,40 @@ class ReadTreeTests: XCTestCase {
         XCTAssertEqual(copy.sourceMatrices.map { $0.matrixName }, ["gene", "protein"])
         XCTAssertEqual(copy.outcomes.first?.matrices.count, 2)
 
+        // PAUP*: a PAUP* tool that is connected to the tool reads the alignment whole, with the
+        // subsets as a character partition, and does one analysis of all of its sites
+        let paupTool = Parsimony(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools.append(paupTool)
+        try paupTool.connectAlignedData(from: tool)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: paupTool, from: tool, type: .alignedData)))
+        var cut = DataPartition.Settings()
+        cut.subsets["gene"] = [DataPartition.Subset(name: "pos-3", sites: [3, 6, 9]), DataPartition.Subset(name: "pos12", sites: [1, 2, 4, 5, 7, 8])]
+        tool.settings = cut
+        XCTAssertEqual(paupTool.alignedDataMatrices.map { $0.matrixName }, ["pos-3", "pos12", "gene_unassigned", "protein"])
+        let forPaup = paupTool.dataForPaup(paupTool.alignedDataMatrices)
+        XCTAssertEqual(forPaup.data.map { $0.matrixName }, ["gene", "protein"])
+        XCTAssertTrue(forPaup.data[0] === read[0])
+        XCTAssertEqual(forPaup.sets, ["gene": "begin sets;\n   charset 'pos-3' = 3 6 9;\n   charset pos12 = 1-2 4-5 7-8;\n   charset gene_unassigned = 10-12;\n"
+            + "   charpartition subsets = 'pos-3':'pos-3', pos12:pos12, gene_unassigned:gene_unassigned;\nend;\n"])
+        XCTAssertEqual(DataPartition.paupPartitionName, "subsets")
+        // the file PAUP* reads has the whole alignment, and then the sets
+        let paupRun = RunPaup()
+        paupRun.setsBlocks = forPaup.sets
+        let paupFile = try String(contentsOf: try paupRun.writeDataFile(of: forPaup.data[0]), encoding: .utf8)
+        XCTAssertTrue(paupFile.contains("nchar=12"), paupFile)
+        XCTAssertTrue(paupFile.hasSuffix("end;\n\n" + forPaup.sets["gene"]!), paupFile)
+        XCTAssertFalse(try String(contentsOf: try paupRun.writeDataFile(of: forPaup.data[1]), encoding: .utf8).contains("begin sets"))
+        // a tool that is not connected to the Partition tool itself is given the subsets one by one
+        XCTAssertEqual(after.alignedDataComingIn().count, 4)
+        let apart = Parsimony(frameOnCanvas: frame, analysis: analysis)
+        XCTAssertEqual(apart.dataForPaup(paupTool.alignedDataMatrices).data.count, 4)
+        XCTAssertTrue(apart.dataForPaup(paupTool.alignedDataMatrices).sets.isEmpty)
+        // with no subsets there is nothing to tell PAUP*
+        tool.settings = DataPartition.Settings()
+        XCTAssertTrue(paupTool.dataForPaup(paupTool.alignedDataMatrices).sets.isEmpty)
+        XCTAssertTrue(paupTool.dataForPaup(paupTool.alignedDataMatrices).data[0] === read[0])
+        tool.settings = settings
+
         // the tool is on the strip of tools, with its picture, its name and its page of help
         XCTAssertTrue(ToolType.allCases.contains(.partition))
         XCTAssertNotNil(NSImage(named: ToolType.partition.rawValue))

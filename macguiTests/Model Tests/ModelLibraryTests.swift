@@ -214,6 +214,93 @@ class ModelLibraryTests: XCTestCase {
         }
     }
 
+    /// The subsets a Partition tool makes of one alignment are the parts of a partitioned model:
+    /// the Model tool is given each as an alignment, and RevBayes runs the model on them.
+    func testTheSubsetsOfAPartitionToolAreThePartsOfAModel() throws {
+        let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
+        let file = directory.appendingPathComponent("whole.nex")
+        try MCMCToolTests.alignment.write(to: file, atomically: true, encoding: .utf8)
+        let reader = ReadData(frameOnCanvas: frame, analysis: analysis)
+        let partition = DataPartition(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [reader, partition]
+        reader.alignedDataMatrices = try reader.readMatrixDataTask(file)
+        try partition.connectAlignedData(from: reader)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: partition, from: reader, type: .alignedData)))
+        func newConnectedModel() throws -> Model {
+            let model = Model(frameOnCanvas: frame, analysis: analysis)
+            analysis.tools.append(model)
+            try model.connectAlignedData(from: partition)
+            analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: partition, type: .alignedData)))
+            reader.propagateData()
+            return model
+        }
+        var model = try newConnectedModel()
+        XCTAssertEqual(model.dataMatrices.map { $0.matrixName }, ["whole"])
+
+        // two subsets, by codon position, and nothing left over
+        var settings = DataPartition.Settings()
+        let all = Array(1...40)
+        settings.subsets["whole"] = [
+            DataPartition.Subset(name: "pos12", sites: (DataPartition.sites(atCodonPosition: 1, among: all) + DataPartition.sites(atCodonPosition: 2, among: all)).sorted()),
+            DataPartition.Subset(name: "pos3", sites: DataPartition.sites(atCodonPosition: 3, among: all)),
+        ]
+        partition.settings = settings
+        XCTAssertEqual(model.dataMatrices.map { $0.matrixName }, ["pos12", "pos3"], "the model has the subsets as soon as they are made")
+        XCTAssertEqual(model.alignedDataComingIn().map { $0.matrixName }, ["pos12", "pos3"])
+
+        for id in ["Partition_ByGene", "Partition_Uniform"] {
+            let entry = try XCTUnwrap(library.model(withID: id))
+            model = try newConnectedModel()
+            XCTAssertEqual(model.dataMatrices.map { $0.matrixName }, ["pos12", "pos3"])
+            let imported = model.readRev(entry.text)
+            let others = imported.notes.filter { !$0.reason.contains("outgroup") }
+            XCTAssertTrue(others.isEmpty, "\(id): \(imported.notesText)")
+            XCTAssertTrue(model.isResolved, id)
+            let folder = directory.appendingPathComponent("subsets-" + id)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let script = try ModelRevGenerator(model: model, dataDirectory: folder).generate()
+            XCTAssertEqual(Set(script.dataFiles.map { $0.0.matrixName }), ["pos12", "pos3"], id)
+            for (matrix, url) in script.dataFiles { try matrix.writeDataFile(dataFileURL: url) }
+            // (the files RevBayes reads hold the sites of each subset: 27 and 13 of the 40)
+            for (matrix, url) in script.dataFiles {
+                let written = try String(contentsOf: url, encoding: .utf8)
+                XCTAssertTrue(written.contains(matrix.matrixName == "pos12" ? "nchar=27" : "nchar=13"), written)
+            }
+            let run = folder.appendingPathComponent("model.Rev")
+            try ("clear()\n" + script.text + "\nmymodel = model(\(script.anyVariable))\nmymcmc = mcmc(mymodel, [mnScreen(printgen=1000)], moves)\nmymcmc.run(generations=10)\n").write(to: run, atomically: true, encoding: .utf8)
+            _ = bridge.takeOutput()
+            XCTAssertEqual(bridge.sourceFile(run.path), 0, "\(id): \(bridge.takeOutput() ?? "")\n\(script.text)")
+            if id == "Partition_ByGene" {
+                XCTAssertTrue(script.text.contains("data_parts[1] <- data_1"), script.text)
+                XCTAssertTrue(script.text.contains("data_parts[2] <- data_2"), script.text)
+            } else {
+                XCTAssertTrue(script.text.contains(".clamp(concatenate(data_1, data_2))"), script.text)
+            }
+        }
+
+        // three subsets for a model of two
+        settings.subsets["whole"] = [DataPartition.Subset(name: "a", sites: Array(1...10)), DataPartition.Subset(name: "b", sites: Array(11...20)),
+                                     DataPartition.Subset(name: "c", sites: Array(21...40))]
+        partition.settings = settings
+        XCTAssertEqual(model.dataMatrices.map { $0.matrixName }, ["a", "b", "c"])
+        // a new model of two parts takes the first two subsets
+        let two = try newConnectedModel()
+        _ = two.readRev(try XCTUnwrap(library.model(withID: "Partition_ByGene")).text)
+        XCTAssertEqual(try ModelRevGenerator(model: two, dataDirectory: directory.appendingPathComponent("two")).generate().dataFiles.map { $0.0.matrixName }, ["a", "b"])
+        // (the model was of pos12 and pos3, which are no longer made: it says so, and does not run on other data)
+        XCTAssertFalse(model.isResolved)
+        XCTAssertThrowsError(try ModelRevGenerator(model: model, dataDirectory: directory.appendingPathComponent("three")).generate()) { error in
+            XCTAssertTrue("\(error)".contains("the alignment pos3 is no longer connected to the model"), "\(error)")
+        }
+        // one subset and sites left over: the left-over sites are a part too
+        settings.subsets["whole"] = [DataPartition.Subset(name: "start", sites: Array(1...12))]
+        partition.settings = settings
+        XCTAssertEqual(model.dataMatrices.map { $0.matrixName }, ["start", "whole_unassigned"])
+        // and with no subsets the model has the alignment again
+        partition.settings = DataPartition.Settings()
+        XCTAssertEqual(model.dataMatrices.map { $0.matrixName }, ["whole"])
+    }
+
     func testTheIndexMatchesTheModels() throws {
         // (scripts/make-model-index.py writes it; it is what a repository serves)
         let folder = try XCTUnwrap(library.bundledFolder)

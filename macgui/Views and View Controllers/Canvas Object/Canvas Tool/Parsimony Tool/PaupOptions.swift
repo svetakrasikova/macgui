@@ -1494,10 +1494,10 @@ extension PaupLikelihoodSetting {
         "ncat": "The number of rate categories that stand for the gamma distribution. More categories follow the distribution more closely, and take more time.",
         "repRate": "Whether a rate category is given the mean or the median of the rates in that part of the gamma distribution.",
         "pinvar": "The proportion of sites that cannot change. Choose Estimate to have PAUP* estimate it, Previous to use the last estimate made in the session, or Value to type it. A value of 0 means that every site can change.",
-        "siteRates": "Where the site-specific rates come from: a character partition, in which each subset has its own rate, or a rate set. Type the name of the partition or the rate set, as it is defined in the data file.",
+        "siteRates": "Where the site-specific rates come from: a character partition, in which each subset has its own rate, or a rate set. Type the name of the partition or the rate set. A Partition Tool that is connected to the first PAUP* tool defines a partition named subsets.",
         "gRateScale": "A number that the rates of the gamma distribution are multiplied by. Choose Estimate, Previous, or Value to type it. The factory value is 1.",
         // Model Partition
-        "mpartition": "The name of a character partition, defined in the data file, whose subsets each have their own model. Leave it empty to use one model for all of the characters.",
+        "mpartition": "The name of a character partition whose subsets each have their own model. A Partition Tool that is connected to the first PAUP* tool defines a partition named subsets. Leave it empty to use one model for all of the characters.",
         "modelRates": "How the overall rates of the subsets of the model partition are related: None, Equal, estimated by PAUP* (Estimate), or the last estimates made in the session (Previous).",
         // Amino Acid Data
         "aaFreq": "The frequencies of the amino acids. Empirical uses the frequencies observed in the alignment. Equal sets them all equal. Estimate has PAUP* estimate them. Intrinsic uses the frequencies that belong to the rate matrix. With Values, you type them.",
