@@ -524,16 +524,18 @@ class Parsimony: DataTool, ResolveStateOnExecution {
     /// Partition tool that is connected to the tool are not read one by one: the alignment they
     /// were cut from is read whole, with the subsets as a character partition (named "subsets"),
     /// so that PAUP* does one analysis of all of its sites and its settings can use the partition.
-    func dataForPaup(_ data: [DataMatrix]) -> (data: [DataMatrix], sets: [String: String]) {
+    func dataForPaup(_ data: [DataMatrix]) -> (data: [DataMatrix], sets: [String: String], subsets: [String: [String]]) {
         var read = data
         var sets: [String: String] = [:]
+        var subsets: [String: [String]] = [:]
         for arrow in analysis.arrows where arrow.type == .alignedData && arrow.to === self {
             guard let partition = arrow.from as? DataPartition else { continue }
             let whole = partition.wholeAlignments(inPlaceOf: read)
             read = whole.data
             sets.merge(whole.sets) { first, _ in first }
+            subsets.merge(whole.subsets) { first, _ in first }
         }
-        return (read, sets)
+        return (read, sets, subsets)
     }
 
     /// Run the session this tool is in, from its first tool. Each tool takes the trees PAUP*
@@ -626,6 +628,7 @@ class Parsimony: DataTool, ResolveStateOnExecution {
         do {
             let read = tools[0].dataForPaup(data)
             paup.setsBlocks = read.sets
+            paup.subsetNames = read.subsets
             try paup.runPaupOnDirectory(dataMatrices: read.data, steps: steps, completion: completionHandler)
         } catch {
             watch.invalidate()

@@ -270,6 +270,7 @@ class ModelLibraryTests: XCTestCase {
             try ("clear()\n" + script.text + "\nmymodel = model(\(script.anyVariable))\nmymcmc = mcmc(mymodel, [mnScreen(printgen=1000)], moves)\nmymcmc.run(generations=10)\n").write(to: run, atomically: true, encoding: .utf8)
             _ = bridge.takeOutput()
             XCTAssertEqual(bridge.sourceFile(run.path), 0, "\(id): \(bridge.takeOutput() ?? "")\n\(script.text)")
+            XCTAssertTrue(model.unusedAlignmentWarnings().isEmpty, "a model that uses every alignment it is given has nothing to say")
             if id == "Partition_ByGene" {
                 XCTAssertTrue(script.text.contains("data_parts[1] <- data_1"), script.text)
                 XCTAssertTrue(script.text.contains("data_parts[2] <- data_2"), script.text)
@@ -287,6 +288,12 @@ class ModelLibraryTests: XCTestCase {
         let two = try newConnectedModel()
         _ = two.readRev(try XCTUnwrap(library.model(withID: "Partition_ByGene")).text)
         XCTAssertEqual(try ModelRevGenerator(model: two, dataDirectory: directory.appendingPathComponent("two")).generate().dataFiles.map { $0.0.matrixName }, ["a", "b"])
+        // and the user is told of the subset it does not use, before the run
+        XCTAssertEqual(two.unusedAlignments.map { $0.matrixName }, ["c"])
+        XCTAssertEqual(two.unusedAlignmentWarnings(), ["The model uses 2 of the 3 alignments it is given. It does not use c: the sites of that alignment are not in the analysis."])
+        let checked = AnalysisCheck(analysis: analysis)
+        XCTAssertTrue(checked.warnings.contains { $0.tool === two && $0.message.hasPrefix("The model uses 2 of the 3 alignments") }, checked.report)
+        XCTAssertTrue(checked.report.contains("It does not use c"), checked.report)
         // (the model was of pos12 and pos3, which are no longer made: it says so, and does not run on other data)
         XCTAssertFalse(model.isResolved)
         XCTAssertThrowsError(try ModelRevGenerator(model: model, dataDirectory: directory.appendingPathComponent("three")).generate()) { error in

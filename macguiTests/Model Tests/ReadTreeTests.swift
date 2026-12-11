@@ -1042,6 +1042,36 @@ class ReadTreeTests: XCTestCase {
         XCTAssertTrue(paupFile.contains("nchar=12"), paupFile)
         XCTAssertTrue(paupFile.hasSuffix("end;\n\n" + forPaup.sets["gene"]!), paupFile)
         XCTAssertFalse(try String(contentsOf: try paupRun.writeDataFile(of: forPaup.data[1]), encoding: .utf8).contains("begin sets"))
+        // (the setting that uses the partition: site-specific rates by the character partition; PAUP* ran this)
+        let byRate = PaupOptions()
+        byRate.criterion = PaupOptions.Criteria.likelihood.rawValue
+        byRate.setLikelihood("rates", to: "siteSpec")
+        byRate.setLikelihood("siteRates", to: "partition")
+        byRate.setLikelihoodTyped("siteRates", to: "subsets")
+        XCTAssertTrue(paupRun.script(dataMatrix: forPaup.data[0], steps: [PaupStep(options: byRate)]).contains("lset rates=siteSpec siteRates=partition:subsets;"))
+        // a model partition of the subsets: a model for each subset, with the settings of the tool, and
+        // then the model partition PAUP* is told to use (PAUP* ran this)
+        XCTAssertEqual(forPaup.subsets, ["gene": ["'pos-3'", "pos12", "gene_unassigned"]])
+        paupRun.subsetNames = forPaup.subsets
+        let byModel = PaupOptions()
+        byModel.criterion = PaupOptions.Criteria.likelihood.rawValue
+        XCTAssertFalse(byModel.usesSubsetsAsModelPartition)
+        XCTAssertEqual(byModel.modelPartitionString(subsets: ["a", "b"]), "")
+        byModel.setLikelihood("mpartition", to: "subsets")
+        byModel.setLikelihood("modelRates", to: "estimate")
+        byModel.setLikelihood("rates", to: "gamma")
+        XCTAssertTrue(byModel.usesSubsetsAsModelPartition)
+        XCTAssertEqual(byModel.modelPartitionString(subsets: ["a", "b"]), "lset rates=gamma modelName=a; lset rates=gamma modelName=b; modPartition subsets = a:a, b:b;")
+        let modelScript = paupRun.script(dataMatrix: forPaup.data[0], steps: [PaupStep(options: byModel)])
+        let modelsAt = try XCTUnwrap(modelScript.range(of: "lset rates=gamma modelName='pos-3'; lset rates=gamma modelName=pos12; lset rates=gamma modelName=gene_unassigned; "
+            + "modPartition subsets = 'pos-3':'pos-3', pos12:pos12, gene_unassigned:gene_unassigned;"), modelScript)
+        let usedAt = try XCTUnwrap(modelScript.range(of: "lset rates=gamma mpartition=subsets modelRates=estimate;"), modelScript)
+        XCTAssertLessThan(modelsAt.upperBound, usedAt.lowerBound, "the models are made before the partition is used")
+        XCTAssertLessThan(try XCTUnwrap(modelScript.range(of: "execute ")).lowerBound, modelsAt.lowerBound, "and after the data is read")
+        // (another alignment, which was not cut, and another name: nothing is made)
+        XCTAssertFalse(paupRun.script(dataMatrix: forPaup.data[1], steps: [PaupStep(options: byModel)]).contains("modPartition"))
+        byModel.setLikelihood("mpartition", to: "mine")
+        XCTAssertFalse(paupRun.script(dataMatrix: forPaup.data[0], steps: [PaupStep(options: byModel)]).contains("modPartition"))
         // a tool that is not connected to the Partition tool itself is given the subsets one by one
         XCTAssertEqual(after.alignedDataComingIn().count, 4)
         let apart = Parsimony(frameOnCanvas: frame, analysis: analysis)

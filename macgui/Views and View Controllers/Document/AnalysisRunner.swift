@@ -161,6 +161,31 @@ struct AnalysisIssue {
     var isError: Bool
 }
 
+extension Model {
+
+    /// The alignments the model is given that it does not use, if it uses some of them and not
+    /// all: a model written for two alignments that is given three (the subsets of a Partition
+    /// tool, say) takes the first two, and the sites of the third are not in the analysis.
+    var unusedAlignments: [DataMatrix] {
+        guard dataMatrices.count > 1,
+              let script = try? ModelRevGenerator(model: self, dataDirectory: FileManager.default.temporaryDirectory, includeMoves: false).generate() else { return [] }
+        let used = Set(script.dataFiles.map { ObjectIdentifier($0.0) })
+        let unused = dataMatrices.filter { !used.contains(ObjectIdentifier($0)) }
+        return unused.count < dataMatrices.count ? unused : []
+    }
+
+    /// What the user should know of the alignments the model does not use, though it can run.
+    func unusedAlignmentWarnings() -> [String] {
+        let unused = unusedAlignments
+        guard !unused.isEmpty else { return [] }
+        let all = dataMatrices.count
+        let names = unused.map { $0.matrixName }
+        let list = names.count == 1 ? names[0] : names.dropLast().joined(separator: ", ") + " and " + names[names.count - 1]
+        return ["The model uses \(all - unused.count) of the \(all) alignments it is given. It does not use \(list): "
+            + (names.count == 1 ? "the sites of that alignment are" : "the sites of those alignments are") + " not in the analysis."]
+    }
+}
+
 struct AnalysisCheck {
 
     /// The analysis that was checked.
@@ -309,6 +334,10 @@ struct AnalysisCheck {
             }
             // (what an MCMC Tool says of itself that does not keep it from running)
             for warning in (tool as? MCMC)?.settingsWarnings() ?? [] {
+                issues.append(AnalysisIssue(tool: tool, message: warning, isError: false))
+            }
+            // (alignments a model is given and does not use: their sites are not in the analysis)
+            for warning in (tool as? Model)?.unusedAlignmentWarnings() ?? [] {
                 issues.append(AnalysisIssue(tool: tool, message: warning, isError: false))
             }
         }

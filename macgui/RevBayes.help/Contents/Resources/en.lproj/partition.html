@@ -45,7 +45,8 @@
 </ul>
 <h2>With the PAUP* tools</h2>
 <p>A PAUP* tool does not analyze the subsets one by one. When you connect this tool to the first PAUP* tool of a session, PAUP* reads the whole alignment once. The subsets are given to PAUP* as a character partition named <code>subsets</code>, with a character set for each subset. The sites that are in no subset are one more subset of the partition.</p>
-<p>A search then uses all of the sites. To use the partition, type <code>subsets</code> in a setting of the <a href="parsimony.html">PAUP* tools</a> that takes the name of a partition: the model partition, or the partition of the site-specific rates.</p>
+<p>A search then uses all of the sites. To give each subset its own rate, choose site-specific rates in the likelihood settings of the <a href="parsimony.html">PAUP* tools</a>, choose <b>Character partition</b> for where the rates come from, and type <code>subsets</code>.</p>
+<p>To give each subset its own model, type <code>subsets</code> for the <b>Model partition</b> in the likelihood settings. Each subset is then given a model with the likelihood settings of that PAUP* tool, and PAUP* estimates the parameters of each subset separately. For example, with the settings of a GTR model with gamma rates, each subset has its own exchangeabilities and its own gamma shape. The subsets all have the same kind of model. Choose <b>Estimate</b> for the rates of the subsets to let the subsets differ in their overall rate as well.</p>
 <p>This is done only when this tool is connected to the PAUP* tool directly. If another tool is between them, PAUP* analyzes each subset on its own.</p>
 <p>The line at the bottom of the window tells you how many subsets there are and how many sites are in no subset. <b>Remove All Subsets</b> returns the tool to passing the alignment on as it came.</p>
 <h2>Things to know</h2>

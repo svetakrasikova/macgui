@@ -410,6 +410,11 @@ class RunPaup {
     /// written after its data, which tells PAUP* of the subsets as a character partition.
     var setsBlocks: [String: String] = [:]
 
+    /// For an alignment that a Partition tool has cut (by its name): the names of its subsets,
+    /// as they are written in the block of sets. A tool that names the partition as its model
+    /// partition has PAUP* make a model for each.
+    var subsetNames: [String: [String]] = [:]
+
     /// The names of the files of the matrices PAUP* was started on.
     private(set) var matrixFileNames: [String] = []
 
@@ -580,7 +585,11 @@ class RunPaup {
                 commands.append("GetTrees file=\(givenTreesURL(ofStep: index, fileName: fileName).path) Mode=3;")
             }
             if step.setsAssumptions {
-                commands.append(options.methodsAssumptionsString(after: steps[..<index].filter { $0.setsAssumptions }.map { $0.options }, distancePart: step.distancePart))
+                let earlier = steps[..<index].filter { $0.setsAssumptions }.map { $0.options }
+                // (a model partition of the subsets of a Partition tool: a model for each subset, first)
+                let models = options.modelPartitionString(subsets: subsetNames[dataMatrix.matrixName] ?? [], after: earlier)
+                if !models.isEmpty { commands.append(models) }
+                commands.append(options.methodsAssumptionsString(after: earlier, distancePart: step.distancePart))
                 // The step matrix of parsimony, for DNA or RNA data: its rows and columns are the four
                 // bases. A tool that sets parsimony without one takes away that of a tool before it.
                 if options.criterion == PaupOptions.Criteria.parsimony.rawValue {

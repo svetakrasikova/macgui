@@ -1430,6 +1430,26 @@ extension PaupOptions {
         return "lset " + told.map { "\($0.key)=\(likelihoodWritten($0))" }.joined(separator: " ") + ";"
     }
 
+    /// Whether the tool names, as its model partition, the partition of a Partition tool.
+    var usesSubsetsAsModelPartition: Bool {
+        return criterion == Criteria.likelihood.rawValue
+            && likelihood("mpartition").trimmingCharacters(in: .whitespaces).lowercased() == DataPartition.paupPartitionName
+    }
+
+    /// The commands that make a model partition of the subsets of a Partition tool, to go before
+    /// the command that sets the likelihood model. PAUP* takes a model partition only of named
+    /// models: each subset is given a model of its own name, with the settings of this tool (so
+    /// that each subset has the same kind of model, and its own estimates), and the model
+    /// partition (named as the character partition is) puts each model with its subset.
+    /// - Parameter subsets: the names of the subsets, as they are written in the data file.
+    func modelPartitionString(subsets: [String], after earlier: [PaupOptions] = []) -> String {
+        guard usesSubsetsAsModelPartition, !subsets.isEmpty else { return "" }
+        let own = likelihoodTold(after: earlier).filter { !["mpartition", "modelRates", "siteRates"].contains($0.key) }
+        let settings = own.map { "\($0.key)=\(likelihoodWritten($0)) " }.joined()
+        let models = subsets.map { "lset \(settings)modelName=\($0);" }
+        return (models + ["modPartition \(DataPartition.paupPartitionName) = " + subsets.map { "\($0):\($0)" }.joined(separator: ", ") + ";"]).joined(separator: " ")
+    }
+
     /// The settings that are told to PAUP* by a tool of a session: those that differ from what
     /// PAUP* starts with, here or in a tool before this one that set the likelihood model.
     func likelihoodTold(after earlier: [PaupOptions]) -> [PaupLikelihoodSetting] {
@@ -1497,7 +1517,7 @@ extension PaupLikelihoodSetting {
         "siteRates": "Where the site-specific rates come from: a character partition, in which each subset has its own rate, or a rate set. Type the name of the partition or the rate set. A Partition Tool that is connected to the first PAUP* tool defines a partition named subsets.",
         "gRateScale": "A number that the rates of the gamma distribution are multiplied by. Choose Estimate, Previous, or Value to type it. The factory value is 1.",
         // Model Partition
-        "mpartition": "The name of a character partition whose subsets each have their own model. A Partition Tool that is connected to the first PAUP* tool defines a partition named subsets. Leave it empty to use one model for all of the characters.",
+        "mpartition": "The name of a model partition, in which each subset has its own model. With a Partition Tool connected to the first PAUP* tool, type subsets: each subset of that tool is then given a model with the settings of this page, and its own estimates of the parameters. Any other name has to be a model partition that is defined in the data file. Leave this empty to use one model for all of the characters.",
         "modelRates": "How the overall rates of the subsets of the model partition are related: None, Equal, estimated by PAUP* (Estimate), or the last estimates made in the session (Previous).",
         // Amino Acid Data
         "aaFreq": "The frequencies of the amino acids. Empirical uses the frequencies observed in the alignment. Equal sets them all equal. Estimate has PAUP* estimate them. Intrinsic uses the frequencies that belong to the rate matrix. With Values, you type them.",

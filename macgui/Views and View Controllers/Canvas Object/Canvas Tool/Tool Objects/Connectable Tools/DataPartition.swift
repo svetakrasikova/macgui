@@ -187,10 +187,12 @@ class DataPartition: DataTool {
     /// all of its sites. (A model of RevBayes takes each subset as an alignment; PAUP* takes one
     /// alignment and a partition of it.)
     /// - Parameter data: the alignments a PAUP* tool has, some of them the subsets this tool passes on.
-    /// - Returns: the alignments to read, and the block of sets of each that was cut (by its name).
-    func wholeAlignments(inPlaceOf data: [DataMatrix]) -> (data: [DataMatrix], sets: [String: String]) {
+    /// - Returns: the alignments to read, and for each that was cut (by its name) its block of sets
+    ///   and the names of its subsets as they are written there.
+    func wholeAlignments(inPlaceOf data: [DataMatrix]) -> (data: [DataMatrix], sets: [String: String], subsets: [String: [String]]) {
         var data = data
         var sets: [String: String] = [:]
+        var subsets: [String: [String]] = [:]
         for outcome in outcomes where outcome.isChanged {
             let names = outcome.matrices.map { $0.matrixName }
             let places = data.indices.filter { names.contains(data[$0].matrixName) }
@@ -201,8 +203,9 @@ class DataPartition: DataTool {
             data[first] = outcome.source
             for place in places.dropFirst().reversed() { data.remove(at: place) }
             sets[outcome.source.matrixName] = DataPartition.setsBlock(for: pieces)
+            subsets[outcome.source.matrixName] = pieces.map { DataPartition.nexusName($0.name) }
         }
-        return (data, sets)
+        return (data, sets, subsets)
     }
 
     /// The sites of one codon position (1, 2 or 3) among a list of sites: the first site of the
