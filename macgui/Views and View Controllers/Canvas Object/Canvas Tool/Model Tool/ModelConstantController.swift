@@ -259,7 +259,13 @@ class ModelConstantController: ModelPaletteItemController {
                 default: fits = true
                 }
                 guard fits else { throw TypedConstantError.outOfRange(word, type) }
-                row.append(isInteger ? NSNumber(value: Int(value)) : NSNumber(value: value))
+                if isInteger {
+                    // (a whole number that is too large to be held, 1e30 say, is not a value of the type)
+                    guard let whole = Int(exactly: value) else { throw TypedConstantError.outOfRange(word, type) }
+                    row.append(NSNumber(value: whole))
+                } else {
+                    row.append(NSNumber(value: value))
+                }
             }
             if !row.isEmpty { rows.append(row) }
         }

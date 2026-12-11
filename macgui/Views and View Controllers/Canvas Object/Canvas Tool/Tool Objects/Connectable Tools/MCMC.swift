@@ -77,6 +77,8 @@ class MCMC: DataTool {
     }
     static let defaultHeatStep = 0.2
     /// (each chain is as much work as a run)
+    /// The most generations a chain, its burn-in or an interval of the chain can have.
+    static let mostGenerations = 1_000_000_000_000_000
     static let mostChains = 100
     /// The most runs.
     static let mostRuns = 100
@@ -1716,6 +1718,11 @@ class MCMC: DataTool {
         // (the settings of the chain are judged only when the chain is sampled)
         let sampled = samplesChain
         if sampled, generations < 1 { problems.append("The number of generations must be at least 1.") }
+        // (numbers of generations are added to one another as the chain is run: they are kept well within what can be held)
+        let counts = [generations, burnin, checkEvery, tuningInterval, swapEvery, checkpointEvery] + monitors.map { $0.every } + customMonitors.map { $0.every }
+        if sampled, counts.contains(where: { $0 > MCMC.mostGenerations }) {
+            problems.append("A number of generations is too large. The length of the chain, the burn-in, and how often something is recorded or checked must each be 1,000,000,000,000,000 or less.")
+        }
         if sampled, runs < 1 || runs > MCMC.mostRuns { problems.append("The number of runs must be from 1 to \(MCMC.mostRuns).") }
         if !DataMatrix.revBayesReadsAlleleCounts, model.dataMatrices.contains(where: { $0.isAlleleCounts }) {
             problems.append("The model takes a file of allele counts. The RevBayes this application is built with stops when it reads one (readPoMoCountFile), so the analysis cannot be run here. The script can still be shown and saved.")

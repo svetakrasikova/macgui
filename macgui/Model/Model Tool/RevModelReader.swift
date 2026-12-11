@@ -375,7 +375,7 @@ class RevModelReader {
                 // of each time slice in turn, by the index of a loop; or of one
                 var time = 0
                 if case .name(let index) = arguments[2].value, loopIndices.contains(index) { time = 0 }
-                else if case .number(let number, _)? = evaluate(arguments[2].value), number >= 1, number == number.rounded() { time = Int(number) }
+                else if case .number(let number, _)? = evaluate(arguments[2].value), number >= 1, number == number.rounded() { time = RevModelReader.index(number) }
                 else {
                     note("The time slice the regional features are taken of could not be worked out.")
                     return true
@@ -408,7 +408,7 @@ class RevModelReader {
         case .index(.name, let position) where list.time == 0:
             // of one time slice: of that one by its number, of the first in a loop over them
             var time = 1
-            if case .number(let number, _)? = evaluate(position), number >= 1, number == number.rounded() { time = Int(number) }
+            if case .number(let number, _)? = evaluate(position), number >= 1, number == number.rounded() { time = RevModelReader.index(number) }
             return features.count(relationship: list.relationship, type: list.type, time: time)
         default:
             return nil
@@ -427,7 +427,7 @@ class RevModelReader {
             if case .name(let index) = position, let level = ownerFrames.firstIndex(where: { $0.index == index }) {
                 return level == ownerFrames.count - 1 ? "\(name)[\(RevLiteral.platePlaceholder)]" : "\(name)[@index\(level + 1)@]"
             }
-            if case .number(let number, _)? = evaluate(position), number >= 1, number == number.rounded() { return "\(name)[\(Int(number))]" }
+            if case .number(let number, _)? = evaluate(position), number >= 1, number == number.rounded() { return "\(name)[\(RevModelReader.index(number))]" }
             return nil
         default:
             return nil
@@ -669,6 +669,14 @@ class RevModelReader {
     private var loopFrames: [LoopFrame] = []
 
     /// A number as a whole number; one that is too large to be one (or is no number) is brought within what a whole number can be.
+    /// A number of a script as a place in a list, or a count: a whole number that sums and
+    /// products of places can be made with. A number that is too large for that (1e30, say)
+    /// is as large as such a number can be, which is past the end of any list.
+    fileprivate static func index(_ value: Double) -> Int {
+        guard value.isFinite else { return value.isNaN ? 0 : (value > 0 ? 1_000_000_000_000_000 : -1_000_000_000_000_000) }
+        return Int(min(max(value, -1e15), 1e15))
+    }
+
     fileprivate static func whole(_ value: Double) -> Int {
         guard value.isFinite else { return value.isNaN ? 0 : (value > 0 ? Int.max : Int.min) }
         if value >= 9.2e18 { return Int.max }
@@ -1074,9 +1082,9 @@ class RevModelReader {
            case .number(let first, _)? = evaluate(low), case .number(let last, _)? = evaluate(high),
            first == first.rounded(), last == last.rounded(), abs(first) < 1e9, abs(last) < 1e9 {
             // a plate has no order, so n:1 is the same plate as 1:n
-            if first == 1 && last >= 1 { upper = Int(last) } else if last == 1 && first >= 1 { upper = Int(first); countsDown = first > 1 }
+            if first == 1 && last >= 1 { upper = RevModelReader.index(last) } else if last == 1 && first >= 1 { upper = RevModelReader.index(first); countsDown = first > 1 }
             // from a later element on, the first ones being given on their own: x[i] from x[i-1]
-            else if first > 1 && last >= first && first <= 1000 { upper = Int(last); lower = Int(first) }
+            else if first > 1 && last >= first && first <= 1000 { upper = RevModelReader.index(last); lower = RevModelReader.index(first) }
         }
         // Over the branches of a tree of taxa that are not known yet (2n - 3
         // without a root, 2n - 2 with one): a plate that takes its size from
@@ -1102,7 +1110,7 @@ class RevModelReader {
                 || RevModelReader.readsTables(body) || RevModelReader.givesElementsTwoWays(body))) {
             let before = values[index]
             passDepth += 1
-            for pass in Int(first)...Int(last) {
+            for pass in RevModelReader.index(first)...RevModelReader.index(last) {
                 values[index] = .number(Double(pass), isInteger: true)
                 process(body)
                 if breakRequested { breakRequested = false; break }
@@ -1121,7 +1129,7 @@ class RevModelReader {
                 passes = numbers
             } else if case .binary(":", let low, let high) = range, case .number(let first, _)? = evaluate(low), case .number(let last, _)? = evaluate(high),
                       first == first.rounded(), last == last.rounded(), first >= 0, last >= first, last - first < 5000 {
-                passes = (Int(first)...Int(last)).map { Double($0) }
+                passes = (RevModelReader.index(first)...RevModelReader.index(last)).map { Double($0) }
             }
             if !passes.isEmpty, passes.count <= 5000 {
                 let before = values[index]
@@ -1145,7 +1153,7 @@ class RevModelReader {
            !RevModelReader.definesVariables(body), RevModelReader.hasCondition(body) || RevModelReader.listsNames(body) {
             let before = values[index]
             passDepth += 1
-            for pass in Int(first)...Int(last) {
+            for pass in RevModelReader.index(first)...RevModelReader.index(last) {
                 values[index] = .number(Double(pass), isInteger: true)
                 process(body)
                 if breakRequested { breakRequested = false; break }
@@ -1161,10 +1169,10 @@ class RevModelReader {
         if frames.isEmpty, branchesLater == nil, case .binary(":", let low, let high) = range,
            case .number(let first, _)? = evaluate(low), case .number(let last, _)? = evaluate(high),
            first == first.rounded(), last == last.rounded(), first >= 1, last >= first, last - first < 5000,
-           saysOnlyOfElementsThatAreVariables(body, index: index, first: Int(first)) {
+           saysOnlyOfElementsThatAreVariables(body, index: index, first: RevModelReader.index(first)) {
             let before = values[index]
             passDepth += 1
-            for pass in Int(first)...Int(last) {
+            for pass in RevModelReader.index(first)...RevModelReader.index(last) {
                 values[index] = .number(Double(pass), isInteger: true)
                 process(body)
             }
@@ -1684,7 +1692,7 @@ class RevModelReader {
         var base = expression
         while case .index(let inner, let index) = base {
             guard case .number(let value, _)? = evaluate(index), value == value.rounded(), value >= 1 else { return nil }
-            suffix = "[\(Int(value))]" + suffix
+            suffix = "[\(RevModelReader.index(value))]" + suffix
             base = inner
         }
         guard case .name(let name) = base, !suffix.isEmpty else { return nil }
@@ -1752,7 +1760,7 @@ class RevModelReader {
             // the whole numbers from one to another, as a vector: 1:n
             if op == ":", case .number(let first, _)? = l, case .number(let last, _)? = r,
                first == first.rounded(), last == last.rounded(), last >= first, last - first <= 100000 {
-                return .vector((Int(first)...Int(last)).map { Double($0) }, isInteger: true, isSimplex: false)
+                return .vector((RevModelReader.index(first)...RevModelReader.index(last)).map { Double($0) }, isInteger: true, isSimplex: false)
             }
             switch (l, r, op) {
             case (.taxaLinear(let a, let b)?, .number(let c, _)?, "+"): return .taxaLinear(a, b + c)
@@ -1833,7 +1841,7 @@ class RevModelReader {
             case "rep":
                 guard plain.count == 2, case .number(let value, let isInteger)? = evaluate(plain[0]),
                       case .number(let count, _)? = evaluate(plain[1]), count >= 1, count <= 100000, count == count.rounded() else { return nil }
-                return .vector(Array(repeating: value, count: Int(count)), isInteger: isInteger, isSimplex: false)
+                return .vector(Array(repeating: value, count: RevModelReader.index(count)), isInteger: isInteger, isSimplex: false)
             case "int":
                 // a whole number, of a number or of a number written as a word: int("4")
                 guard plain.count == 1 else { return nil }
@@ -1912,7 +1920,7 @@ class RevModelReader {
                     if function == "readPoMoCountFile", let matrix = matrix, matrix.isAlleleCounts,
                        let asked = arguments.first(where: { $0.label == "virtualPopulationSize" })?.value ?? (plain.count > 1 ? plain[1] : nil),
                        case .number(let size, _)? = evaluate(asked), size == size.rounded(), size >= 2, size < 100000 {
-                        matrix.virtualPopulationSize = Int(size)
+                        matrix.virtualPopulationSize = RevModelReader.index(size)
                     }
                     // variants: the Read Data tool holds them as RevBayes reads them by itself, 0 and 1
                     if function == "readVCF", let asked = arguments.first(where: { $0.label == "type" })?.value ?? (plain.count > 1 ? plain[1] : nil),
@@ -1924,7 +1932,7 @@ class RevModelReader {
                        let asked = arguments.first(where: { $0.label == "stateLabels" })?.value {
                         switch evaluate(asked) {
                         case .number(let states, _)? where states == states.rounded() && states >= 1 && states < 100000:
-                            if Int(states) > matrix.numberOfCountStates { matrix.numberOfCountStates = Int(states) }
+                            if RevModelReader.index(states) > matrix.numberOfCountStates { matrix.numberOfCountStates = RevModelReader.index(states) }
                         case .string(let labels)?:
                             if labels.count > matrix.numberOfCountStates { matrix.numberOfCountStates = labels.count }
                         default: break
@@ -1995,28 +2003,28 @@ class RevModelReader {
             // a row of a table that is read, or a number of a row
             if case .number(let position, _)? = evaluate(index), position == position.rounded(), position >= 1 {
                 // one of the taxa of a table that is read
-                if case .taxonTable? = evaluate(base), Int(position) <= taxaTable.count { return .taxon(Int(position)) }
+                if case .taxonTable? = evaluate(base), RevModelReader.index(position) <= taxaTable.count { return .taxon(RevModelReader.index(position)) }
                 // the name of one of the taxa of the data, in the order of the data: taxa[i]
-                if case .taxa(let matrix?)? = evaluate(base), Int(position) <= matrix.taxonNames.count {
-                    return .string(matrix.taxonNames[Int(position) - 1])
+                if case .taxa(let matrix?)? = evaluate(base), RevModelReader.index(position) <= matrix.taxonNames.count {
+                    return .string(matrix.taxonNames[RevModelReader.index(position) - 1])
                 }
                 // the name of one of the taxa of a tree that is read, in the order of the tree
                 if case .treeTaxa(let number)? = evaluate(base), number >= 1, number <= trees.count {
                     let names = trees[number - 1].taxonNames
-                    if Int(position) <= names.count { return .string(names[Int(position) - 1]) }
+                    if RevModelReader.index(position) <= names.count { return .string(names[RevModelReader.index(position) - 1]) }
                 }
                 // one of the trees of a trace that is read: trees[1]
                 if case .treeSet(let set)? = evaluate(base) {
                     guard let set = set else { return .tree(trees.count + 1) }      // (of a file that is not connected)
-                    return .tree(set.first + (Int(position) - 1) * set.step)
+                    return .tree(set.first + (RevModelReader.index(position) - 1) * set.step)
                 }
                 if case .table(let rows)? = evaluate(base) {
-                    guard Int(position) <= rows.count else { return nil }
-                    let row = rows[Int(position) - 1]
+                    guard RevModelReader.index(position) <= rows.count else { return nil }
+                    let row = rows[RevModelReader.index(position) - 1]
                     return .vector(row, isInteger: row.allSatisfy { $0 == $0.rounded() && abs($0) < 1e15 }, isSimplex: false)
                 }
-                if case .index = base, case .vector(let numbers, let whole, _)? = evaluate(base), Int(position) <= numbers.count {
-                    return .number(numbers[Int(position) - 1], isInteger: whole)
+                if case .index = base, case .vector(let numbers, let whole, _)? = evaluate(base), RevModelReader.index(position) <= numbers.count {
+                    return .number(numbers[RevModelReader.index(position) - 1], isInteger: whole)
                 }
             }
             // one of several matrices, or of several words, by its number; or each in turn, by the index of a loop
@@ -2028,16 +2036,16 @@ class RevModelReader {
                     if let (listed, _, _) = listedParts(of: whole) { parts = listed }
                 }
                 if let parts = parts {
-                    if case .number(let position, _)? = evaluate(index), position == position.rounded(), position >= 1, Int(position) <= parts.count {
-                        return .data(parts[Int(position) - 1])
+                    if case .number(let position, _)? = evaluate(index), position == position.rounded(), position >= 1, RevModelReader.index(position) <= parts.count {
+                        return .data(parts[RevModelReader.index(position) - 1])
                     }
                     if case .name(let loopIndex) = index, frames.contains(where: { $0.index == loopIndex }) {
                         return .dataElement(parts, listedParts(of: whole)?.1 ?? [], values[whole] == nil ? listedParts(of: whole)?.2 ?? [:] : [:])
                     }
                 }
                 if case .strings(let words)? = values[whole], case .number(let position, _)? = evaluate(index),
-                   position == position.rounded(), position >= 1, Int(position) <= words.count {
-                    return .string(words[Int(position) - 1])
+                   position == position.rounded(), position >= 1, RevModelReader.index(position) <= words.count {
+                    return .string(words[RevModelReader.index(position) - 1])
                 }
             }
             // one of the fossils of a tree of the model: each in turn in a loop, or one by its number
@@ -2047,12 +2055,12 @@ class RevModelReader {
                     return .modelLiteral("\(all)[\(RevLiteral.platePlaceholder)]", [tree])
                 }
                 if case .number(let position, _)? = evaluate(index), position == position.rounded(), position >= 1 {
-                    return .modelLiteral("\(all)[\(Int(position))]", [tree])
+                    return .modelLiteral("\(all)[\(RevModelReader.index(position))]", [tree])
                 }
                 return nil
             }
             if case .trees? = evaluate(base), case .number(let position, _)? = evaluate(index), position == position.rounded(), position >= 1 {
-                return .tree(Int(position))
+                return .tree(RevModelReader.index(position))
             }
             // one of the several matrices of a file, by its number: readContinuousCharacterData("traits.nex")[3]
             if case .call(.name(let function), let arguments) = base, RevModelReader.dataReaders.contains(function),
@@ -2064,15 +2072,15 @@ class RevModelReader {
                     let name = matrix.matrixName.lowercased()
                     return name == stem || (name.hasPrefix(stem + "_") && Int(name.dropFirst(stem.count + 1)) != nil)
                 }
-                if boundMatrix == nil, Int(position) <= ofFile.count { boundMatrix = ofFile[Int(position) - 1] }
-                return .data(Int(position) <= ofFile.count ? ofFile[Int(position) - 1] : nil)
+                if boundMatrix == nil, RevModelReader.index(position) <= ofFile.count { boundMatrix = ofFile[RevModelReader.index(position) - 1] }
+                return .data(RevModelReader.index(position) <= ofFile.count ? ofFile[RevModelReader.index(position) - 1] : nil)
             }
             if case .treesAfter(let before)? = evaluate(base), case .number(let position, _)? = evaluate(index), position == position.rounded(), position >= 1 {
-                return .tree(before + Int(position))
+                return .tree(before + RevModelReader.index(position))
             }
             if case .vector(let numbers, let isInteger, _)? = evaluate(base), case .number(let position, _)? = evaluate(index),
-               position == position.rounded(), position >= 1, Int(position) <= numbers.count {
-                return .number(numbers[Int(position) - 1], isInteger: isInteger)
+               position == position.rounded(), position >= 1, RevModelReader.index(position) <= numbers.count {
+                return .number(numbers[RevModelReader.index(position) - 1], isInteger: isInteger)
             }
             return nil
         case .call(.member(.name(let name), "getFossils"), let arguments) where arguments.isEmpty && nodes[name] != nil:
@@ -2123,8 +2131,8 @@ class RevModelReader {
             }
             // one of the trees of a trace that is read, by its place among those that are taken
             if method == "getTree", case .name(let trace) = base, arguments.count == 1, case .number(let place, _)? = evaluate(arguments[0].value),
-               place == place.rounded(), place >= 1, case .treeSet(let set?)? = treesOfTrace(trace), (Int(place) - 1) * set.step < set.count {
-                return .tree(set.first + (Int(place) - 1) * set.step)
+               place == place.rounded(), place >= 1, case .treeSet(let set?)? = treesOfTrace(trace), (RevModelReader.index(place) - 1) * set.step < set.count {
+                return .tree(set.first + (RevModelReader.index(place) - 1) * set.step)
             }
             // the name of a taxon of a table that is read, and of the species it is of (its own name, if the table names none)
             if ["getSpeciesName", "getName"].contains(method), arguments.isEmpty, case .taxon(let number)? = evaluate(base), number <= taxaTable.count {
@@ -2439,8 +2447,8 @@ class RevModelReader {
                case .string(let word)? = evaluate(given[0].value), case .number(let at, _)? = evaluate(position), at == at.rounded(), at >= 1 {
                 var words: [String] = []
                 if case .taxonList(let before)? = values[name] { words = before }
-                if Int(at) <= words.count + 1 {
-                    if Int(at) == words.count + 1 { words.append(word) } else { words[Int(at) - 1] = word }
+                if RevModelReader.index(at) <= words.count + 1 {
+                    if RevModelReader.index(at) == words.count + 1 { words.append(word) } else { words[RevModelReader.index(at) - 1] = word }
                     values[name] = .taxonList(words)
                     return
                 }
@@ -2460,8 +2468,8 @@ class RevModelReader {
                         values[name] = .strings(words)
                         return
                     }
-                    if case .number(let at, _)? = evaluate(position), at == at.rounded(), at >= 1, Int(at) <= words.count + 1 {
-                        if Int(at) == words.count + 1 { words.append(word) } else { words[Int(at) - 1] = word }
+                    if case .number(let at, _)? = evaluate(position), at == at.rounded(), at >= 1, RevModelReader.index(at) <= words.count + 1 {
+                        if RevModelReader.index(at) == words.count + 1 { words.append(word) } else { words[RevModelReader.index(at) - 1] = word }
                         values[name] = .strings(words)
                         return
                     }
@@ -2491,13 +2499,13 @@ class RevModelReader {
            case .number(let rowAt, _)? = evaluate(rowNumber), rowAt == rowAt.rounded(), rowAt >= 1,
            case .number(let at, _)? = evaluate(position), at == at.rounded(), at >= 1,
            case .number(let number, let isWhole)? = evaluate(value) {
-            let key = "\(whole)[\(Int(rowAt))]"
+            let key = "\(whole)[\(RevModelReader.index(rowAt))]"
             if nodes[key] == nil {
                 var numbers: [Double] = []
                 var integers = true
                 if case .vector(let old, let isInteger, _)? = values[key] { numbers = old; integers = isInteger }
-                if values[key] == nil || !numbers.isEmpty, Int(at) <= numbers.count + 1 {
-                    if Int(at) == numbers.count + 1 { numbers.append(number) } else { numbers[Int(at) - 1] = number }
+                if values[key] == nil || !numbers.isEmpty, RevModelReader.index(at) <= numbers.count + 1 {
+                    if RevModelReader.index(at) == numbers.count + 1 { numbers.append(number) } else { numbers[RevModelReader.index(at) - 1] = number }
                     let row = Value.vector(numbers, isInteger: integers && isWhole, isSimplex: false)
                     values[key] = row
                     pending[key] = Pending(value: row, frames: [], line: currentLine)
@@ -2512,8 +2520,8 @@ class RevModelReader {
            case .number(let at, _)? = evaluate(position), at == at.rounded(), at >= 1,
            case .number(let number, let whole)? = evaluate(value) {
             func changed(_ old: Value?) -> Value? {
-                guard case .vector(var numbers, let isInteger, _)? = old, Int(at) <= numbers.count else { return nil }
-                numbers[Int(at) - 1] = number
+                guard case .vector(var numbers, let isInteger, _)? = old, RevModelReader.index(at) <= numbers.count else { return nil }
+                numbers[RevModelReader.index(at) - 1] = number
                 return .vector(numbers, isInteger: isInteger && whole, isSimplex: false)
             }
             var done = false
@@ -2936,7 +2944,7 @@ class RevModelReader {
             if place < unnamed.count { found = unnamed[place].value }
         }
         guard let value = found, case .number(let number, _)? = evaluate(value), number == number.rounded(), number >= 0, number < 1e12 else { return nil }
-        return Int(number)
+        return RevModelReader.index(number)
     }
 
     /// The Rev name of a variable of the model a statement of the analysis names: a variable, or
@@ -2994,7 +3002,7 @@ class RevModelReader {
                 }
             case "srMaxIteration":
                 // (the most generations: the length of the chain, if the run itself gives none)
-                if result.analysis.generations == nil, let most = amount(["maxIteration"]), most < 1e12 { result.analysis.generations = Int(most) }
+                if result.analysis.generations == nil, let most = amount(["maxIteration"]), most < 1e12 { result.analysis.generations = RevModelReader.index(most) }
             default:
                 note("The Model Tool does not take the stopping rule \(rule): the MCMC Tool has rules for the effective sample size, the potential scale reduction factor and the time.")
             }
@@ -3145,7 +3153,7 @@ class RevModelReader {
         }
         guard let all = found, all.count >= 1 else { return .treeSet(nil) }
         // RevBayes leaves out the first quarter of a trace unless told otherwise
-        var dropped = trace.burnin < 1 ? Int((Double(all.count) * trace.burnin).rounded(.down)) : min(Int(trace.burnin), all.count - 1)
+        var dropped = trace.burnin < 1 ? RevModelReader.index((Double(all.count) * trace.burnin).rounded(.down)) : min(RevModelReader.index(trace.burnin), all.count - 1)
         // (the trees of an earlier analysis of the document come without their burn-in)
         if treesWithoutBurnin.contains(holder) { dropped = 0 }
         return .treeSet((all.first + dropped, all.count - dropped, max(trace.thinning, 1)))
@@ -3442,7 +3450,7 @@ class RevModelReader {
         // the seed of the random number generator is kept with the model
         if case .call(.name("seed"), let arguments) = expression, arguments.count == 1,
            case .number(let number, _)? = evaluate(arguments[0].value), number == number.rounded(), number >= 0, number < 1e15 {
-            result.seed = Int(number)
+            result.seed = RevModelReader.index(number)
         }
         // the trees the chain sampled, summed up without the tree being given a name: mapTree(trace, file="...")
         if chainHasRun, case .call(.name(let function), let given) = expression,
@@ -3500,8 +3508,8 @@ class RevModelReader {
             var indices: [Int] = []
             for argument in arguments {
                 switch evaluate(argument.value) {
-                case .number(let value, _)?: indices.append(Int(value) - 1)
-                case .vector(let values, _, _)?: indices.append(contentsOf: values.map { Int($0) - 1 })
+                case .number(let value, _)?: indices.append(RevModelReader.index(value) - 1)
+                case .vector(let values, _, _)?: indices.append(contentsOf: values.map { RevModelReader.index($0) - 1 })
                 default: break
                 }
             }
@@ -3653,7 +3661,7 @@ class RevModelReader {
                 note("The variable is observed, but no alignment is connected to the Model Tool. Connect one, then set the observed value of \(name).", needsData: true)
             case .number(let number, let isInteger):
                 let text = isInteger ? String(RevModelReader.whole(number)) : ModelRevGenerator.number(number)
-                node.observedValue = TypeBundle(value: isInteger ? NSNumber(value: Int(number)) : NSNumber(value: number),
+                node.observedValue = TypeBundle(value: isInteger ? NSNumber(value: RevModelReader.whole(number)) : NSNumber(value: number),
                                                 type: node.node.type, dimension: 0, valueString: text)
             case .vector(let numbers, let isInteger, let isSimplex):
                 // several numbers the script wrote out (counts of sites): kept as Rev writes them
@@ -3727,7 +3735,7 @@ class RevModelReader {
             switch value {
             case .number(let number, let isInteger):
                 let text = isInteger ? String(RevModelReader.whole(number)) : ModelRevGenerator.number(number)
-                node.startingValue = TypeBundle(value: isInteger ? NSNumber(value: Int(number)) : NSNumber(value: number),
+                node.startingValue = TypeBundle(value: isInteger ? NSNumber(value: RevModelReader.whole(number)) : NSNumber(value: number),
                                                 type: node.node.type, dimension: 0, valueString: text)
             case .tree(let number):
                 node.startingValue = treeBundle(number, name: "The starting value of \(name)")
@@ -4226,7 +4234,7 @@ class RevModelReader {
         // a vector a function cuts a distribution into has as many elements as it is asked for
         if callee.hasPrefix("fnDiscretize"), let asked = arguments.last, case .number(let count, _)? = evaluate(asked.value),
            count == count.rounded(), count >= 1 {
-            vectorSizes[name] = Int(count)
+            vectorSizes[name] = RevModelReader.index(count)
         }
         for parent in parents {
             if let edge = Connection(to: node, from: parent, type: .modelParameter) {
@@ -4261,7 +4269,7 @@ class RevModelReader {
             if case .name(let loopIndex) = index, let level = ownerFrames.firstIndex(where: { $0.index == loopIndex }) {
                 text += place(level)
             } else if case .number(let number, _)? = evaluate(index), number >= 1, number == number.rounded(), number < 1e9 {
-                text += "[\(Int(number))]"
+                text += "[\(RevModelReader.index(number))]"
             } else {
                 return nil
             }

@@ -827,6 +827,42 @@ class MCMCToolTests: XCTestCase {
         XCTAssertEqual(ArrowViewController.color(of: .treedata, modelArrowColor: .blue), Connector.getColor(type: .treedata), "the arrows of the main canvas keep their colors")
     }
 
+    /// A number that is too large to be held is refused where it is typed or read: it does not
+    /// stop the application.
+    func testNumbersThatAreTooLargeAreRefused() throws {
+        // a constant that is typed
+        XCTAssertThrowsError(try ModelConstantController.parseTypedConstant("1, 1e30", type: "Natural", dimension: 1)) { error in
+            XCTAssertEqual(error.localizedDescription, "1e30 is not a value of type Natural.")
+        }
+        XCTAssertEqual(try ModelConstantController.parseTypedConstant("1, 1e3", type: "Natural", dimension: 1).valueString, "[1, 1000]")
+        XCTAssertNoThrow(try ModelConstantController.parseTypedConstant("1e30", type: "Real", dimension: 1))
+
+        // a script that is read
+        let script = """
+        seed(1e30)
+        v <- v(1, 2, 3)
+        w <- v[1e30]
+        n <- 1e30
+        for (i in 1e30:1e30) { z[i] <- 1 }
+        k ~ dnPoisson(2)
+        k.clamp(1e30)
+        rate ~ dnExponential(10)
+        """
+        let imported = model.readRev(script)
+        XCTAssertTrue(imported.nodes.contains { $0.parameterName == "rate" }, imported.notesText)
+
+        // the settings of the chain
+        try buildGTRGamma()
+        mcmc.updateMoves()
+        XCTAssertEqual(mcmc.settingsProblems(), [])
+        mcmc.generations = Int.max
+        mcmc.burnin = Int.max
+        XCTAssertTrue(mcmc.settingsProblems().contains { $0.hasPrefix("A number of generations is too large.") }, "\(mcmc.settingsProblems())")
+        mcmc.generations = 1000
+        mcmc.burnin = 100
+        XCTAssertEqual(mcmc.settingsProblems(), [])
+    }
+
     /// With the marginal likelihood estimated in place of sampling the chain, the chain is not
     /// run: its settings cannot be changed in the window, and they are not judged before the run.
     func testTheSettingsOfTheChainAreSetAsideWhenTheChainIsNotSampled() throws {
