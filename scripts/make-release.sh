@@ -67,6 +67,18 @@ rm -rf "$APP"
 mkdir -p "$OUT"
 ditto "$BUILT" "$APP"
 
+# The tutorial documents are those of the last commit: one that was opened and saved again
+# while working is not given out as it happens to be on this disk.
+TUTORIALS="$APP/Contents/Resources/Tutorials"
+if [ -d "$TUTORIALS" ] && git rev-parse --git-dir > /dev/null 2>&1; then
+    git diff --name-only HEAD -- TutorialDocuments/runs | while IFS= read -r CHANGED; do
+        NAME="$(basename "$CHANGED")"
+        [ -f "$TUTORIALS/$NAME" ] || continue
+        git show "HEAD:$CHANGED" > "$TUTORIALS/$NAME"
+        echo "  took the committed $NAME"
+    done
+fi
+
 # The programs and libraries inside: every Mach-O file but the app's own program.
 MAIN="$APP/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")"
 find "$APP/Contents" -type f | while IFS= read -r FILE; do
