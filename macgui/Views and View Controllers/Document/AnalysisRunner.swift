@@ -47,7 +47,10 @@ extension ToolObject {
             return tool.connectionProblems
         case let tool as RootTool:
             return tool.connectionProblems
-        case is Align, is Parsimony, is Bootstrap, is Concatenate:
+        case let tool as DataFilter where !tool.filterProblems.isEmpty:
+            // (an alignment of which every taxon or every site is deleted)
+            return tool.filterProblems
+        case is Align, is Parsimony, is Bootstrap, is Concatenate, is DataFilter:
             // these produce their output when the analysis is run
             let connectable = self as! Connectable
             // (PAUP* is the user's own copy, and has to be chosen before the tool can search)

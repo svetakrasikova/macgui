@@ -676,6 +676,246 @@ class ReadTreeTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(join.dataMatrices.first).getTaxaNames(), ["A", "B", "C", "D", "X", "Y"])
     }
 
+    /// The Data Filter tool deletes taxa and sites from the alignments it is given, and passes
+    /// on what is left: nothing deleted until it is set, and the tools after it given the new
+    /// alignment as soon as it is.
+    func testTheDataFilterToolDeletesTaxaAndSites() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("macgui-test-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func nexus(_ rows: [(String, String)]) -> String {
+            return "#NEXUS\nbegin data;\n   dimensions ntax=\(rows.count) nchar=\(rows[0].1.count);\n   format datatype=dna missing=? gap=-;\n   matrix\n"
+                + rows.map { "   \($0.0) \($0.1)" }.joined(separator: "\n") + "\n   ;\nend;\n"
+        }
+        // ten sites; C has no data at five of them (50%), D at nine (90%); site 3 is missing in two taxa of four, sites 7 to 10 in two
+        try nexus([("A", "ACGTACGTAC"), ("B", "ACGAACGTAG"), ("C", "AC-TAC????"), ("D", "A???--????")])
+            .write(to: folder.appendingPathComponent("gene.nex"), atomically: true, encoding: .utf8)
+        try ">A\nMKVLW\n>B\nMKXLW\n>D\nM--LW\n".write(to: folder.appendingPathComponent("protein.fasta"), atomically: true, encoding: .utf8)
+
+        let analysis = Analysis()
+        keptAnalyses.append(analysis)
+        let data = ReadData(frameOnCanvas: frame, analysis: analysis)
+        let filter = DataFilter(frameOnCanvas: frame, analysis: analysis)
+        let after = Bootstrap(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [data, filter, after]
+        let read = try data.readMatrixDataTask(folder)
+        XCTAssertEqual(read.map { $0.matrixName }, ["gene", "protein"])
+        data.alignedDataMatrices = read
+        XCTAssertEqual(filter.summary, "No alignments have arrived at the tool yet.")
+        try filter.connectAlignedData(from: data)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: filter, from: data, type: .alignedData)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: after, from: filter, type: .alignedData)))
+        data.propagateData()
+        func sequence(_ matrix: DataMatrix?, _ taxon: String) -> String? { return matrix?.getTaxonData(name: taxon)?.characterDataString() }
+
+        // a tool that has not been set passes the alignments on as they came
+        XCTAssertTrue(filter.settings.changesNothing)
+        XCTAssertEqual(filter.dataMatrices.count, 2)
+        XCTAssertTrue(filter.dataMatrices[0] === read[0])
+        XCTAssertTrue(filter.dataMatrices[1] === read[1])
+        XCTAssertTrue(after.dataMatrices.first === read[0])
+        XCTAssertEqual(filter.summary, "gene: 4 taxa and 10 sites, passed on as it came.\nprotein: 3 taxa and 5 sites, passed on as it came.")
+        XCTAssertTrue(AnalysisCheck(analysis: analysis).canRun, AnalysisCheck(analysis: analysis).report)
+
+        // a taxon and sites that are chosen
+        var settings = DataFilter.Settings()
+        settings.deletedTaxa = ["B"]
+        settings.deletedSites = ["gene": [1, 2, 10]]
+        filter.settings = settings
+        let gene = try XCTUnwrap(filter.dataMatrices.first)
+        XCTAssertFalse(gene === read[0])
+        XCTAssertEqual(gene.matrixName, "gene", "a model that takes the alignment by name takes what is left of it")
+        XCTAssertEqual(gene.dataType, .DNA)
+        XCTAssertEqual(gene.getTaxaNames(), ["A", "C", "D"])
+        XCTAssertEqual(sequence(gene, "A"), "GTACGTA")
+        XCTAssertEqual(sequence(gene, "C"), "-TACNNN")
+        XCTAssertEqual(gene.getNumCharacters().1, 7)
+        // (the taxon is deleted from every alignment that has it; the sites are those of the one alignment)
+        XCTAssertEqual(filter.dataMatrices.last?.getTaxaNames(), ["A", "D"])
+        XCTAssertEqual(sequence(filter.dataMatrices.last, "A"), "MKVLW")
+        XCTAssertEqual(filter.summary, "gene: 3 of 4 taxa and 7 of 10 sites are kept.\nprotein: 2 of 3 taxa and 5 of 5 sites are kept.")
+        XCTAssertEqual(after.dataMatrices.first?.getTaxaNames(), ["A", "C", "D"], "the tool after is given the new alignment at once")
+        XCTAssertEqual(read[0].getTaxaNames(), ["A", "B", "C", "D"], "the alignment that came is not changed")
+        XCTAssertEqual(sequence(read[0], "A"), "ACGTACGTAC")
+
+        // missing data: a gap, ?, and N (X for protein) are no data; the share of each taxon and of each site
+        XCTAssertTrue(DataFilter.isMissing("?", in: .DNA) && DataFilter.isMissing("-", in: .DNA) && DataFilter.isMissing("N", in: .DNA))
+        XCTAssertFalse(DataFilter.isMissing("N", in: .Protein))
+        XCTAssertTrue(DataFilter.isMissing("X", in: .Protein))
+        XCTAssertFalse(DataFilter.isMissing("A", in: .DNA))
+        let shares = DataFilter.missingShares(of: read[0])
+        XCTAssertEqual(shares.taxa, [0, 0, 0.5, 0.9])
+        XCTAssertEqual(shares.sites, [0, 0.25, 0.5, 0.25, 0.25, 0.25, 0.5, 0.5, 0.5, 0.5])
+        XCTAssertEqual(DataFilter.places(in: shares.taxa, over: 0.5), [3], "exactly half is not more than half")
+        XCTAssertEqual(DataFilter.places(in: shares.taxa, over: 0), [2, 3])
+        XCTAssertEqual(DataFilter.places(in: shares.sites, over: 0.25), [2, 6, 7, 8, 9])
+        XCTAssertEqual(DataFilter.missingShares(of: read[1]).sites, [0, 1.0 / 3, 2.0 / 3, 0, 0])
+
+        // nothing left: the alignment is not passed on, and the analysis says why
+        settings = DataFilter.Settings()
+        settings.deletedTaxa = ["A", "B", "C", "D"]
+        filter.settings = settings
+        XCTAssertTrue(filter.dataMatrices.isEmpty)
+        XCTAssertEqual(filter.filterProblems.count, 2)
+        XCTAssertTrue(filter.unresolvedReasons.first?.hasPrefix("Nothing is left of the alignment gene: every taxon is deleted.") ?? false, "\(filter.unresolvedReasons)")
+        XCTAssertFalse(AnalysisCheck(analysis: analysis).canRun)
+        XCTAssertTrue(filter.summary.hasPrefix("gene: no taxon is left, so the alignment is not passed on."))
+
+        // sites as they are typed
+        XCTAssertEqual(DataFilter.sites(in: "1-3 7, 9-10", of: 10), [1, 2, 3, 7, 9, 10])
+        XCTAssertEqual(DataFilter.sites(in: " 4 2-5 ", of: 10), [2, 3, 4, 5])
+        XCTAssertEqual(DataFilter.sites(in: "", of: 10), [])
+        XCTAssertNil(DataFilter.sites(in: "0-3", of: 10))
+        XCTAssertNil(DataFilter.sites(in: "8-11", of: 10))
+        XCTAssertNil(DataFilter.sites(in: "5-2", of: 10))
+        XCTAssertNil(DataFilter.sites(in: "a", of: 10))
+        XCTAssertNil(DataFilter.sites(in: "1-2-3", of: 10))
+        XCTAssertEqual(DataFilter.text(ofSites: [1, 2, 3, 7, 9, 10]), "1-3 7 9-10")
+        XCTAssertEqual(DataFilter.text(ofSites: []), "")
+
+        // saved and read again, the tool has its settings and what is left
+        settings = DataFilter.Settings()
+        settings.deletedTaxa = ["B"]
+        settings.deletedSites = ["gene": [1, 2, 10]]
+        filter.settings = settings
+        let archived = try NSKeyedArchiver.archivedData(withRootObject: filter, requiringSecureCoding: false)
+        let unarchiver = try NSKeyedUnarchiver(forReadingFrom: archived)
+        unarchiver.requiresSecureCoding = false
+        let copy = try XCTUnwrap(unarchiver.decodeObject(forKey: NSKeyedArchiveRootObjectKey) as? DataFilter)
+        XCTAssertEqual(copy.settings, settings)
+        XCTAssertEqual(copy.dataMatrices.first?.getTaxaNames(), ["A", "C", "D"])
+        XCTAssertEqual(copy.outcomes.first?.keptSites, filter.outcomes.first?.keptSites)
+        XCTAssertEqual(copy.sourceMatrices.first?.getTaxaNames(), ["A", "B", "C", "D"])
+
+        // data that changes: the settings are applied to what comes
+        filter.propagateAlignedData(data: [read[1]])
+        XCTAssertEqual(filter.dataMatrices.map { $0.matrixName }, ["protein"])
+        XCTAssertEqual(filter.dataMatrices.first?.getTaxaNames(), ["A", "D"])
+        filter.propagateAlignedData(data: read)
+
+        // the tool is on the strip of tools, with its picture, its name and its page of help
+        XCTAssertTrue(ToolType.allCases.contains(.datafilter))
+        XCTAssertNotNil(NSImage(named: ToolType.datafilter.rawValue))
+        XCTAssertEqual(filter.descriptiveName, "Data Filter Tool")
+        XCTAssertEqual(HelpTopics.ofTools[.datafilter], "data-filter")
+        XCTAssertTrue(filter.producesDataWhenRun)
+
+        // the window: a page for the taxa and a page for the sites, each with what is kept on the left
+        // and what is deleted on the right
+        let sheet = DataFilterSheet(sources: read, settings: DataFilter.Settings())
+        XCTAssertGreaterThan(sheet.panel.frame.height, sheet.panel.frame.width, "the window is taller than it is wide")
+        XCTAssertEqual(sheet.matrixPopUp.itemTitles, ["gene", "protein"])
+        XCTAssertEqual(sheet.tabs.tabViewItems.map { $0.label }, ["Taxa", "Sites"])
+        XCTAssertEqual(DataFilterSheet.siteNoun(of: .Standard), "characters")
+        let taxa = sheet.taxaPane, sites = sheet.sitesPane
+        XCTAssertEqual(taxa.titles, ["A", "B", "C", "D"])
+        XCTAssertEqual(taxa.numberOfRows(in: taxa.includedTable), 4)
+        XCTAssertEqual(taxa.numberOfRows(in: taxa.excludedTable), 0, "the right list is empty until something is deleted")
+        XCTAssertEqual(taxa.includedHeading.stringValue, "Included (4)")
+        XCTAssertEqual(taxa.excludedHeading.stringValue, "Excluded (0)")
+        XCTAssertEqual(taxa.row(2, of: taxa.includedTable)?.title, "C")
+        XCTAssertEqual(taxa.row(2, of: taxa.includedTable)?.missing, "50%")
+        XCTAssertEqual(sites.titles, (1...10).map { String($0) })
+        XCTAssertEqual(sites.numberOfRows(in: sites.includedTable), 10)
+        XCTAssertEqual(taxa.selectors.tabViewItems.map { $0.label }, ["Missing Data"])
+        XCTAssertEqual(sites.selectors.tabViewItems.map { $0.label }, ["Missing Data", "Range"])
+        XCTAssertEqual(sheet.summaryLabel.stringValue, "gene: 4 taxa and 10 sites, passed on as it came.")
+        XCTAssertFalse(sheet.resetButton.isEnabled)
+        XCTAssertFalse(taxa.excludeButton.isEnabled, "nothing is selected")
+        XCTAssertFalse(taxa.includeButton.isEnabled)
+
+        // select a taxon on the left and click the arrow: it goes to the right list, and is deleted
+        taxa.includedTable.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+        taxa.tableViewSelectionDidChange(Notification(name: NSTableView.selectionDidChangeNotification, object: taxa.includedTable))
+        XCTAssertTrue(taxa.excludeButton.isEnabled)
+        taxa.excludeSelected(nil)
+        XCTAssertEqual(taxa.includedPlaces, [0, 2, 3])
+        XCTAssertEqual(taxa.excludedPlaces, [1])
+        XCTAssertEqual(taxa.row(0, of: taxa.excludedTable)?.title, "B")
+        XCTAssertEqual(taxa.excludedTable.selectedRowIndexes, IndexSet(integer: 0), "what was moved is selected where it went")
+        XCTAssertTrue(taxa.includeButton.isEnabled)
+        XCTAssertEqual(sheet.settings.deletedTaxa, ["B"])
+        XCTAssertEqual(sheet.summaryLabel.stringValue, "gene: 3 of 4 taxa and 10 of 10 sites are kept.")
+        XCTAssertTrue(sheet.resetButton.isEnabled)
+        // and the other arrow sends it back, to its place in the order of the alignment
+        taxa.includeSelected(nil)
+        XCTAssertEqual(taxa.includedPlaces, [0, 1, 2, 3])
+        XCTAssertTrue(sheet.settings.deletedTaxa.isEmpty)
+        XCTAssertEqual(taxa.includedTable.selectedRowIndexes, IndexSet(integer: 1))
+
+        // pick out the taxa with much missing data: they are selected, and deleted by the arrow
+        taxa.missingField.stringValue = "60"
+        taxa.selectByMissingData(nil)
+        XCTAssertEqual(taxa.includedTable.selectedRowIndexes, IndexSet(integer: 3))
+        XCTAssertEqual(taxa.note.stringValue, "1 of the included taxa selected. Click the arrow to delete them.")
+        XCTAssertTrue(sheet.settings.deletedTaxa.isEmpty, "selecting deletes nothing")
+        taxa.excludeSelected(nil)
+        XCTAssertEqual(sheet.settings.deletedTaxa, ["D"])
+        taxa.missingField.stringValue = "95"
+        taxa.selectByMissingData(nil)
+        XCTAssertTrue(taxa.includedTable.selectedRowIndexes.isEmpty)
+        XCTAssertEqual(taxa.note.stringValue, "None of the included taxa has more than 95% missing data.")
+        taxa.missingField.stringValue = "150"
+        taxa.selectByMissingData(nil)
+        XCTAssertEqual(taxa.note.stringValue, "A percentage of missing data is a number from 0 to 100.")
+
+        // sites: by missing data, and by their numbers
+        sites.missingField.stringValue = "25"
+        sites.selectByMissingData(nil)
+        XCTAssertEqual(sites.includedTable.selectedRowIndexes, IndexSet([2, 6, 7, 8, 9]))
+        sites.rangeField.stringValue = "1-2 10"
+        sites.selectByRange(nil)
+        XCTAssertEqual(sites.includedTable.selectedRowIndexes, IndexSet([0, 1, 9]))
+        sites.excludeSelected(nil)
+        XCTAssertEqual(sites.excludedPlaces, [0, 1, 9])
+        XCTAssertEqual(sites.row(0, of: sites.includedTable)?.title, "3", "the sites keep their numbers")
+        XCTAssertEqual(sheet.settings.deletedSites, ["gene": [1, 2, 10]])
+        XCTAssertEqual(sheet.summaryLabel.stringValue, "gene: 3 of 4 taxa and 7 of 10 sites are kept.")
+        sites.rangeField.stringValue = "1-200"
+        sites.selectByRange(nil)
+        XCTAssertEqual(sites.note.stringValue, "Type numbers and ranges from 1 to 10, such as 1-30 45.")
+        sites.rangeField.stringValue = "1-2"
+        sites.selectByRange(nil)
+        XCTAssertEqual(sites.note.stringValue, "None of those sites is in the left list.")
+        // several rows at once
+        sites.exclude(rows: IndexSet([0, 1]))
+        XCTAssertEqual(sites.excludedPlaces, [0, 1, 2, 3, 9])
+        sites.include(rows: IndexSet([2, 3]))
+        XCTAssertEqual(sites.excludedPlaces, [0, 1, 9])
+
+        // the other alignment has the taxon deleted too, and sites of its own
+        sheet.matrixPopUp.selectItem(at: 1)
+        sheet.matrixChosen(sheet.matrixPopUp)
+        XCTAssertEqual(taxa.titles, ["A", "B", "D"])
+        XCTAssertEqual(taxa.excludedPlaces, [2])
+        XCTAssertEqual(sites.titles.count, 5)
+        XCTAssertTrue(sites.excludedPlaces.isEmpty)
+        sheet.matrixPopUp.selectItem(at: 0)
+        sheet.matrixChosen(sheet.matrixPopUp)
+        XCTAssertEqual(sites.excludedPlaces, [0, 1, 9], "the sites of the first alignment are as they were left")
+
+        // OK gives the settings; Include All sets the window back
+        var given: DataFilter.Settings?
+        sheet.run(in: nil) { given = $0 }
+        sheet.ok(nil)
+        XCTAssertEqual(given?.deletedSites, ["gene": [1, 2, 10]])
+        XCTAssertEqual(given?.deletedTaxa, ["D"])
+        sheet.reset(nil)
+        XCTAssertTrue(sheet.settings.changesNothing)
+        XCTAssertTrue(taxa.excludedPlaces.isEmpty)
+        XCTAssertEqual(sites.includedPlaces.count, 10)
+
+        // a window that is opened on a tool that deletes something shows it on the right
+        var earlier = DataFilter.Settings()
+        earlier.deletedTaxa = ["C"]
+        earlier.deletedSites = ["gene": [4, 5]]
+        let reopened = DataFilterSheet(sources: read, settings: earlier)
+        XCTAssertEqual(reopened.taxaPane.excludedPlaces, [2])
+        XCTAssertEqual(reopened.sitesPane.excludedPlaces, [3, 4])
+        XCTAssertEqual(reopened.sitesPane.includedTable.tableColumns.first?.title, "Site")
+        XCTAssertEqual(reopened.taxaPane.includedTable.tableColumns.first?.title, "Taxon")
+    }
+
     /// The credible set of trees: the trees sampled most often, as few as hold 95% (or another
     /// share) of the probability; and whether a tree of the user's own is among them.
     func testTheCredibleSetOfTrees() throws {

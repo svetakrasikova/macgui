@@ -778,6 +778,9 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
                     (tool as? TreeSetSummary)?.editSettings(in: view.window)
                 case .concatenate?:
                     (tool as? Concatenate)?.editSettings(in: view.window)
+                case .datafilter?:
+                    // the information button chooses the taxa and sites to delete; the magnifying glass shows what is left
+                    (tool as? DataFilter)?.editSettings(in: view.window)
                 case .numbersetdiagnose?, .treesetdiagnose?:
                     (tool as? Diagnose)?.editSettings(in: view.window)
                 case .treecompare?:
@@ -885,7 +888,7 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
                 return true
             case .mcmc:
                 return false
-            case .bootstrap, .simulate, .concatenate:
+            case .bootstrap, .simulate, .concatenate, .datafilter:
                 return true
             case .parsimony:
                 return false

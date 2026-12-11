@@ -182,6 +182,7 @@
 		A11CE0082EC0000100A11CE0 /* Dialign in Resources */ = {isa = PBXBuildFile; fileRef = A11CE0072EC0000100A11CE0 /* Dialign */; };
 		A11CE00A2EC0000100A11CE0 /* Probcons in Resources */ = {isa = PBXBuildFile; fileRef = A11CE0092EC0000100A11CE0 /* Probcons */; };
 		A11CE00C2EC0000100A11CE0 /* Concatenate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11CE00B2EC0000100A11CE0 /* Concatenate.swift */; };
+		DF17E4022EF0000100DF17E4 /* DataFilter.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF17E4012EF0000100DF17E4 /* DataFilter.swift */; };
 		A11CE00E2EC0000100A11CE0 /* Diagnose.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11CE00D2EC0000100A11CE0 /* Diagnose.swift */; };
 		A11CE0122EC0000100A11CE0 /* SwiftMath in Frameworks */ = {isa = PBXBuildFile; productRef = A11CE0112EC0000100A11CE0 /* SwiftMath */; };
 		A11CE0142EC0000100A11CE0 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreePrint.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11CE0132EC0000100A11CE0 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreePrint.swift */; };
@@ -432,6 +433,7 @@
 		A11CE0072EC0000100A11CE0 /* Dialign */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Dialign; sourceTree = "<group>"; };
 		A11CE0092EC0000100A11CE0 /* Probcons */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Probcons; sourceTree = "<group>"; };
 		A11CE00B2EC0000100A11CE0 /* Concatenate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Concatenate.swift; sourceTree = "<group>"; };
+		DF17E4012EF0000100DF17E4 /* DataFilter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataFilter.swift; sourceTree = "<group>"; };
 		A11CE00D2EC0000100A11CE0 /* Diagnose.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Diagnose.swift; sourceTree = "<group>"; };
 		A11CE0132EC0000100A11CE0 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreePrint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreePrint.swift"; sourceTree = SOURCE_ROOT; };
 		A11CE0152EC0000100A11CE0 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Model Tool/ModelPrint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/Model Tool/ModelPrint.swift"; sourceTree = SOURCE_ROOT; };
@@ -784,6 +786,7 @@
 				149C5FC82329538C0060043E /* TreeSet.swift */,
 				147105242265437600E88657 /* Bootstrap.swift */,
 				A11CE00B2EC0000100A11CE0 /* Concatenate.swift */,
+				DF17E4012EF0000100DF17E4 /* DataFilter.swift */,
 				A11CE00D2EC0000100A11CE0 /* Diagnose.swift */,
 			);
 			path = "Connectable Tools";
@@ -1319,6 +1322,7 @@
 				14E5857C22A6F16300802691 /* CanvasObjectView.swift in Sources */,
 				147105252265437600E88657 /* Bootstrap.swift in Sources */,
 				A11CE00C2EC0000100A11CE0 /* Concatenate.swift in Sources */,
+				DF17E4022EF0000100DF17E4 /* DataFilter.swift in Sources */,
 				A11CE00E2EC0000100A11CE0 /* Diagnose.swift in Sources */,
 				14EE87DC255B2D280064F290 /* PaupEnum.swift in Sources */,
 				14ADDC8B2460A3D0000D49DB /* ModelVariableController.swift in Sources */,

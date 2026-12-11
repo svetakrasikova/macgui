@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Data Filter Tool</title>
+<meta name="robots" content="index, anchors">
+<meta name="description" content="The Data Filter Tool deletes taxa and sites from an alignment.">
+<meta name="keywords" content="data filter, delete taxa, delete sites, exclude characters, missing data, gaps, remove taxa">
+<link rel="stylesheet" href="help.css">
+</head>
+<body>
+<a name="data-filter"></a>
+<div class="nav"><a href="index.html">RevBayes Help</a> &rsaquo; Data Filter Tool</div>
+<h1>Data Filter Tool</h1>
+<p class="lead">This tool deletes taxa and sites from an alignment and passes on what is left.</p>
+<p>Connect the green outlet of a tool that has aligned data to the green inlet of this tool. The alignment is passed on through the green outlet. A tool that you have not set deletes nothing: the alignment is passed on as it came.</p>
+<p>Press the <b>i</b> button on the tool to choose what is deleted. The alignment is changed as soon as you press OK, and the tools after this one are given the new alignment. Press the magnifying glass to see the alignment that is passed on.</p>
+<h2>The window</h2>
+<p>The window has two pages: <b>Taxa</b> and <b>Sites</b>. (The second page is called <b>Characters</b> when the data are not DNA, RNA, or amino acids.) Each page has two lists. The <b>Included</b> list on the left holds what is kept. The <b>Excluded</b> list on the right holds what is deleted, and it is empty until you delete something. Each row also shows its percentage of missing data.</p>
+<p>To delete taxa, select them in the left list of the Taxa page and click the arrow that points to the right. To keep them again, select them in the right list and click the arrow that points to the left. You can select several rows at once. A double-click on a row sends that row to the other list. Sites are deleted in the same way on the Sites page. A site keeps its number when other sites are deleted: the numbers are those of the alignment as it came to the tool.</p>
+<h2>Selecting by missing data or by number</h2>
+<p>The lower part of each page selects rows of the left list for you. Selecting deletes nothing. Click the arrow that points to the right to delete what is selected.</p>
+<dl>
+<dt>Missing Data</dt>
+<dd>Type a percentage and click <b>Select</b>. On the Taxa page, this selects every taxon that has no data at more than that percentage of the sites. On the Sites page, it selects every site at which more than that percentage of the taxa have no data. A gap (-), missing data (?), and N (X for amino acids) count as missing data. With 0, everything that has any missing data is selected.</dd>
+<dt>Range</dt>
+<dd>On the Sites page only. Type the numbers of the sites, as numbers and ranges of numbers, and click <b>Select</b>. For example, <code>1-30 45 100-120</code> selects sites 1 through 30, site 45, and sites 100 through 120. The first site is 1.</dd>
+</dl>
+<p>The percentages of missing data are those of the alignment as it came to the tool. They do not change when you delete taxa or sites.</p>
+<p>The line at the bottom of the window tells you how many taxa and sites are kept. <b>Include All</b> returns the tool to passing the alignment on as it came.</p>
+<h2>Things to know</h2>
+<ul>
+<li>The tool deletes from DNA, RNA, and amino acid alignments. An alignment of another kind is passed on as it came.</li>
+<li>If more than one alignment comes to the tool, choose the alignment from the menu at the top of the window. A taxon that you delete is deleted from every alignment that has it. The sites are chosen for each alignment separately.</li>
+<li>The settings are kept when the data changes. If you read a different alignment into the tool before this one, the same taxa (by name) and sites (by number) are deleted from it. Remember that selecting by missing data is done once, when you click Select. It is not done again for new data.</li>
+<li>You cannot delete every taxon or every site. The analysis does not run until something is left of the alignment.</li>
+<li>Remember that a model with a tree that was read from a file needs the same taxa in the tree and in the alignment.</li>
+</ul>
+</body>
+</html>

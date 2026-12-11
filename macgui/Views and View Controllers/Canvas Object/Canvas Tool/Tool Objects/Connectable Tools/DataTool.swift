@@ -165,7 +165,7 @@ class DataTool: Connectable {
     /// Whether the tool makes its data when the analysis is run, so that it
     /// may have none yet when it is connected to the tool after it.
     var producesDataWhenRun: Bool {
-        return self is Simulate || self is Align || self is Bootstrap || self is Concatenate
+        return self is Simulate || self is Align || self is Bootstrap || self is Concatenate || self is DataFilter
     }
 
     /// Whether the tool may be connected to the tool after it while it has no data: it makes
