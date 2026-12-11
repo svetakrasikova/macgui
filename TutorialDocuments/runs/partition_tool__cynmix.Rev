@@ -1,0 +1,138 @@
+################################################################################
+#
+# A partitioned analysis of the gall wasp data (cynmix): 32 taxa, 3080 sites of
+# three protein-coding genes and 28S, in eleven subsets:
+#
+#   COI, EF1a and LWRh, each by codon position (nine subsets)
+#   the stems and the loops of 28S (two subsets)
+#
+# Each subset has its own GTR + Gamma model and its own rate, on one tree shared
+# by all of them. The model follows the RevBayes tutorial on partitioned data
+# analysis (mcmc_Partition_gene.Rev, by Michael Landis, Sebastian Hoehna,
+# Tracy A. Heath and Brian R. Moore), with eleven subsets in place of two.
+#
+# In the GUI the subsets are made by a Partition Tool from the one alignment,
+# cynmix.nex: the files named here stand for the alignments it passes on.
+#
+################################################################################
+
+
+#######################
+# Reading in the Data #
+#######################
+
+# read in the character data: one alignment for each subset
+filenames <- v("data/COI_1st.nex", "data/COI_2nd.nex", "data/COI_3rd.nex", "data/EF1a_1st.nex", "data/EF1a_2nd.nex", "data/EF1a_3rd.nex", "data/LWRh_1st.nex", "data/LWRh_2nd.nex", "data/LWRh_3rd.nex", "data/28S_Stem.nex", "data/28S_Loop.nex")
+
+n_data_subsets <- filenames.size()
+for (i in 1:n_data_subsets) {
+    data[i] = readDiscreteCharacterData(filenames[i])
+    num_sites[i] = data[i].nchar()
+}
+
+# Get some useful variables from the data. We need these later on.
+n_taxa <- data[1].ntaxa()
+n_branches <- 2 * n_taxa - 3
+taxa <- data[1].taxa()
+
+
+# Create some vector for the moves and monitors of this analysis
+moves    = VectorMoves()
+monitors = VectorMonitors()
+
+##################################
+#      Substitution Model        #
+#   Loop over each data subset   #
+##################################
+
+for (i in 1:n_data_subsets) {
+
+    # exchangeability rates for subset i
+    er_prior[i] <- v(1,1,1,1,1,1)
+    er[i] ~ dnDirichlet(er_prior[i])
+    moves.append( mvSimplexElementScale(er[i], alpha=10, tune=true, weight=3) )
+
+    # stationary frequencies for subset i
+    pi_prior[i] <- v(1,1,1,1)
+    pi[i] ~ dnDirichlet(pi_prior[i])
+    moves.append( mvSimplexElementScale(pi[i], alpha=10, tune=true, weight=2) )
+
+    # rate matrix for subset i
+    Q[i] := fnGTR(er[i],pi[i])
+
+    # +Gamma for subset i
+    alpha[i] ~ dnUniform(0, 1E8)
+    gamma_rates[i] := fnDiscretizeGamma( alpha[i], alpha[i], 4, false )
+
+    # add moves for the alpha parameter
+    moves.append( mvScale(alpha[i],weight=2) )
+
+}
+
+
+##############
+# Tree model #
+##############
+
+# Prior distribution on the tree topology
+topology ~ dnUniformTopology(taxa)
+moves.append( mvNNI(topology, weight=n_taxa/2.0) )
+moves.append( mvSPR(topology, weight=n_taxa/10.0) )
+
+# Branch length prior
+for (i in 1:n_branches) {
+    bl[i] ~ dnExponential(10.0)
+    moves.append( mvScale(bl[i]) )
+}
+
+TL := sum(bl)
+
+psi := treeAssembly(topology, bl)
+
+
+###########################
+# Subset rate multipliers #
+###########################
+
+# a rate multiplier for each subset
+part_rate_mult ~ dnDirichlet( rep(10.0, n_data_subsets) )
+moves.append( mvBetaSimplex(part_rate_mult, alpha=1.0, tune=true, weight=n_data_subsets) )
+moves.append( mvDirichletSimplex(part_rate_mult, alpha=1.0, tune=true, weight=2.0) )
+
+# Each element of part_rate_mult is divided by the number of sites of its
+# subset, and the result is multiplied by the number of sites in all: the
+# mean of the rates of the subsets, weighted by their numbers of sites, is 1.
+
+part_rate := part_rate_mult / num_sites * sum(num_sites)
+
+
+###################
+# PhyloCTMC Model #
+###################
+
+for (i in 1:n_data_subsets) {
+    phyloSeq[i] ~ dnPhyloCTMC(tree=psi, Q=Q[i], branchRates=part_rate[i], siteRates=gamma_rates[i], type="DNA")
+    phyloSeq[i].clamp(data[i])
+}
+
+
+############
+# Analysis #
+############
+
+mymodel = model(psi)
+
+# add monitors
+monitors.append( mnModel(filename="output/cynmix.log",printgen=10) )
+monitors.append( mnFile(psi, filename="output/cynmix.trees", printgen=10) )
+monitors.append( mnScreen(TL, printgen=100) )
+
+# run the analysis
+mymcmc = mcmc(mymodel, moves, monitors, nruns=2, combine="mixed")
+mymcmc.run(20000,tuningInterval=200)
+
+# summarize output
+treetrace = readTreeTrace("output/cynmix.trees", treetype="non-clock")
+map_tree = mapTree(treetrace,"output/cynmix_map.tre")
+
+q()

@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tutorial: A Partitioned Analysis</title>
+<meta name="robots" content="index, anchors">
+<meta name="description" content="A tutorial that divides an alignment of four genes into eleven subsets with the Partition Tool and gives each subset its own model.">
+<meta name="keywords" content="tutorial, partition, partitioned analysis, subset, character set, charset, codon position, stems, loops, cynmix, gall wasps">
+<link rel="stylesheet" href="help.css">
+</head>
+<body>
+<a name="partition-tutorial"></a>
+<div class="nav"><a href="index.html">RevBayes Help</a> &rsaquo; Tutorial: A Partitioned Analysis</div>
+<h1>Tutorial: A Partitioned Analysis</h1>
+<p class="lead">This tutorial divides an alignment of four genes into eleven subsets with the Partition Tool, and gives each subset its own model.</p>
+<p>The data are DNA sequences of 32 gall wasps and their relatives: 3080 sites of three protein-coding genes (COI, EF1a, and LWRh) and of 28S ribosomal RNA. The sites of each protein-coding gene are divided by codon position. The sites of 28S are divided into stems and loops. That makes eleven subsets, and every site is in one of them.</p>
+<p>The finished analysis comes with the program. Choose <b>Open Tutorial</b> from the File menu and open <b>cynmix</b> under <b>partition tool</b>. You can run that document as it is, or follow the steps below to make the subsets yourself.</p>
+<h2>The tools</h2>
+<p>The analysis has these tools, connected from left to right:</p>
+<ol>
+<li>A <a href="read-data.html">Read Data Tool</a> that holds the alignment, <code>cynmix</code>.</li>
+<li>A <a href="partition.html">Partition Tool</a> that divides the alignment into the eleven subsets.</li>
+<li>A <a href="model-tool.html">Statistical Model Tool</a> with a GTR + Gamma model for each subset. The subsets share one tree. Each subset has its own rate.</li>
+<li>An <a href="mcmc-tool.html">MCMC Tool</a>, and after it the tools that collect and summarize the sampled parameters and trees.</li>
+</ol>
+<h2>Making the subsets</h2>
+<p>Press the <b>i</b> button on the Partition Tool. In the tutorial document the eleven subsets are already in the list on the right. To make them yourself, click <b>Remove All Subsets</b> first.</p>
+<h3>The codon positions</h3>
+<p>The nine subsets of the protein-coding genes are made in the <b>Codon Position</b> tab. Each of them is every third site of a range. For each row of the table below:</p>
+<ol>
+<li>Click <b>+</b> under the Subsets list. Double-click the name of the new subset and type the name from the table.</li>
+<li>In the Codon Position tab, choose <b>1st</b>, type the sites from the table in the field, and click <b>Select</b>. The line under the tabs tells you how many sites were selected.</li>
+<li>Click the arrow that points to the right.</li>
+</ol>
+<table>
+<tr><th>Name</th><th>Sites to type</th><th>Sites selected</th></tr>
+<tr><td><code>COI_1st</code></td><td><code>1-1078</code></td><td>360</td></tr>
+<tr><td><code>COI_2nd</code></td><td><code>2-1078</code></td><td>359</td></tr>
+<tr><td><code>COI_3rd</code></td><td><code>3-1078</code></td><td>359</td></tr>
+<tr><td><code>EF1a_1st</code></td><td><code>1081-1445</code></td><td>122</td></tr>
+<tr><td><code>EF1a_2nd</code></td><td><code>1079-1445</code></td><td>123</td></tr>
+<tr><td><code>EF1a_3rd</code></td><td><code>1080-1445</code></td><td>122</td></tr>
+<tr><td><code>LWRh_1st</code></td><td><code>1448-1926</code></td><td>160</td></tr>
+<tr><td><code>LWRh_2nd</code></td><td><code>1446-1926</code></td><td>161</td></tr>
+<tr><td><code>LWRh_3rd</code></td><td><code>1447-1926</code></td><td>160</td></tr>
+</table>
+<p>The positions are counted from the first site that you type. That is why <b>1st</b> is chosen for every row: <code>2-1078</code> starts at site 2, so its 1st, 4th, 7th, ... sites are sites 2, 5, 8, ... of the alignment, which are the second codon positions of COI. EF1a and LWRh do not start at a first codon position, so the range of each of their subsets starts at a different site.</p>
+<h3>The stems and loops of 28S</h3>
+<p>The two subsets of 28S are made in the <b>Range</b> tab.</p>
+<ol>
+<li>Click <b>+</b> and name the subset <code>28S_Stem</code>.</li>
+<li>In the Range tab, type these sites and click <b>Select</b> (811 sites are selected):<br><code>1994-2101 2195-2235 2323-2362 2373-2399 2411-2481 2505-2594 2602-2661 2682-3028 3054-3080</code></li>
+<li>Click the arrow that points to the right.</li>
+<li>Click <b>+</b> and name the subset <code>28S_Loop</code>.</li>
+<li>Type these sites and click <b>Select</b> (343 sites are selected):<br><code>1927-1993 2102-2194 2236-2322 2363-2372 2400-2410 2482-2504 2595-2601 2662-2681 3029-3053</code></li>
+<li>Click the arrow that points to the right.</li>
+</ol>
+<p>The line at the bottom of the window now reads: <i>cynmix: 11 subsets of 3080 sites; every site is in a subset.</i> Click <b>OK</b>.</p>
+<p>The same sites are in the file <code>cynmix_subsets.txt</code>, written as NEXUS character sets. In a character set, <code>1-1078\3</code> is every third site from 1 through 1078. The file is with the tutorial data of the program's source; you do not need it to follow this tutorial.</p>
+<h2>Checking the subsets</h2>
+<p>Press the magnifying glass on the Partition Tool. The inspector lists eleven alignments, with the names of the subsets. Each has all 32 taxa.</p>
+<h2>The model</h2>
+<p>Press the <b>i</b> button on the Statistical Model Tool to see the model. The model has a plate over the eleven subsets. Inside the plate, each subset has its own exchangeability rates, base frequencies, and shape of the gamma distribution of rates across sites. Outside the plate are the tree and its branch lengths, which all of the subsets share, and the rates of the subsets relative to each other.</p>
+<p>The model takes the subsets in the order of the Subsets list: the first subset is the first part of the model, the second subset is the second part, and so on. If you change the order of the list, the parts of the model change with it.</p>
+<h2>Running the analysis</h2>
+<p>Click <b>Run</b> in the toolbar. The MCMC Tool is set to two runs of 20,000 generations. To try the analysis first, press the <b>i</b> button on the MCMC Tool and set a smaller number of generations.</p>
+<p>When the chain ends, the sampled parameters are in the Number Set tool and the sampled trees are in the Tree Set tool. The parameters have an index for the subset: <code>alpha[1]</code> is the gamma shape of the first subset, COI_1st, and <code>alpha[11]</code> is that of the last, 28S_Loop.</p>
+<h2>Things to know</h2>
+<ul>
+<li>The names of the subsets say what they are, and the model does not read them. The model uses the order of the subsets.</li>
+<li>If you make fewer subsets, the model is not made smaller for you. The Statistical Model Tool tells you which of its alignments are no longer connected to it.</li>
+<li>To give the same subsets to PAUP*, connect the Partition Tool to a PAUP* tool. See <a href="partition.html">Partition Tool</a>.</li>
+</ul>
+</body>
+</html>

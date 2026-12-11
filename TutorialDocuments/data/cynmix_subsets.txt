@@ -1,0 +1,14 @@
+The subsets of the sites of cynmix.nex, as NEXUS character sets (\3 is every third site):
+three genes by codon position, and the stems and loops of 28S.
+
+charset COI_1st = 1-1078\3;
+charset COI_2nd = 2-1078\3;
+charset COI_3rd = 3-1078\3;
+charset EF1a_2nd = 1079-1445\3;
+charset EF1a_3rd = 1080-1445\3;
+charset EF1a_1st = 1081-1445\3;
+charset LWRh_2nd = 1446-1926\3;
+charset LWRh_3rd = 1447-1926\3;
+charset LWRh_1st = 1448-1926\3;
+charset 28S_Stem = 1994-2101 2195-2235 2323-2362 2373-2399 2411-2481 2505-2594 2602-2661 2682-3028 3054-3080;
+charset 28S_Loop = 1927-1993 2102-2194 2236-2322 2363-2372 2400-2410 2482-2504 2595-2601 2662-2681 3029-3053;

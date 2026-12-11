@@ -293,7 +293,7 @@ final class DataPartitionSheet: NSObject, NSTableViewDataSource, NSTableViewDele
     /// The alignment whose sites and subsets are shown.
     private(set) var shown = 0
 
-    let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 480, height: 660), styleMask: [.titled, .resizable], backing: .buffered, defer: true)
+    let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 530, height: 660), styleMask: [.titled, .resizable], backing: .buffered, defer: true)
     let matrixPopUp = NSPopUpButton(frame: .zero, pullsDown: false)
     let sitesTable = NSTableView()
     let subsetsTable = NSTableView()
@@ -341,7 +341,8 @@ final class DataPartitionSheet: NSObject, NSTableViewDataSource, NSTableViewDele
 
     private func build() {
         panel.title = "Partition"
-        panel.minSize = NSSize(width: 440, height: 540)
+        // (wide enough for the row of the Codon Position tab, so that the window is one width on both tabs)
+        panel.minSize = NSSize(width: 530, height: 540)
 
         matrixPopUp.addItems(withTitles: sources.map { $0.matrixName })
         matrixPopUp.target = self
@@ -439,6 +440,8 @@ final class DataPartitionSheet: NSObject, NSTableViewDataSource, NSTableViewDele
         // picking sites out by their numbers
         rangeField.placeholderString = "for example: 1-500 720-900"
         rangeField.delegate = self
+        rangeField.setContentHuggingPriority(.defaultLow - 1, for: .horizontal)
+        rangeField.widthAnchor.constraint(greaterThanOrEqualToConstant: 120).isActive = true
         rangeButton.bezelStyle = .rounded
         rangeButton.target = self
         rangeButton.action = #selector(selectByRange(_:))
@@ -447,7 +450,7 @@ final class DataPartitionSheet: NSObject, NSTableViewDataSource, NSTableViewDele
         let rangeRow = NSStackView(views: [NSTextField(labelWithString: "Select sites:"), rangeField, rangeButton])
         let rangeItem = NSTabViewItem(identifier: "range")
         rangeItem.label = "Range"
-        rangeItem.view = DataPartitionSheet.padded(rangeRow)
+        rangeItem.view = DataPartitionSheet.padded(rangeRow, filling: true)
         selectors.addTabViewItem(rangeItem)
         // and by codon position
         codonPopUp.addItems(withTitles: ["1st", "2nd", "3rd", "1st and 2nd"])
@@ -455,6 +458,7 @@ final class DataPartitionSheet: NSObject, NSTableViewDataSource, NSTableViewDele
         codonPopUp.setContentHuggingPriority(.required, for: .horizontal)
         codonField.translatesAutoresizingMaskIntoConstraints = false
         codonField.widthAnchor.constraint(greaterThanOrEqualToConstant: 90).isActive = true
+        codonField.setContentHuggingPriority(.defaultLow - 1, for: .horizontal)
         codonField.delegate = self
         codonButton.bezelStyle = .rounded
         codonButton.target = self
@@ -464,7 +468,7 @@ final class DataPartitionSheet: NSObject, NSTableViewDataSource, NSTableViewDele
         let codonRow = NSStackView(views: [NSTextField(labelWithString: "Select"), codonPopUp, NSTextField(labelWithString: "positions of sites"), codonField, codonButton])
         let codonItem = NSTabViewItem(identifier: "codon")
         codonItem.label = "Codon Position"
-        codonItem.view = DataPartitionSheet.padded(codonRow)
+        codonItem.view = DataPartitionSheet.padded(codonRow, filling: true)
         selectors.addTabViewItem(codonItem)
         selectors.translatesAutoresizingMaskIntoConstraints = false
         selectors.heightAnchor.constraint(equalToConstant: 84).isActive = true
@@ -505,13 +509,16 @@ final class DataPartitionSheet: NSObject, NSTableViewDataSource, NSTableViewDele
         lists.setHuggingPriority(NSLayoutConstraint.Priority(1), for: .vertical)
     }
 
-    private static func padded(_ row: NSStackView) -> NSView {
+    private static func padded(_ row: NSStackView, filling: Bool = false) -> NSView {
         let holder = NSView()
+        if filling { row.distribution = .fill }
         row.translatesAutoresizingMaskIntoConstraints = false
         holder.addSubview(row)
         NSLayoutConstraint.activate([
             row.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: 10),
-            row.trailingAnchor.constraint(lessThanOrEqualTo: holder.trailingAnchor, constant: -10),
+            // (a row that fills is as wide as the tab: the text field in it takes the room that is left)
+            filling ? row.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -10)
+                    : row.trailingAnchor.constraint(lessThanOrEqualTo: holder.trailingAnchor, constant: -10),
             row.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
         ])
         return holder

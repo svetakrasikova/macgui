@@ -23,3 +23,6 @@ ul.pages li { padding: 6px 0; border-bottom: 1px solid #e5e5ea; }
   a { color: #4da3ff; }
   ul.pages li { border-bottom-color: #3a3a3c; }
 }
+table { border-collapse: collapse; margin: 10px 0 14px; }
+th, td { text-align: left; padding: 3px 18px 3px 0; border-bottom: 1px solid #d2d2d7; }
+th { font-weight: 600; }

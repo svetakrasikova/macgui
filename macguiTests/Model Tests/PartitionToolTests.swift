@@ -641,4 +641,161 @@ class PartitionToolTests: XCTestCase {
         XCTAssertEqual(search.searchSizes.count, 3, "a search of each of the three replicates")
         XCTAssertGreaterThanOrEqual(treeSet.trees.count, 3)
     }
+
+    // MARK: - The tutorial on the gall wasp data
+
+    /// The folder of the project, from the place of this file.
+    static let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    static let cynmixData = repository.appendingPathComponent("TutorialDocuments/data/cynmix.nex")
+    /// (the character sets are in a file of their own: the alignment is not read if they are in its file)
+    static let cynmixSubsets = repository.appendingPathComponent("TutorialDocuments/data/cynmix_subsets.txt")
+    static let cynmixScript = repository.appendingPathComponent("TutorialDocuments/runs/partition_tool__cynmix.Rev")
+    static let cynmixDocument = repository.appendingPathComponent("TutorialDocuments/runs/partition_tool__cynmix.revgui")
+    /// The subsets in the order the tutorial makes them.
+    static let cynmixOrder = ["COI_1st", "COI_2nd", "COI_3rd", "EF1a_1st", "EF1a_2nd", "EF1a_3rd", "LWRh_1st", "LWRh_2nd", "LWRh_3rd", "28S_Stem", "28S_Loop"]
+
+    /// The character sets of a NEXUS file: "charset name = 1-1078\3 1994-2101;" (\3 is every third site).
+    static func charsets(in text: String) -> [String: [Int]] {
+        var sets: [String: [Int]] = [:]
+        for line in text.components(separatedBy: .newlines) {
+            let words = line.replacingOccurrences(of: ";", with: "").split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "=" }).map(String.init)
+            guard words.count >= 3, words[0].lowercased() == "charset" else { continue }
+            var sites: [Int] = []
+            for word in words.dropFirst(2) {
+                let parts = word.components(separatedBy: "\\")
+                let ends = parts[0].components(separatedBy: "-").compactMap { Int($0) }
+                guard let first = ends.first, let last = ends.last else { continue }
+                sites += Array(stride(from: first, through: last, by: parts.count > 1 ? Int(parts[1]) ?? 1 : 1))
+            }
+            sets[words[1]] = sites.sorted()
+        }
+        return sets
+    }
+
+    /// The analysis of the tutorial: the alignment, a Partition Tool with the eleven subsets of
+    /// the file, a model of the subsets, a chain, and the tools that sum up what it samples.
+    func cynmixAnalysis() throws -> (analysis: Analysis, data: ReadData, partition: DataPartition, model: Model, mcmc: MCMC) {
+        let analysis = newAnalysis()
+        let data = ReadData(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools.append(data)
+        data.alignedDataMatrices = try data.readMatrixDataTask(PartitionToolTests.cynmixData)
+        let partition = DataPartition(frameOnCanvas: frame, analysis: analysis)
+        let model = Model(frameOnCanvas: frame, analysis: analysis)
+        let mcmc = MCMC(frameOnCanvas: frame, analysis: analysis)
+        try connect(data, to: partition)
+        try connect(partition, to: model)
+        data.propagateData()
+        let sets = PartitionToolTests.charsets(in: try String(contentsOf: PartitionToolTests.cynmixSubsets, encoding: .utf8))
+        var settings = DataPartition.Settings()
+        settings.subsets["cynmix"] = try PartitionToolTests.cynmixOrder.map { DataPartition.Subset(name: $0, sites: try XCTUnwrap(sets[$0], $0)) }
+        partition.settings = settings
+        let notes = model.readRev(try String(contentsOf: PartitionToolTests.cynmixScript, encoding: .utf8))
+        XCTAssertTrue(notes.notes.isEmpty, notes.notesText)
+        analysis.tools.append(mcmc)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: mcmc, from: model, type: .purple)))
+        return (analysis, data, partition, model, mcmc)
+    }
+
+    /// The tutorial document is what the alignment, its character sets and the script make: the
+    /// eleven subsets cover every site once, the model has a part for each, and a chain runs.
+    /// The document is written again when asked to, by a file called "make-cynmix-tutorial" in
+    /// the folder of temporary files.
+    func testTheCynmixTutorial() throws {
+        let (analysis, data, partition, model, mcmc) = try cynmixAnalysis()
+        let whole = try XCTUnwrap(data.alignedDataMatrices.first)
+        XCTAssertEqual(data.alignedDataMatrices.count, 1)
+        XCTAssertEqual(whole.matrixName, "cynmix")
+        XCTAssertEqual(whole.getTaxaNames().count, 32)
+        XCTAssertEqual(sites(whole), 3080)
+        XCTAssertEqual(partition.dataMatrices.map { $0.matrixName }, PartitionToolTests.cynmixOrder, "nothing is left over")
+        XCTAssertEqual(partition.dataMatrices.map { sites($0) }, [360, 359, 359, 122, 123, 122, 160, 161, 160, 811, 343])
+        XCTAssertEqual(partition.dataMatrices.map { sites($0) }.reduce(0, +), 3080)
+        XCTAssertEqual(model.dataMatrices.map { $0.matrixName }, PartitionToolTests.cynmixOrder)
+        XCTAssertTrue(model.isResolved)
+        XCTAssertTrue(model.unusedAlignments.isEmpty, "\(model.unusedAlignments)")
+        XCTAssertEqual(mcmc.generations, 20000, "from the script")
+        mcmc.addSummaryAndDiagnosisTools()
+        if !model.plates.isEmpty { _ = model.applyTidyLayout(canvas: NSSize(width: 800, height: 800)) }
+        for (tool, frame) in analysis.tidyToolFrames() { tool.frameOnCanvas = frame }
+        let check = AnalysisCheck(analysis: analysis)
+        XCTAssertTrue(check.canRun, check.report)
+
+        // the document that comes with the program holds the same subsets
+        let temporary = FileManager.default.temporaryDirectory
+        if FileManager.default.fileExists(atPath: temporary.appendingPathComponent("make-cynmix-tutorial").path) {
+            let document = Document()
+            document.dataSource = DataSource(analyses: [analysis])
+            try document.data(ofType: AnalysisArchivingTests.documentType).write(to: PartitionToolTests.cynmixDocument)
+            print("CYNMIX TUTORIAL WRITTEN: \(analysis.tools.count) tools")
+        }
+        let reopened = Document()
+        try reopened.read(from: try Data(contentsOf: PartitionToolTests.cynmixDocument), ofType: AnalysisArchivingTests.documentType)
+        let kept = try XCTUnwrap(reopened.dataSource?.analyses.first)
+        keptAnalyses.append(kept)
+        let keptPartition = try XCTUnwrap(kept.tools.compactMap { $0 as? DataPartition }.first)
+        XCTAssertEqual(keptPartition.settings, partition.settings)
+        XCTAssertEqual(kept.tools.compactMap { $0 as? Model }.first?.dataMatrices.map { $0.matrixName }, PartitionToolTests.cynmixOrder)
+        XCTAssertEqual(kept.tools.count, analysis.tools.count)
+        XCTAssertTrue(AnalysisCheck(analysis: kept).canRun, AnalysisCheck(analysis: kept).report)
+
+        // a short chain on the document's analysis
+        let sampler = try XCTUnwrap(kept.tools.compactMap { $0 as? MCMC }.first)
+        sampler.generations = 20
+        sampler.burnin = 0
+        let finished = expectation(description: "the analysis finishes")
+        var outcome: AnalysisRunner.Outcome?
+        let runner = AnalysisRunner(analysis: kept)
+        runner.start { result in
+            outcome = result
+            finished.fulfill()
+        }
+        wait(for: [finished], timeout: 600)
+        XCTAssertEqual(outcome, .finished, sampler.log)
+        XCTAssertFalse(kept.tools.compactMap { $0 as? TreeSet }.allSatisfy { $0.trees.isEmpty }, "the chain's trees arrive at a Tree Set")
+    }
+
+    /// The steps of the tutorial's help page, done in the window of the tool, make the subsets
+    /// of the tutorial's document.
+    func testTheStepsOfTheCynmixTutorialMakeItsSubsets() throws {
+        let (_, _, partition, model, _) = try cynmixAnalysis()
+        let wanted = partition.settings
+        let page = try String(contentsOf: PartitionToolTests.repository.appendingPathComponent("macgui/RevBayes.help/Contents/Resources/en.lproj/partition-tutorial.html"), encoding: .utf8)
+        partition.settings = DataPartition.Settings()
+        XCTAssertEqual(partition.dataMatrices.map { $0.matrixName }, ["cynmix"])
+        let sheet = DataPartitionSheet(tool: partition)
+        func name(_ name: String) {
+            sheet.addSubset(nil)
+            XCTAssertTrue(sheet.rename(subset: sheet.subsetsTable.selectedRow, to: name), name)
+        }
+        // the codon positions: 1st positions of the sites typed
+        let rows = [("COI_1st", "1-1078", 360), ("COI_2nd", "2-1078", 359), ("COI_3rd", "3-1078", 359), ("EF1a_1st", "1081-1445", 122), ("EF1a_2nd", "1079-1445", 123),
+                    ("EF1a_3rd", "1080-1445", 122), ("LWRh_1st", "1448-1926", 160), ("LWRh_2nd", "1446-1926", 161), ("LWRh_3rd", "1447-1926", 160)]
+        for (subset, typed, count) in rows {
+            XCTAssertTrue(page.contains("<tr><td><code>\(subset)</code></td><td><code>\(typed)</code></td><td>\(count)</td></tr>"), "the page has the row of \(subset)")
+            name(subset)
+            sheet.codonPopUp.selectItem(withTitle: "1st")
+            sheet.codonField.stringValue = typed
+            sheet.selectByCodonPosition(nil)
+            XCTAssertEqual(sheet.selectedSites.count, count, subset)
+            sheet.assignSelected(nil)
+        }
+        // the stems and loops: ranges
+        for (subset, typed, count) in [("28S_Stem", "1994-2101 2195-2235 2323-2362 2373-2399 2411-2481 2505-2594 2602-2661 2682-3028 3054-3080", 811),
+                                       ("28S_Loop", "1927-1993 2102-2194 2236-2322 2363-2372 2400-2410 2482-2504 2595-2601 2662-2681 3029-3053", 343)] {
+            XCTAssertTrue(page.contains("<code>\(typed)</code>"), "the page has the sites of \(subset)")
+            XCTAssertTrue(page.contains("(\(count) sites are selected)"), subset)
+            name(subset)
+            sheet.rangeField.stringValue = typed
+            sheet.selectByRange(nil)
+            XCTAssertEqual(sheet.selectedSites.count, count, subset)
+            sheet.assignSelected(nil)
+        }
+        print("CYNMIX SUMMARY: \(sheet.summaryLabel.stringValue)")
+        XCTAssertTrue(sheet.summaryLabel.stringValue.contains("11 subsets of 3080 sites"), sheet.summaryLabel.stringValue)
+        XCTAssertEqual(sheet.settings, wanted, "the subsets of the document")
+        // what the page says of the model
+        XCTAssertFalse(model.plates.isEmpty, "a plate over the subsets")
+        XCTAssertTrue(Tutorials.tutorials(in: PartitionToolTests.cynmixDocument.deletingLastPathComponent()).contains { $0.topic == "partition_tool" && $0.name == "cynmix" })
+        XCTAssertEqual(Tutorials.title(ofTopic: "partition_tool"), "partition tool")
+    }
 }

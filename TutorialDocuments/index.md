@@ -26,7 +26,7 @@ Every document also has the tools of a complete analysis after its MCMC Tool, as
 
 The tools of every document were arranged with Neaten Workspace on 3 December 2026: in columns from left to right in the order of the arrows, at the bottom left of the workspace, which is what a window shows when the document is opened. The one document that was left as it was is `runs/ctmc__mcmc_GTR (your saved run).revgui`.
 
-## Runs (191)
+## Runs (192)
 
 Read in full; RevBayes ran the model the GUI wrote.
 
@@ -188,6 +188,7 @@ Read in full; RevBayes ran the model the GUI wrote.
 | [ ] | `runs/partition__ml_Partition_codon.revgui` | data primates_and_galeopterus_cox2.nex (DNA), data primates_and_galeopterus_cytb.nex (DNA) | document runs; marginal likelihood estimated (-22083.8 on three short stones); from the script: marginal likelihood (127 stones of 2000 generations, in place of the chain) |
 | [ ] | `runs/partition__ml_Partition_gene.revgui` | data primates_and_galeopterus_cox2.nex (DNA), data primates_and_galeopterus_cytb.nex (DNA) | document runs; marginal likelihood estimated (-23475.0 on three short stones); from the script: marginal likelihood (127 stones of 2000 generations, in place of the chain) |
 | [ ] | `runs/partition__ml_Partition_uniform.revgui` | data primates_and_galeopterus_cox2.nex (DNA), data primates_and_galeopterus_cytb.nex (DNA) | document runs; marginal likelihood estimated (-22996.2 on three short stones); from the script: marginal likelihood (127 stones of 2000 generations, in place of the chain) |
+| [ ] | `runs/partition_tool__cynmix.revgui` | data cynmix.nex (DNA), in eleven subsets made by a Partition Tool | document runs (20 generations tried); from the script: 20000 generations, 2 runs. Not from the RevBayes tutorials: made by `PartitionToolTests/testTheCynmixTutorial` from `data/cynmix.nex`, `data/cynmix_subsets.txt` and the script beside it |
 | [ ] | `runs/pps_morpho__pps_analysis_Mk.revgui` | data Agnolin_2007a_paleobiodb.nex (Standard) | document runs; 2 data sets simulated from the posterior; mccTree made; from the script: 10000 generations, burn-in 200, 2 runs, mnStochasticVariable, simulation from the posterior (thinning 4), summary tools mccTree |
 | [ ] | `runs/pps_morpho__pps_analysis_MkVP+G.revgui` | data Agnolin_2007a_paleobiodb.nex (Standard) | document runs; 2 data sets simulated from the posterior; mccTree made; from the script: 10000 generations, burn-in 200, 2 runs, mnStochasticVariable, simulation from the posterior (thinning 4), summary tools mccTree |
 | [ ] | `runs/rj_nr_tr__measure_center.revgui` | data anolis.nex (DNA), tree anolis.tre | document runs; from the script: 3000 generations, burn-in 1000 |

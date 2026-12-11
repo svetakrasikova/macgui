@@ -411,6 +411,8 @@ final class DataFilterPane: NSObject, NSTableViewDataSource, NSTableViewDelegate
         if withRange {
             rangeField.placeholderString = "for example: 1-30 45 100-120"
             rangeField.delegate = self
+            rangeField.setContentHuggingPriority(.defaultLow - 1, for: .horizontal)
+            rangeField.widthAnchor.constraint(greaterThanOrEqualToConstant: 120).isActive = true
             rangeButton.bezelStyle = .rounded
             rangeButton.target = self
             rangeButton.action = #selector(selectByRange(_:))
@@ -419,7 +421,7 @@ final class DataFilterPane: NSObject, NSTableViewDataSource, NSTableViewDelegate
             let rangeRow = NSStackView(views: [NSTextField(labelWithString: "Select numbers:"), rangeField, rangeButton])
             let rangeItem = NSTabViewItem(identifier: "range")
             rangeItem.label = "Range"
-            rangeItem.view = DataFilterPane.padded(rangeRow)
+            rangeItem.view = DataFilterPane.padded(rangeRow, filling: true)
             selectors.addTabViewItem(rangeItem)
         }
         selectors.translatesAutoresizingMaskIntoConstraints = false
@@ -445,13 +447,16 @@ final class DataFilterPane: NSObject, NSTableViewDataSource, NSTableViewDelegate
         lists.setHuggingPriority(NSLayoutConstraint.Priority(1), for: .vertical)
     }
 
-    private static func padded(_ row: NSStackView) -> NSView {
+    private static func padded(_ row: NSStackView, filling: Bool = false) -> NSView {
         let holder = NSView()
+        if filling { row.distribution = .fill }
         row.translatesAutoresizingMaskIntoConstraints = false
         holder.addSubview(row)
         NSLayoutConstraint.activate([
             row.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: 10),
-            row.trailingAnchor.constraint(lessThanOrEqualTo: holder.trailingAnchor, constant: -10),
+            // (a row that fills is as wide as the tab: the text field in it takes the room that is left)
+            filling ? row.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -10)
+                    : row.trailingAnchor.constraint(lessThanOrEqualTo: holder.trailingAnchor, constant: -10),
             row.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
         ])
         return holder
