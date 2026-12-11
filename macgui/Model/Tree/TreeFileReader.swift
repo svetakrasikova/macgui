@@ -25,27 +25,50 @@ enum TreeFileReader {
     }
 
     /// The trees of a file, or of every file of a folder.
-    static func trees(at url: URL) throws -> [Tree] {
+    /// With `unrootingAsMarked`, a tree the file marks as having no root (`[&U]`) is given none.
+    /// (PAUP* writes a tree without a root, when it writes branch lengths, with two branches at
+    /// its base: the first taxon, and the rest. Read as it is written, it would have a root.)
+    static func trees(at url: URL, unrootingAsMarked: Bool = false) throws -> [Tree] {
         var isFolder: ObjCBool = false
         if FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder), isFolder.boolValue {
             let files = try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)
                 .filter { !$0.lastPathComponent.hasPrefix(".") }
                 .sorted { $0.lastPathComponent < $1.lastPathComponent }
-            let found = files.flatMap { (try? trees(inFile: $0)) ?? [] }
+            let found = files.flatMap { (try? trees(inFile: $0, unrootingAsMarked: unrootingAsMarked)) ?? [] }
             if found.isEmpty { throw ReadError.noTrees(url.lastPathComponent) }
             return found
         }
-        return try trees(inFile: url)
+        return try trees(inFile: url, unrootingAsMarked: unrootingAsMarked)
     }
 
-    private static func trees(inFile url: URL) throws -> [Tree] {
+    private static func trees(inFile url: URL, unrootingAsMarked: Bool = false) throws -> [Tree] {
         guard let data = try? Data(contentsOf: url),
               let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
             throw ReadError.unreadable(url.lastPathComponent)
         }
-        let found = trees(in: text)
+        let found = unrootingAsMarked ? trees(unrootingAsMarkedIn: text) : trees(in: text)
         if found.isEmpty { throw ReadError.noTrees(url.lastPathComponent) }
         return found
+    }
+
+    /// The trees written in a text; those the text marks as having no root are given none.
+    static func trees(unrootingAsMarkedIn text: String) -> [Tree] {
+        let found = trees(in: text)
+        let marks = rootMarks(in: text)
+        // (the marks are of use only when there is one for each tree that was read)
+        guard marks.count == found.count else { return found }
+        return zip(found, marks).map { $1 == false ? $0.unrooted() : $0 }
+    }
+
+    /// For each tree command of a NEXUS text, whether it marks its tree as rooted (`[&R]`) or
+    /// as having no root (`[&U]`); nil for a tree with no mark.
+    static func rootMarks(in text: String) -> [Bool?] {
+        guard let pattern = try? NSRegularExpression(pattern: "(?im)^[ \\t]*u?tree[ \\t]+[^=;]*=[ \\t]*(\\[&([RU])\\])?") else { return [] }
+        let whole = NSRange(text.startIndex..., in: text)
+        return pattern.matches(in: text, range: whole).map { match in
+            guard let range = Range(match.range(at: 2), in: text) else { return nil }
+            return text[range].uppercased() == "R"
+        }
     }
 
     /// The trees written in a text.

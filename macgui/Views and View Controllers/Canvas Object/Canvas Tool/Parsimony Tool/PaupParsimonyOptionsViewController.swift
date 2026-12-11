@@ -22,6 +22,7 @@ class PaupParsimonyOptionsViewController: NSViewController {
     
     override func viewDidLoad() {
         super.viewDidLoad()
+        installBranchLengthSetting()
         PaupOptions.addCriterionToolTips(in: view)
         StepMatrixGrid.toolTip = PaupOptions.criterionToolTips["psStepMatrixVal"]
     }
@@ -51,6 +52,35 @@ class PaupParsimonyOptionsViewController: NSViewController {
             toggleGrid(hide: hidesGrid(options))
         }
         
+    }
+
+    /// The menu that sets how the changes are placed on the tree, and so the branch lengths.
+    private(set) lazy var branchLengthPopUp: NSPopUpButton = {
+        let popUp = NSPopUpButton(frame: .zero, pullsDown: false)
+        popUp.addItems(withTitles: PaupOptions.PSOpt.allCases.map { String(describing: $0) })
+        popUp.translatesAutoresizingMaskIntoConstraints = false
+        // (as wide as the row lets it be, as the menu of the step matrix is)
+        popUp.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
+        return popUp
+    }()
+
+    /// Put the setting of the branch lengths under the step matrix: a label and a menu, set
+    /// out as the label and the menu of the step matrix are.
+    private func installBranchLengthSetting() {
+        guard branchLengthPopUp.superview == nil, let column = StepMatrixGrid.superview as? NSStackView else { return }
+        let label = NSTextField(labelWithString: "Branch lengths:")
+        label.translatesAutoresizingMaskIntoConstraints = false
+        label.setContentHuggingPriority(NSLayoutConstraint.Priority(251), for: .horizontal)
+        let row = NSStackView(views: [label, branchLengthPopUp])
+        row.orientation = .horizontal
+        row.alignment = .firstBaseline
+        row.spacing = 18
+        row.edgeInsets = NSEdgeInsets(top: 12, left: 0, bottom: 0, right: 0)
+        row.translatesAutoresizingMaskIntoConstraints = false
+        column.addArrangedSubview(row)
+        row.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
+        if let other = stepMatrixLabel { label.widthAnchor.constraint(equalTo: other.widthAnchor).isActive = true }
+        branchLengthPopUp.bind(.selectedIndex, to: self, withKeyPath: "self.options.psOpt", options: nil)
     }
 
     // A step matrix is used with DNA or RNA data only: its rows and columns are the four bases.

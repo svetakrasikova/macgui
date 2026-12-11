@@ -53,6 +53,7 @@ class PaupOptions: NSObject, NSCoding {
         case dsDCollapse
         
         case psStepMatrix
+        case psOpt
         case psStepMatrixVal
         
 
@@ -141,6 +142,10 @@ class PaupOptions: NSObject, NSCoding {
     enum DSDCollapse: Int { case no, yes }
     
     enum PSStepMatrix: Int { case no, yes}
+    /// How parsimony places the changes on the tree where more than one placing is as short,
+    /// and so how long its branches are: as early as can be (accelerated transformation), as
+    /// late as can be (delayed transformation), or so that the f-value is smallest.
+    enum PSOpt: Int, CaseIterable { case accTran, delTran, minF }
     
     
     class func getCriteria() -> [String] {
@@ -220,6 +225,7 @@ class PaupOptions: NSObject, NSCoding {
         return power
     }
     
+    var psOpt           = PSOpt.accTran.rawValue
     var psStepMatrix    = PSStepMatrix.no.rawValue
     var psStepMatrixVal = NeucleotideMatrix(vectorVal: [[Double]](repeating: [0.0,0.0,0.0,0.0], count: 4))
     
@@ -277,6 +283,7 @@ class PaupOptions: NSObject, NSCoding {
         coder.encode(dsNegBrLen, forKey: CodingKeys.dsNegBrLen.rawValue)
         coder.encode(dsDCollapse, forKey: CodingKeys.dsDCollapse.rawValue)
         coder.encode(psStepMatrix, forKey: CodingKeys.psStepMatrix.rawValue)
+        coder.encode(psOpt, forKey: CodingKeys.psOpt.rawValue)
         coder.encode(psStepMatrixVal, forKey: CodingKeys.psStepMatrixVal.rawValue)
 
     }
@@ -328,6 +335,8 @@ class PaupOptions: NSObject, NSCoding {
         dsNegBrLen      = coder.decodeInteger(forKey: CodingKeys.dsNegBrLen.rawValue)
         dsDCollapse     = coder.decodeInteger(forKey: CodingKeys.dsDCollapse.rawValue)
         psStepMatrix    = coder.decodeInteger(forKey: CodingKeys.psStepMatrix.rawValue)
+        // (a document from before the setting has none: the first choice, which is that of PAUP*)
+        psOpt           = PSOpt(rawValue: coder.decodeInteger(forKey: CodingKeys.psOpt.rawValue))?.rawValue ?? PSOpt.accTran.rawValue
         psStepMatrixVal = coder.decodeObject(forKey: CodingKeys.psStepMatrixVal.rawValue) as? NeucleotideMatrix ?? NeucleotideMatrix(vectorVal: [[Double]](repeating: [0.0,0.0,0.0,0.0], count: 4))
         
         
@@ -381,6 +390,7 @@ class PaupOptions: NSObject, NSCoding {
     func revertParsimonyToFactorySettings() {
         
         psStepMatrix    = PSStepMatrix.no.rawValue
+        psOpt           = PSOpt.accTran.rawValue
         psStepMatrixVal = NeucleotideMatrix(vectorVal: [[Double]](repeating: [0.0,0.0,0.0,0.0], count: 4))
         
     }
@@ -543,8 +553,8 @@ class PaupOptions: NSObject, NSCoding {
 
     func psetString() -> String {
     
-        let str : String = "pset;"
-        return str
+        // (how the changes are placed on the tree: the branch lengths of the trees follow from it)
+        return "pset opt=\(String(describing: PSOpt(rawValue: psOpt) ?? .accTran));"
     }
 
     /// The command of what the tool does. `treesInMemory` says whether PAUP* holds trees when
@@ -684,6 +694,7 @@ class PaupOptions: NSObject, NSCoding {
     func parsimonySummary() -> [String] {
         var options: [String] = []
         options.append("Step matrix: \(String(describing: PSStepMatrix(rawValue: psStepMatrix)!))" + (psStepMatrix != PSStepMatrix.no.rawValue ? " (used with DNA or RNA data)" : ""))
+        options.append("Branch lengths: \(String(describing: PSOpt(rawValue: psOpt) ?? .accTran))")
         return options
     }
     
@@ -1548,6 +1559,7 @@ extension PaupOptions {
         "dsNegBrLen": "What is done with a branch whose estimated length is negative: prohibit negative lengths, allow them, set them to zero, or set them to their absolute value.",
         "dsDCollapse": "Collapse a branch whose length is zero, so that the tree has a polytomy there.",
         "psStepMatrix": "Whether the changes between character states have different costs. With no, every change costs one step. With yes, the cost of each change is taken from the step matrix you enter. A step matrix is used with DNA or RNA data only.",
+        "psOpt": "How the changes are placed on the tree when more than one placing takes the same number of steps. The branch lengths of the trees depend on it; the trees that are found and their scores do not. With accTran, a change is placed as near the base of the tree as it can be. With delTran, it is placed as near the tips as it can be. With minF, the changes are placed so that the f-value is smallest.",
         "psStepMatrixVal": "The step matrix: the cost of a change from the base of the row to the base of the column. A cost is a number that is 0 or more.",
     ]
 

@@ -953,7 +953,7 @@ class DocumentTests: XCTestCase {
         options.setLikelihood("clock", to: "yes")
         XCTAssertEqual(options.lsetString(), "lset rates=siteSpec siteRates=partition:codons clock=yes;")
         XCTAssertEqual(options.likelihoodSummary(), ["rates: siteSpec", "siteRates: partition:codons", "clock: yes"])
-        XCTAssertEqual(options.methodsAssumptionsString(), "pset;")
+        XCTAssertEqual(options.methodsAssumptionsString(), "pset opt=accTran;")
         options.criterion = PaupOptions.Criteria.likelihood.rawValue
         XCTAssertEqual(options.methodsAssumptionsString(), options.lsetString())
 

@@ -603,7 +603,10 @@ class RunPaup {
                     // (a search says only the score of the best tree: the trees it found are scored, so that
                     // the tool can show the score of each and, with likelihood, the estimates of the model)
                     if options.isSearch { commands.append(PaupOptions.scoresString(criterion: criterion)) }
-                    commands.append("Savetrees file=\(outputFileURL.path) format=altNexus replace=yes;")
+                    // The trees are saved with their branch lengths, by the criterion in force: those
+                    // PAUP* estimated for likelihood and the distance criterion, and the numbers of
+                    // changes for parsimony (placed on the tree as the Criterion tool says).
+                    commands.append("Savetrees file=\(outputFileURL.path) format=altNexus brLens=yes replace=yes;")
                 }
             }
         }

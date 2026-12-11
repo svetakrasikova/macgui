@@ -828,6 +828,9 @@ class ReadTreeTests: XCTestCase {
         XCTAssertEqual(count("execute "), 1)
         XCTAssertEqual(count("quit;"), 1)
         XCTAssertEqual(count("Savetrees file="), 3)
+        // (the trees are saved with their branch lengths, whatever the criterion)
+        XCTAssertEqual(count(" format=altNexus brLens=yes replace=yes;"), 3)
+        XCTAssertEqual(count("pset opt=accTran;"), 2)
         XCTAssertEqual(count("Criterion=parsimony;"), 2)
         XCTAssertEqual(count("Criterion=distance;"), 1)
         let order = ["Criterion=parsimony;", "execute ", "/step1/", "Criterion=distance;", "/step2/", "Criterion=parsimony;", "/step3/", "quit;"]
@@ -2578,6 +2581,8 @@ class ReadTreeTests: XCTestCase {
         // a search scores the trees it found, so that the tool can show the score of each
         XCTAssertEqual(lines[try place("Hsearch ") + 1], "Dscores all;", script)
         XCTAssertTrue(lines[try place("Hsearch ") + 2].hasPrefix("Savetrees "), script)
+        // (the trees of the distance criterion are saved with their branch lengths)
+        XCTAssertTrue(lines[try place("Hsearch ") + 2].hasSuffix(" format=altNexus brLens=yes replace=yes;"), script)
         XCTAssertEqual(PaupOptions.scoresString(criterion: PaupOptions.Criteria.likelihood.rawValue), "Lscores all;")
         XCTAssertEqual(PaupOptions.scoresString(criterion: PaupOptions.Criteria.parsimony.rawValue), "Pscores all;")
 
@@ -6145,6 +6150,87 @@ class ReadTreeTests: XCTestCase {
         let total = unrooted.tree.tSequence.reduce(0.0) { $0 + $1.branchLength }
         // the mean of each branch, added up: tips (2+2+8/3+2+1), Human+Chimp 1.5, and the branch between the two sides (3+5+7)/3
         XCTAssertEqual(total, 2 + 2 + 8.0 / 3 + 2 + 1 + 1.5 + 5, accuracy: 1e-9)
+    }
+
+    /// The trees PAUP* finds are saved with their branch lengths, whatever the criterion,
+    /// and are read as PAUP* marks them: a tree without a root has none, though PAUP* writes it
+    /// with two branches at its base.
+    func testTheTreesOfPaupKeepTheirBranchLengths() throws {
+        // parsimony: how the changes are placed on the tree is a setting of the criterion, and is kept
+        let options = PaupOptions()
+        XCTAssertEqual(options.psetString(), "pset opt=accTran;")
+        XCTAssertEqual(options.parsimonySummary().last, "Branch lengths: accTran")
+        options.psOpt = PaupOptions.PSOpt.minF.rawValue
+        XCTAssertEqual(options.methodsAssumptionsString(), "pset opt=minF;")
+        XCTAssertEqual(options.parsimonySummary().last, "Branch lengths: minF")
+        let read = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: NSKeyedArchiver.archivedData(withRootObject: options)) as? PaupOptions)
+        XCTAssertEqual(read.psOpt, PaupOptions.PSOpt.minF.rawValue)
+        options.psOpt = PaupOptions.PSOpt.delTran.rawValue
+        XCTAssertEqual(options.psetString(), "pset opt=delTran;")
+        options.revertParsimonyToFactorySettings()
+        XCTAssertEqual(options.psOpt, PaupOptions.PSOpt.accTran.rawValue)
+        // the menu of the settings page sets it
+        let tabs = try XCTUnwrap(NSStoryboard(name: "PaupCriterion", bundle: nil).instantiateInitialController() as? NSTabViewController)
+        _ = tabs.view
+        let page = try XCTUnwrap(tabs.tabViewItems.compactMap { $0.viewController as? PaupParsimonyOptionsViewController }.first)
+        _ = page.view
+        page.options = options
+        XCTAssertEqual(page.branchLengthPopUp.itemTitles, ["accTran", "delTran", "minF"])
+        // the menu is set out as that of the step matrix: under it, as wide, its label in line
+        let window = NSWindow(contentViewController: tabs)
+        tabs.selectedTabViewItemIndex = tabs.tabViewItems.firstIndex { $0.viewController === page } ?? 0
+        window.makeKeyAndOrderFront(nil)
+        defer { window.orderOut(nil) }
+        page.showWhetherAStepMatrixCanBeUsed(hasBases: true, isRNA: false)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        func place(_ view: NSView) -> NSRect { return view.convert(view.bounds, to: nil) }
+        let matrixPopUp = try XCTUnwrap(page.stepMatrixPopUp)
+        XCTAssertEqual(place(page.branchLengthPopUp).minX, place(matrixPopUp).minX, accuracy: 0.5)
+        XCTAssertEqual(place(page.branchLengthPopUp).width, place(matrixPopUp).width, accuracy: 0.5)
+        XCTAssertLessThan(place(page.branchLengthPopUp).maxY, place(matrixPopUp).minY)
+        XCTAssertGreaterThan(place(page.branchLengthPopUp).minY, 0)
+        XCTAssertTrue(page.branchLengthPopUp.isDescendant(of: page.view))
+        XCTAssertEqual(page.branchLengthPopUp.indexOfSelectedItem, 0)
+        XCTAssertEqual(page.branchLengthPopUp.toolTip, PaupOptions.criterionToolTips["psOpt"])
+        page.branchLengthPopUp.selectItem(at: 1)
+        page.branchLengthPopUp.sendAction(page.branchLengthPopUp.action, to: page.branchLengthPopUp.target)
+        if let info = page.branchLengthPopUp.infoForBinding(.selectedIndex), let object = info[.observedObject] as? NSObject, let path = info[.observedKeyPath] as? String {
+            object.setValue(page.branchLengthPopUp.indexOfSelectedItem, forKeyPath: path)
+        }
+        XCTAssertEqual(options.psOpt, PaupOptions.PSOpt.delTran.rawValue)
+
+        // (what PAUP* 4.0a168 wrote for a search by the distance criterion, and for a rooted tree scored by likelihood)
+        let unrooted = "#NEXUS \n\nBegin trees;  [Treefile saved Thu Dec 10 20:30:31 2026]\n[!\n>Data file = bl.nex\n>  Trees are unrooted\n]\ntree 'PAUP_1' = [&U] (t1:0,(t2:8.32667e-17,(t3:2.77556e-17,(t4:2.77556e-17,(t5:0,t6:0.050000):0.075000):0.050000):0.075000):0.050000);\nEnd;\n"
+        let rooted = "#NEXUS \n\nBegin trees;\ntree 'PAUP_1' = [&R] (t1:0.053055,(t2:0,(t3:0,(t4:0,(t5:0,t6:0.053217):0.082218):0.053250):0.082351):0):0;\nEnd;\n"
+        let plain = "#NEXUS\nBegin trees;\ntree 'PAUP_1' = [&U] (t1,t2,(t3,(t4,(t5,t6))));\ntree two = (t1,(t2,(t3,(t4,(t5,t6)))));\nEnd;\n"
+        XCTAssertEqual(TreeFileReader.rootMarks(in: unrooted), [false])
+        XCTAssertEqual(TreeFileReader.rootMarks(in: rooted), [true])
+        XCTAssertEqual(TreeFileReader.rootMarks(in: plain), [false, nil])
+        func total(_ tree: Tree) -> Double { return tree.tSequence.filter { $0.ancestor != nil }.reduce(0) { $0 + $1.branchLength } }
+
+        // read as it is written, the tree of the distance search has a root; read by its mark, it has none
+        XCTAssertEqual(TreeFileReader.trees(in: unrooted).map { $0.isRooted }, [true])
+        let tree = try XCTUnwrap(TreeFileReader.trees(unrootingAsMarkedIn: unrooted).first)
+        XCTAssertFalse(tree.isRooted)
+        XCTAssertTrue(tree.hasBranchLengths)
+        XCTAssertEqual(tree.tSequence.count, 10, "six tips, three nodes within and the node the tree is written from")
+        XCTAssertEqual(total(tree), 0.3, accuracy: 1e-9, "no length was lost with the root")
+        XCTAssertEqual(tree.tSequence.filter { $0.name == "t6" }.first?.branchLength ?? 0, 0.05, accuracy: 1e-12)
+
+        // a tree PAUP* marks as rooted keeps its root, and one without a mark is left as it was read
+        let kept = try XCTUnwrap(TreeFileReader.trees(unrootingAsMarkedIn: rooted).first)
+        XCTAssertTrue(kept.isRooted)
+        XCTAssertEqual(total(kept), 0.324091, accuracy: 1e-9)
+        XCTAssertEqual(TreeFileReader.trees(unrootingAsMarkedIn: plain).map { $0.isRooted }, [false, true])
+
+        // and from a file, as the tool reads what PAUP* saved
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("macgui-test-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try unrooted.write(to: folder.appendingPathComponent("a.tre"), atomically: true, encoding: .utf8)
+        try rooted.write(to: folder.appendingPathComponent("b.tre"), atomically: true, encoding: .utf8)
+        XCTAssertEqual(try TreeFileReader.trees(at: folder, unrootingAsMarked: true).map { $0.isRooted }, [false, true])
+        XCTAssertEqual(try TreeFileReader.trees(at: folder).map { $0.isRooted }, [true, true])
     }
 
     func testTheViewersDrawBranchLengthsWhenAsked() throws {
