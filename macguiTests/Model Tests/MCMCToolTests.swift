@@ -2293,7 +2293,7 @@ class MCMCToolTests: XCTestCase {
         let workspacePage = try XCTUnwrap(FileManager.default.enumerator(at: helpPage, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL }.first { $0.lastPathComponent == "workspace.html" })
         let pageText = try String(contentsOf: workspacePage, encoding: .utf8)
         for entry in Connector.key {
-            XCTAssertTrue(pageText.contains(">" + ConnectorKeyViewController.name(of: entry.type) + "</dt>"), "the help book has \(entry.meaning)")
+            XCTAssertTrue(pageText.contains(">" + ConnectorKeyViewController.name(of: entry.type) + "</dt>\n<dd>" + entry.meaning + "</dd>"), entry.meaning)
         }
         key.performClick(nil)
         XCTAssertEqual(analysisView.keyPopover?.isShown, true)
