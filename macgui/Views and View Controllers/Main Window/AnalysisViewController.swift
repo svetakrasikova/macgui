@@ -82,6 +82,24 @@ class AnalysisViewController: NSViewController {
     private(set) var zoomPopUp: NSPopUpButton?
     private(set) var homeButton: NSButton?
 
+    /// Shows the key to the colors and shapes of the inlets and outlets.
+    private(set) var keyButton: NSButton?
+    private(set) var keyPopover: NSPopover?
+
+    /// Show the key below its button; pressing the button again, or clicking elsewhere, closes it.
+    @objc func showConnectorKey(_ sender: Any?) {
+        if let popover = keyPopover, popover.isShown {
+            popover.close()
+            return
+        }
+        guard let button = keyButton else { return }
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = ConnectorKeyViewController()
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        keyPopover = popover
+    }
+
     /// Home is offered when there is something on the workspace.
     @objc func canvasObjectsDidChange(_ notification: Notification) {
         guard let canvas = canvasViewController, notification.object as AnyObject? === canvas else { return }
@@ -173,7 +191,10 @@ class AnalysisViewController: NSViewController {
         // Home: back to the tools, from wherever the workspace has been scrolled to
         let home = barButton("Home", symbol: "house", action: #selector(MainWindowController.goHome(_:)), toolTip: "Home: show the middle of the tools of the analysis")
         home.isEnabled = false
-        let stack = NSStackView(views: [runStatusLabel, spacer, check, run, stop, home, zoom, help])
+        // Key: what the colors and the shapes of the inlets and outlets mean
+        let key = barButton("Key", symbol: "list.bullet", action: #selector(showConnectorKey(_:)), toolTip: "Key: what the colors and shapes of the inlets and outlets mean")
+        key.target = self
+        let stack = NSStackView(views: [runStatusLabel, spacer, check, run, stop, home, key, zoom, help])
         stack.setCustomSpacing(16, after: stop)
         stack.setCustomSpacing(12, after: zoom)
         stack.orientation = .horizontal
@@ -209,6 +230,7 @@ class AnalysisViewController: NSViewController {
         zoomPopUp = zoom
         analysisBar = bar
         homeButton = home
+        keyButton = key
         NotificationCenter.default.addObserver(self, selector: #selector(canvasObjectsDidChange(_:)), name: GenericCanvasViewController.objectsDidChange, object: nil)
         checkButton = check
         runButton = run
@@ -441,6 +463,110 @@ final class BarButton: NSButton {
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         showEnabledState()
+    }
+}
+
+// MARK: - The key to the connectors
+
+/// A connector as the key shows it: its shape, filled with its color.
+final class ConnectorKeyMark: NSView {
+
+    let shape: Connector.Shape
+    let color: NSColor
+
+    static let side: CGFloat = 14
+
+    init(shape: Connector.Shape, color: NSColor) {
+        self.shape = shape
+        self.color = color
+        super.init(frame: NSRect(x: 0, y: 0, width: ConnectorKeyMark.side, height: ConnectorKeyMark.side))
+        translatesAutoresizingMaskIntoConstraints = false
+        widthAnchor.constraint(equalToConstant: ConnectorKeyMark.side).isActive = true
+        heightAnchor.constraint(equalToConstant: ConnectorKeyMark.side).isActive = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        context.addPath(Connector.path(of: shape, in: bounds.insetBy(dx: 1, dy: 1)))
+        context.setFillColor(color.cgColor)
+        context.setStrokeColor(NSColor.darkGray.cgColor)
+        context.setLineWidth(0.7)
+        context.drawPath(using: .fillStroke)
+    }
+}
+
+/// What the Key button of the bar shows: each kind of inlet and outlet with what it means,
+/// and what each shape is for. It says what the help book says (see its page on the workspace).
+final class ConnectorKeyViewController: NSViewController {
+
+    static let heading = "What the colors and shapes mean"
+    static let lead = "The color tells you what passes through an inlet or outlet. The shape tells you what it is for. An arrow joins an outlet to an inlet of the same color and shape."
+
+    /// The name of a kind of connector as the key writes it: "Green triangle".
+    static func name(of type: ConnectorType) -> String {
+        let mark = Connector.mark(of: type)
+        return mark.prefix(1).uppercased() + mark.dropFirst()
+    }
+
+    private(set) var rows: [(mark: ConnectorKeyMark, name: String, meaning: String)] = []
+
+    private func label(_ text: String, size: CGFloat = 12, weight: NSFont.Weight = .regular, color: NSColor = .labelColor) -> NSTextField {
+        let label = NSTextField(labelWithString: text)
+        label.font = NSFont.systemFont(ofSize: size, weight: weight)
+        label.textColor = color
+        return label
+    }
+
+    private func row(_ mark: ConnectorKeyMark, _ name: String, _ meaning: String) -> NSView {
+        let nameLabel = label(name, weight: .medium)
+        nameLabel.translatesAutoresizingMaskIntoConstraints = false
+        nameLabel.widthAnchor.constraint(equalToConstant: 112).isActive = true
+        let row = NSStackView(views: [mark, nameLabel, label(meaning, color: .secondaryLabelColor)])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 8
+        rows.append((mark, name, meaning))
+        return row
+    }
+
+    override func loadView() {
+        let width: CGFloat = 560
+        let lead = NSTextField(wrappingLabelWithString: ConnectorKeyViewController.lead)
+        lead.font = NSFont.systemFont(ofSize: 12)
+        lead.textColor = .secondaryLabelColor
+        lead.preferredMaxLayoutWidth = width
+        var views: [NSView] = [label(ConnectorKeyViewController.heading, size: 13, weight: .semibold), lead]
+        for entry in Connector.key {
+            views.append(row(ConnectorKeyMark(shape: Connector.describe(type: entry.type).shape, color: Connector.getColor(type: entry.type)),
+                             ConnectorKeyViewController.name(of: entry.type), entry.meaning))
+        }
+        let line = NSBox()
+        line.boxType = .separator
+        views.append(line)
+        for entry in Connector.shapeKey {
+            let name = entry.shape.rawValue
+            views.append(row(ConnectorKeyMark(shape: entry.shape, color: .tertiaryLabelColor), name.prefix(1).uppercased() + name.dropFirst(), entry.meaning))
+        }
+        let stack = NSStackView(views: views)
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 5
+        stack.setCustomSpacing(10, after: lead)
+        stack.edgeInsets = NSEdgeInsets(top: 14, left: 16, bottom: 14, right: 16)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        line.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32).isActive = true
+        let content = NSView()
+        content.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: content.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            stack.widthAnchor.constraint(equalToConstant: width + 32),
+        ])
+        view = content
     }
 }
 

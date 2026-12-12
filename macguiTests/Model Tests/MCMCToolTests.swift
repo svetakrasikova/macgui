@@ -2274,6 +2274,34 @@ class MCMCToolTests: XCTestCase {
             XCTAssertTrue(windowController.responds(to: try XCTUnwrap(button.action)))
         }
         XCTAssertEqual(buttons.map { $0.isEnabled }, [true, true, false], "nothing is running")
+        // Key: what the colors and shapes of the inlets and outlets mean, as the help book says it
+        let key = try XCTUnwrap(analysisView.keyButton)
+        XCTAssertEqual(key.title, "Key")
+        XCTAssertTrue(key.isDescendant(of: bar))
+        XCTAssertTrue(key.isEnabled)
+        let keyView = ConnectorKeyViewController()
+        _ = keyView.view
+        XCTAssertEqual(keyView.rows.count, Connector.key.count + Connector.shapeKey.count)
+        XCTAssertEqual(Array(keyView.rows.map { $0.name }.prefix(3)), ["Green triangle", "Blue triangle", "Green diamond"])
+        XCTAssertEqual(Array(keyView.rows.map { $0.name }.suffix(4)), ["Triangle", "Square", "Circle", "Diamond"])
+        XCTAssertEqual(Set(Connector.key.map { Connector.mark(of: $0.type) }).count, 14, "each kind once")
+        XCTAssertEqual(keyView.rows[3].mark.shape, .triangle)
+        XCTAssertEqual(keyView.rows[3].mark.color, Connector.vermilion)
+        let helpPage = try XCTUnwrap(Bundle.main.url(forResource: "RevBayes", withExtension: "help")).appendingPathComponent("Contents/Resources")
+        let workspacePage = try XCTUnwrap(FileManager.default.enumerator(at: helpPage, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL }.first { $0.lastPathComponent == "workspace.html" })
+        let pageText = try String(contentsOf: workspacePage, encoding: .utf8)
+        XCTAssertTrue(pageText.contains(ConnectorKeyViewController.heading))
+        for entry in Connector.key {
+            XCTAssertTrue(pageText.contains(">" + ConnectorKeyViewController.name(of: entry.type) + "</dt>\n<dd>" + entry.meaning + "</dd>"), entry.meaning)
+        }
+        key.performClick(nil)
+        XCTAssertEqual(analysisView.keyPopover?.isShown, true)
+        XCTAssertTrue(analysisView.keyPopover?.contentViewController is ConnectorKeyViewController)
+        key.performClick(nil)
+        // (it closes with an animation)
+        let closeBy = Date().addingTimeInterval(3)
+        while analysisView.keyPopover?.isShown == true, Date() < closeBy { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+        XCTAssertEqual(analysisView.keyPopover?.isShown, false, "pressing Key again closes it")
         // A narrow bar: what it has to say at the left; then, together at the
         // right, Check, Run, Stop and the zoom selector, all in the middle of
         // the bar's height.
