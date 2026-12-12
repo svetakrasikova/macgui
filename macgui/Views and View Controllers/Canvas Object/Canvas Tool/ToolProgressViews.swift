@@ -11,6 +11,8 @@ import Cocoa
 extension NSColor {
     /// The dark blue of a tool's progress bar.
     static let toolProgress = NSColor(srgbRed: 0.04, green: 0.16, blue: 0.48, alpha: 1.0)
+    /// The orange of the bar while a chain is in its burn-in.
+    static let toolBurnin = NSColor(srgbRed: 0.90, green: 0.38, blue: 0.0, alpha: 1.0)
 }
 
 /// A bar with square corners that fills from the left: white, and dark blue
@@ -25,7 +27,9 @@ final class ToolProgressBar: NSView {
         }
     }
 
-    var fillColor = NSColor.toolProgress
+    var fillColor = NSColor.toolProgress {
+        didSet { if fillColor != oldValue { needsDisplay = true } }
+    }
     var trackColor = NSColor.white
     var outlineColor = NSColor(srgbRed: 0.02, green: 0.08, blue: 0.25, alpha: 1.0)
     /// The width of the line around the bar; none by default.

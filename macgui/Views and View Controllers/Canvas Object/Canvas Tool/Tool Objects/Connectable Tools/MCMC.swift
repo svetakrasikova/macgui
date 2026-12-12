@@ -537,6 +537,8 @@ class MCMC: DataTool {
 
     /// From 0 to 1.
     dynamic var progress: Double = 0.0
+    /// Whether the chain that is running is in its burn-in: `progress` is then how far the burn-in is.
+    private(set) var isBurningIn = false
 
     /// The script that was run and what RevBayes printed.
     dynamic var log: String = ""
@@ -1184,7 +1186,8 @@ class MCMC: DataTool {
         isRunning = true
         progress = 0.0
         // (the bar says that the chain is running, and how far it is: no spinner as well)
-        delegate?.showProgress(0.0)
+        isBurningIn = resumeFrom == nil && burnin > 0
+        delegate?.showProgress(0.0, burnin: isBurningIn)
         progressTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             guard let self = self else { return }
             self.log += self.revbayesBridge.takeOutput() ?? ""
@@ -1272,7 +1275,12 @@ class MCMC: DataTool {
                     let elapsed = max(Date().timeIntervalSince(started), 0.001)
                     segment = min(max(Int(Double(n) * 0.33 / elapsed), 1), max(self.longestSegment, 1))
 
-                    let fraction = Double(alreadyDone + done) / total
+                    // The bar of the tool is filled once for the burn-in (in another color) and once
+                    // for the generations that are sampled: a long burn-in is then seen to go on, and
+                    // is not a sliver of a bar that is mostly the sampling.
+                    let isBurnin = phase == "Burn-in"
+                    let fraction = isBurnin ? Double(done) / Double(max(length, 1))
+                                            : Double(alreadyDone - burnin + done) / Double(max(generations, 1))
                     let sampling = alreadyDone > 0 || burnin == 0
                     // What has been sampled so far is read by the reader, on its own queue: this thread runs the chain.
                     if sampling, Date().timeIntervalSince(lastResults) > 1.0, done < length {
@@ -1286,7 +1294,8 @@ class MCMC: DataTool {
                     }
                     DispatchQueue.main.async {
                         self.progress = fraction
-                        self.delegate?.showProgress(fraction)
+                        self.isBurningIn = isBurnin
+                        self.delegate?.showProgress(fraction, burnin: isBurnin)
                         if let report = report {
                             self.log += (self.revbayesBridge.takeOutput() ?? "") + report
                         }

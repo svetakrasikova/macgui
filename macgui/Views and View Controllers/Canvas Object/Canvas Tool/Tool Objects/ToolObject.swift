@@ -52,10 +52,13 @@ protocol ToolObjectDelegate: AnyObject {
     func endProgressIndicator()
     /// How far the tool has got with its work, from 0 to 1, or nil when it is not working.
     func showProgress(_ fraction: Double?)
+    /// The same, for a chain: whether what it has got on with is its burn-in (shown in another color).
+    func showProgress(_ fraction: Double?, burnin: Bool)
 }
 
 extension ToolObjectDelegate {
     func showProgress(_ fraction: Double?) {}
+    func showProgress(_ fraction: Double?, burnin: Bool) { showProgress(fraction) }
 }
 
 

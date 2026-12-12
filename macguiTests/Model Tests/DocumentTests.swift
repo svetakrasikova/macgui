@@ -911,9 +911,36 @@ class DocumentTests: XCTestCase {
         XCTAssertEqual(tutorials.map { $0.name }, ["alone", "m_GTR", "mcmc_GTR", "mcmc_JC"])
         XCTAssertEqual(tutorials.map { $0.reads }, ["", "data bears.nex (DNA), taxa bears.tsv", "", "data primates.nex (DNA)"])
         let topics = Tutorials.byTopic(tutorials)
-        XCTAssertEqual(topics.map { $0.topic }, ["alone", "clocks", "ctmc"])
-        XCTAssertEqual(topics.map { $0.tutorials.count }, [1, 1, 2])
-        XCTAssertEqual(Tutorials.title(ofTopic: "model_selection_bayes_factors"), "model selection bayes factors")
+        // (in the order of the headings; a topic without a heading is last)
+        XCTAssertEqual(topics.map { $0.topic }, ["ctmc", "clocks", "alone"])
+        XCTAssertEqual(topics.map { $0.tutorials.count }, [2, 1, 1])
+        XCTAssertEqual(Tutorials.title(ofTopic: "model_selection_bayes_factors"), "Model Selection with Bayes Factors")
+        // every topic that comes with the program has a heading, and none reads like the name of a file
+        for topic in Tutorials.byTopic(Tutorials.tutorials(in: Tutorials.folder)) {
+            XCTAssertTrue(Tutorials.headings.contains { $0.topic == topic.topic }, "no heading for \(topic.topic)")
+            let title = Tutorials.title(ofTopic: topic.topic)
+            XCTAssertFalse(title.contains("_"), title)
+            XCTAssertEqual(title.first?.isUppercase, true, title)
+        }
+        // every analysis has a title, which does not read like the name of a file; the name of its script is kept beside it
+        let bundled = Tutorials.tutorials(in: Tutorials.folder)
+        XCTAssertGreaterThan(bundled.count, 150)
+        for tutorial in bundled {
+            XCTAssertFalse(tutorial.title.isEmpty, "no title for \(tutorial.documentName)")
+            XCTAssertFalse(tutorial.title.contains("_"), tutorial.title)
+            XCTAssertEqual(tutorial.listedTitle, tutorial.title)
+        }
+        for topic in Tutorials.byTopic(bundled) {
+            XCTAssertEqual(Set(topic.tutorials.map { $0.title }).count, topic.tutorials.count, "two analyses of \(topic.topic) have the same title")
+        }
+        XCTAssertEqual(bundled.first { $0.documentName == "ctmc__mcmc_GTR_Gamma_Inv" }?.title, "GTR + Gamma + Invariant Sites")
+        XCTAssertEqual(Tutorial(file: URL(fileURLWithPath: "/tmp/a__b_c.revgui"), topic: "a", name: "b_c", reads: "").listedTitle, "b_c", "without a title, the name of the script")
+        XCTAssertEqual(TutorialsWindowController(tutorials: bundled).outline.tableColumns.map { $0.title }, ["Tutorial", "Script", "Reads"])
+        XCTAssertEqual(Set(Tutorials.headings.map { $0.heading }).count, Tutorials.headings.count, "no two topics have the same heading")
+        XCTAssertEqual(Tutorials.title(ofTopic: "something_new"), "Something New")
+        // the topics are in the order of the headings: the introductions first
+        let names = ["partition", "intro", "zzz_new", "biogeo", "mcmc"].map { Tutorial(file: URL(fileURLWithPath: "/tmp/\($0)__a.revgui"), topic: $0, name: "a", reads: "") }
+        XCTAssertEqual(Tutorials.byTopic(names).map { $0.topic }, ["intro", "mcmc", "partition", "biogeo", "zzz_new"])
         XCTAssertEqual(Tutorials.tutorials(in: folder.appendingPathComponent("none")), [], "a folder that is not there has none")
         XCTAssertEqual(Tutorials.tutorials(in: nil), [])
 
@@ -921,12 +948,12 @@ class DocumentTests: XCTestCase {
         let controller = TutorialsWindowController(tutorials: tutorials)
         XCTAssertEqual(controller.outline.numberOfRows, 3, "the topics, closed")
         XCTAssertFalse(controller.openButton.isEnabled)
-        controller.outline.expandItem(controller.topics[2])
+        controller.outline.expandItem(controller.topics[0])
         XCTAssertEqual(controller.outline.numberOfRows, 5)
-        controller.outline.selectRowIndexes([2], byExtendingSelection: false)
+        controller.outline.selectRowIndexes([3], byExtendingSelection: false)
         XCTAssertNil(controller.selectedTutorial, "a topic")
         XCTAssertFalse(controller.openButton.isEnabled)
-        controller.outline.selectRowIndexes([4], byExtendingSelection: false)
+        controller.outline.selectRowIndexes([2], byExtendingSelection: false)
         XCTAssertEqual(controller.selectedTutorial?.documentName, "ctmc__mcmc_JC")
         XCTAssertTrue(controller.openButton.isEnabled)
         XCTAssertEqual(HelpTopics.ofWindowControllers["TutorialsWindowController"]?.anchor, "workspace-tutorials")

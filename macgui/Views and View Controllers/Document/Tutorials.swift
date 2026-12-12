@@ -21,6 +21,11 @@ struct Tutorial: Equatable {
     let name: String
     /// The files it reads, in words. Empty if that is not known.
     let reads: String
+    /// What it is, in words ("GTR + Gamma + Invariant Sites"). Empty if it has no title.
+    var title: String = ""
+
+    /// What it is listed as: its title, or the name of its script if it has no title.
+    var listedTitle: String { return title.isEmpty ? name : title }
 
     /// The name of its file without ".revgui": what the new document is called.
     var documentName: String { return file.deletingPathExtension().lastPathComponent }
@@ -54,6 +59,14 @@ enum Tutorials {
                 if parts.count >= 2 { reads[parts[0]] = parts[1].trimmingCharacters(in: .whitespaces) }
             }
         }
+        // (and its title from another list, titles.tsv: the name of a file, a tab, and the title)
+        var titles: [String: String] = [:]
+        if let list = try? String(contentsOf: folder.appendingPathComponent("titles.tsv"), encoding: .utf8) {
+            for line in list.components(separatedBy: "\n") {
+                let parts = line.components(separatedBy: "\t")
+                if parts.count >= 2 { titles[parts[0]] = parts[1].trimmingCharacters(in: .whitespaces) }
+            }
+        }
         return files.filter { $0.pathExtension.lowercased() == "revgui" }
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
             .map { file in
@@ -66,23 +79,70 @@ enum Tutorials {
                     topic = whole
                     name = whole
                 }
-                return Tutorial(file: file, topic: topic, name: name, reads: reads[file.lastPathComponent] ?? "")
+                return Tutorial(file: file, topic: topic, name: name, reads: reads[file.lastPathComponent] ?? "", title: titles[file.lastPathComponent] ?? "")
             }
     }
 
-    /// The tutorials by topic, the topics in the order of their names.
+    /// The tutorials by topic. The topics that have a heading are in the order of the headings
+    /// (from the introductions to biogeography); any other is after them, in the order of its name.
     static func byTopic(_ tutorials: [Tutorial]) -> [(topic: String, tutorials: [Tutorial])] {
         var order: [String] = [], groups: [String: [Tutorial]] = [:]
         for tutorial in tutorials {
             if groups[tutorial.topic] == nil { order.append(tutorial.topic) }
             groups[tutorial.topic, default: []].append(tutorial)
         }
-        return order.map { ($0, groups[$0] ?? []) }
+        let place = Dictionary(uniqueKeysWithValues: headings.enumerated().map { ($0.element.topic, $0.offset) })
+        let known = order.filter { place[$0] != nil }.sorted { (place[$0] ?? 0) < (place[$1] ?? 0) }
+        return (known + order.filter { place[$0] == nil }).map { ($0, groups[$0] ?? []) }
     }
 
-    /// A topic as it is shown: its name with spaces for the underscores.
+    /// The heading of each topic, in the order the topics are listed. (A topic is the name of
+    /// the folder of a tutorial, which is not something to read.)
+    static let headings: [(topic: String, heading: String)] = [
+        ("intro", "Introduction to Rev"),
+        ("mcmc", "Introduction to MCMC"),
+        ("mcmc_troubleshooting", "MCMC Troubleshooting"),
+        ("ctmc", "Nucleotide Substitution Models"),
+        ("partition", "Partitioned Data Analysis"),
+        ("partition_tool", "Partitioned Analysis with the Partition Tool"),
+        ("rj_nr_tr", "Nonreversible Substitution Models"),
+        ("selection", "Natural Selection (dN/dS)"),
+        ("model_selection_bayes_factors", "Model Selection with Bayes Factors"),
+        ("model_testing_pps", "Posterior Predictive Model Testing"),
+        ("model_testing_ppred_inf", "Posterior Predictive Model Testing (Inference)"),
+        ("pps_morpho", "Posterior Predictive Model Testing for Morphology"),
+        ("clocks", "Relaxed Clocks"),
+        ("dating", "Divergence Time Estimation"),
+        ("fbd", "Fossilized Birth-Death Process"),
+        ("fbd_simple", "Fossilized Birth-Death Process (Simple)"),
+        ("sequential_bayes", "Sequential Bayesian Inference"),
+        ("species_tree", "Species Trees and Gene Trees"),
+        ("coalescent", "Coalescent Demographic Inference"),
+        ("stairwayplot", "Stairway Plot"),
+        ("divrate", "Diversification Rate Estimation"),
+        ("sse", "State-Dependent Diversification (SSE)"),
+        ("geosse", "Geographic State-Dependent Diversification (GeoSSE)"),
+        ("geosse_orig", "GeoSSE (Original Version)"),
+        ("chromo", "Chromosome Number Evolution"),
+        ("morph", "Discrete Morphology: Ancestral States"),
+        ("morph_ase", "Ancestral State Estimation"),
+        ("morph_tree", "Discrete Morphology: Tree Inference"),
+        ("cont_traits", "Continuous Trait Evolution"),
+        ("biogeo", "Historical Biogeography"),
+        ("biogeo_hoehna", "Historical Biogeography (Simple)"),
+        ("host_rep", "Host Repertoire Evolution"),
+        ("multifig", "MultiFIG Biogeography"),
+        ("multifig_orig", "MultiFIG Biogeography (Original Version)"),
+        ("timefig_dating", "TimeFIG Dating"),
+        ("timefig_simple", "TimeFIG Biogeography (Simple)"),
+        ("timefig_orig", "TimeFIG Biogeography (Original Version)"),
+    ]
+
+    /// A topic as it is shown: its heading. A topic that has none is shown by its name, with
+    /// spaces for the underscores and capital letters at the starts of its words.
     static func title(ofTopic topic: String) -> String {
-        return topic.replacingOccurrences(of: "_", with: " ")
+        if let heading = headings.first(where: { $0.topic == topic })?.heading { return heading }
+        return topic.replacingOccurrences(of: "_", with: " ").capitalized
     }
 
     /// A new document with what the tutorial's document holds. It has no file, and is called
@@ -151,7 +211,7 @@ final class TutorialsWindowController: NSWindowController, NSOutlineViewDataSour
 
     init(tutorials: [Tutorial]) {
         topics = Tutorials.byTopic(tutorials).map { Topic(name: $0.topic, tutorials: $0.tutorials) }
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 520),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 520),
                               styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.title = "Open Tutorial"
         window.isReleasedWhenClosed = false
@@ -164,7 +224,8 @@ final class TutorialsWindowController: NSWindowController, NSOutlineViewDataSour
             : "These are the analyses of the RevBayes tutorials, set up and ready to run. Choose one and press Open. It opens as a new document, which you can change and save as you like.")
         explanation.textColor = .labelColor
 
-        for (id, title, width) in [("name", "Tutorial", CGFloat(280)), ("reads", "Reads", CGFloat(420))] {
+        // (the script is the Rev script of the tutorial that the analysis was made from: the tutorial names it)
+        for (id, title, width) in [("name", "Tutorial", CGFloat(360)), ("script", "Script", CGFloat(220)), ("reads", "Reads", CGFloat(320))] {
             let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
             column.title = title
             column.width = width
@@ -291,12 +352,16 @@ final class TutorialsWindowController: NSWindowController, NSOutlineViewDataSour
             if id == "name" { text = Tutorials.title(ofTopic: topic.name) }
             if id == "reads" { text = topic.rows.count == 1 ? "1 analysis" : "\(topic.rows.count) analyses" }
         } else if let row = item as? Row {
-            text = id == "name" ? row.tutorial.name : row.tutorial.reads
+            switch id {
+            case "name": text = row.tutorial.listedTitle
+            case "script": text = row.tutorial.name
+            default: text = row.tutorial.reads
+            }
         }
         let field = NSTextField(labelWithString: text)
         field.lineBreakMode = .byTruncatingTail
         field.font = bold && id == "name" ? NSFont.boldSystemFont(ofSize: NSFont.systemFontSize) : NSFont.systemFont(ofSize: NSFont.systemFontSize)
-        field.textColor = bold && id == "reads" ? .secondaryLabelColor : .labelColor
+        field.textColor = (bold && id == "reads") || id == "script" ? .secondaryLabelColor : .labelColor
         field.toolTip = text
         let cell = NSTableCellView()
         cell.textField = field

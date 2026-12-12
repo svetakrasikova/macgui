@@ -531,9 +531,21 @@ class MCMCToolTests: XCTestCase {
         defer { viewer?.close(); summaryController.consensusWindowController?.close() }
 
         // the main thread is asked to do something every fiftieth of a second: how late it is says how long it was held up
-        // (A document that an earlier test left open and edited is saved by the system, on the main thread, at a
-        // time of its own choosing: that took 0.8 s once, in the middle of this, and is not what is measured here.)
-        for document in NSDocumentController.shared.documents { document.updateChangeCount(.changeCleared) }
+        // (The analysis of this test is in no document, and a change to something no document holds is taken to be
+        // a change to the document the user is working in. A document that an earlier test left open is then
+        // edited by what this chain does, and the system saves it, on the main thread, at a time of its own
+        // choosing: that took 0.4 to 0.8 s, in the middle of this, and is not what is measured here. Such a
+        // document is not told of changes while this test runs.)
+        let leftOpen = NSDocumentController.shared.documents.compactMap { $0 as? Document }
+        for document in leftOpen {
+            NotificationCenter.default.removeObserver(document, name: .didUpdateDocument, object: nil)
+            document.updateChangeCount(.changeCleared)
+        }
+        defer {
+            for document in leftOpen {
+                NotificationCenter.default.addObserver(document, selector: #selector(Document.didUpdateDocument(notification:)), name: .didUpdateDocument, object: nil)
+            }
+        }
 
         var longestWait: TimeInterval = 0
         var lastBeat = Date()
@@ -3370,7 +3382,17 @@ class MCMCToolTests: XCTestCase {
         window.orderFront(nil)
         defer { window.close() }
 
+        // while a chain is in its burn-in the bar is orange, and it starts again, in blue, for the generations that are sampled
+        controller.showProgress(0.3, burnin: true)
+        let burning = try XCTUnwrap(controller.progressBar)
+        XCTAssertEqual(burning.fillColor, NSColor.toolBurnin)
+        XCTAssertEqual(burning.doubleValue, 0.3)
+        XCTAssertEqual(burning.toolTip, "Burn-in: 30% done")
+        XCTAssertNotEqual(NSColor.toolBurnin, NSColor.toolProgress)
+        XCTAssertGreaterThan(NSColor.toolBurnin.redComponent, 2 * NSColor.toolBurnin.blueComponent + 0.5, "an orange")
         controller.showProgress(0.6)
+        XCTAssertEqual(burning.fillColor, NSColor.toolProgress)
+        XCTAssertEqual(burning.toolTip, "60% done")
         controller.startProgressIndicator()
         let bar = try XCTUnwrap(controller.progressBar)
         let spinner = try XCTUnwrap(controller.progressSpinner)

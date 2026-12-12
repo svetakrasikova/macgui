@@ -108,7 +108,6 @@ Read in full; RevBayes ran the model the GUI wrote.
 | [ ] | `runs/cont_traits__mcmc_state_dependent_BM_primates.revgui` | data primates_cont_traits.nex (Continuous), data primates_activity_period.nex (Standard), tree primates_tree.nex | document runs; mapTree made with branch_rates; from the script: 50000 generations, burn-in 1000, mnExtNewick, summary tools mapTree |
 | [ ] | `runs/cont_traits__mcmc_state_dependent_OU.revgui` | data artiodactyla_diet.nex (Standard), data artiodactyla_hypsodonty_index.nex (Continuous), tree artiodactyla.tree | document runs; from the script: 25000 generations, burn-in 5000, mnFile, mvAVMVN |
 | [ ] | `runs/cont_traits__mcmc_state_dependent_mvBM.revgui` | data haemulidae_trophic_traits.nex (Continuous), data haemulidae_habitat.nex (Standard), tree haemulidae.nex | document runs; from the script: 50000 generations, burn-in 2000 |
-| [ ] | `runs/ctmc__asides.revgui` | data primates_and_galeopterus_cytb.nex (DNA) | document runs; from the script: 100000000 generations |
 | [ ] | `runs/ctmc__mcmc_GTR.revgui` | data primates_and_galeopterus_cytb.nex (DNA) | document runs; mapTree made; from the script: 20000 generations, summary tools mapTree |
 | [ ] | `runs/ctmc__mcmc_GTR_Gamma_Inv.revgui` | data primates_and_galeopterus_cytb.nex (DNA) | document runs; mapTree made; from the script: 20000 generations, summary tools mapTree |
 | [ ] | `runs/ctmc__mcmc_HKY.revgui` | data primates_and_galeopterus_cytb.nex (DNA) | document runs; mapTree made; from the script: 20000 generations, summary tools mapTree |
@@ -280,6 +279,7 @@ These scripts are not analyses of their own: another script of the same tutorial
 |---|---|---|---|
 | [ ] | `parts of other scripts/clocks__m_GMC_bears.revgui` |  | sourced by mlnl_GMC_bears (runs) |
 | [ ] | `parts of other scripts/clocks__m_UCLN_bears.revgui` |  | sourced by mcmc_TimeTree_bears (runs), mlnl_UCLN_bears (runs) |
+| [ ] | `parts of other scripts/ctmc__asides.revgui` |  | fragments from the side notes of the tutorial, put together: it runs, but is not one analysis (left out of Open Tutorial 2026-12-12) |
 | [ ] | `parts of other scripts/dating__clock_relaxed_exponential.revgui` |  | sourced by MCMC_dating_ex2 (runs), MCMC_dating_ex3 (runs), MCMC_dating_ex3_only_fossil_data (runs) |
 | [ ] | `parts of other scripts/dating__clock_relaxed_lognormal.revgui` |  | sourced by MCMC_dating_ex2b (runs), MCMC_dating_ex4 (runs), MCMC_dating_ex5 (runs) |
 | [ ] | `parts of other scripts/dating__clock_relaxed_lognormal_discrete.revgui` |  | sourced by no script of the tutorial as it stands |

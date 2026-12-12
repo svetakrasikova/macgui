@@ -622,6 +622,11 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
     }
     
     func showProgress(_ fraction: Double?) {
+        showProgress(fraction, burnin: false)
+    }
+
+    /// The bar across the tool: dark blue for the work of a tool, and orange while a chain is in its burn-in.
+    func showProgress(_ fraction: Double?, burnin: Bool) {
         guard isViewLoaded else { return }
         if progressBar == nil {
             // square, dark blue overtaking white, to be seen against any tool
@@ -635,9 +640,10 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
             progressBar = bar
         }
         if let fraction = fraction {
+            progressBar?.fillColor = burnin ? .toolBurnin : .toolProgress
             progressBar?.doubleValue = fraction
             progressBar?.isHidden = false
-            progressBar?.toolTip = String(format: "%.0f%% done", fraction * 100)
+            progressBar?.toolTip = String(format: burnin ? "Burn-in: %.0f%% done" : "%.0f%% done", fraction * 100)
         } else {
             progressBar?.isHidden = true
         }

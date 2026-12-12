@@ -796,7 +796,7 @@ class PartitionToolTests: XCTestCase {
         // what the page says of the model
         XCTAssertFalse(model.plates.isEmpty, "a plate over the subsets")
         XCTAssertTrue(Tutorials.tutorials(in: PartitionToolTests.cynmixDocument.deletingLastPathComponent()).contains { $0.topic == "partition_tool" && $0.name == "cynmix" })
-        XCTAssertEqual(Tutorials.title(ofTopic: "partition_tool"), "partition tool")
+        XCTAssertEqual(Tutorials.title(ofTopic: "partition_tool"), "Partitioned Analysis with the Partition Tool")
     }
 
     // MARK: - The outgroup
