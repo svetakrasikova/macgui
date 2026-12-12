@@ -1934,6 +1934,10 @@ class MCMCToolTests: XCTestCase {
 
     /// A drag of one of several selected tools moves all of them; a click without a drag selects the one.
     func testADragOfASelectedToolMovesAllTheSelectedTools() throws {
+        // (Snap to Grid is a saved setting: it is off here, whatever was chosen in the program)
+        let wasSnapping = GenericCanvasView.snapsToGrid
+        defer { GenericCanvasView.snapsToGrid = wasSnapping }
+        GenericCanvasView.snapsToGrid = false
         let first = TreeSet(frameOnCanvas: NSRect(x: 100, y: 100, width: 50, height: 50), analysis: analysis)
         let second = NumberSet(frameOnCanvas: NSRect(x: 200, y: 160, width: 50, height: 50), analysis: analysis)
         let third = TreeSet(frameOnCanvas: NSRect(x: 320, y: 100, width: 50, height: 50), analysis: analysis)
@@ -2052,8 +2056,6 @@ class MCMCToolTests: XCTestCase {
         XCTAssertEqual(selected(), [false, false, true])
 
         // Snap to Grid: a tool that is dragged goes only to the lines of the grid
-        let wasSnapping = GenericCanvasView.snapsToGrid
-        defer { GenericCanvasView.snapsToGrid = wasSnapping }
         GenericCanvasView.snapsToGrid = false
         views[2].setFrameOrigin(NSPoint(x: 203, y: 107))
         views[2].move(by: NSPoint(x: 3, y: 1), on: canvas.canvasView)
