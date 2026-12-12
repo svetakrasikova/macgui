@@ -1017,6 +1017,13 @@ class DocumentTests: XCTestCase {
         // the version of the core is the last line, and it is filled in
         let version = try XCTUnwrap(delegate.coreBridge.coreVersion())
         XCTAssertTrue(text.hasSuffix("RevBayes core " + version))
+
+        // before it, which build of the program this is, and the commit it was made from
+        XCTAssertEqual(AppDelegate.buildDescription(info: ["CFBundleVersion": "726", "RBGitCommit": "e75f806+"]), "Build 726 (e75f806+)")
+        XCTAssertNil(AppDelegate.buildDescription(info: ["CFBundleVersion": "1"]), "not built from a git checkout")
+        let build = try XCTUnwrap(AppDelegate.buildDescription(), "the build stamps the application")
+        XCTAssertNotNil(build.range(of: #"^Build [1-9]\d+ \([0-9a-f]{7,}\+?\)$"#, options: .regularExpression), build)
+        XCTAssertTrue(text.hasSuffix(build + "\nRevBayes core " + version))
         XCTAssertNotNil(version.range(of: #"^\d+\.\d+\S* \(.+, .+, \d{4}-\d{2}-\d{2}\)$"#, options: .regularExpression), version)
     }
 

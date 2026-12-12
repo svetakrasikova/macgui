@@ -1103,6 +1103,7 @@
 				1411BE8A2203D8FB009BEE1D /* Resources */,
 				C0FFEE000000000000000003 /* Bundle TensorPhylo */,
 				C0FFEE000000000000000004 /* Bundle Tutorials */,
+				C0FFEE000000000000000005 /* Stamp Build */,
 			);
 			buildRules = (
 			);
@@ -1279,6 +1280,22 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
 			shellScript = "\"$SRCROOT/scripts/bundle-tutorials.sh\"\n";
+		};
+		C0FFEE000000000000000005 /* Stamp Build */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+				"$(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)",
+			);
+			name = "Stamp Build";
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"$SRCROOT/scripts/stamp-build.sh\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 

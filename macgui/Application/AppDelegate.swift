@@ -32,12 +32,24 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         let centered = NSMutableParagraphStyle()
         centered.alignment = .center
-        let core = NSAttributedString(string: "RevBayes core \(coreBridge.coreVersion() ?? "")",
-                                      attributes: [.font: NSFont.systemFont(ofSize: 10),
-                                                   .foregroundColor: NSColor.secondaryLabelColor,
-                                                   .paragraphStyle: centered])
-        credits.append(core)
+        let small: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10),
+                                                    .foregroundColor: NSColor.secondaryLabelColor,
+                                                    .paragraphStyle: centered]
+        // which build of this program it is (written into the application when it is built)
+        if let build = AppDelegate.buildDescription() {
+            credits.append(NSAttributedString(string: build + "\n", attributes: small))
+        }
+        credits.append(NSAttributedString(string: "RevBayes core \(coreBridge.coreVersion() ?? "")", attributes: small))
         return credits
+    }
+
+    /// The build of this program and the commit it was made from: "Build 726 (e75f806)". A +
+    /// after the commit says that files had been changed since it. Nil when the application
+    /// was built without them (not from a git checkout).
+    static func buildDescription(info: [String: Any]? = Bundle.main.infoDictionary) -> String? {
+        guard let commit = info?["RBGitCommit"] as? String, !commit.isEmpty,
+              let build = info?["CFBundleVersion"] as? String else { return nil }
+        return "Build \(build) (\(commit))"
     }
 
     @IBAction func showAboutPanel(_ sender: Any?) {

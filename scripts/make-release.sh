@@ -113,6 +113,8 @@ find "$APP/Contents" -type f | while IFS= read -r FILE; do
 done
 echo "The app is signed: $APP"
 echo "Architectures: $(lipo -archs "$MAIN")"
+# (which build it is: written into the app by scripts/stamp-build.sh when it was built)
+echo "Version $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist"), build $(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Contents/Info.plist") ($(/usr/libexec/PlistBuddy -c 'Print :RBGitCommit' "$APP/Contents/Info.plist" 2>/dev/null || echo "no commit"))"
 
 # Notarize, if asked to: send the app to Apple, wait for the answer, and attach the answer to
 # the app, so that it opens on a Mac that is not on the network.
