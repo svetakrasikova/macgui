@@ -131,10 +131,10 @@ class PaupOverviewViewController: NSViewController {
         if task == .neighborJoining {
             return tool.distancesSource != nil
                 ? "The tree is made from the distance matrix of the Distance Matrix tool joined to this one."
-                : "No distance matrix is joined to this tool. Join the green diamond outlet of a Distance Matrix tool to the green diamond inlet of this tool."
+                : "No distance matrix is joined to this tool. Join the green star outlet of a Distance Matrix tool to the green star inlet of this tool."
         }
         guard let criterion = tool.criterion else {
-            return "No Criterion tool is before this one. Join the pink square outlet of one to the pink square inlet of this tool."
+            return "No Criterion tool is before this one. Join the pink star outlet of one to the pink star inlet of this tool."
         }
         return "Criterion: \(PaupOptions.getCriteria()[min(max(criterion, 0), 2)]), as the Criterion tool before this one sets it."
     }
@@ -273,9 +273,9 @@ class PaupOverviewViewController: NSViewController {
         }
         switch (tool.alignmentSource != nil, tool.distancesSource != nil) {
         case (true, true): return ""
-        case (true, false): return "An alignment is joined to the tool, and no distance matrix. To choose the distance criterion, join the green diamond outlet of a Distance Matrix tool to the green diamond inlet of this tool."
+        case (true, false): return "An alignment is joined to the tool, and no distance matrix. To choose the distance criterion, join the green star outlet of a Distance Matrix tool to the green star inlet of this tool."
         case (false, true): return "A distance matrix is joined to the tool, and no alignment. To choose parsimony or likelihood, join the green triangle outlet of a tool that has an alignment to the green triangle inlet of this tool."
-        case (false, false): return "Nothing is joined to the tool. Join an alignment to its green triangle inlet to choose parsimony or likelihood, and a distance matrix to its green diamond inlet to choose distance."
+        case (false, false): return "Nothing is joined to the tool. Join an alignment to its green triangle inlet to choose parsimony or likelihood, and a distance matrix to its green star inlet to choose distance."
         }
     }
 
@@ -506,7 +506,7 @@ class PaupDataViewController: NSViewController {
         // the distance criterion works on distances: its data are the distance matrix, not the alignment
         if tool.task == .assumptions && tool.options.criterion == PaupOptions.Criteria.distance.rawValue {
             guard tool.distanceMatrixTool != nil else {
-                return "The distance criterion judges trees by a distance matrix, and no distance matrix is joined to this tool. Join the green diamond outlet of a Distance Matrix tool to the green diamond inlet of this tool."
+                return "The distance criterion judges trees by a distance matrix, and no distance matrix is joined to this tool. Join the green star outlet of a Distance Matrix tool to the green star inlet of this tool."
             }
             return "The score for each tree is calculated from the distance matrix contained in the upstream Distance Matrix Tool."
         }
@@ -744,7 +744,7 @@ class PaupResultsViewController: NSViewController, NSTableViewDataSource, NSTabl
     static func headlineText(for tool: Parsimony) -> String {
         if let problem = tool.paupProblem { return "PAUP* stopped: " + problem }
         // (the lines of a table of scores are in the table)
-        let lines = PaupOutput.results(in: tool.paupOutput).filter { !$0.hasPrefix("-ln L") && !$0.hasPrefix("Length ") }
+        let lines = PaupOutput.results(in: tool.paupOutput).filter { !$0.hasPrefix(PaupOutput.logLikelihood + "  ") && !$0.hasPrefix("Length ") }
         return lines.isEmpty && PaupScores(in: tool.paupOutput).isEmpty ? nothingYet : lines.joined(separator: "\n")
     }
 

@@ -2833,7 +2833,7 @@ class CompareTreesWindowController: NSWindowController, NSTableViewDataSource, N
 // The MDS Tool shows things as points on a plane, placed by the distances between them
 // (multidimensional scaling): the trees of a Compare Trees tool, whose distances come through
 // its vermilion diamond inlet, or the taxa of a Distance Matrix tool of PAUP*, whose distances come through
-// its green diamond inlet. Several MDS Tools can be joined to one such tool, each with its own scaling.
+// its green star inlet. Several MDS Tools can be joined to one such tool, each with its own scaling.
 
 /// What an MDS Tool plots: the things by name, and the distances between them.
 struct MDSSubject {
@@ -3143,7 +3143,7 @@ class MDSWindowController: NSWindowController {
     static let turnHint = "Drag in the middle of the plot to roll it. Drag near its edge, or hold down Shift, to turn it in its plane. Double-click to start again."
     let turnHintLabel = NSTextField(wrappingLabelWithString: MDSWindowController.turnHint)
 
-    static let noSource = "Connect a Compare Trees tool (vermilion diamond) or a Distance Matrix tool (green diamond) to an inlet, to plot its distances."
+    static let noSource = "Connect a Compare Trees tool (vermilion diamond) or a Distance Matrix tool (green star) to an inlet, to plot its distances."
     /// No more tools than this have a color of their own to set.
     static let mostDotWells = 9
 

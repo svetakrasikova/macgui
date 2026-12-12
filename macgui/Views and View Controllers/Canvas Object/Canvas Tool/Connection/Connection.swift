@@ -60,7 +60,7 @@ class Connection: NSObject, NSCoding {
             to.connectTreeData(from: from)
         case .parameterSamples:
             break   // the Number Set is filled when the chain is run
-        case .paupSession, .paupDistances:
+        case .paupSession, .paupCriterion, .paupDistances:
             break   // the tools are run as one session of PAUP* when the analysis is run
         case .purple:
             // An MCMC Tool that is as it was made takes up what the script of the model says of the analysis.

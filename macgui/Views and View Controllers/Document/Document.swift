@@ -185,6 +185,13 @@ class Document: NSDocument {
             nameAnalysisAfterDocument()
             // a PAUP* Tool that set the criterion and searched is made into two tools
             for analysis in dataSource.analyses { analysis.dividePaupToolsOfAnOlderDocument() }
+            // A tool brings itself up to date when the workspace first asks whether it is ready
+            // (an MCMC Tool lists the moves of its model then). That is done here, while the
+            // document is being read, so that it is not taken for an edit: a document that was
+            // only opened closes without a question about saving it.
+            for analysis in dataSource.analyses {
+                for tool in analysis.tools { _ = tool.unresolvedReasons }
+            }
         } else {
             throw NSError(domain: "Document", code: 0, userInfo: nil)
         }

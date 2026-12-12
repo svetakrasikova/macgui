@@ -2,7 +2,7 @@
 #@ category: Nucleotide substitution models
 #@ description: The general time-reversible model with gamma-distributed rates among sites, as in the gene-tree step of the sequential Bayesian tutorial. The unrooted tree and its branch lengths are a single variable, drawn from a uniform prior on topologies with exponential branch lengths, and the tree length is recorded.
 #@ data: DNA
-#@ version: 1
+#@ version: 2
 
 # The data. In the Model Tool these stand for the alignment that is connected to it.
 data <- readDiscreteCharacterData("data.nex")
@@ -22,7 +22,7 @@ moves.append( mvDirichletSimplex(er, weight=1.5) )
 Q := fnGTR(er, pi)
 
 # Rates vary among sites: a gamma distribution in four categories
-alpha ~ dnUniform(0.0, 100000000.0)
+alpha ~ dnExponential(2.0)
 alpha.setValue(1.0)
 moves.append( mvScale(alpha, weight=2.0) )
 num_cats <- 4

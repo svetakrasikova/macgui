@@ -44,14 +44,15 @@ class Connector: NSObject, NSCoding {
     // The color of a connector says what goes through it: an alignment, trees, sampled
     // parameters, the model. Its shape says what that is for: a triangle passes it on, a square
     // gives it to be summed up, a circle gives it to be checked for convergence, and a diamond
-    // is for distances made of it. There are too many kinds of connector for each to have a
+    // is for distances made of it. A star is what one PAUP* Tool hands to the next in a session
+    // of PAUP*: a distance matrix (green), the criterion (pink), the trees PAUP* holds (vermilion). There are too many kinds of connector for each to have a
     // color that people who do not see every color can tell from the others, so there are
     // seven colors (those of Okabe and Ito, made to be told apart by them) and four shapes.
     // An outlet is joined to an inlet of the same color and the same shape.
 
     /// The shapes of a connector.
     enum Shape: String {
-        case triangle, square, circle, diamond
+        case triangle, square, circle, diamond, star
     }
 
     /// What goes through a connector of a type, in a few words; the name of its color; and its shape.
@@ -60,9 +61,10 @@ class Connector: NSObject, NSCoding {
         case .alignedData: return ("aligned data", "green", .triangle)
         case .unalignedData: return ("unaligned sequences", "blue", .triangle)
         case .treedata: return ("trees", "vermilion", .triangle)
-        case .paupDistances: return ("a distance matrix", "green", .diamond)
+        case .paupDistances: return ("a distance matrix", "green", .star)
         case .treeDistances: return ("the distances between trees", "vermilion", .diamond)
-        case .paupSession: return ("the criterion and its settings, with the trees and the estimates PAUP* holds", "pink", .square)
+        case .paupSession: return ("the trees and the estimates PAUP* holds", "vermilion", .star)
+        case .paupCriterion: return ("the criterion and its settings", "pink", .star)
         case .purple: return ("the model", "pink", .triangle)
         case .magenta: return ("sampled parameters", "sky blue", .triangle)
         case .orange: return ("sampled trees, to sum up", "vermilion", .square)
@@ -87,7 +89,8 @@ class Connector: NSObject, NSCoding {
         (.treeDiagnosis, "Sample of trees to be checked for convergence"),
         (.treeDistances, "Distance matrix of tree-to-tree distances"),
         (.purple, "Model"),
-        (.paupSession, "Criterion and settings"),
+        (.paupCriterion, "Criterion and settings"),
+        (.paupSession, "Trees held by PAUP*"),
         (.magenta, "Set of parameter values"),
         (.numberSummary, "Set of parameter values to be summarized"),
         (.diagnosis, "Set of parameter values to be checked for convergence"),
@@ -101,6 +104,7 @@ class Connector: NSObject, NSCoding {
         (.square, "Summarize"),
         (.circle, "Check convergence"),
         (.diamond, "Distances"),
+        (.star, "Between PAUP* tools"),
     ]
 
     /// What a connector of a type is called where one is named: its color and its shape ("green triangle").
@@ -157,6 +161,15 @@ class Connector: NSObject, NSCoding {
             path.addRect(rect.insetBy(dx: rect.width * 0.08, dy: rect.height * 0.08))
         case .circle:
             path.addEllipse(in: rect)
+        case .star:
+            // five points, the first straight up where y goes up (as it does where connectors are drawn)
+            let outer = min(rect.width, rect.height) / 2, inner = outer * 0.42
+            for i in 0..<10 {
+                let angle = CGFloat(i) * .pi / 5 + .pi / 2, radius = i % 2 == 0 ? outer : inner
+                let point = CGPoint(x: rect.midX + radius * cos(angle), y: rect.midY + radius * sin(angle))
+                if i == 0 { path.move(to: point) } else { path.addLine(to: point) }
+            }
+            path.closeSubpath()
         case .diamond:
             path.move(to: CGPoint(x: rect.midX, y: rect.minY))
             path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
@@ -186,15 +199,22 @@ enum ConnectorType: String {
     case diagnosis = "gray"
     /// From a Tree Set tool (or the tool that summarizes it) to a Tree Set Diagnostic Tool.
     case treeDiagnosis
-    /// From a PAUP* Tool to the PAUP* Tool that goes on in the same session of PAUP*: the
-    /// criterion, and the trees and the estimates PAUP* holds in memory, are still there for it.
+    /// From a PAUP* Tool that works on trees to the PAUP* Tool that goes on in the same session
+    /// of PAUP*: the trees and the estimates PAUP* holds in memory are still there for it.
     /// (It is saved by the name of the color it had when it also carried the distances.)
     case paupSession = "yellow"
+    /// From a Criterion tool of PAUP* to the tool that searches for or evaluates trees by it.
+    case paupCriterion
     /// From a Distance Matrix tool to a tool that works on distances: the distance matrix.
     case paupDistances = "distances"
     /// From a Compare Trees tool to an MDS Tool: the distances between the trees.
     case treeDistances
     case generic = "clear"
+}
+
+extension ConnectorType {
+    /// Whether an arrow of this type says which PAUP* Tool another goes on from, in a session.
+    var joinsPaupSession: Bool { return self == .paupSession || self == .paupCriterion }
 }
 
 enum ConnectionError: Error {

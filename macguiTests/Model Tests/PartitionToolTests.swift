@@ -315,7 +315,7 @@ class PartitionToolTests: XCTestCase {
         let search = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .search)
         try connect(partition, to: criterion)
         analysis.tools.append(search)
-        analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: criterion, type: .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: criterion, type: criterion.task == .assumptions ? .paupCriterion : .paupSession)))
         XCTAssertTrue(search.sessionHead === criterion)
         criterion.options.criterion = PaupOptions.Criteria.likelihood.rawValue
         criterion.options.setLikelihood("mpartition", to: "subsets")
@@ -571,7 +571,7 @@ class PartitionToolTests: XCTestCase {
         let search = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .search)
         try connect(partition, to: criterion)
         analysis.tools.append(search)
-        analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: criterion, type: .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: criterion, type: criterion.task == .assumptions ? .paupCriterion : .paupSession)))
         criterion.options.criterion = PaupOptions.Criteria.likelihood.rawValue
         criterion.options.setLikelihood("mpartition", to: "subsets")
         runPaup(analysis)

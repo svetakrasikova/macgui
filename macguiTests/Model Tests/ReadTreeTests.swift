@@ -1308,7 +1308,7 @@ class ReadTreeTests: XCTestCase {
 
     // MARK: - A session of PAUP*
 
-    /// PAUP* Tools joined by green diamond arrows are one session: PAUP* is started once, reads the
+    /// PAUP* Tools joined by star arrows are one session: PAUP* is started once, reads the
     /// data once, and does what each tool asks in turn.
     func testPaupToolsJoinedByASessionArrowAreOneSession() throws {
         let analysis = Analysis()
@@ -1320,14 +1320,15 @@ class ReadTreeTests: XCTestCase {
         analysis.tools = [data, third, second, first]
         data.alignedDataMatrices = try data.readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
         analysis.arrows.append(try XCTUnwrap(Connection(to: first, from: data, type: .alignedData)))
-        analysis.arrows.append(try XCTUnwrap(Connection(to: third, from: second, type: .paupSession)))
-        analysis.arrows.append(try XCTUnwrap(Connection(to: second, from: first, type: .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: third, from: second, type: second.task == .assumptions ? .paupCriterion : .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: second, from: first, type: first.task == .assumptions ? .paupCriterion : .paupSession)))
         first.alignedDataMatrices = data.alignedDataMatrices
 
         // a tool has an inlet and an outlet for the session, next to those for data and trees
         XCTAssertEqual(first.inlets.map { $0.type }, [.alignedData, .paupSession, .treedata])
         XCTAssertEqual(first.outlets.map { $0.type }, [.treedata, .paupSession])
-        XCTAssertTrue(Connector.toolTip(type: .paupSession, isOutlet: true).contains("the criterion and its settings"))
+        XCTAssertTrue(Connector.toolTip(type: .paupCriterion, isOutlet: true).contains("the criterion and its settings"))
+        XCTAssertTrue(Connector.toolTip(type: .paupSession, isOutlet: true).contains("the trees and the estimates PAUP* holds"))
 
         for tool in [first, second, third] {
             XCTAssertTrue(tool.sessionHead === first)
@@ -1720,8 +1721,8 @@ class ReadTreeTests: XCTestCase {
         analysis.tools = [data, first, second, third]
         data.alignedDataMatrices = try data.readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
         analysis.arrows.append(try XCTUnwrap(Connection(to: first, from: data, type: .alignedData)))
-        analysis.arrows.append(try XCTUnwrap(Connection(to: second, from: first, type: .paupSession)))
-        analysis.arrows.append(try XCTUnwrap(Connection(to: third, from: second, type: .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: second, from: first, type: first.task == .assumptions ? .paupCriterion : .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: third, from: second, type: second.task == .assumptions ? .paupCriterion : .paupSession)))
         first.alignedDataMatrices = data.alignedDataMatrices
         second.options = Unknown()
         XCTAssertEqual(PaupOutputViewController.headlineText(for: first).text, PaupOutputViewController.nothingYet)
@@ -1816,7 +1817,7 @@ class ReadTreeTests: XCTestCase {
         XCTAssertTrue(reasons(first).contains { $0.contains("and there are none") })
         first.options.searchMethod = PaupOptions.SearchMethod.neighborJoining.rawValue
         second.options.searchMethod = PaupOptions.SearchMethod.score.rawValue
-        analysis.arrows.append(try XCTUnwrap(Connection(to: second, from: first, type: .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: second, from: first, type: first.task == .assumptions ? .paupCriterion : .paupSession)))
         XCTAssertEqual(reasons(first), [])
         XCTAssertEqual(reasons(second), [])
 
@@ -1864,9 +1865,9 @@ class ReadTreeTests: XCTestCase {
         analysis.tools = [data, tree, score, stepwise, search]
         data.alignedDataMatrices = try data.readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
         analysis.arrows.append(try XCTUnwrap(Connection(to: tree, from: data, type: .alignedData)))
-        analysis.arrows.append(try XCTUnwrap(Connection(to: score, from: tree, type: .paupSession)))
-        analysis.arrows.append(try XCTUnwrap(Connection(to: stepwise, from: score, type: .paupSession)))
-        analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: stepwise, type: .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: score, from: tree, type: tree.task == .assumptions ? .paupCriterion : .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: stepwise, from: score, type: score.task == .assumptions ? .paupCriterion : .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: stepwise, type: stepwise.task == .assumptions ? .paupCriterion : .paupSession)))
         tree.alignedDataMatrices = data.alignedDataMatrices
         tree.options.searchMethod = PaupOptions.SearchMethod.neighborJoining.rawValue
         score.options.searchMethod = PaupOptions.SearchMethod.score.rawValue
@@ -2153,7 +2154,7 @@ class ReadTreeTests: XCTestCase {
         XCTAssertFalse(first.dataHasFourBases, "no data is connected yet")
         data.alignedDataMatrices = try data.readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
         analysis.arrows.append(try XCTUnwrap(Connection(to: first, from: data, type: .alignedData)))
-        analysis.arrows.append(try XCTUnwrap(Connection(to: second, from: first, type: .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: second, from: first, type: first.task == .assumptions ? .paupCriterion : .paupSession)))
         XCTAssertTrue(first.dataHasFourBases, "the data of the tool before it, before it is passed on")
         first.alignedDataMatrices = data.alignedDataMatrices
         let matrix = try XCTUnwrap(first.alignedDataMatrices.first)
@@ -2284,7 +2285,7 @@ class ReadTreeTests: XCTestCase {
         data.alignedDataMatrices = try data.readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
         readTree.trees = [try Tree(newickString: "((Human,Chimp),Gorilla,(Orangutan,Gibbon));")]
         analysis.arrows.append(try XCTUnwrap(Connection(to: first, from: data, type: .alignedData)))
-        analysis.arrows.append(try XCTUnwrap(Connection(to: second, from: first, type: .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: second, from: first, type: first.task == .assumptions ? .paupCriterion : .paupSession)))
         first.alignedDataMatrices = data.alignedDataMatrices
         let matrix = try XCTUnwrap(first.alignedDataMatrices.first)
         func script() -> String {
@@ -2367,7 +2368,7 @@ class ReadTreeTests: XCTestCase {
         readTree.trees = [try Tree(newickString: "((Human,Gibbon),Chimp,(Orangutan,Gorilla));")]
         analysis.arrows.append(try XCTUnwrap(Connection(to: score, from: data, type: .alignedData)))
         analysis.arrows.append(try XCTUnwrap(Connection(to: score, from: readTree, type: .treedata)))
-        analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: score, type: .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: score, type: score.task == .assumptions ? .paupCriterion : .paupSession)))
         score.alignedDataMatrices = data.alignedDataMatrices
         score.options.searchMethod = PaupOptions.SearchMethod.score.rawValue
         XCTAssertEqual(score.unresolvedReasons, [])
@@ -2405,8 +2406,8 @@ class ReadTreeTests: XCTestCase {
         analysis.tools = [data, tree, estimate, search]
         data.alignedDataMatrices = try data.readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
         analysis.arrows.append(try XCTUnwrap(Connection(to: tree, from: data, type: .alignedData)))
-        analysis.arrows.append(try XCTUnwrap(Connection(to: estimate, from: tree, type: .paupSession)))
-        analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: estimate, type: .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: estimate, from: tree, type: tree.task == .assumptions ? .paupCriterion : .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: estimate, type: estimate.task == .assumptions ? .paupCriterion : .paupSession)))
         tree.alignedDataMatrices = data.alignedDataMatrices
         tree.options.searchMethod = PaupOptions.SearchMethod.neighborJoining.rawValue
         estimate.options.searchMethod = PaupOptions.SearchMethod.score.rawValue
@@ -2489,8 +2490,8 @@ class ReadTreeTests: XCTestCase {
         analysis.tools = [data, tree, estimate, search]
         data.alignedDataMatrices = try data.readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
         analysis.arrows.append(try XCTUnwrap(Connection(to: tree, from: data, type: .alignedData)))
-        analysis.arrows.append(try XCTUnwrap(Connection(to: estimate, from: tree, type: .paupSession)))
-        analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: estimate, type: .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: estimate, from: tree, type: tree.task == .assumptions ? .paupCriterion : .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: estimate, type: estimate.task == .assumptions ? .paupCriterion : .paupSession)))
         tree.alignedDataMatrices = data.alignedDataMatrices
         tree.options.searchMethod = PaupOptions.SearchMethod.neighborJoining.rawValue
         estimate.options.searchMethod = PaupOptions.SearchMethod.score.rawValue
@@ -2528,7 +2529,7 @@ class ReadTreeTests: XCTestCase {
         XCTAssertFalse(tree.paupOutput.contains("-ln L"))
         XCTAssertTrue(estimate.paupOutput.contains("-ln L"), estimate.paupOutput)
         XCTAssertTrue(estimate.paupOutput.contains("Shape"), estimate.paupOutput)
-        XCTAssertTrue(PaupOutput.results(in: estimate.paupOutput).contains { $0.hasPrefix("-ln L") })
+        XCTAssertTrue(PaupOutput.results(in: estimate.paupOutput).contains { $0.hasPrefix("lnL  -") })
         XCTAssertTrue(search.paupOutput.contains("Heuristic search completed"), search.paupOutput)
         XCTAssertNil(search.sessionProblem)
     }
@@ -2563,7 +2564,8 @@ class ReadTreeTests: XCTestCase {
         XCTAssertFalse(parts.joined().contains("macgui step"))
         XCTAssertNil(PaupOutput.problem(in: parts[1]))
         XCTAssertEqual(PaupOutput.problem(in: parts[2]), "Command \"Nonsense\" is unrecognized. If it is spelled correctly, look elsewhere.")
-        XCTAssertEqual(PaupOutput.results(in: parts[1]), ["-ln L  98.650", "1 tree passed on"])
+        // (PAUP* prints -ln L, a positive number: it is shown as lnL, a negative one)
+        XCTAssertEqual(PaupOutput.results(in: parts[1]), ["lnL  -98.650", "1 tree passed on"])
         // a session of one tool: all of it is of that tool
         XCTAssertEqual(PaupOutput.split("a\nb", steps: 1), ["a\nb"])
 
@@ -2695,7 +2697,8 @@ class ReadTreeTests: XCTestCase {
         """
         var scores = PaupScores(in: likelihood)
         XCTAssertEqual(scores.trees, ["1", "2"])
-        XCTAssertEqual(scores.rows.map { $0.name }, ["-ln L", "Ti/tv: exp. ratio", "Ti/tv: kappa"])
+        XCTAssertEqual(scores.rows.map { $0.name }, ["lnL", "Ti/tv: exp. ratio", "Ti/tv: kappa"])
+        XCTAssertEqual(scores.rows[0].values, ["-1030.700", "-1030.700"])
         XCTAssertEqual(scores.rows[2].values, ["7.598735", "7.599067"])
         XCTAssertEqual(scores.tabText.components(separatedBy: "\n").first, "\tTree 1\tTree 2")
 
@@ -2715,8 +2718,8 @@ class ReadTreeTests: XCTestCase {
         Time used to compute likelihoods = 0.07 sec (CPU time = 0.07 sec)
         """
         scores = PaupScores(in: general)
-        XCTAssertEqual(scores.rows.map { $0.name }, ["-ln L", "Base frequencies: A", "Base frequencies: T", "Exchangeabilities (R): AC", "Exchangeabilities (R): GT", "Shape", "P_inv"])
-        XCTAssertEqual(scores.rows.map { $0.values }, [["1028.778"], ["0.274667"], ["0.247865"], ["0.32124"], ["1.00000"], ["infinity"], ["1.5693e-05"]])
+        XCTAssertEqual(scores.rows.map { $0.name }, ["lnL", "Base frequencies: A", "Base frequencies: T", "Exchangeabilities (R): AC", "Exchangeabilities (R): GT", "Shape", "P_inv"])
+        XCTAssertEqual(scores.rows.map { $0.values }, [["-1028.778"], ["0.274667"], ["0.247865"], ["0.32124"], ["1.00000"], ["infinity"], ["1.5693e-05"]])
 
         // the lengths of parsimony have no line of dashes; a table of many trees comes in pieces
         scores = PaupScores(in: "Lengths of trees in memory:\n\nTree #     1    2\nLength   135  136\n\nTree #     3\nLength   140\n")
@@ -2739,7 +2742,7 @@ class ReadTreeTests: XCTestCase {
         let page = PaupResultsViewController()
         page.tool = tool
         _ = page.view
-        XCTAssertEqual(page.headline.stringValue, "Score of best tree(s) found = 1030.700\nNumber of trees retained = 2\nTime used to compute likelihoods = 0.00 sec (CPU time = 0.00 sec)")
+        XCTAssertEqual(page.headline.stringValue, "lnL of best tree(s) found = -1030.700\nNumber of trees retained = 2\nTime used to compute likelihoods = 0.00 sec (CPU time = 0.00 sec)")
         XCTAssertEqual(page.table.tableColumns.map { $0.title }, ["", "Tree 1", "Tree 2"])
         XCTAssertEqual(page.numberOfRows(in: page.table), 3)
         XCTAssertEqual((page.tableView(page.table, viewFor: page.table.tableColumns[2], row: 1) as? NSTextField)?.stringValue, "3.858003")
@@ -2765,10 +2768,105 @@ class ReadTreeTests: XCTestCase {
         analysis.arrows.append(try XCTUnwrap(Connection(to: joining, from: distances, type: .paupDistances)))
         analysis.arrows.append(try XCTUnwrap(Connection(to: criterion, from: distances, type: .paupDistances)))
         XCTAssertTrue(criterion.isLeftOutOfSession)
-        XCTAssertTrue(criterion.unresolvedReasons.contains { $0.hasSuffix("Join the pink square outlet of the last tool of that session (the Neighbor Joining tool) to the pink square inlet of this tool.") }, "\(criterion.unresolvedReasons)")
-        analysis.arrows.append(try XCTUnwrap(Connection(to: criterion, from: joining, type: .paupSession)))
+        XCTAssertTrue(criterion.unresolvedReasons.contains { $0.hasSuffix("Join the star outlet of the last tool of that session (the Neighbor Joining tool) to the star inlet of the same color of this tool.") }, "\(criterion.unresolvedReasons)")
+        analysis.arrows.append(try XCTUnwrap(Connection(to: criterion, from: joining, type: joining.task == .assumptions ? .paupCriterion : .paupSession)))
         XCTAssertFalse(criterion.isLeftOutOfSession)
-        XCTAssertFalse(criterion.unresolvedReasons.contains { $0.contains("pink square outlet of the last tool") })
+        XCTAssertFalse(criterion.unresolvedReasons.contains { $0.contains("star outlet of the last tool") })
+    }
+
+    /// Each run of PAUP* has a folder of its own for its files: starting another run (in another
+    /// document, or another copy of the program) does not empty the folder of one that is going
+    /// on. PAUP* once stopped with "could not be opened" when that happened.
+    func testEachRunOfPaupHasItsOwnFolder() throws {
+        let first = RunPaup()
+        let saved = first.treesURL(ofStep: 1, of: 2)
+        try FileManager.default.createDirectory(at: saved, withIntermediateDirectories: true)
+        let file = saved.appendingPathComponent("anolis")
+        XCTAssertTrue(FileManager.default.createFile(atPath: file.path, contents: Data("trees".utf8)))
+        var second: RunPaup? = RunPaup()
+        XCTAssertNotEqual(first.workURL, second?.workURL)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path), "another run leaves the files of this one alone")
+        XCTAssertTrue(first.outputURL(fileName: "anolis").path.hasPrefix(first.workURL.path))
+        XCTAssertTrue(first.treesURL(ofStep: 0, of: 1).path.hasPrefix(first.workURL.path))
+        XCTAssertNotEqual(first.outputURL(fileName: "anolis"), second?.outputURL(fileName: "anolis"))
+        // the folder of a run is removed when the run is done with
+        let folder = try XCTUnwrap(second?.workURL)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.path))
+        second = nil
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    /// What one PAUP* Tool hands to the next is a star, and a Criterion tool cannot be joined to
+    /// another: it gives its criterion (pink star) to a tool that searches for or evaluates
+    /// trees, and has no inlet for a criterion itself.
+    func testTwoCriterionToolsCannotBeJoined() throws {
+        let frame = NSRect(x: 0, y: 0, width: 50, height: 50)
+        let analysis = Analysis()
+        let data = ReadData(frameOnCanvas: frame, analysis: analysis)
+        let parsimony = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .assumptions)
+        let likelihood = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .assumptions)
+        let search = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .search)
+        let evaluate = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .evaluate)
+        let distances = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .distanceMatrix)
+        let joining = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .neighborJoining)
+        likelihood.options.criterion = PaupOptions.Criteria.likelihood.rawValue
+        analysis.tools = [data, parsimony, search, likelihood, evaluate, distances, joining]
+
+        // the three stars, each of its own color
+        XCTAssertEqual(Connector.mark(of: .paupDistances), "green star")
+        XCTAssertEqual(Connector.mark(of: .paupCriterion), "pink star")
+        XCTAssertEqual(Connector.mark(of: .paupSession), "vermilion star")
+        XCTAssertFalse(Connector.path(of: .star, in: CGRect(x: 0, y: 0, width: 5, height: 5)).isEmpty)
+
+        // a Criterion tool gives a criterion and takes none
+        XCTAssertEqual(parsimony.outlets.map { $0.type }, [.paupCriterion])
+        XCTAssertFalse(parsimony.inlets.contains { $0.type == .paupCriterion }, "no Criterion tool can be joined to it")
+        XCTAssertEqual(parsimony.inlets.map { $0.type }, [.alignedData, .paupDistances, .paupSession])
+        // only a tool that searches for or evaluates trees takes one
+        for tool in [search, evaluate] {
+            XCTAssertEqual(tool.inlets.map { $0.type }, [.paupCriterion, .paupSession, .treedata])
+            XCTAssertEqual(tool.outlets.map { $0.type }, [.treedata, .paupSession])
+        }
+        XCTAssertFalse(distances.inlets.contains { $0.type == .paupCriterion })
+        XCTAssertFalse(joining.inlets.contains { $0.type == .paupCriterion })
+        XCTAssertEqual(distances.outlets.map { $0.type }, [.paupDistances])
+
+        // parsimony, a search, then the same trees by likelihood: one session
+        analysis.arrows.append(Connection(to: parsimony, from: data, type: .alignedData, checked: false))
+        analysis.arrows.append(Connection(to: likelihood, from: data, type: .alignedData, checked: false))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: parsimony, type: .paupCriterion)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: likelihood, from: search, type: .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: evaluate, from: likelihood, type: .paupCriterion)))
+        XCTAssertTrue(evaluate.session.map { ObjectIdentifier($0) } == [parsimony, search, likelihood, evaluate].map { ObjectIdentifier($0) })
+        XCTAssertFalse(evaluate.goesOnFromTwoTools)
+        XCTAssertFalse(evaluate.unresolvedReasons.contains { $0.contains("star inlet") }, "\(evaluate.unresolvedReasons)")
+
+        // a tool goes on from one tool: not from a Criterion tool and a tool that left trees
+        let both = Connection(to: evaluate, from: search, type: .paupSession, checked: false)
+        analysis.arrows.append(both)
+        XCTAssertTrue(evaluate.goesOnFromTwoTools)
+        XCTAssertTrue(evaluate.unresolvedReasons.contains { $0.hasPrefix("Both its pink star inlet and its vermilion star inlet are joined") }, "\(evaluate.unresolvedReasons)")
+        analysis.arrows.removeAll { $0 === both }
+
+        // A document that was saved when one kind of arrow joined the tools: the arrow out of a
+        // Criterion tool becomes a pink star arrow, and one to another Criterion tool is taken out.
+        let older = Analysis()
+        let oldData = ReadData(frameOnCanvas: frame, analysis: older)
+        let first = Parsimony(frameOnCanvas: frame, analysis: older, task: .assumptions)
+        let second = Parsimony(frameOnCanvas: frame, analysis: older, task: .assumptions)
+        let oldSearch = Parsimony(frameOnCanvas: frame, analysis: older, task: .search)
+        older.tools = [oldData, first, second, oldSearch]
+        older.arrows.append(Connection(to: first, from: oldData, type: .alignedData, checked: false))
+        older.arrows.append(Connection(to: second, from: oldData, type: .alignedData, checked: false))
+        older.arrows.append(Connection(to: second, from: first, type: .paupSession, checked: false))
+        older.arrows.append(Connection(to: oldSearch, from: second, type: .paupSession, checked: false))
+        XCTAssertTrue(older.fitPaupArrowsToWhatTheyCarry())
+        XCTAssertFalse(older.arrows.contains { $0.from === first && $0.to === second })
+        XCTAssertTrue(older.arrows.contains { $0.type == .paupCriterion && $0.from === second && $0.to === oldSearch })
+        XCTAssertFalse(older.arrows.contains { $0.type == .paupSession })
+        XCTAssertEqual(oldSearch.unconnectedInlets.map { $0.type }, [.paupSession, .treedata])
+        XCTAssertFalse(older.fitPaupArrowsToWhatTheyCarry(), "nothing more to change")
     }
 
     /// An alignment and a distance matrix can be given to several tools: the tool that gives
@@ -2810,9 +2908,9 @@ class ReadTreeTests: XCTestCase {
         XCTAssertTrue(PaupOverviewViewController.criterionNote(for: criterion).hasSuffix("join an alignment to the green triangle inlet of this tool."))
     }
 
-    /// The inlets and outlets that are drawn on a tool do not come and go: one of each kind is
-    /// always drawn. One that has an arrow and can take no other is drawn faint.
-    func testOneConnectorOfEachKindIsAlwaysDrawn() throws {
+    /// An inlet or outlet that has its arrow is not drawn on the tool. Where another arrow of
+    /// its kind can be joined, a free one is drawn in its place.
+    func testAConnectorThatHasItsArrowIsNotDrawn() throws {
         let frame = NSRect(x: 0, y: 0, width: 50, height: 50)
         let analysis = Analysis()
         let data = ReadData(frameOnCanvas: frame, analysis: analysis)
@@ -2823,17 +2921,27 @@ class ReadTreeTests: XCTestCase {
         let kindsOfModel: [ConnectorType] = model.shownInlets.map { $0.type }
         XCTAssertEqual(kindsOfData, [.alignedData, .unalignedData])
         XCTAssertEqual(kindsOfModel, [.alignedData, .readnumbers, .treedata, .taxa])
-        // the blue triangle outlet is given to one tool: it is still drawn, and is taken
-        analysis.arrows.append(try XCTUnwrap(Connection(to: align, from: data, type: .unalignedData)))
-        XCTAssertEqual(data.shownOutlets.map { $0.type }, kindsOfData)
-        XCTAssertEqual(data.shownOutlets.map { $0.isConnected }, [false, true])
+        // the blue triangle outlet is given to one tool: it is no longer drawn
+        let unaligned = try XCTUnwrap(Connection(to: align, from: data, type: .unalignedData))
+        analysis.arrows.append(unaligned)
+        XCTAssertEqual(data.shownOutlets.map { $0.type }, [.alignedData])
+        XCTAssertEqual(align.shownInlets.map { $0.type }, [])
         XCTAssertEqual(data.unconnectedOutlets.map { $0.type }, [.alignedData])
-        // the green triangle outlet can be given to several: the one that is drawn is free
+        // the green triangle outlet can be given to several: a free one is drawn in its place
         analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: data, type: .alignedData)))
+        XCTAssertEqual(data.shownOutlets.map { $0.type }, [.alignedData])
+        XCTAssertEqual(data.shownOutlets.map { $0.isConnected }, [false])
+        XCTAssertEqual(model.shownInlets.map { $0.type }, kindsOfModel, "a Model Tool takes the alignments of several tools")
+        // and no connector that is drawn has an arrow
+        for tool in [data, align, model] as [Connectable] {
+            XCTAssertFalse((tool.shownInlets + tool.shownOutlets).contains { $0.isConnected }, tool.descriptiveName)
+        }
+        // when the arrow is removed, the outlet and the inlet are drawn again
+        analysis.arrows.removeAll { $0 === unaligned }
+        data.removeNeighbor(connectionType: .unalignedData, linkType: .outlet)
+        align.removeNeighbor(connectionType: .unalignedData, linkType: .inlet)
         XCTAssertEqual(data.shownOutlets.map { $0.type }, kindsOfData)
-        XCTAssertEqual(data.shownOutlets.map { $0.isConnected }, [false, true])
-        XCTAssertTrue(Connector.toolTip(type: .unalignedData, isOutlet: true, isTaken: true).contains("An arrow is joined to it"))
-        XCTAssertEqual(Connector.toolTip(type: .alignedData, isOutlet: true, isTaken: false), Connector.toolTip(type: .alignedData, isOutlet: true))
+        XCTAssertEqual(align.shownInlets.map { $0.type }, [.unalignedData])
     }
 
     /// A Model Tool and a Concatenate Tool take the alignments of several tools: they keep a
@@ -2859,10 +2967,10 @@ class ReadTreeTests: XCTestCase {
             tool.removeNeighbor(connectionType: .alignedData, linkType: .inlet)
             XCTAssertEqual(tool.inlets.filter { $0.type == .alignedData }.map { $0.isConnected }, [false], "one free inlet, and no more")
         }
-        // a tool that takes the alignments of one tool has one inlet for them: when it is taken it is drawn faint
+        // a tool that takes the alignments of one tool has one inlet for them: when it is taken it is not drawn
         analysis.arrows.append(try XCTUnwrap(Connection(to: filter, from: first, type: .alignedData)))
         XCTAssertEqual(filter.inlets.map { $0.isConnected }, [true])
-        XCTAssertEqual(filter.shownInlets.map { $0.isConnected }, [true])
+        XCTAssertEqual(filter.shownInlets.count, 0)
         // a Model Tool of a document from before, with its one inlet taken, has a free one when it is read
         let old = Model(frameOnCanvas: frame, analysis: analysis)
         old.addNeighbor(connectionType: .alignedData, linkType: .inlet)
@@ -2934,16 +3042,16 @@ class ReadTreeTests: XCTestCase {
         tool.chooseTask(.assumptions)
         XCTAssertEqual(told, 1)
         XCTAssertEqual(tool.inlets.map { $0.type }, [.alignedData, .paupDistances, .paupSession])
-        XCTAssertEqual(tool.outlets.map { $0.type }, [.paupSession])
+        XCTAssertEqual(tool.outlets.map { $0.type }, [.paupCriterion])
         XCTAssertEqual(PaupTaskIcon.caption(for: tool), "Criterion (parsimony)")
         // (while no arrow goes to or from it, the task can be changed)
         tool.chooseTask(.search)
-        XCTAssertEqual(tool.inlets.map { $0.type }, [.paupSession, .treedata])
+        XCTAssertEqual(tool.inlets.map { $0.type }, [.paupCriterion, .paupSession, .treedata])
         XCTAssertEqual(tool.outlets.map { $0.type }, [.treedata, .paupSession])
         XCTAssertEqual(PaupTaskIcon.caption(for: tool), "Heuristic", "no criterion until an Assumptions tool is before it")
         let read = try reread(tool)
         XCTAssertEqual(read.task, .search)
-        XCTAssertEqual(read.inlets.map { $0.type }, [.paupSession, .treedata])
+        XCTAssertEqual(read.inlets.map { $0.type }, [.paupCriterion, .paupSession, .treedata])
 
         let trees = TreeSet(frameOnCanvas: frame, analysis: analysis)
         analysis.tools.append(trees)
@@ -2965,7 +3073,7 @@ class ReadTreeTests: XCTestCase {
         analysis.tools = [data, assumptions, search]
         data.alignedDataMatrices = try data.readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
         analysis.arrows.append(try XCTUnwrap(Connection(to: assumptions, from: data, type: .alignedData)))
-        analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: assumptions, type: .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: assumptions, type: assumptions.task == .assumptions ? .paupCriterion : .paupSession)))
         assumptions.options.criterion = PaupOptions.Criteria.likelihood.rawValue
         assumptions.options.setLikelihood("NST", to: "6")
         // (the criterion the search tool was left with is of no account)
@@ -3016,9 +3124,9 @@ class ReadTreeTests: XCTestCase {
         data.alignedDataMatrices = try data.readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
         analysis.arrows.append(try XCTUnwrap(Connection(to: estimate, from: data, type: .alignedData)))
         analysis.arrows.append(try XCTUnwrap(Connection(to: fixed, from: data, type: .alignedData)))
-        let direct = try XCTUnwrap(Connection(to: fixed, from: estimate, type: .paupSession))
+        let direct = try XCTUnwrap(Connection(to: fixed, from: estimate, type: estimate.task == .assumptions ? .paupCriterion : .paupSession))
         analysis.arrows.append(direct)
-        analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: fixed, type: .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: fixed, type: fixed.task == .assumptions ? .paupCriterion : .paupSession)))
         for (tool, value) in [(estimate, "estimate"), (fixed, PaupLikelihoodSetting.previous)] {
             tool.options.criterion = PaupOptions.Criteria.likelihood.rawValue
             tool.options.setLikelihood("rates", to: "gamma")
@@ -3037,8 +3145,8 @@ class ReadTreeTests: XCTestCase {
         let score = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .evaluate)
         let given = ReadTree(frameOnCanvas: frame, analysis: analysis)
         analysis.tools += [score, given]
-        analysis.arrows.append(try XCTUnwrap(Connection(to: score, from: estimate, type: .paupSession)))
-        analysis.arrows.append(try XCTUnwrap(Connection(to: fixed, from: score, type: .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: score, from: estimate, type: estimate.task == .assumptions ? .paupCriterion : .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: fixed, from: score, type: score.task == .assumptions ? .paupCriterion : .paupSession)))
         analysis.arrows.append(try XCTUnwrap(Connection(to: score, from: given, type: .treedata)))
         XCTAssertTrue(search.session.elementsEqual([estimate, score, fixed, search]) { $0 === $1 })
         XCTAssertEqual(fixed.earlierEstimatingOptions.count, 1)
@@ -3063,7 +3171,7 @@ class ReadTreeTests: XCTestCase {
         analysis.tools = [data, tree, search, trees]
         data.alignedDataMatrices = try data.readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
         analysis.arrows.append(try XCTUnwrap(Connection(to: tree, from: data, type: .alignedData)))
-        analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: tree, type: .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: tree, type: tree.task == .assumptions ? .paupCriterion : .paupSession)))
         analysis.arrows.append(try XCTUnwrap(Connection(to: trees, from: search, type: .treedata)))
         tree.options.criterion = PaupOptions.Criteria.distance.rawValue
         tree.options.searchMethod = PaupOptions.SearchMethod.neighborJoining.rawValue
@@ -3094,7 +3202,7 @@ class ReadTreeTests: XCTestCase {
         // the connectors the arrows use are taken
         XCTAssertEqual(session[0].unconnectedInlets.map { $0.type }, [.paupSession])
         XCTAssertEqual(session[0].unconnectedOutlets.map { $0.type }, session[0].task == .distanceMatrix ? [.paupDistances] : [])
-        XCTAssertEqual(search.unconnectedInlets.map { $0.type }, [.treedata])
+        XCTAssertEqual(search.unconnectedInlets.map { $0.type }, [.paupSession, .treedata])
         XCTAssertEqual(search.unconnectedOutlets.map { $0.type }, [.paupSession])
         XCTAssertEqual(tree.unconnectedInlets.map { $0.type }, [.paupSession])
         XCTAssertEqual(tree.unconnectedOutlets.map { $0.type }, [.treedata])
@@ -3138,8 +3246,8 @@ class ReadTreeTests: XCTestCase {
         analysis.arrows.append(try XCTUnwrap(Connection(to: distances, from: data, type: .alignedData)))
         analysis.arrows.append(try XCTUnwrap(Connection(to: joining, from: distances, type: .paupDistances)))
         analysis.arrows.append(try XCTUnwrap(Connection(to: assumptions, from: distances, type: .paupDistances)))
-        analysis.arrows.append(try XCTUnwrap(Connection(to: assumptions, from: joining, type: .paupSession)))
-        analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: assumptions, type: .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: assumptions, from: joining, type: joining.task == .assumptions ? .paupCriterion : .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: assumptions, type: assumptions.task == .assumptions ? .paupCriterion : .paupSession)))
         XCTAssertTrue(search.session.elementsEqual([distances, joining, assumptions, search]) { $0 === $1 })
         XCTAssertEqual(Connector.getColor(type: .paupDistances), Connector.green)
         XCTAssertNotEqual(Connector.getColor(type: .paupSession), Connector.green)
@@ -3231,7 +3339,7 @@ class ReadTreeTests: XCTestCase {
         other.alignedDataMatrices = data.alignedDataMatrices
         let later = Parsimony(frameOnCanvas: frame, analysis: analysis, task: .assumptions)
         analysis.tools += [other, later]
-        analysis.arrows.append(try XCTUnwrap(Connection(to: later, from: search, type: .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: later, from: search, type: search.task == .assumptions ? .paupCriterion : .paupSession)))
         XCTAssertTrue(later.unresolvedReasons.contains { $0.hasPrefix("Its criterion works on an alignment, and none is joined to this tool.") }, "\(later.unresolvedReasons)")
         let mismatched = try XCTUnwrap(Connection(to: later, from: other, type: .alignedData))
         analysis.arrows.append(mismatched)
@@ -4350,7 +4458,8 @@ class ReadTreeTests: XCTestCase {
         XCTAssertEqual(ofAlone.shown.intersection(measure), [])
         XCTAssertTrue(ofAlone.shown.contains("dsObjective"))
         XCTAssertEqual(ofAlone.title, afterDistances.title)
-        XCTAssertTrue(Connector.toolTip(type: .paupSession, isOutlet: true).contains("the criterion and its settings"))
+        XCTAssertTrue(Connector.toolTip(type: .paupCriterion, isOutlet: true).contains("the criterion and its settings"))
+        XCTAssertTrue(Connector.toolTip(type: .paupSession, isOutlet: true).contains("the trees and the estimates PAUP* holds"))
     }
 
     /// The summary of the settings of a Criterion tool that comes after a Distance Matrix tool
@@ -4364,7 +4473,7 @@ class ReadTreeTests: XCTestCase {
         analysis.tools = [distances, criterion, search]
         criterion.options.criterion = PaupOptions.Criteria.distance.rawValue
         analysis.arrows.append(try XCTUnwrap(Connection(to: criterion, from: distances, type: .paupDistances)))
-        analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: criterion, type: .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: criterion, type: criterion.task == .assumptions ? .paupCriterion : .paupSession)))
         distances.options.dsDistance = PaupOptions.DSDistance.JC.rawValue
         XCTAssertEqual(criterion.distancePart, .tree)
 
@@ -4428,7 +4537,7 @@ class ReadTreeTests: XCTestCase {
         analysis.tools = [data, assumptions, search, trees]
         data.alignedDataMatrices = try data.readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
         analysis.arrows.append(try XCTUnwrap(Connection(to: assumptions, from: data, type: .alignedData)))
-        analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: assumptions, type: .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: assumptions, type: assumptions.task == .assumptions ? .paupCriterion : .paupSession)))
         analysis.arrows.append(try XCTUnwrap(Connection(to: trees, from: search, type: .treedata)))
         assumptions.alignedDataMatrices = data.alignedDataMatrices
         assumptions.options.criterion = PaupOptions.Criteria.likelihood.rawValue
@@ -4451,7 +4560,7 @@ class ReadTreeTests: XCTestCase {
         // the search was by likelihood, as the Assumptions tool set it
         XCTAssertTrue(search.paupOutput.contains("Heuristic search"), search.paupOutput)
         XCTAssertTrue(search.paupOutput.contains("likelihood"), search.paupOutput)
-        XCTAssertTrue(PaupOutput.results(in: search.paupOutput).contains { $0.hasPrefix("Score of best tree") || $0.hasPrefix("-ln L") }, search.paupOutput)
+        XCTAssertTrue(PaupOutput.results(in: search.paupOutput).contains { $0.hasPrefix("Score of best tree") || $0.hasPrefix("lnL") }, search.paupOutput)
         XCTAssertFalse([assumptions, search].contains { $0.showsWorking })
     }
 
@@ -4470,7 +4579,7 @@ class ReadTreeTests: XCTestCase {
         analysis.tools = [data, first, second, firstTrees, secondTrees]
         data.alignedDataMatrices = try data.readMatrixDataTask(try file("primates.nex", MCMCToolTests.alignment))
         analysis.arrows.append(try XCTUnwrap(Connection(to: first, from: data, type: .alignedData)))
-        analysis.arrows.append(try XCTUnwrap(Connection(to: second, from: first, type: .paupSession)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: second, from: first, type: first.task == .assumptions ? .paupCriterion : .paupSession)))
         analysis.arrows.append(try XCTUnwrap(Connection(to: firstTrees, from: first, type: .treedata)))
         analysis.arrows.append(try XCTUnwrap(Connection(to: secondTrees, from: second, type: .treedata)))
         first.alignedDataMatrices = data.alignedDataMatrices

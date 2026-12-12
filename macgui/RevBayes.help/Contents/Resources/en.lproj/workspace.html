@@ -17,8 +17,8 @@
 <h2>Setting up an analysis</h2>
 <p>To add a tool to the analysis, drag it from the rows at the bottom of the window onto the workspace. The tools are in four groups, in the order you use them in an analysis: <b>Data</b> (tools that read data and prepare it), <b>Model</b>, <b>Inference</b> (tools that do the analysis), and <b>Results</b> (tools that hold, summarize, and check what the analysis gives). A tool has inlets on its left side and outlets on its right side. They are drawn as small colored shapes: most are triangles, and some are squares, circles, or diamonds. Information comes into a tool through its inlets and goes out through its outlets. To connect two tools, drag from an outlet of the first tool to an inlet of the second tool. An arrow is drawn between them, and the second tool will then use what the first tool produces.</p>
 <p>You can only connect an outlet to an inlet of the same color and the same shape. For example, the Read Data Tool has a green triangle outlet (an alignment) and the Statistical Model Tool has a green triangle inlet, so the two can be connected. If you forget what an inlet or outlet is for, move the mouse over it and wait a moment; a short description will appear.</p>
-<p>An inlet or an outlet takes one arrow. When it has its arrow it is drawn faint, and you cannot drag another arrow to it or from it. To connect it to a different tool, remove the arrow first: click the arrow and press Delete.</p>
-<p>Some inlets and outlets take more than one arrow. A green triangle outlet (an alignment) and a green diamond outlet (a distance matrix) can be given to several tools. The green triangle inlet of the Statistical Model Tool and of the Concatenate Tool takes the alignments of several tools. These are always drawn in full color, however many arrows they have, and you can always drag another arrow.</p>
+<p>An inlet or an outlet takes one arrow. When it has its arrow it is no longer drawn on the tool. To connect the tool to a different tool, remove the arrow first: click the arrow and press Delete. The inlet or outlet is then drawn again.</p>
+<p>Some inlets and outlets take more than one arrow. A green triangle outlet (an alignment) and a green star outlet (a distance matrix) can be given to several tools. The green triangle inlet of the Statistical Model Tool and of the Concatenate Tool takes the alignments of several tools. These are always drawn in full color, however many arrows they have, and you can always drag another arrow.</p>
 <p>Every tool on the workspace has two small buttons. The button marked <b>i</b> opens the settings for the tool. (For the tools that read files, this is also how you choose the file.) The button with the magnifying glass shows you what the tool currently contains, such as the alignment or the trees. A warning triangle on a tool means that the tool is not ready to be run. Move the mouse over the triangle to find out why.</p>
 
 <a name="workspace-tutorials"></a>
@@ -29,14 +29,14 @@
 
 <h2>What the colors and shapes mean</h2>
 <p>The color of an inlet or outlet tells you what kind of information passes through it. Green is an alignment, blue is sequences that have not been aligned, vermilion is trees, sky blue is sampled values of the parameters, pink is a model, yellow is tables of numbers, and orange is taxa.</p>
-<p>The shape tells you what the information is for. A triangle is input for a tool. A square is something to be summarized. A circle is something to be checked for convergence. A diamond is distances.</p>
+<p>The shape tells you what the information is for. A triangle is input for a tool. A square is something to be summarized. A circle is something to be checked for convergence. A diamond is distances. A star is what one PAUP* tool hands to the next: a distance matrix (green), the criterion and its settings (pink), or the trees PAUP* holds (vermilion).</p>
 <p>The colors were chosen so that people who do not see every color can tell them apart. An arrow has the color of the outlet it comes from.</p>
 <dl>
 <dt><svg class="connector" width="14" height="14" viewBox="0 0 14 14"><polygon points="1,1 1,13 13,7" fill="#009E73" stroke="#555" stroke-width="0.7"/></svg>Green triangle</dt>
 <dd>Alignment (character matrix)</dd>
 <dt><svg class="connector" width="14" height="14" viewBox="0 0 14 14"><polygon points="1,1 1,13 13,7" fill="#0072B2" stroke="#555" stroke-width="0.7"/></svg>Blue triangle</dt>
 <dd>Unaligned sequences</dd>
-<dt><svg class="connector" width="14" height="14" viewBox="0 0 14 14"><polygon points="7,0.5 13.5,7 7,13.5 0.5,7" fill="#009E73" stroke="#555" stroke-width="0.7"/></svg>Green diamond</dt>
+<dt><svg class="connector" width="14" height="14" viewBox="0 0 14 14"><polygon points="7.0,0.5 8.6,4.8 13.2,5.0 9.6,7.8 10.8,12.3 7.0,9.7 3.2,12.3 4.4,7.8 0.8,5.0 5.4,4.8" fill="#009E73" stroke="#555" stroke-width="0.7"/></svg>Green star</dt>
 <dd>Distance matrix</dd>
 <dt><svg class="connector" width="14" height="14" viewBox="0 0 14 14"><polygon points="1,1 1,13 13,7" fill="#D55E00" stroke="#555" stroke-width="0.7"/></svg>Vermilion triangle</dt>
 <dd>Tree(s)</dd>
@@ -48,8 +48,10 @@
 <dd>Distance matrix of tree-to-tree distances</dd>
 <dt><svg class="connector" width="14" height="14" viewBox="0 0 14 14"><polygon points="1,1 1,13 13,7" fill="#CC79A7" stroke="#555" stroke-width="0.7"/></svg>Pink triangle</dt>
 <dd>Model</dd>
-<dt><svg class="connector" width="14" height="14" viewBox="0 0 14 14"><rect x="1.5" y="1.5" width="11" height="11" fill="#CC79A7" stroke="#555" stroke-width="0.7"/></svg>Pink square</dt>
+<dt><svg class="connector" width="14" height="14" viewBox="0 0 14 14"><polygon points="7.0,0.5 8.6,4.8 13.2,5.0 9.6,7.8 10.8,12.3 7.0,9.7 3.2,12.3 4.4,7.8 0.8,5.0 5.4,4.8" fill="#CC79A7" stroke="#555" stroke-width="0.7"/></svg>Pink star</dt>
 <dd>Criterion and settings</dd>
+<dt><svg class="connector" width="14" height="14" viewBox="0 0 14 14"><polygon points="7.0,0.5 8.6,4.8 13.2,5.0 9.6,7.8 10.8,12.3 7.0,9.7 3.2,12.3 4.4,7.8 0.8,5.0 5.4,4.8" fill="#D55E00" stroke="#555" stroke-width="0.7"/></svg>Vermilion star</dt>
+<dd>Trees held by PAUP*</dd>
 <dt><svg class="connector" width="14" height="14" viewBox="0 0 14 14"><polygon points="1,1 1,13 13,7" fill="#56B4E9" stroke="#555" stroke-width="0.7"/></svg>Sky blue triangle</dt>
 <dd>Set of parameter values</dd>
 <dt><svg class="connector" width="14" height="14" viewBox="0 0 14 14"><rect x="1.5" y="1.5" width="11" height="11" fill="#56B4E9" stroke="#555" stroke-width="0.7"/></svg>Sky blue square</dt>

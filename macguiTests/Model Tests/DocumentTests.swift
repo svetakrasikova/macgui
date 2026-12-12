@@ -413,18 +413,18 @@ class DocumentTests: XCTestCase {
         XCTAssertEqual(Set(kinds.map { Connector.describe(type: $0).carries }).count, kinds.count)
         XCTAssertEqual(Set(kinds.map { Connector.mark(of: $0) }).count, kinds.count)
         // no two kinds look the same: each has its own color and shape
-        let every: [ConnectorType] = kinds + [.paupDistances, .treeDistances, .paupSession, .modelParameter]
+        let every: [ConnectorType] = kinds + [.paupDistances, .treeDistances, .paupSession, .paupCriterion, .modelParameter]
         XCTAssertEqual(Set(every.map { Connector.mark(of: $0) }).count, every.count)
         // seven colors and black, which people who do not see every color can tell apart; the shape says the rest
         XCTAssertEqual(Set(every.map { Connector.describe(type: $0).color }), ["green", "blue", "vermilion", "pink", "sky blue", "yellow", "orange", "black"])
         XCTAssertEqual(Set(every.map { Connector.getColor(type: $0) }).count, 8)
         XCTAssertEqual(Connector.mark(of: .alignedData), "green triangle")
-        XCTAssertEqual(Connector.mark(of: .paupDistances), "green diamond")
+        XCTAssertEqual(Connector.mark(of: .paupDistances), "green star")
         XCTAssertEqual(Connector.mark(of: .orange), "vermilion square")
         XCTAssertEqual(Connector.mark(of: .diagnosis), "sky blue circle")
         XCTAssertEqual(Connector.toolTip(type: .taxa, isOutlet: false), "Inlet: taxa and their ages\nDrag an arrow here from an orange triangle outlet of another tool.")
         // the outline of each shape fills the place of the connector
-        for shape in [Connector.Shape.triangle, .square, .circle, .diamond] {
+        for shape in [Connector.Shape.triangle, .square, .circle, .diamond, .star] {
             let box = Connector.path(of: shape, in: CGRect(x: 0, y: 0, width: 10, height: 10)).boundingBoxOfPath
             XCTAssertGreaterThan(box.width, 8, shape.rawValue)
             XCTAssertGreaterThan(box.height, 8, shape.rawValue)
@@ -1025,6 +1025,32 @@ class DocumentTests: XCTestCase {
         XCTAssertNotNil(build.range(of: #"^Build [1-9]\d+ \([0-9a-f]{7,}\+?\)$"#, options: .regularExpression), build)
         XCTAssertTrue(text.hasSuffix(build + "\nRevBayes core " + version))
         XCTAssertNotNil(version.range(of: #"^\d+\.\d+\S* \(.+, .+, \d{4}-\d{2}-\d{2}\)$"#, options: .regularExpression), version)
+    }
+
+    /// A document that is opened from its file and only looked at is not edited: what its tools
+    /// do to bring themselves up to date (an MCMC Tool lists the moves of its model) is done
+    /// while it is read. It used to be done when the workspace was first shown, so that the
+    /// window said "Edited" at once, and closing it asked whether to save.
+    func testADocumentOpenedFromItsFileIsNotEdited() throws {
+        let tutorials = Tutorials.tutorials(in: Tutorials.folder)
+        for name in ["partition__mcmc_Partition_gene", "ctmc__mcmc_JC"] {
+            let tutorial = try XCTUnwrap(tutorials.first { $0.documentName == name })
+            let document = makeDocument()
+            NSDocumentController.shared.addDocument(document)
+            defer {
+                document.updateChangeCount(.changeCleared)
+                document.close()
+            }
+            try document.read(from: try Data(contentsOf: tutorial.file), ofType: "revgui")
+            XCTAssertFalse(document.isDocumentEdited, name)
+            // the workspace asks each tool whether it is ready, when it is shown
+            XCTAssertTrue(document.analysis.tools.contains { $0 is MCMC })
+            for tool in document.analysis.tools { _ = tool.unresolvedReasons }
+            document.makeWindowControllers()
+            document.showWindows()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+            XCTAssertFalse(document.isDocumentEdited, "\(name): showing it is not an edit")
+        }
     }
 
     // MARK: - The likelihood model of PAUP*

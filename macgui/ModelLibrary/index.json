@@ -111,8 +111,8 @@
     {
       "id": "GTR_Gamma_OneTree",
       "file": "GTR_Gamma_OneTree.Rev",
-      "version": 1,
-      "sha256": "a952d3d10b1e200b2fd0831c64f78f4e25768affe09d07153c76c5f6e20750ed"
+      "version": 2,
+      "sha256": "b54f0cf45b82af1c9f259665d6d78d5de22997b7feedad9f3b9bf6015160abaf"
     },
     {
       "id": "GTR_Inv",
@@ -177,8 +177,8 @@
     {
       "id": "Mkv_Gamma",
       "file": "Mkv_Gamma.Rev",
-      "version": 1,
-      "sha256": "93cc591225a1de11d4f4d8fdb7121e2568d86f79edf07549b8b593e0a5e43199"
+      "version": 2,
+      "sha256": "a8d6dafa4600d83949fb9333c7d749c8e42964f2e1c6bfb7e4fe78ad277b9a03"
     },
     {
       "id": "NonReversible",
@@ -195,8 +195,8 @@
     {
       "id": "Partition_ByCodon",
       "file": "Partition_ByCodon.Rev",
-      "version": 1,
-      "sha256": "a484af002a7a95420ceac2577dac84b46c8422ef275bd533d80740be876253a4"
+      "version": 2,
+      "sha256": "dd7adee9ea966217f35014e718c64da8fb83799089bca39c3aaa7c7b4ebbf393"
     },
     {
       "id": "Partition_ByGene",
@@ -207,8 +207,8 @@
     {
       "id": "Partition_Uniform",
       "file": "Partition_Uniform.Rev",
-      "version": 1,
-      "sha256": "caa63afe4171add22c07b9f275e547fd2be09f5b76cacce145294c0b86c175f7"
+      "version": 2,
+      "sha256": "0870b66369f117db9c47f3454e5cad334e9c04b7d145da8e1fb44bd670f6131c"
     },
     {
       "id": "RJ_NonReversible",

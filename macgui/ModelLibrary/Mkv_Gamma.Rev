@@ -3,7 +3,7 @@
 #@ description: The Mkv model with rates that vary among characters following a gamma distribution in four categories. Unrooted tree with exponential branch lengths. From the tutorial on discrete morphology and tree inference. Needs a matrix of morphological characters.
 #@ data: Standard
 #@ source: tutorials/morph_tree/scripts/mcmc_mkv_gamma.Rev
-#@ version: 1
+#@ version: 2
 
 # The script of the RevBayes tutorial, with the scripts it sources written into it. The files it
 # reads stand for the data and the tree connected to the Model Tool; what it says about monitors
@@ -72,9 +72,9 @@ moves.append( mvBranchLengthScale(phylogeny, weight=num_branches) )
 # matrix with two states.
 Q_morpho <- fnJC(2)
 
-# Set up Gamma-distributed rate variation, using a uniform prior between 0 and
-# 10^8, as recommended by Fabreti and Hoehna (2023)
-alpha_morpho ~ dnUniform( 0.0, 1E8 )
+# Set up Gamma-distributed rate variation, with an exponential prior on its shape.
+# (The tutorial has a uniform prior between 0 and 10^8.)
+alpha_morpho ~ dnExponential( 2.0 )
 alpha_morpho.setValue( 1.0 )
 rates_morpho := fnDiscretizeGamma( alpha_morpho, alpha_morpho, 4 )
 

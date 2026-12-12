@@ -116,15 +116,18 @@ class Parsimony: DataTool, ResolveStateOnExecution {
     }
 
     /// The inlets and outlets of a tool with a task. A tool has an inlet for what it works on:
-    /// an alignment (green) or a distance matrix (yellow). A Criterion tool has both: which of
-    /// them are joined says which criteria can be chosen. The pink square inlet is for a tool that
-    /// goes on from another, with the criterion and the trees PAUP* then holds.
+    /// an alignment (green triangle) or a distance matrix (green star). A Criterion tool has
+    /// both: which of them are joined says which criteria can be chosen. What one PAUP* Tool
+    /// hands to the next is a star. A Criterion tool gives its criterion (pink star) to a tool
+    /// that searches for or evaluates trees, and to nothing else: it has no inlet for a
+    /// criterion itself, so that two Criterion tools cannot be joined. A tool that works on
+    /// trees gives the trees PAUP* then holds (vermilion star) to the tool that goes on from it.
     static func connectorTypes(of tool: Parsimony) -> (inlets: [ConnectorType], outlets: [ConnectorType]) {
         switch tool.task {
         case .distanceMatrix?: return ([.alignedData, .paupSession], [.paupDistances])
-        case .assumptions?: return ([.alignedData, .paupDistances, .paupSession], [.paupSession])
+        case .assumptions?: return ([.alignedData, .paupDistances, .paupSession], [.paupCriterion])
         case .neighborJoining?: return ([.paupDistances, .paupSession], [.treedata, .paupSession])
-        case .search?, .evaluate?: return ([.paupSession, .treedata], [.treedata, .paupSession])
+        case .search?, .evaluate?: return ([.paupCriterion, .paupSession, .treedata], [.treedata, .paupSession])
         case nil: return (tool.inlets.map { $0.type }, tool.outlets.map { $0.type })
         }
     }
@@ -250,7 +253,7 @@ class Parsimony: DataTool, ResolveStateOnExecution {
             options.hsStartFromMemory = false
         }
         setTask(method == .neighborJoining ? .neighborJoining : method == .score ? .evaluate : .search)
-        if let joined = Connection(to: self, from: assumptions, type: .paupSession) { analysis.arrows.append(joined) }
+        if let joined = Connection(to: self, from: assumptions, type: assumptions.task == .assumptions ? .paupCriterion : .paupDistances) { analysis.arrows.append(joined) }
 
         // The distance criterion judges trees by the distances of a Distance Matrix tool: a tool
         // that used that criterion gets one before its Criterion tool, with its distance settings.
@@ -270,7 +273,7 @@ class Parsimony: DataTool, ResolveStateOnExecution {
             assumptions.unalignedDataMatrices = []
             distances.setTask(.distanceMatrix)
             assumptions.setTask(.assumptions)       // (its connectors, by the arrows it now has)
-            if let joined = Connection(to: assumptions, from: distances, type: .paupSession) { analysis.arrows.append(joined) }
+            if let joined = Connection(to: assumptions, from: distances, type: .paupDistances) { analysis.arrows.append(joined) }
         }
         return assumptions
     }
@@ -371,7 +374,7 @@ class Parsimony: DataTool, ResolveStateOnExecution {
 
     // MARK: - The session
 
-    // PAUP* Tools that are joined by green diamond arrows are run as one session of PAUP*: PAUP* is
+    // PAUP* Tools that are joined by star arrows are run as one session of PAUP*: PAUP* is
     // started once, reads the data once, and does what each tool asks in turn. What it holds
     // in memory after one tool (the trees, the estimates of the parameters) is there for the
     // next. A tool that is joined to no other is a session of one.
@@ -380,7 +383,7 @@ class Parsimony: DataTool, ResolveStateOnExecution {
     var sessionSource: Parsimony? {
         // (the tool it goes on from; or, for a tool that only takes a distance matrix, the
         // Distance Matrix tool: PAUP* has to have calculated the distances)
-        if let before = analysis.arrows.first(where: { $0.type == .paupSession && $0.to === self })?.from as? Parsimony { return before }
+        if let before = analysis.arrows.first(where: { $0.type.joinsPaupSession && $0.to === self })?.from as? Parsimony { return before }
         return distancesSource
     }
 
@@ -389,16 +392,23 @@ class Parsimony: DataTool, ResolveStateOnExecution {
         return analysis.tools.lazy.compactMap { $0 as? Parsimony }.first { $0 !== self && $0.sessionSource === self }
     }
 
+    /// Whether two tools are joined to this one as the tool it goes on from: a Criterion tool
+    /// (pink star) and a tool that left trees (vermilion star). PAUP* does the tools of a
+    /// session one after another, so a tool goes on from one tool.
+    var goesOnFromTwoTools: Bool {
+        return analysis.arrows.filter { $0.type.joinsPaupSession && $0.to === self }.count > 1
+    }
+
     /// Whether the tool is left out of its session: another tool already goes on from the
     /// tool before it. (PAUP* does the tools of a session one after another.)
     var isLeftOutOfSession: Bool {
         return !session.contains { $0 === self }
     }
 
-    /// Whether the tool is in its session only because it takes a distance matrix: no pink square
-    /// arrow says which tool it goes on from.
+    /// Whether the tool is in its session only because it takes a distance matrix: no pink or
+    /// vermilion star arrow says which tool it goes on from.
     var takesItsPlaceByItsDistancesOnly: Bool {
-        return distancesSource != nil && !analysis.arrows.contains { $0.type == .paupSession && $0.to === self }
+        return distancesSource != nil && !analysis.arrows.contains { $0.type.joinsPaupSession && $0.to === self }
     }
 
     /// Whether the tool goes on in the session of another: it is run when the first tool of
@@ -493,7 +503,7 @@ class Parsimony: DataTool, ResolveStateOnExecution {
         return distancesSource ?? earlierTools.last { $0.task == .distanceMatrix }
     }
 
-    /// Whether the tool works on a distance matrix and is given none: no green diamond arrow comes
+    /// Whether the tool works on a distance matrix and is given none: no green star arrow comes
     /// to it from a Distance Matrix tool.
     var lacksDistances: Bool {
         return takesDistances && distancesSource == nil
@@ -897,6 +907,19 @@ extension Analysis {
             arrow.type = .paupDistances
             changed = true
         }
+        // (a Criterion tool gives its criterion to a tool that searches for or evaluates trees.
+        // An arrow from a Criterion tool to any other tool, which did nothing useful, is taken out.)
+        for arrow in arrows where arrow.type == .paupSession && (arrow.from as? Parsimony)?.task == .assumptions {
+            arrow.type = .paupCriterion
+            changed = true
+        }
+        let before = arrows.count
+        arrows.removeAll { arrow in
+            guard arrow.type == .paupCriterion else { return false }
+            let task = (arrow.to as? Parsimony)?.task
+            return task != .search && task != .evaluate
+        }
+        if arrows.count != before { changed = true }
         // (the tools as they are joined now, before arrows are added)
         let sessions = paupTools.map { (tool: $0, earlier: $0.earlierTools) }
         var added: [Connection] = []

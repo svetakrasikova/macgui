@@ -235,7 +235,35 @@ enum PaupOutput {
             if let saved = trimmed.range(of: " saved to file") { found.append(String(trimmed[..<saved.lowerBound]) + " passed on") }
             else { found.append(trimmed.replacingOccurrences(of: #"\s{2,}"#, with: "  ", options: .regularExpression)) }
         }
-        return found
+        // PAUP* prints the log likelihood with its sign turned (-ln L, a positive number). It is
+        // shown here as it is: lnL, a negative number, as the RevBayes tools give it.
+        let byLikelihood = isByLikelihood(text)
+        return found.map { line in
+            if line.hasPrefix(negativeLogLikelihood) {
+                let rest = line.dropFirst(negativeLogLikelihood.count).split(separator: " ").map { negated(String($0)) }
+                return ([logLikelihood] + rest).joined(separator: "  ")
+            }
+            if byLikelihood, line.hasPrefix(bestScore), let equals = line.range(of: "= ") {
+                return "\(logLikelihood) of best tree(s) found = " + negated(String(line[equals.upperBound...]))
+            }
+            return line
+        }
+    }
+
+    /// What PAUP* calls the score of a tree by likelihood, and what it is called here.
+    static let negativeLogLikelihood = "-ln L"
+    static let logLikelihood = "lnL"
+    private static let bestScore = "Score of best tree(s) found"
+
+    /// Whether what PAUP* printed is of trees judged by likelihood.
+    static func isByLikelihood(_ text: String) -> Bool {
+        return text.contains(negativeLogLikelihood) || text.range(of: #"criterion\s*=\s*likelihood"#, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    /// A number PAUP* printed, with its sign turned. What is not a number is left as it is.
+    static func negated(_ value: String) -> String {
+        guard let number = Double(value), number != 0 else { return value }
+        return value.hasPrefix("-") ? String(value.dropFirst()) : "-" + value
     }
 }
 
@@ -288,7 +316,12 @@ struct PaupScores {
                 if have < trees.count { valuesByName[name]? += [String](repeating: "", count: trees.count - have) }
             }
         }
-        rows = order.map { ($0, valuesByName[$0] ?? []) }
+        // (the log likelihood as it is, and not with its sign turned as PAUP* prints it)
+        rows = order.map { name in
+            let values = valuesByName[name] ?? []
+            guard name.hasPrefix(PaupOutput.negativeLogLikelihood) else { return (name, values) }
+            return (PaupOutput.logLikelihood + name.dropFirst(PaupOutput.negativeLogLikelihood.count), values.map { PaupOutput.negated($0) })
+        }
     }
 
     /// The table as text, with tabs between its columns.
@@ -349,9 +382,21 @@ class RunPaup {
     var binaryControllers: [BinaryController] = []
     var group: DispatchGroup = DispatchGroup()
     
+    /// The folder of the files of this run: the data and the commands PAUP* reads, and what it
+    /// prints and saves. Each run has a folder of its own, so that a run does not empty or
+    /// write over the files of another that is going on at the same time (in another document,
+    /// or in another copy of the program). It is removed when the run is done with.
+    let workURL: URL
+
     init() {
-        FileManager.createExeDirForTool(ExecutableTool.paup.rawValue)
-        exeDirURL = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(ExecutableTool.paup.rawValue)
+        workURL = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("paup-runs").appendingPathComponent(UUID().uuidString)
+        // (the trees PAUP* saves are in a folder of their own: every file there is read as a result)
+        exeDirURL = workURL.appendingPathComponent(ExecutableTool.paup.rawValue)
+        try? FileManager.default.createDirectory(at: exeDirURL, withIntermediateDirectories: true)
+    }
+
+    deinit {
+        try? FileManager.default.removeItem(at: workURL)
     }
     
     
@@ -445,7 +490,7 @@ class RunPaup {
     private(set) var outputURLs: [URL] = []
 
     func outputURL(fileName: String) -> URL {
-        return URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("paup-output-\(fileName).txt")
+        return workURL.appendingPathComponent("paup-output-\(fileName).txt")
     }
 
     /// What PAUP* printed for each step of a session of `count` steps. (With a number of
@@ -515,7 +560,7 @@ class RunPaup {
     /// has cut it, its subsets as character sets and a character partition.
     @discardableResult
     func writeDataFile(of dataMatrix: DataMatrix) throws -> URL {
-        let dataFileURL = FileManager.createDataFileURL(dataFileName: dataMatrix.matrixName)
+        let dataFileURL = workURL.appendingPathComponent(dataMatrix.matrixName)
         try dataMatrix.writeNexusFile(dataFileURL: dataFileURL)
         if let sets = setsBlocks[dataMatrix.matrixName] {
             let written = try String(contentsOf: dataFileURL, encoding: .utf8)
@@ -536,12 +581,12 @@ class RunPaup {
     /// The file of the trees a step was given, for PAUP* to read. (Not among the files PAUP*
     /// saves its trees in: every file there is read as a result.)
     func givenTreesURL(ofStep step: Int, fileName: String) -> URL {
-        return URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("paup-given-\(step + 1)-\(fileName).tre")
+        return workURL.appendingPathComponent("paup-given-\(step + 1)-\(fileName).tre")
     }
 
     /// The file PAUP* saves the distances of a step in, for a matrix.
     func distancesURL(ofStep step: Int, fileName: String) -> URL {
-        return URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("paup-distances-\(step + 1)-\(fileName).txt")
+        return workURL.appendingPathComponent("paup-distances-\(step + 1)-\(fileName).txt")
     }
 
     /// The distances PAUP* saved for a step: a table for each matrix it was started on that
@@ -565,7 +610,7 @@ class RunPaup {
     func script(dataMatrix: DataMatrix, steps: [PaupStep]) -> String {
 
         let fileName: String = dataMatrix.matrixName.fileName()
-        let dataFileURL: URL  =  FileManager.createDataFileURL(dataFileName: dataMatrix.matrixName)
+        let dataFileURL: URL = workURL.appendingPathComponent(dataMatrix.matrixName)
 
         var commands: [String] = []
         // (whether PAUP* has been told to change the characters by a step matrix)
@@ -648,7 +693,7 @@ class RunPaup {
                 throw RunBinaryError.writeError
             }
         }
-        let exeFileURL: URL = FileManager.createExeScript(dataFileName: fileName)
+        let exeFileURL: URL = workURL.appendingPathComponent("execute_" + fileName)
         let scriptContents = script(dataMatrix: dataMatrix, steps: steps)
 
         let data = NSData(data: scriptContents.data(using:String.Encoding.utf8, allowLossyConversion:false)!)

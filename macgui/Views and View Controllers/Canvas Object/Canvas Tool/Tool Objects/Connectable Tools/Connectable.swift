@@ -74,14 +74,14 @@ class Connectable: ToolObject {
         }
     }
 
-    /// The connectors that are drawn on the tool, of a list of its inlets or outlets: one for
-    /// each kind, always. It is the free one if there is one, and can then be joined; if every
-    /// one of the kind has an arrow, it is one of those, drawn faint, and cannot be joined.
-    /// (So the connectors of a tool do not come and go as arrows are drawn and removed.)
+    /// The connectors that are drawn on the tool, of a list of its inlets or outlets: those
+    /// that can still be joined, one of each kind. An inlet or outlet that has its arrow is not
+    /// drawn. Where another arrow of the kind can be joined (an alignment given to several
+    /// tools, say), the tool has a free one of that kind, and that one is drawn.
     static func shown(of connectors: [Connector]) -> [Connector] {
         var shown: [Connector] = []
-        for connector in connectors where !shown.contains(where: { $0.type == connector.type }) {
-            shown.append(connectors.first { $0.type == connector.type && !$0.isConnected } ?? connector)
+        for connector in connectors where !connector.isConnected && !shown.contains(where: { $0.type == connector.type }) {
+            shown.append(connector)
         }
         return shown
     }
