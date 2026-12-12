@@ -14,9 +14,9 @@ class ConnectorItemArrow: ConnectorItem {
         didSet{
             guard isViewLoaded else { return }
             if let type = connector?.type {
-                let fillColor = Connector.getColor(type: type)
                 if let view = self.view as? ConnectorItemArrowView {
-                    view.drawArrow(color: fillColor)
+                    view.isTaken = connector?.isConnected == true
+                    view.drawArrow(type: type)
                 }
             }
         }

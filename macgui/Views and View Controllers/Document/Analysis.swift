@@ -102,7 +102,7 @@ class Analysis: NSObject, NSCoding, NSCopying {
         arrows = aDecoder.decodeObject(forKey: Key.arrows.rawValue) as! [Connection]
         // The arrows that carry trees to be checked were gray once, as those for parameters are.
         // One between a tool of trees and a tool that checks trees is given its own color. A
-        // gray arrow could also join a tool of trees to a tool that checks parameters (or the
+        // sky blue circle arrow could also join a tool of trees to a tool that checks parameters (or the
         // other way about), which checks nothing: such an arrow is removed.
         arrows.removeAll { arrow in
             guard arrow.type == .diagnosis else { return false }

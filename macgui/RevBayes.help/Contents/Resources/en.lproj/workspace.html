@@ -15,9 +15,10 @@
 <p class="lead">This is the main window of the program. It is where you set up an analysis. The large area that looks like graph paper is the workspace. The tools you can use are in the two rows along the bottom of the window, and the buttons for checking and running the analysis are in the bar along the top.</p>
 
 <h2>Setting up an analysis</h2>
-<p>To add a tool to the analysis, drag it from the rows at the bottom of the window onto the workspace. A tool has inlets on its left side and outlets on its right side. They are drawn as small colored arrowheads. Information comes into a tool through its inlets and goes out through its outlets. To connect two tools, drag from an outlet of the first tool to an inlet of the second tool. An arrow is drawn between them, and the second tool will then use what the first tool produces.</p>
-<p>You can only connect an outlet to an inlet of the same color. For example, the Read Data Tool has a green outlet (an alignment) and the Statistical Model Tool has a green inlet, so the two can be connected. If you forget what an inlet or outlet is for, move the mouse over it and wait a moment; a short description will appear.</p>
-<p>An outlet takes one arrow. A green outlet (an alignment) and a yellow outlet (a distance matrix) are the exceptions: when you use one, the tool gets another, so that you can give the same alignment or the same distances to more than one tool.</p>
+<p>To add a tool to the analysis, drag it from the rows at the bottom of the window onto the workspace. A tool has inlets on its left side and outlets on its right side. They are drawn as small colored shapes: most are triangles, and some are squares, circles, or diamonds. Information comes into a tool through its inlets and goes out through its outlets. To connect two tools, drag from an outlet of the first tool to an inlet of the second tool. An arrow is drawn between them, and the second tool will then use what the first tool produces.</p>
+<p>You can only connect an outlet to an inlet of the same color and the same shape. For example, the Read Data Tool has a green triangle outlet (an alignment) and the Statistical Model Tool has a green triangle inlet, so the two can be connected. If you forget what an inlet or outlet is for, move the mouse over it and wait a moment; a short description will appear.</p>
+<p>An inlet or an outlet takes one arrow. When it has its arrow it is drawn faint, and you cannot drag another arrow to it or from it. To connect it to a different tool, remove the arrow first: click the arrow and press Delete.</p>
+<p>Some inlets and outlets take more than one arrow. A green triangle outlet (an alignment) and a green diamond outlet (a distance matrix) can be given to several tools. The green triangle inlet of the Statistical Model Tool and of the Concatenate Tool takes the alignments of several tools. These are always drawn in full color, however many arrows they have, and you can always drag another arrow.</p>
 <p>Every tool on the workspace has two small buttons. The button marked <b>i</b> opens the settings for the tool. (For the tools that read files, this is also how you choose the file.) The button with the magnifying glass shows you what the tool currently contains, such as the alignment or the trees. A warning triangle on a tool means that the tool is not ready to be run. Move the mouse over the triangle to find out why.</p>
 
 <a name="workspace-tutorials"></a>
@@ -26,31 +27,39 @@
 <p>The analysis opens in a new window with its data, its model, and its settings in place, so you can press Run right away. It is a new document that has not been saved. You can change anything you like, and if you want to keep it, choose Save from the File menu and give it a name. (Remember that the tutorials in the program are never changed. Each time you open one, you get a fresh copy.)</p>
 <p>The names in the list are the names of the scripts in the RevBayes tutorials, which you can read at revbayes.github.io/tutorials.</p>
 
-<h2>What the colors mean</h2>
-<p>The color of an inlet or outlet tells you what kind of information passes through it:</p>
+<h2>What the colors and shapes mean</h2>
+<p>The color of an inlet or outlet tells you what kind of information passes through it. Green is an alignment, blue is sequences that have not been aligned, vermilion is trees, sky blue is sampled values of the parameters, pink is a model, yellow is tables of numbers, and orange is taxa.</p>
+<p>The shape tells you what the information is for. A triangle passes it on to a tool that uses it. A square passes it on to be summarized. A circle passes it on to be checked for convergence. A diamond is for distances that were made from it.</p>
+<p>The colors were chosen so that people who do not see every color can tell them apart. An arrow has the color of the outlet it comes from.</p>
 <dl>
-<dt>Green</dt>
+<dt><svg class="connector" width="14" height="14" viewBox="0 0 14 14"><polygon points="1,1 1,13 13,7" fill="#009E73" stroke="#555" stroke-width="0.7"/></svg>Green triangle</dt>
 <dd>An alignment.</dd>
-<dt>Blue</dt>
+<dt><svg class="connector" width="14" height="14" viewBox="0 0 14 14"><polygon points="1,1 1,13 13,7" fill="#0072B2" stroke="#555" stroke-width="0.7"/></svg>Blue triangle</dt>
 <dd>Sequences that have not been aligned.</dd>
-<dt>Red</dt>
+<dt><svg class="connector" width="14" height="14" viewBox="0 0 14 14"><polygon points="7,0.5 13.5,7 7,13.5 0.5,7" fill="#009E73" stroke="#555" stroke-width="0.7"/></svg>Green diamond</dt>
+<dd>A distance matrix that PAUP* makes of an alignment.</dd>
+<dt><svg class="connector" width="14" height="14" viewBox="0 0 14 14"><polygon points="1,1 1,13 13,7" fill="#D55E00" stroke="#555" stroke-width="0.7"/></svg>Vermilion triangle</dt>
 <dd>Trees.</dd>
-<dt>Purple</dt>
-<dd>A model.</dd>
-<dt>Magenta</dt>
-<dd>Sampled values of the parameters.</dd>
-<dt>Orange</dt>
+<dt><svg class="connector" width="14" height="14" viewBox="0 0 14 14"><rect x="1.5" y="1.5" width="11" height="11" fill="#D55E00" stroke="#555" stroke-width="0.7"/></svg>Vermilion square</dt>
 <dd>Sampled trees that are to be summarized.</dd>
-<dt>Brown</dt>
-<dd>Sampled values of the parameters that are to be summarized.</dd>
-<dt>Cyan</dt>
-<dd>Tables of numbers, and the other files read by the Read Numbers Tool.</dd>
-<dt>Teal</dt>
-<dd>Taxa and their ages.</dd>
-<dt>Gray</dt>
-<dd>Sampled values of the parameters that are to be checked for convergence.</dd>
-<dt>Maroon</dt>
+<dt><svg class="connector" width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="6" fill="#D55E00" stroke="#555" stroke-width="0.7"/></svg>Vermilion circle</dt>
 <dd>Sampled trees that are to be checked for convergence.</dd>
+<dt><svg class="connector" width="14" height="14" viewBox="0 0 14 14"><polygon points="7,0.5 13.5,7 7,13.5 0.5,7" fill="#D55E00" stroke="#555" stroke-width="0.7"/></svg>Vermilion diamond</dt>
+<dd>The distances between trees.</dd>
+<dt><svg class="connector" width="14" height="14" viewBox="0 0 14 14"><polygon points="1,1 1,13 13,7" fill="#CC79A7" stroke="#555" stroke-width="0.7"/></svg>Pink triangle</dt>
+<dd>A model.</dd>
+<dt><svg class="connector" width="14" height="14" viewBox="0 0 14 14"><rect x="1.5" y="1.5" width="11" height="11" fill="#CC79A7" stroke="#555" stroke-width="0.7"/></svg>Pink square</dt>
+<dd>The criterion and its settings, from one PAUP* tool to the next.</dd>
+<dt><svg class="connector" width="14" height="14" viewBox="0 0 14 14"><polygon points="1,1 1,13 13,7" fill="#56B4E9" stroke="#555" stroke-width="0.7"/></svg>Sky blue triangle</dt>
+<dd>Sampled values of the parameters.</dd>
+<dt><svg class="connector" width="14" height="14" viewBox="0 0 14 14"><rect x="1.5" y="1.5" width="11" height="11" fill="#56B4E9" stroke="#555" stroke-width="0.7"/></svg>Sky blue square</dt>
+<dd>Sampled values of the parameters that are to be summarized.</dd>
+<dt><svg class="connector" width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="6" fill="#56B4E9" stroke="#555" stroke-width="0.7"/></svg>Sky blue circle</dt>
+<dd>Sampled values of the parameters that are to be checked for convergence.</dd>
+<dt><svg class="connector" width="14" height="14" viewBox="0 0 14 14"><polygon points="1,1 1,13 13,7" fill="#F0E442" stroke="#555" stroke-width="0.7"/></svg>Yellow triangle</dt>
+<dd>Tables of numbers, and the other files read by the Read Numbers Tool.</dd>
+<dt><svg class="connector" width="14" height="14" viewBox="0 0 14 14"><polygon points="1,1 1,13 13,7" fill="#E69F00" stroke="#555" stroke-width="0.7"/></svg>Orange triangle</dt>
+<dd>Taxa and their ages.</dd>
 </dl>
 
 <h2>Selecting, moving, and deleting</h2>
@@ -74,7 +83,7 @@
 <dt>Home</dt>
 <dd>Scrolls the workspace so that the tools of the analysis are in the middle of the window. Use it when you have scrolled away from your analysis and want to get back. You can also choose Home from the View menu. The button cannot be pressed when there are no tools on the workspace.</dd>
 <dt>Zoom</dt>
-<dd>Makes the workspace look larger or smaller. This only changes how the workspace is displayed.</dd>
+<dd>Makes the workspace look larger or smaller, from 25% to 500%. This only changes how the workspace is displayed. You can also choose Zoom In (Command-plus), Zoom Out (Command-minus), or Actual Size (Command-0) from the View menu. Each goes to the next size of the list. The same three commands change the size of the canvas of a Statistical Model Tool window when that window is in front.</dd>
 </dl>
 
 <p>The button at the left of the two rows of tools opens the notebook, where you can write notes about the analysis. The notes are saved with the document.</p>

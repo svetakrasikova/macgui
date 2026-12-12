@@ -117,7 +117,7 @@ class Parsimony: DataTool, ResolveStateOnExecution {
 
     /// The inlets and outlets of a tool with a task. A tool has an inlet for what it works on:
     /// an alignment (green) or a distance matrix (yellow). A Criterion tool has both: which of
-    /// them are joined says which criteria can be chosen. The indigo inlet is for a tool that
+    /// them are joined says which criteria can be chosen. The pink square inlet is for a tool that
     /// goes on from another, with the criterion and the trees PAUP* then holds.
     static func connectorTypes(of tool: Parsimony) -> (inlets: [ConnectorType], outlets: [ConnectorType]) {
         switch tool.task {
@@ -335,7 +335,7 @@ class Parsimony: DataTool, ResolveStateOnExecution {
 
     // MARK: - Trees the tool is given
 
-    /// The tools that give this one trees, through its red inlet: a Read Tree tool, a Tree
+    /// The tools that give this one trees, through its vermilion triangle inlet: a Read Tree tool, a Tree
     /// Set, a tool that sums up a Tree Set, or a PAUP* Tool of another session.
     var treeSources: [Connectable] {
         // (a tool that sums up a Tree Set holds no trees of its own, and is not a DataTool)
@@ -371,7 +371,7 @@ class Parsimony: DataTool, ResolveStateOnExecution {
 
     // MARK: - The session
 
-    // PAUP* Tools that are joined by yellow arrows are run as one session of PAUP*: PAUP* is
+    // PAUP* Tools that are joined by green diamond arrows are run as one session of PAUP*: PAUP* is
     // started once, reads the data once, and does what each tool asks in turn. What it holds
     // in memory after one tool (the trees, the estimates of the parameters) is there for the
     // next. A tool that is joined to no other is a session of one.
@@ -395,7 +395,7 @@ class Parsimony: DataTool, ResolveStateOnExecution {
         return !session.contains { $0 === self }
     }
 
-    /// Whether the tool is in its session only because it takes a distance matrix: no indigo
+    /// Whether the tool is in its session only because it takes a distance matrix: no pink square
     /// arrow says which tool it goes on from.
     var takesItsPlaceByItsDistancesOnly: Bool {
         return distancesSource != nil && !analysis.arrows.contains { $0.type == .paupSession && $0.to === self }
@@ -493,7 +493,7 @@ class Parsimony: DataTool, ResolveStateOnExecution {
         return distancesSource ?? earlierTools.last { $0.task == .distanceMatrix }
     }
 
-    /// Whether the tool works on a distance matrix and is given none: no yellow arrow comes
+    /// Whether the tool works on a distance matrix and is given none: no green diamond arrow comes
     /// to it from a Distance Matrix tool.
     var lacksDistances: Bool {
         return takesDistances && distancesSource == nil

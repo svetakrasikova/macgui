@@ -26,3 +26,6 @@ ul.pages li { padding: 6px 0; border-bottom: 1px solid #e5e5ea; }
 table { border-collapse: collapse; margin: 10px 0 14px; }
 th, td { text-align: left; padding: 3px 18px 3px 0; border-bottom: 1px solid #d2d2d7; }
 th { font-weight: 600; }
+img.tool { width: 28px; height: 28px; vertical-align: middle; margin-right: 10px; }
+h1.tool img.tool { width: 64px; height: 64px; margin-right: 14px; }
+svg.connector { vertical-align: -2px; margin-right: 8px; }

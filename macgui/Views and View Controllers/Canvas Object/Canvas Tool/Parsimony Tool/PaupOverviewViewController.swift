@@ -131,10 +131,10 @@ class PaupOverviewViewController: NSViewController {
         if task == .neighborJoining {
             return tool.distancesSource != nil
                 ? "The tree is made from the distance matrix of the Distance Matrix tool joined to this one."
-                : "No distance matrix is joined to this tool. Join the yellow outlet of a Distance Matrix tool to the yellow inlet of this tool."
+                : "No distance matrix is joined to this tool. Join the green diamond outlet of a Distance Matrix tool to the green diamond inlet of this tool."
         }
         guard let criterion = tool.criterion else {
-            return "No Criterion tool is before this one. Join the indigo outlet of one to the indigo inlet of this tool."
+            return "No Criterion tool is before this one. Join the pink square outlet of one to the pink square inlet of this tool."
         }
         return "Criterion: \(PaupOptions.getCriteria()[min(max(criterion, 0), 2)]), as the Criterion tool before this one sets it."
     }
@@ -268,14 +268,14 @@ class PaupOverviewViewController: NSViewController {
     /// What is said under the menu of the criteria when some cannot be chosen.
     static func criterionNote(for tool: Parsimony) -> String {
         if tool.distancesSource != nil && !tool.hasDistancesToWorkOn {
-            return "No alignment is joined to the Distance Matrix tool, so it has no distances to give. To choose the distance criterion, join the green outlet of a tool that has an alignment to the green inlet of the Distance Matrix tool."
-                + (tool.alignmentSource != nil ? "" : " To choose parsimony or likelihood, join an alignment to the green inlet of this tool.")
+            return "No alignment is joined to the Distance Matrix tool, so it has no distances to give. To choose the distance criterion, join the green triangle outlet of a tool that has an alignment to the green triangle inlet of the Distance Matrix tool."
+                + (tool.alignmentSource != nil ? "" : " To choose parsimony or likelihood, join an alignment to the green triangle inlet of this tool.")
         }
         switch (tool.alignmentSource != nil, tool.distancesSource != nil) {
         case (true, true): return ""
-        case (true, false): return "An alignment is joined to the tool, and no distance matrix. To choose the distance criterion, join the yellow outlet of a Distance Matrix tool to the yellow inlet of this tool."
-        case (false, true): return "A distance matrix is joined to the tool, and no alignment. To choose parsimony or likelihood, join the green outlet of a tool that has an alignment to the green inlet of this tool."
-        case (false, false): return "Nothing is joined to the tool. Join an alignment to its green inlet to choose parsimony or likelihood, and a distance matrix to its yellow inlet to choose distance."
+        case (true, false): return "An alignment is joined to the tool, and no distance matrix. To choose the distance criterion, join the green diamond outlet of a Distance Matrix tool to the green diamond inlet of this tool."
+        case (false, true): return "A distance matrix is joined to the tool, and no alignment. To choose parsimony or likelihood, join the green triangle outlet of a tool that has an alignment to the green triangle inlet of this tool."
+        case (false, false): return "Nothing is joined to the tool. Join an alignment to its green triangle inlet to choose parsimony or likelihood, and a distance matrix to its green diamond inlet to choose distance."
         }
     }
 
@@ -506,7 +506,7 @@ class PaupDataViewController: NSViewController {
         // the distance criterion works on distances: its data are the distance matrix, not the alignment
         if tool.task == .assumptions && tool.options.criterion == PaupOptions.Criteria.distance.rawValue {
             guard tool.distanceMatrixTool != nil else {
-                return "The distance criterion judges trees by a distance matrix, and no distance matrix is joined to this tool. Join the yellow outlet of a Distance Matrix tool to the yellow inlet of this tool."
+                return "The distance criterion judges trees by a distance matrix, and no distance matrix is joined to this tool. Join the green diamond outlet of a Distance Matrix tool to the green diamond inlet of this tool."
             }
             return "The score for each tree is calculated from the distance matrix contained in the upstream Distance Matrix Tool."
         }

@@ -700,9 +700,9 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
     // MARK: - Canvas Tool View Delegate
     
     func getConnectorItemArrowView(_ sender: NSDraggingInfo) -> ConnectorItemArrowView? {
-        if let connectionDragController = sender.draggingSource as? ConnectionDragController, let source = connectionDragController.sourceEndpoint as? ConnectorItemView, let color = source.connectionColor {
+        if let connectionDragController = sender.draggingSource as? ConnectionDragController, let source = connectionDragController.sourceEndpoint as? ConnectorItemView, let kind = source.connectorType {
             for item in self.inlets.visibleItems() as! [ConnectorItemArrow] {
-                if let itemView = item.view as? ConnectorItemArrowView, itemView.connectionColor == color {
+                if let itemView = item.view as? ConnectorItemArrowView, itemView.connectorType == kind, item.connector?.isConnected != true {
                     return itemView
                 }
             }
@@ -930,10 +930,10 @@ extension CanvasToolViewController: NSCollectionViewDataSource {
         NSAnimationContext.current.duration = 0
         guard let connectable = tool as? Connectable else {return 0}
         if collectionView == self.inlets {
-            let count = connectable.unconnectedInlets.count
+            let count = connectable.shownInlets.count
             return count
         } else {
-            let count = connectable.unconnectedOutlets.count
+            let count = connectable.shownOutlets.count
             return count
         }
     }
@@ -942,13 +942,13 @@ extension CanvasToolViewController: NSCollectionViewDataSource {
         let item = collectionView.makeItem(withIdentifier: NSUserInterfaceItemIdentifier("ConnectorItemArrow"), for: indexPath) as! ConnectorItemArrow
         item.parentTool = self.tool as? Connectable
         if collectionView == self.inlets {
-            item.connector = (self.tool as! Connectable).unconnectedInlets[indexPath.item]
+            item.connector = (self.tool as! Connectable).shownInlets[indexPath.item]
         } else {
-            item.connector = (self.tool as! Connectable).unconnectedOutlets[indexPath.item]
+            item.connector = (self.tool as! Connectable).shownOutlets[indexPath.item]
         }
         // what it is, when the mouse rests on it
-        if let type = item.connector?.type {
-            item.view.toolTip = Connector.toolTip(type: type, isOutlet: collectionView != self.inlets)
+        if let connector = item.connector {
+            item.view.toolTip = Connector.toolTip(type: connector.type, isOutlet: collectionView != self.inlets, isTaken: connector.isConnected)
         }
         return item
     }

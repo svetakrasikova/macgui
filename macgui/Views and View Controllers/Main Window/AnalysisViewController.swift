@@ -130,7 +130,7 @@ class AnalysisViewController: NSViewController {
         // the first item is what the button reads; the sizes follow. (Made as
         // menu items, because a pop-up button will not hold a title twice.)
         let sizes = NSMenu()
-        for title in ["100%", "25%", "50%", "75%", "100%", "125%", "150%", "200%", "300%", "400%"] {
+        for title in ["100%"] + GenericCanvasViewController.sizes.map({ "\($0)%" }) {
             sizes.addItem(NSMenuItem(title: title, action: nil, keyEquivalent: ""))
         }
         zoom.menu = sizes

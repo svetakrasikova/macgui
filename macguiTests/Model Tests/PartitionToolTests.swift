@@ -78,7 +78,7 @@ class PartitionToolTests: XCTestCase {
         return analysis
     }
 
-    /// Draw a green arrow from one tool to another, as the window does.
+    /// Draw a green triangle arrow from one tool to another, as the window does.
     func connect(_ from: DataTool, to: DataTool) throws {
         let analysis = from.analysis
         if !analysis.tools.contains(where: { $0 === to }) { analysis.tools.append(to) }

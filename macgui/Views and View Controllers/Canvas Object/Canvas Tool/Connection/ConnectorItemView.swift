@@ -13,6 +13,8 @@ class ConnectorItemView: CanvasObjectView {
     let shapeLayer = CAShapeLayer()
     
     var connectionColor: NSColor?
+    /// The kind of the connector. An arrow joins two of the same kind (two kinds can have the same color).
+    var connectorType: ConnectorType?
 
     weak var concreteDelegate: ConnectorItemViewDelegate? = nil
     override var delegate: CanvasObjectViewController?  {
@@ -34,7 +36,8 @@ class ConnectorItemView: CanvasObjectView {
     public override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         guard (sender.draggingSource as? ConnectionDragController)?.sourceEndpoint != nil else { return [] }
         guard let source = (sender.draggingSource as? ConnectionDragController)?.sourceEndpoint as? ConnectorItemView else { return [] }
-        guard source.connectionColor == self.connectionColor else { return [] }
+        guard source.connectorType != nil, source.connectorType == self.connectorType else { return [] }
+        guard (self.concreteDelegate?.getConnector() as? Connector)?.isConnected != true else { return [] }
         guard (source.concreteDelegate?.isOutlet())!  else { return [] }
         guard !(self.concreteDelegate?.isOutlet())!  else { return [] }
         return super.draggingEntered(sender)

@@ -53,6 +53,8 @@ class GenericCanvasViewController: NSViewController, NSWindowDelegate {
         canvasView.delegate = self
         
         scrollView.magnification = 1.5
+        // (up to the largest size of the list)
+        scrollView.maxMagnification = max(scrollView.maxMagnification, CGFloat(GenericCanvasViewController.sizes.last ?? 400) * GenericCanvasViewController.magnificationOfOnePercent)
         
         NotificationCenter.default.addObserver(self,
                                                selector: #selector(didChangeMagnification(_ :)),
@@ -452,40 +454,58 @@ class GenericCanvasViewController: NSViewController, NSWindowDelegate {
     
     // MARK: -- Magnification
     
+    /// The sizes the canvas can be shown at, in percent, as the size button lists them. (At the
+    /// largest the pictures of the tools can be looked at closely.)
+    static let sizes = [25, 50, 75, 100, 125, 150, 200, 300, 400, 500]
+
+    /// The magnification of the scroll view at a size of one percent. (The canvas is drawn at
+    /// one and a half times its measure when it is at 100%.)
+    static let magnificationOfOnePercent: CGFloat = 0.015
+
+    /// The size the canvas is shown at, in percent.
+    var size: Int {
+        return Int((scrollView.magnification / GenericCanvasViewController.magnificationOfOnePercent).rounded())
+    }
+
+    /// Show the canvas at a size, in percent. What is in the middle of the view stays there.
+    /// The size buttons of the windows are told.
+    func setSize(_ percent: Int) {
+        let sizes = GenericCanvasViewController.sizes
+        let percent = min(max(percent, sizes[0]), sizes[sizes.count - 1])
+        // (what is seen of the canvas, in the measure of the canvas)
+        let seen = scrollView.documentVisibleRect
+        scrollView.magnification = CGFloat(percent) * GenericCanvasViewController.magnificationOfOnePercent
+        show(middle: NSPoint(x: seen.midX, y: seen.midY))
+        didChangeMagnification(Notification(name: .didChangeMagnification))
+    }
+
+    /// The next size of the list above the one the canvas is at, and the next below, if there is one.
+    /// (A pinch can leave the canvas between two sizes of the list.)
+    var nextSizeUp: Int? { return GenericCanvasViewController.sizes.first { $0 > size } }
+    var nextSizeDown: Int? { return GenericCanvasViewController.sizes.last { $0 < size } }
+
+    /// A size was chosen from a size button: its first item is the title, and the sizes follow.
     @IBAction func magnify(_ sender: NSPopUpButton) {
-           switch sender.indexOfSelectedItem {
-           case 1:
-               scrollView.magnification = 0.375
-               sender.setTitle("25%")
-           case 2:
-               scrollView.magnification = 0.75
-               sender.setTitle("50%")
-           case 3:
-               scrollView.magnification = 1.125
-               sender.setTitle("75%")
-           case 4:
-               scrollView.magnification = 1.5
-               sender.setTitle("100%")
-           case 5:
-               scrollView.magnification = 1.875
-               sender.setTitle("125%")
-           case 6:
-               scrollView.magnification = 2.25
-               sender.setTitle("150%")
-           case 7:
-               scrollView.magnification = 3.0
-               sender.setTitle("200%")
-           case 8:
-               scrollView.magnification = 4.5
-               sender.setTitle("300%")
-           case 9:
-               scrollView.magnification = 6.0
-               sender.setTitle("400%")
-           default:
-               print("Switch case error!")
-           }
-       }
-    
+        let index = sender.indexOfSelectedItem
+        guard index >= 1, index <= GenericCanvasViewController.sizes.count else { return }
+        setSize(GenericCanvasViewController.sizes[index - 1])
+        sender.setTitle("\(size)%")
+    }
+
+    /// Zoom In, Zoom Out and Actual Size of the View menu.
+    @IBAction func zoomIn(_ sender: Any?) { if let larger = nextSizeUp { setSize(larger) } }
+    @IBAction func zoomOut(_ sender: Any?) { if let smaller = nextSizeDown { setSize(smaller) } }
+    @IBAction func actualSize(_ sender: Any?) { setSize(100) }
+
+    /// Whether one of those three can be done now.
+    func canZoom(_ action: Selector?) -> Bool {
+        switch action {
+        case #selector(zoomIn(_:)): return nextSizeUp != nil
+        case #selector(zoomOut(_:)): return nextSizeDown != nil
+        default: return size != 100
+        }
+    }
+
     @objc func didChangeMagnification(_ notification: Notification){
               NotificationCenter.default.post(name: .didChangeMagnification,
                                               object: self,
@@ -546,10 +566,18 @@ extension GenericCanvasViewController: GenericCanvasViewDelegate {
     /// The size it is shown at stays as it is. Returns false if there is nothing on the canvas.
     @discardableResult
     func goHome() -> Bool {
-        guard isViewLoaded, let scrollView = scrollView, let canvasView = canvasView, let box = graphFrame else { return false }
+        guard isViewLoaded, scrollView != nil, canvasView != nil, let box = graphFrame else { return false }
+        show(middle: NSPoint(x: box.midX, y: box.midY))
+        return true
+    }
+
+    /// Scroll the canvas so that a point of it is in the middle of what the window shows (or
+    /// as near to the middle as the edges of the canvas allow).
+    func show(middle: NSPoint) {
+        guard isViewLoaded, let scrollView = scrollView, let canvasView = canvasView else { return }
         let visible = scrollView.contentView.bounds.size
         let largest = canvasView.largestSize
-        var origin = NSPoint(x: (box.midX - visible.width / 2).rounded(), y: (box.midY - visible.height / 2).rounded())
+        var origin = NSPoint(x: (middle.x - visible.width / 2).rounded(), y: (middle.y - visible.height / 2).rounded())
         origin.x = max(min(origin.x, largest.width - visible.width), 0)
         origin.y = max(min(origin.y, largest.height - visible.height), 0)
         showsFirstPlace = false
@@ -561,7 +589,6 @@ extension GenericCanvasViewController: GenericCanvasViewDelegate {
         scrollView.reflectScrolledClipView(scrollView.contentView)
         isFittingCanvas = false
         scrolledTo = origin
-        return true
     }
 
     // MARK: - What is on the canvas changes

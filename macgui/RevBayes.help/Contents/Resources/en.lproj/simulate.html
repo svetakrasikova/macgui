@@ -11,10 +11,10 @@
 <body>
 <a name="simulate"></a>
 <div class="nav"><a href="index.html">RevBayes Help</a> &rsaquo; Simulate Tool</div>
-<h1>Simulate Tool</h1>
+<h1 class="tool"><img class="tool" src="images/simulate.png" alt="">Simulate Tool</h1>
 <p class="lead">This tool simulates data under a model. First, values for the parameters of the model are drawn from their prior distributions. Then the data are simulated using those values.</p>
-<p>The alignment a variable is clamped to in the model is not used as data: new data are simulated in its place, with the same taxa and the same number of sites. If you clamped a tree or a parameter to a value, it keeps that value, and the data are simulated using it. A value that is clamped is not among the values passed on through the magenta outlet.</p>
-<p>Connect the purple outlet of a Statistical Model Tool to the purple inlet of this tool. The results are passed on through three outlets: the simulated alignment (green), the tree that was used (red), and the values of the parameters that were drawn (magenta). Press the <b>i</b> button on the tool to open its settings.</p>
+<p>The alignment a variable is clamped to in the model is not used as data: new data are simulated in its place, with the same taxa and the same number of sites. If you clamped a tree or a parameter to a value, it keeps that value, and the data are simulated using it. A value that is clamped is not among the values passed on through the sky blue triangle outlet.</p>
+<p>Connect the pink triangle outlet of a Statistical Model Tool to the pink triangle inlet of this tool. The results are passed on through three outlets: the simulated alignment (green triangle), the tree that was used (vermilion triangle), and the values of the parameters that were drawn (sky blue triangle). Press the <b>i</b> button on the tool to open its settings.</p>
 <p>A model normally gets the taxa and the number of sites from the alignment it is connected to. If you want to simulate under a model that is not connected to any data, use 'Taxa and Sites of the Model' in the settings to say how many taxa and how many sites to simulate.</p>
 </body>
 </html>

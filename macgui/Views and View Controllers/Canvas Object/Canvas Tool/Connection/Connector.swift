@@ -39,56 +39,105 @@ class Connector: NSObject, NSCoding {
         return connectors
     }
 
-    /// What goes through a connector of a type, in a few words, and the name of its color.
-    static func describe(type: ConnectorType) -> (carries: String, color: String) {
+    // MARK: - What a connector looks like
+    //
+    // The color of a connector says what goes through it: an alignment, trees, sampled
+    // parameters, the model. Its shape says what that is for: a triangle passes it on, a square
+    // gives it to be summed up, a circle gives it to be checked for convergence, and a diamond
+    // is for distances made of it. There are too many kinds of connector for each to have a
+    // color that people who do not see every color can tell from the others, so there are
+    // seven colors (those of Okabe and Ito, made to be told apart by them) and four shapes.
+    // An outlet is joined to an inlet of the same color and the same shape.
+
+    /// The shapes of a connector.
+    enum Shape: String {
+        case triangle, square, circle, diamond
+    }
+
+    /// What goes through a connector of a type, in a few words; the name of its color; and its shape.
+    static func describe(type: ConnectorType) -> (carries: String, color: String, shape: Shape) {
         switch type {
-        case .alignedData: return ("aligned data", "green")
-        case .unalignedData: return ("unaligned sequences", "blue")
-        case .treedata: return ("trees", "red")
-        case .paupDistances: return ("a distance matrix", "yellow")
-        case .treeDistances: return ("the distances between trees", "olive")
-        case .paupSession: return ("the criterion and its settings, with the trees and the estimates PAUP* holds", "indigo")
-        case .purple: return ("the model", "purple")
-        case .magenta: return ("sampled parameters", "magenta")
-        case .orange: return ("sampled trees, to sum up", "orange")
-        case .readnumbers: return ("tables of numbers", "cyan")
-        case .numberSummary: return ("sampled parameters, to sum up", "brown")
-        case .taxa: return ("taxa and their ages", "teal")
-        case .diagnosis: return ("sampled parameters, to check for convergence", "gray")
-        case .treeDiagnosis: return ("sampled trees, to check for convergence", "maroon")
-        case .modelParameter: return ("a variable of the model", "black")
-        case .generic: return ("anything", "clear")
+        case .alignedData: return ("aligned data", "green", .triangle)
+        case .unalignedData: return ("unaligned sequences", "blue", .triangle)
+        case .treedata: return ("trees", "vermilion", .triangle)
+        case .paupDistances: return ("a distance matrix", "green", .diamond)
+        case .treeDistances: return ("the distances between trees", "vermilion", .diamond)
+        case .paupSession: return ("the criterion and its settings, with the trees and the estimates PAUP* holds", "pink", .square)
+        case .purple: return ("the model", "pink", .triangle)
+        case .magenta: return ("sampled parameters", "sky blue", .triangle)
+        case .orange: return ("sampled trees, to sum up", "vermilion", .square)
+        case .readnumbers: return ("tables of numbers", "yellow", .triangle)
+        case .numberSummary: return ("sampled parameters, to sum up", "sky blue", .square)
+        case .taxa: return ("taxa and their ages", "orange", .triangle)
+        case .diagnosis: return ("sampled parameters, to check for convergence", "sky blue", .circle)
+        case .treeDiagnosis: return ("sampled trees, to check for convergence", "vermilion", .circle)
+        case .modelParameter: return ("a variable of the model", "black", .triangle)
+        case .generic: return ("anything", "clear", .triangle)
         }
+    }
+
+    /// What a connector of a type is called where one is named: its color and its shape ("green triangle").
+    static func mark(of type: ConnectorType) -> String {
+        let (_, color, shape) = describe(type: type)
+        return color + " " + shape.rawValue
     }
 
     /// What is shown when the mouse rests on an inlet or outlet of a tool: which it is, what it
-    /// carries, and what it goes with (an arrow joins an outlet to an inlet of the same color).
-    static func toolTip(type: ConnectorType, isOutlet: Bool) -> String {
-        let (carries, color) = describe(type: type)
+    /// carries, and what it goes with (an arrow joins an outlet to an inlet of the same color and shape).
+    static func toolTip(type: ConnectorType, isOutlet: Bool, isTaken: Bool = false) -> String {
+        let carries = describe(type: type).carries, mark = Connector.mark(of: type)
+        if isTaken {
+            return (isOutlet ? "Outlet" : "Inlet") + ": \(carries)\nAn arrow is joined to it. To join another tool, remove the arrow first."
+        }
         return isOutlet
-            ? "Outlet: \(carries)\nDrag from here to a \(color) inlet of another tool."
-            : "Inlet: \(carries)\nDrag an arrow here from a \(color) outlet of another tool."
+            ? "Outlet: \(carries)\nDrag from here to a \(mark) inlet of another tool."
+            : "Inlet: \(carries)\nDrag an arrow here from \(mark.hasPrefix("o") ? "an" : "a") \(mark) outlet of another tool."
     }
 
+    /// The colors of the connectors and of the arrows: those of Okabe and Ito.
+    static let green = NSColor(srgbRed: 0.0, green: 158.0 / 255, blue: 115.0 / 255, alpha: 1)
+    static let blue = NSColor(srgbRed: 0.0, green: 114.0 / 255, blue: 178.0 / 255, alpha: 1)
+    static let vermilion = NSColor(srgbRed: 213.0 / 255, green: 94.0 / 255, blue: 0.0, alpha: 1)
+    static let pink = NSColor(srgbRed: 204.0 / 255, green: 121.0 / 255, blue: 167.0 / 255, alpha: 1)
+    static let skyBlue = NSColor(srgbRed: 86.0 / 255, green: 180.0 / 255, blue: 233.0 / 255, alpha: 1)
+    static let yellow = NSColor(srgbRed: 240.0 / 255, green: 228.0 / 255, blue: 66.0 / 255, alpha: 1)
+    static let orange = NSColor(srgbRed: 230.0 / 255, green: 159.0 / 255, blue: 0.0, alpha: 1)
+
     static func getColor(type: ConnectorType) -> NSColor {
-        switch type {
-        case .alignedData: return NSColor.green
-        case .unalignedData: return NSColor.blue
-        case .orange: return NSColor.orange
-        case .treedata: return NSColor.red
-        case .paupDistances: return NSColor.systemYellow
-        case .treeDistances: return NSColor(calibratedRed: 0.55, green: 0.55, blue: 0.05, alpha: 1)
-        case .paupSession: return NSColor.systemIndigo
-        case .magenta: return NSColor.magenta
-        case .purple: return NSColor.purple
-        case .modelParameter: return NSColor.black
-        case .readnumbers: return Color.cyan.rawValue
-        case .numberSummary: return NSColor.brown
-        case .taxa: return NSColor.systemTeal
-        case .diagnosis: return NSColor.darkGray
-        case .treeDiagnosis: return NSColor(calibratedRed: 0.50, green: 0.0, blue: 0.15, alpha: 1)
-        case .generic: return NSColor.clear
+        switch describe(type: type).color {
+        case "green": return green
+        case "blue": return blue
+        case "vermilion": return vermilion
+        case "pink": return pink
+        case "sky blue": return skyBlue
+        case "yellow": return yellow
+        case "orange": return orange
+        case "black": return NSColor.black
+        default: return NSColor.clear
         }
+    }
+
+    /// The outline of a connector of a shape, in a rectangle. (A triangle points to the right.)
+    static func path(of shape: Shape, in rect: CGRect) -> CGPath {
+        let path = CGMutablePath()
+        switch shape {
+        case .triangle:
+            path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+            path.closeSubpath()
+        case .square:
+            path.addRect(rect.insetBy(dx: rect.width * 0.08, dy: rect.height * 0.08))
+        case .circle:
+            path.addEllipse(in: rect)
+        case .diamond:
+            path.move(to: CGPoint(x: rect.midX, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+            path.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
+            path.addLine(to: CGPoint(x: rect.minX, y: rect.midY))
+            path.closeSubpath()
+        }
+        return path
     }
     
 }

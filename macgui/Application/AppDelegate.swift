@@ -89,6 +89,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             view.insertItem(NSMenuItem(title: "Home", action: #selector(MainWindowController.goHome(_:)), keyEquivalent: ""), at: 0)
             view.insertItem(NSMenuItem.separator(), at: 1)
         }
+        // Zoom In, Zoom Out and Actual Size, below Home: the size of the workspace of the front window (or of
+        // the canvas of a Model Tool window). The window controller in front takes them. (Command-plus and
+        // Command-minus are theirs, except while a Notebook window is in front: see `givePlusAndMinus`.)
+        if let view = mainMenu.item(withTitle: "View")?.submenu, !view.items.contains(where: { $0.action == #selector(MainWindowController.zoomIn(_:)) }) {
+            let home = view.items.firstIndex { $0.action == #selector(MainWindowController.goHome(_:)) } ?? -1
+            view.insertItem(NSMenuItem(title: "Zoom In", action: #selector(MainWindowController.zoomIn(_:)), keyEquivalent: ""), at: home + 1)
+            view.insertItem(NSMenuItem(title: "Zoom Out", action: #selector(MainWindowController.zoomOut(_:)), keyEquivalent: ""), at: home + 2)
+            view.insertItem(NSMenuItem(title: "Actual Size", action: #selector(MainWindowController.actualSize(_:)), keyEquivalent: "0"), at: home + 3)
+            AppDelegate.givePlusAndMinus(toTheNotebook: AppDelegate.formatMenuIsFor(NSApp.keyWindow))
+        }
     }
 
     // MARK: - The tutorials
@@ -129,6 +139,26 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func updateFormatMenu() {
         guard let item = NSApp.mainMenu?.item(withTitle: "Format") else { return }
         AppDelegate.setFormatMenu(item, enabled: AppDelegate.formatMenuIsFor(NSApp.keyWindow))
+        AppDelegate.givePlusAndMinus(toTheNotebook: AppDelegate.formatMenuIsFor(NSApp.keyWindow))
+    }
+
+    /// Command-plus and Command-minus are Zoom In and Zoom Out of the View menu. While a Notebook
+    /// window is in front they are Bigger and Smaller of the Format menu, as they were: the keys
+    /// then change the size of the text. (Two items of the menus cannot have the same keys: the
+    /// system takes them from the second. So they are moved from the one pair to the other.)
+    static func givePlusAndMinus(toTheNotebook: Bool) {
+        guard let mainMenu = NSApp.mainMenu else { return }
+        func items(in menu: NSMenu, where wanted: (NSMenuItem) -> Bool) -> [NSMenuItem] {
+            return menu.items.flatMap { item in (wanted(item) ? [item] : []) + (item.submenu.map { items(in: $0, where: wanted) } ?? []) }
+        }
+        let fontItems = items(in: mainMenu) { $0.action == #selector(NSFontManager.modifyFont(_:)) && ($0.tag == 3 || $0.tag == 4) }
+        let bigger = fontItems.first { $0.tag == 3 }, smaller = fontItems.first { $0.tag == 4 }
+        let zoomIn = items(in: mainMenu) { $0.action == #selector(MainWindowController.zoomIn(_:)) }.first
+        let zoomOut = items(in: mainMenu) { $0.action == #selector(MainWindowController.zoomOut(_:)) }.first
+        // (taken from the one pair before they are given to the other)
+        for item in toTheNotebook ? [zoomIn, zoomOut] : [bigger, smaller] { item?.keyEquivalent = "" }
+        (toTheNotebook ? bigger : zoomIn)?.keyEquivalent = "+"
+        (toTheNotebook ? smaller : zoomOut)?.keyEquivalent = "-"
     }
 
     /// True for a Notebook window.

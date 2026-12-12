@@ -11,23 +11,25 @@ import Cocoa
 class ConnectorItemArrowView: ConnectorItemView {
 
     private let arrowLayer = CAShapeLayer()
+
+    /// Whether an arrow is joined to the connector and it can take no other: it is drawn faint.
+    var isTaken = false { didSet { if isTaken != oldValue { setAppearanceForState() } } }
+    static let takenOpacity: CGFloat = 0.3
     
     override func layout() {
         super.layout()
         setAppearanceForState()
     }
     
-    func drawArrow(color: NSColor){
-        let path = CGMutablePath()
-        path.move(to: CGPoint(x: 0.0, y: 0.0))
-        path.addLine(to: CGPoint(x: 0, y: frame.size.height))
-        path.addLine(to: CGPoint(x: frame.size.width, y: frame.size.height/2))
-        path.addLine(to: CGPoint(x: 0.0, y: 0.0))
+    /// Draw the connector: in the color and the shape of its kind.
+    func drawArrow(type: ConnectorType) {
+        connectorType = type
+        connectionColor = Connector.getColor(type: type)
         arrowLayer.strokeColor = NSColor.darkGray.cgColor
         arrowLayer.lineWidth = 0.5
-        connectionColor = color
-        arrowLayer.path = path
+        arrowLayer.path = Connector.path(of: Connector.describe(type: type).shape, in: CGRect(origin: .zero, size: frame.size))
         shapeLayer.addSublayer(arrowLayer)
+        setAppearanceForState()
     }
     
     private func setAppearanceForState() {
@@ -37,7 +39,7 @@ class ConnectorItemArrowView: ConnectorItemView {
         case .target:
             arrowLayer.fillColor = NSColor.gray.cgColor
         default:
-            arrowLayer.fillColor = connectionColor?.cgColor
+            arrowLayer.fillColor = (isTaken ? connectionColor?.withAlphaComponent(ConnectorItemArrowView.takenOpacity) : connectionColor)?.cgColor
         }
     }
 }

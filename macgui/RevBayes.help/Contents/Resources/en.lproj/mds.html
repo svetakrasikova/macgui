@@ -11,13 +11,13 @@
 <body>
 <a name="mds"></a>
 <div class="nav"><a href="index.html">RevBayes Help</a> &rsaquo; MDS Tool</div>
-<h1>MDS Tool</h1>
+<h1 class="tool"><img class="tool" src="images/mds.png" alt="">MDS Tool</h1>
 <p class="lead">This tool shows trees, or taxa, as points on a plot. Things that are similar are close together, and groups of similar things show up as clusters of points. For example, you can see whether two MCMC runs sampled the same trees, or where the maximum likelihood tree lies among the trees of a posterior sample.</p>
-<p>The tool plots the distances that a <a href="compare-trees.html">Compare Trees Tool</a> works out. Connect the trees to the red inlet of a Compare Trees tool, and connect the olive outlet of that tool to the olive inlet of the MDS Tool. Press the magnifying glass on the MDS Tool to see the plot. Press the <b>i</b> button to set how the plot is made. The tool does not need PAUP* or RevBayes.</p>
+<p>The tool plots the distances that a <a href="compare-trees.html">Compare Trees Tool</a> works out. Connect the trees to the vermilion triangle inlet of a Compare Trees tool, and connect the vermilion diamond outlet of that tool to the vermilion diamond inlet of the MDS Tool. Press the magnifying glass on the MDS Tool to see the plot. Press the <b>i</b> button to set how the plot is made. The tool does not need PAUP* or RevBayes.</p>
 <p>The tool has two inlets, and you use one of them:</p>
 <ul>
-<li>The <b>olive</b> inlet takes the distances between trees from a Compare Trees tool, as described above.</li>
-<li>The <b>yellow</b> inlet takes the distances between taxa from a Distance Matrix tool of PAUP*. (See <a href="parsimony.html">PAUP* Tool</a>.) Each taxon is then one point. The distances are those that PAUP* worked out when the analysis was last run, so you have to run the analysis before there is anything to plot. If the Distance Matrix tool has several distance matrices, one for each matrix of data, choose which one to plot from the <b>Matrix</b> menu of the settings.</li>
+<li>The <b>vermilion diamond</b> inlet takes the distances between trees from a Compare Trees tool, as described above.</li>
+<li>The <b>green diamond</b> inlet takes the distances between taxa from a Distance Matrix tool of PAUP*. (See <a href="parsimony.html">PAUP* Tool</a>.) Each taxon is then one point. The distances are those that PAUP* worked out when the analysis was last run, so you have to run the analysis before there is anything to plot. If the Distance Matrix tool has several distance matrices, one for each matrix of data, choose which one to plot from the <b>Matrix</b> menu of the settings.</li>
 </ul>
 <p>If both inlets are connected, the trees are plotted.</p>
 <p>The kind of distance between trees is chosen in the window of the Compare Trees tool, not here. The plot changes when you choose another distance there. You can connect several MDS Tools to one Compare Trees tool, for example to see the two kinds of scaling next to each other.</p>

@@ -11,10 +11,10 @@
 <body>
 <a name="partition"></a>
 <div class="nav"><a href="index.html">RevBayes Help</a> &rsaquo; Partition Tool</div>
-<h1>Partition Tool</h1>
+<h1 class="tool"><img class="tool" src="images/partition.png" alt="">Partition Tool</h1>
 <p class="lead">This tool divides the sites of an alignment into subsets and passes each subset on as an alignment of its own.</p>
 <p>Use this tool when different parts of an alignment should have different models: for example, the genes of a concatenated alignment, or the codon positions of a protein-coding gene. A <a href="model-tool.html">Statistical Model Tool</a> takes every alignment it is given as one part of the data, so each subset can have its own model.</p>
-<p>Connect the green outlet of a tool that has aligned data to the green inlet of this tool. The subsets are passed on through the green outlet. A tool that you have not set changes nothing: the alignment is passed on as it came.</p>
+<p>Connect the green triangle outlet of a tool that has aligned data to the green triangle inlet of this tool. The subsets are passed on through the green triangle outlet. A tool that you have not set changes nothing: the alignment is passed on as it came.</p>
 <p>Press the <b>i</b> button on the tool to make the subsets. The subsets are passed on as soon as you press OK. Press the magnifying glass to see the alignments that are passed on.</p>
 <h2>The window</h2>
 <p>The window has two lists. The <b>Sites</b> list on the left has a row for each site of the alignment, with the number of the site and the name of the subset the site is in. The second column is empty for a site that is in no subset. The <b>Subsets</b> list on the right has a row for each subset, with its name and the number of sites in it. It is empty until you add a subset.</p>

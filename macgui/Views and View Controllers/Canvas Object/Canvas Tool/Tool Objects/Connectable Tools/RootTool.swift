@@ -218,7 +218,7 @@ class RootTool: DataTool {
         let alert = NSAlert()
         HelpButton.addHelp(to: alert, anchor: HelpTopics.anchor(of: self))
         alert.messageText = descriptiveName
-        alert.informativeText = "This tool changes where the root of each tree is. The trees are passed on to the tools connected to the red outlet. You can see the trees by pressing the magnifying glass on the tool."
+        alert.informativeText = "This tool changes where the root of each tree is. The trees are passed on to the tools connected to the vermilion triangle outlet. You can see the trees by pressing the magnifying glass on the tool."
         let settings = RootToolSettingsController(tool: self)
         settings.alertWindow = alert.window
         alert.accessoryView = settings.view

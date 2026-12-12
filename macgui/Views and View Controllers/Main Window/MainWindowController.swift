@@ -223,13 +223,24 @@ class MainWindowController: NSWindowController, NSWindowDelegate, NSUserInterfac
         case #selector(goHome(_:)): return activeCanvas?.graphFrame != nil
         case #selector(neatenWorkspace(_:)): return !isRunning && ((activeCanvas as? CanvasViewController)?.canNeaten ?? false)
         case #selector(stopAnalysis(_:)): return isRunning
+        case #selector(zoomIn(_:)): return canvasViewController?.canZoom(#selector(GenericCanvasViewController.zoomIn(_:))) ?? false
+        case #selector(zoomOut(_:)): return canvasViewController?.canZoom(#selector(GenericCanvasViewController.zoomOut(_:))) ?? false
+        case #selector(actualSize(_:)): return canvasViewController?.canZoom(#selector(GenericCanvasViewController.actualSize(_:))) ?? false
         default: return true
         }
     }
     
     
     
+    // MARK: - Zoom In, Zoom Out and Actual Size of the View menu
+
+    @IBAction func zoomIn(_ sender: Any?) { canvasViewController?.zoomIn(sender) }
+    @IBAction func zoomOut(_ sender: Any?) { canvasViewController?.zoomOut(sender) }
+    @IBAction func actualSize(_ sender: Any?) { canvasViewController?.actualSize(sender) }
+
     @objc func changeZoomTitle(notification: Notification){
+        // (of the workspace of this window, not of another window's)
+        if let canvas = notification.object as? NSViewController, canvas.isViewLoaded, let other = canvas.view.window, other !== window { return }
         let userInfo = notification.userInfo! as! [String : Float]
         let magnification = userInfo["magnification"]!/0.015
         let title = String(format:"%.0f", magnification)

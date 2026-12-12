@@ -80,17 +80,27 @@ class Connection: NSObject, NSCoding {
             print("No action defined for connection type", self.type)
         }
         } catch ConnectionError.NoAlignedData {
+            Connection.unmark(to: to, from: from, type: type)
             Connection.runConnectionErrorAlert(message: "No aligned data on the source tool.")
             return nil
         } catch ConnectionError.NoUnalignedData {
+            Connection.unmark(to: to, from: from, type: type)
             Connection.runConnectionErrorAlert(message: "No unaligned data on the source tool.")
             return nil
         } catch {
+            Connection.unmark(to: to, from: from, type: type)
             print("Connection error.")
             return nil
         }
     }
     
+    /// An arrow that was refused: the inlet and the outlet it would have taken are free again.
+    /// (They were left taken, and so were not drawn, though no arrow was there.)
+    private static func unmark(to: Connectable, from: Connectable, type: ConnectorType) {
+        to.removeNeighbor(connectionType: type, linkType: .inlet)
+        from.removeNeighbor(connectionType: type, linkType: .outlet)
+    }
+
     /// An arrow that is put where the tools already have what it carries: nothing is passed on,
     /// and nothing is asked. (For the arrows a document of an older version is given.)
     init(to: Connectable, from: Connectable, type: ConnectorType, checked: Bool) {
@@ -100,7 +110,11 @@ class Connection: NSObject, NSCoding {
         super.init()
     }
 
+    /// Whether a refused arrow is told of in an alert. (Not when the tests refuse one.)
+    static var showsAlerts = true
+
     class func runConnectionErrorAlert(message: String) {
+        guard showsAlerts else { return }
         let alert = NSAlert()
         alert.messageText = "The tools could not be connected."
         alert.informativeText = message

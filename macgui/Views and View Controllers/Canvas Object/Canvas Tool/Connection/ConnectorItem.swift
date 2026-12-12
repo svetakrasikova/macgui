@@ -14,6 +14,8 @@ class ConnectorItem: NSCollectionViewItem, ConnectorItemViewDelegate {
     weak var parentTool: Connectable?
     
     override func mouseDown(with mouseDownEvent: NSEvent) {
+        // (no arrow is drawn from a connector that has one and can take no other)
+        guard connector?.isConnected != true else { return }
         guard
             let window = view.window,
             let source = window.dragEndpoint(at: mouseDownEvent.locationInWindow)

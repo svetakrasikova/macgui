@@ -279,7 +279,7 @@ class NumberSetDiagnose: Diagnose {
     override var connectionProblems: [String] {
         if source != nil { return [] }
         return [connectedTool is NumberSetSummary ? "The Number Set Summary tool it is connected to has no Number Set tool."
-                                                  : "No Number Set tool (or Number Set Summary tool) is connected to its gray inlet."]
+                                                  : "No Number Set tool (or Number Set Summary tool) is connected to its sky blue circle inlet."]
     }
 
     override var hasSamples: Bool {
@@ -445,7 +445,7 @@ class TreeSetDiagnose: Diagnose {
     override var connectionProblems: [String] {
         if source != nil { return [] }
         return [connectedTool is TreeSetSummary ? "The Tree Set Summary tool it is connected to has no Tree Set tool."
-                                                : "No Tree Set tool (or Tree Set Summary tool) is connected to its maroon inlet."]
+                                                : "No Tree Set tool (or Tree Set Summary tool) is connected to its vermilion circle inlet."]
     }
 
     override var hasSamples: Bool {
@@ -889,7 +889,7 @@ class DiagnosisWindowController: NSWindowController, NSTableViewDataSource, NSTa
 // MARK: - Compare Trees: the distances
 //
 // The Compare Trees tool says how far the trees it is given are from each other. The trees
-// come through its red inlet, from any tools that have trees. The distances are worked out in
+// come through its vermilion triangle inlet, from any tools that have trees. The distances are worked out in
 // the program itself (PAUP* and RevBayes are not needed), when the window of the tool is shown.
 //
 // A new kind of distance is a new case of TreeDistanceMeasure: its name, what is said of it,
@@ -1188,7 +1188,7 @@ struct TreeComparison {
     var distances: [[Double?]] = []
     /// The largest distance two trees on the taxa of each tree could be at.
     var largest: [Double] = []
-    var headline = "Connect tools that have trees to the red inlet, to compare their trees."
+    var headline = "Connect tools that have trees to the vermilion triangle inlet, to compare their trees."
     /// What else is said: trees that were left out, trees on other taxa.
     var lines: [String] = []
 
@@ -2419,7 +2419,7 @@ class CompareTrees: Connectable {
         coder.encode(rooted, forKey: "treesAreRooted")
     }
 
-    /// The tools that give this one trees, through its red inlet. (Any number of arrows can
+    /// The tools that give this one trees, through its vermilion triangle inlet. (Any number of arrows can
     /// come to the inlet.)
     var treeSources: [Connectable] {
         return analysis.arrows.filter { $0.type == .treedata && $0.to === self }.map { $0.from }
@@ -2832,8 +2832,8 @@ class CompareTreesWindowController: NSWindowController, NSTableViewDataSource, N
 //
 // The MDS Tool shows things as points on a plane, placed by the distances between them
 // (multidimensional scaling): the trees of a Compare Trees tool, whose distances come through
-// its olive inlet, or the taxa of a Distance Matrix tool of PAUP*, whose distances come through
-// its yellow inlet. Several MDS Tools can be joined to one such tool, each with its own scaling.
+// its vermilion diamond inlet, or the taxa of a Distance Matrix tool of PAUP*, whose distances come through
+// its green diamond inlet. Several MDS Tools can be joined to one such tool, each with its own scaling.
 
 /// What an MDS Tool plots: the things by name, and the distances between them.
 struct MDSSubject {
@@ -2956,7 +2956,7 @@ class MDSTool: Connectable {
             subject.notes = comparison.lines
             subject.comparison = comparison
             subject.distancesName = "\(comparison.measure.title) distances" + (comparison.rooted && comparison.measure.usesRoot ? ", as rooted trees" : "")
-            if matrixSource != nil { subject.notes.append("A Distance Matrix tool is connected too. The plot is of the trees; remove the olive arrow to plot the taxa.") }
+            if matrixSource != nil { subject.notes.append("A Distance Matrix tool is connected too. The plot is of the trees; remove the vermilion diamond arrow to plot the taxa.") }
             return subject
         }
         guard let matrices = matrixSource?.distanceMatrices else { return subject }
@@ -3143,7 +3143,7 @@ class MDSWindowController: NSWindowController {
     static let turnHint = "Drag in the middle of the plot to roll it. Drag near its edge, or hold down Shift, to turn it in its plane. Double-click to start again."
     let turnHintLabel = NSTextField(wrappingLabelWithString: MDSWindowController.turnHint)
 
-    static let noSource = "Connect a Compare Trees tool (olive) or a Distance Matrix tool (yellow) to an inlet, to plot its distances."
+    static let noSource = "Connect a Compare Trees tool (vermilion diamond) or a Distance Matrix tool (green diamond) to an inlet, to plot its distances."
     /// No more tools than this have a color of their own to set.
     static let mostDotWells = 9
 

@@ -11,9 +11,9 @@
 <body>
 <a name="model-tool"></a>
 <div class="nav"><a href="index.html">RevBayes Help</a> &rsaquo; Statistical Model Tool</div>
-<h1>Statistical Model Tool</h1>
+<h1 class="tool"><img class="tool" src="images/model.png" alt="">Statistical Model Tool</h1>
 <p class="lead">This tool is where you specify the phylogenetic model. The model is drawn as a picture, called a graphical model, that shows the variables of the model and how they depend on one another.</p>
-<p>The inlets of the tool are for the information the model is based on: an alignment (green), trees (red), tables of numbers (cyan), and taxa with their ages (teal). You only need to connect the ones your model uses. The model is passed on through the purple outlet, which you connect to an MCMC Tool or to a Simulate Tool. Press the <b>i</b> button on the tool to open its window.</p>
+<p>The inlets of the tool are for the information the model is based on: an alignment (green triangle), trees (vermilion triangle), tables of numbers (yellow triangle), and taxa with their ages (orange triangle). You only need to connect the ones your model uses. The model is passed on through the pink triangle outlet, which you connect to an MCMC Tool or to a Simulate Tool. Press the <b>i</b> button on the tool to open its window.</p>
 
 <h2>Graphical models</h2>
 <p>In a graphical model, every parameter of the model is drawn as a symbol, and an arrow is drawn from one variable to another when the second depends on the first. For example, if the branch lengths have an exponential prior and the rate of the exponential is a parameter called lambda, there is an arrow from lambda to the branch lengths. There are three kinds of variables:</p>

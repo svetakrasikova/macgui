@@ -35,6 +35,7 @@ class Connectable: ToolObject {
         outlets = aDecoder.decodeObject(forKey: Key.outlets.rawValue) as! [Connector]
         // (a tool saved before an outlet could be joined to several tools)
         for type in Connectable.sharedOutletTypes { keepOneFreeOutlet(of: type) }
+        for type in sharedInletTypes { keepOneFreeInlet(of: type) }
     }
 
     /// What can be given to several tools at once: an alignment, and a distance matrix. A tool
@@ -53,7 +54,40 @@ class Connectable: ToolObject {
             outlets.removeAll { connector in surplus.contains { $0 === connector } }
         }
     }
-  
+
+    /// What the tool takes from several tools at once: a Model Tool and a Concatenate Tool
+    /// take the alignments of every tool that is connected to them. Such a tool always has a
+    /// free inlet for it, so that another tool can be joined.
+    var sharedInletTypes: [ConnectorType] {
+        return (self as? DataTool)?.takesDataOfEveryConnectedTool == true ? [.alignedData] : []
+    }
+
+    /// Keep one inlet of the type free, and no more than one, as `keepOneFreeOutlet` does for outlets.
+    func keepOneFreeInlet(of type: ConnectorType) {
+        guard sharedInletTypes.contains(type), let last = inlets.lastIndex(where: { $0.type == type }) else { return }
+        let free = inlets.filter { $0.type == type && !$0.isConnected }
+        if free.isEmpty {
+            inlets.insert(Connector(type: type), at: last + 1)
+        } else if free.count > 1 {
+            let surplus = free.dropFirst()
+            inlets.removeAll { connector in surplus.contains { $0 === connector } }
+        }
+    }
+
+    /// The connectors that are drawn on the tool, of a list of its inlets or outlets: one for
+    /// each kind, always. It is the free one if there is one, and can then be joined; if every
+    /// one of the kind has an arrow, it is one of those, drawn faint, and cannot be joined.
+    /// (So the connectors of a tool do not come and go as arrows are drawn and removed.)
+    static func shown(of connectors: [Connector]) -> [Connector] {
+        var shown: [Connector] = []
+        for connector in connectors where !shown.contains(where: { $0.type == connector.type }) {
+            shown.append(connectors.first { $0.type == connector.type && !$0.isConnected } ?? connector)
+        }
+        return shown
+    }
+    var shownInlets: [Connector] { return Connectable.shown(of: inlets) }
+    var shownOutlets: [Connector] { return Connectable.shown(of: outlets) }
+
     var unconnectedInlets: [Connector] {
         get {
             return inlets.filter{!$0.isConnected}
@@ -88,6 +122,9 @@ class Connectable: ToolObject {
                 if !link.isConnected {return false}
             }
             for link in inlets {
+                // (nor is the free inlet a tool keeps for another arrow)
+                if !link.isConnected && sharedInletTypes.contains(link.type)
+                    && inlets.contains(where: { $0.type == link.type && $0.isConnected }) { continue }
                 if !link.isConnected {return false}
             }
             return true
@@ -103,6 +140,7 @@ class Connectable: ToolObject {
                     break
                 }
             }
+            keepOneFreeInlet(of: connectionType)
         case .outlet:
             for connector in outlets{
                 if connector.type == connectionType && !connector.isConnected {
@@ -124,6 +162,7 @@ class Connectable: ToolObject {
                     break
                 }
             }
+            keepOneFreeInlet(of: connectionType)
         case .outlet:
             for connector in outlets {
                 if connector.type == connectionType && connector.isConnected {

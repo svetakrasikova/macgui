@@ -49,7 +49,7 @@ class SummaryToolTests: XCTestCase {
         try connect(treeSet, to: ofTrees, .diagnosis)
         try connect(numbers, to: ofNumbers, .diagnosis)
         try connect(secondSet, to: wrong, .diagnosis)
-        XCTAssertEqual(wrong.unresolvedReasons, ["No Number Set tool (or Number Set Summary tool) is connected to its gray inlet."])
+        XCTAssertEqual(wrong.unresolvedReasons, ["No Number Set tool (or Number Set Summary tool) is connected to its sky blue circle inlet."])
 
         let data = try NSKeyedArchiver.archivedData(withRootObject: analysis!, requiringSecureCoding: false)
         let unarchiver = try NSKeyedUnarchiver(forReadingFrom: data)
@@ -68,7 +68,7 @@ class SummaryToolTests: XCTestCase {
         XCTAssertEqual(sets.map { $0.outlets.last?.isConnected }, [true, false], "the outlet the arrow was removed from is free again")
         XCTAssertEqual(checksOfNumbers.map { $0.inlets.first?.isConnected }, [true, false])
         XCTAssertTrue(checkOfTrees.unresolvedReasons.isEmpty)
-        XCTAssertEqual(checksOfNumbers[1].unresolvedReasons, ["No Number Set tool (or Number Set Summary tool) is connected to its gray inlet."])
+        XCTAssertEqual(checksOfNumbers[1].unresolvedReasons, ["No Number Set tool (or Number Set Summary tool) is connected to its sky blue circle inlet."])
     }
 
     // MARK: - Number Set
@@ -1771,7 +1771,7 @@ class SummaryToolTests: XCTestCase {
         let diagnose = NumberSetDiagnose(frameOnCanvas: frame, analysis: analysis)
         analysis.tools = [numbers, summary, diagnose]
         XCTAssertEqual(diagnose.inlets.map { $0.type }, [.diagnosis])
-        XCTAssertEqual(diagnose.unresolvedReasons, ["No Number Set tool (or Number Set Summary tool) is connected to its gray inlet."])
+        XCTAssertEqual(diagnose.unresolvedReasons, ["No Number Set tool (or Number Set Summary tool) is connected to its sky blue circle inlet."])
         XCTAssertEqual(diagnose.diagnose().headline, "Connect a Number Set tool, or the tool that summarizes one, to this tool.")
         XCTAssertFalse(diagnose.hasSamples)
 
@@ -1950,7 +1950,7 @@ class SummaryToolTests: XCTestCase {
         let diagnose = TreeSetDiagnose(frameOnCanvas: frame, analysis: analysis)
         analysis.tools = [mcmc, treeSet, summary, diagnose]
         try connect(mcmc, to: treeSet, .treedata)
-        XCTAssertEqual(diagnose.unresolvedReasons, ["No Tree Set tool (or Tree Set Summary tool) is connected to its maroon inlet."])
+        XCTAssertEqual(diagnose.unresolvedReasons, ["No Tree Set tool (or Tree Set Summary tool) is connected to its vermilion circle inlet."])
         try connect(treeSet, to: diagnose, .treeDiagnosis)
         XCTAssertTrue(diagnose.source === treeSet)
         XCTAssertEqual(diagnose.unresolvedReasons, [])

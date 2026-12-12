@@ -1308,7 +1308,7 @@ class ReadTreeTests: XCTestCase {
 
     // MARK: - A session of PAUP*
 
-    /// PAUP* Tools joined by yellow arrows are one session: PAUP* is started once, reads the
+    /// PAUP* Tools joined by green diamond arrows are one session: PAUP* is started once, reads the
     /// data once, and does what each tool asks in turn.
     func testPaupToolsJoinedByASessionArrowAreOneSession() throws {
         let analysis = Analysis()
@@ -2765,10 +2765,10 @@ class ReadTreeTests: XCTestCase {
         analysis.arrows.append(try XCTUnwrap(Connection(to: joining, from: distances, type: .paupDistances)))
         analysis.arrows.append(try XCTUnwrap(Connection(to: criterion, from: distances, type: .paupDistances)))
         XCTAssertTrue(criterion.isLeftOutOfSession)
-        XCTAssertTrue(criterion.unresolvedReasons.contains { $0.hasSuffix("Join the indigo outlet of the last tool of that session (the Neighbor Joining tool) to the indigo inlet of this tool.") }, "\(criterion.unresolvedReasons)")
+        XCTAssertTrue(criterion.unresolvedReasons.contains { $0.hasSuffix("Join the pink square outlet of the last tool of that session (the Neighbor Joining tool) to the pink square inlet of this tool.") }, "\(criterion.unresolvedReasons)")
         analysis.arrows.append(try XCTUnwrap(Connection(to: criterion, from: joining, type: .paupSession)))
         XCTAssertFalse(criterion.isLeftOutOfSession)
-        XCTAssertFalse(criterion.unresolvedReasons.contains { $0.contains("indigo outlet of the last tool") })
+        XCTAssertFalse(criterion.unresolvedReasons.contains { $0.contains("pink square outlet of the last tool") })
     }
 
     /// An alignment and a distance matrix can be given to several tools: the tool that gives
@@ -2807,7 +2807,89 @@ class ReadTreeTests: XCTestCase {
         XCTAssertFalse(criterion.canSetCriterion(distance))
         XCTAssertFalse(criterion.canSetCriterion(PaupOptions.Criteria.parsimony.rawValue))
         XCTAssertTrue(PaupOverviewViewController.criterionNote(for: criterion).hasPrefix("No alignment is joined to the Distance Matrix tool, so it has no distances to give."))
-        XCTAssertTrue(PaupOverviewViewController.criterionNote(for: criterion).hasSuffix("join an alignment to the green inlet of this tool."))
+        XCTAssertTrue(PaupOverviewViewController.criterionNote(for: criterion).hasSuffix("join an alignment to the green triangle inlet of this tool."))
+    }
+
+    /// The inlets and outlets that are drawn on a tool do not come and go: one of each kind is
+    /// always drawn. One that has an arrow and can take no other is drawn faint.
+    func testOneConnectorOfEachKindIsAlwaysDrawn() throws {
+        let frame = NSRect(x: 0, y: 0, width: 50, height: 50)
+        let analysis = Analysis()
+        let data = ReadData(frameOnCanvas: frame, analysis: analysis)
+        let align = Align(frameOnCanvas: frame, analysis: analysis)
+        let model = Model(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [data, align, model]
+        let kindsOfData: [ConnectorType] = data.shownOutlets.map { $0.type }
+        let kindsOfModel: [ConnectorType] = model.shownInlets.map { $0.type }
+        XCTAssertEqual(kindsOfData, [.alignedData, .unalignedData])
+        XCTAssertEqual(kindsOfModel, [.alignedData, .readnumbers, .treedata, .taxa])
+        // the blue triangle outlet is given to one tool: it is still drawn, and is taken
+        analysis.arrows.append(try XCTUnwrap(Connection(to: align, from: data, type: .unalignedData)))
+        XCTAssertEqual(data.shownOutlets.map { $0.type }, kindsOfData)
+        XCTAssertEqual(data.shownOutlets.map { $0.isConnected }, [false, true])
+        XCTAssertEqual(data.unconnectedOutlets.map { $0.type }, [.alignedData])
+        // the green triangle outlet can be given to several: the one that is drawn is free
+        analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: data, type: .alignedData)))
+        XCTAssertEqual(data.shownOutlets.map { $0.type }, kindsOfData)
+        XCTAssertEqual(data.shownOutlets.map { $0.isConnected }, [false, true])
+        XCTAssertTrue(Connector.toolTip(type: .unalignedData, isOutlet: true, isTaken: true).contains("An arrow is joined to it"))
+        XCTAssertEqual(Connector.toolTip(type: .alignedData, isOutlet: true, isTaken: false), Connector.toolTip(type: .alignedData, isOutlet: true))
+    }
+
+    /// A Model Tool and a Concatenate Tool take the alignments of several tools: they keep a
+    /// free green triangle inlet, so that another Read Data tool can be joined by hand.
+    func testAToolThatTakesSeveralAlignmentsKeepsAFreeInletForThem() throws {
+        let frame = NSRect(x: 0, y: 0, width: 50, height: 50)
+        let analysis = Analysis()
+        let first = ReadData(frameOnCanvas: frame, analysis: analysis)
+        let second = ReadData(frameOnCanvas: frame, analysis: analysis)
+        let model = Model(frameOnCanvas: frame, analysis: analysis)
+        let joined = Concatenate(frameOnCanvas: frame, analysis: analysis)
+        let filter = DataFilter(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [first, second, model, joined, filter]
+        for tool in [model, joined] as [Connectable] {
+            XCTAssertEqual(tool.inlets.filter { $0.type == .alignedData }.count, 1)
+            let one = try XCTUnwrap(Connection(to: tool, from: first, type: .alignedData))
+            analysis.arrows.append(one)
+            XCTAssertEqual(tool.inlets.filter { $0.type == .alignedData }.map { $0.isConnected }, [true, false], "\(tool.descriptiveName)")
+            XCTAssertEqual(tool.shownInlets.first { $0.type == .alignedData }?.isConnected, false, "the inlet that is drawn can be joined")
+            analysis.arrows.append(try XCTUnwrap(Connection(to: tool, from: second, type: .alignedData)))
+            XCTAssertEqual(tool.inlets.filter { $0.type == .alignedData }.map { $0.isConnected }, [true, true, false])
+            tool.removeNeighbor(connectionType: .alignedData, linkType: .inlet)
+            tool.removeNeighbor(connectionType: .alignedData, linkType: .inlet)
+            XCTAssertEqual(tool.inlets.filter { $0.type == .alignedData }.map { $0.isConnected }, [false], "one free inlet, and no more")
+        }
+        // a tool that takes the alignments of one tool has one inlet for them: when it is taken it is drawn faint
+        analysis.arrows.append(try XCTUnwrap(Connection(to: filter, from: first, type: .alignedData)))
+        XCTAssertEqual(filter.inlets.map { $0.isConnected }, [true])
+        XCTAssertEqual(filter.shownInlets.map { $0.isConnected }, [true])
+        // a Model Tool of a document from before, with its one inlet taken, has a free one when it is read
+        let old = Model(frameOnCanvas: frame, analysis: analysis)
+        old.addNeighbor(connectionType: .alignedData, linkType: .inlet)
+        old.inlets.removeAll { $0.type == .alignedData && !$0.isConnected }
+        XCTAssertEqual(old.inlets.filter { $0.type == .alignedData }.map { $0.isConnected }, [true])
+        let read = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: NSKeyedArchiver.archivedData(withRootObject: old)) as? Model)
+        XCTAssertEqual(read.inlets.filter { $0.type == .alignedData }.map { $0.isConnected }, [true, false])
+    }
+
+    /// An arrow that is refused (the tool it comes from has no data to give) leaves the inlet
+    /// and the outlet it would have taken free. (They were left taken, and were then not
+    /// drawn: the tool could no longer be joined.)
+    func testAnArrowThatIsRefusedLeavesItsConnectorsFree() throws {
+        let frame = NSRect(x: 0, y: 0, width: 50, height: 50)
+        let analysis = Analysis()
+        let filter = DataFilter(frameOnCanvas: frame, analysis: analysis)
+        let partition = DataPartition(frameOnCanvas: frame, analysis: analysis)
+        let align = Align(frameOnCanvas: frame, analysis: analysis)
+        let tree = TreeSet(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [filter, partition, align, tree]
+        Connection.showsAlerts = false
+        defer { Connection.showsAlerts = true }
+        // a tool that has no unaligned sequences to give
+        XCTAssertNil(Connection(to: align, from: tree, type: .unalignedData))
+        XCTAssertTrue(align.inlets.allSatisfy { !$0.isConnected })
+        XCTAssertTrue(tree.outlets.allSatisfy { !$0.isConnected })
+        XCTAssertEqual(align.unconnectedInlets.count, align.inlets.count)
     }
 
     /// The PAUP* Tool that is dragged into the workspace has no task, and no inlets or
@@ -3059,8 +3141,9 @@ class ReadTreeTests: XCTestCase {
         analysis.arrows.append(try XCTUnwrap(Connection(to: assumptions, from: joining, type: .paupSession)))
         analysis.arrows.append(try XCTUnwrap(Connection(to: search, from: assumptions, type: .paupSession)))
         XCTAssertTrue(search.session.elementsEqual([distances, joining, assumptions, search]) { $0 === $1 })
-        XCTAssertEqual(Connector.getColor(type: .paupDistances), NSColor.systemYellow)
-        XCTAssertNotEqual(Connector.getColor(type: .paupSession), NSColor.systemYellow)
+        XCTAssertEqual(Connector.getColor(type: .paupDistances), Connector.green)
+        XCTAssertNotEqual(Connector.getColor(type: .paupSession), Connector.green)
+        XCTAssertNotEqual(Connector.mark(of: .paupSession), Connector.mark(of: .paupDistances))
         XCTAssertTrue(Connector.toolTip(type: .paupDistances, isOutlet: true).contains("a distance matrix"))
         distances.options.dsDistance = PaupOptions.DSDistance.HKY85.rawValue
         // (what the Assumptions tool was left with for the measure is of no account)
@@ -3525,7 +3608,7 @@ class ReadTreeTests: XCTestCase {
         XCTAssertEqual(tool.task, .assumptions)
     }
 
-    /// A PAUP* Tool is given the tree of a Tree Set Summary tool joined to its red inlet.
+    /// A PAUP* Tool is given the tree of a Tree Set Summary tool joined to its vermilion triangle inlet.
     func testAPaupToolIsGivenTheTreeOfATreeSetSummary() throws {
         let analysis = Analysis()
         keptAnalyses.append(analysis)

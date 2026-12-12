@@ -154,6 +154,31 @@ class DocumentTests: XCTestCase {
         withExtendedLifetime(analysis) {}
     }
 
+    /// The help book shows the picture of each tool: beside its name in the list of pages,
+    /// and at the head of its page. Each picture the pages name is in the book.
+    func testTheHelpBookShowsThePictureOfEachTool() throws {
+        let book = try XCTUnwrap(Bundle.main.url(forResource: "RevBayes", withExtension: "help")).appendingPathComponent("Contents/Resources/en.lproj")
+        let index = try String(contentsOf: book.appendingPathComponent("index.html"), encoding: .utf8)
+        for type in ToolType.allCases {
+            let picture = "images/\(type.rawValue).png"
+            XCTAssertTrue(FileManager.default.fileExists(atPath: book.appendingPathComponent(picture).path), picture)
+            XCTAssertTrue(index.contains("<img class=\"tool\" src=\"\(picture)\" alt=\"\">"), "the list of pages shows \(type.rawValue)")
+        }
+        // every picture a page shows is there
+        let pages = try FileManager.default.contentsOfDirectory(at: book, includingPropertiesForKeys: nil).filter { $0.pathExtension == "html" }
+        XCTAssertGreaterThan(pages.count, 20)
+        var shown = 0
+        for page in pages {
+            let text = try String(contentsOf: page, encoding: .utf8)
+            for piece in text.components(separatedBy: "src=\"").dropFirst() {
+                let source = String(piece.prefix { $0 != "\"" })
+                XCTAssertTrue(FileManager.default.fileExists(atPath: book.appendingPathComponent(source).path), "\(page.lastPathComponent): \(source)")
+                shown += 1
+            }
+        }
+        XCTAssertGreaterThanOrEqual(shown, 2 * ToolType.allCases.count)
+    }
+
     func testEveryWindowHasAHelpButtonThatOpensAPageOfTheHelpBook() throws {
         // every page a window can open is in the help book
         let inBook = HelpButton.anchorsInBook
@@ -302,13 +327,108 @@ class DocumentTests: XCTestCase {
         XCTAssertEqual(help.shownURL?.lastPathComponent, "index.html")
     }
 
+    /// Zoom In, Zoom Out and Actual Size of the View menu (Command-plus, Command-minus,
+    /// Command-0) step through the sizes of the size button, which go up to 500%.
+    func testTheWorkspaceIsZoomedFromTheViewMenuUpTo500Percent() throws {
+        let document = makeDocument()
+        document.makeWindowControllers()
+        let windowController = try XCTUnwrap(document.windowControllers.first as? MainWindowController)
+        windowController.showWindow(nil)
+        defer { windowController.close() }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        let canvas = try XCTUnwrap(windowController.canvasViewController)
+        let button = try XCTUnwrap((windowController.contentViewController as? MainSplitViewController)?.detailViewController.zoomPopUp)
+        XCTAssertEqual(GenericCanvasViewController.sizes, [25, 50, 75, 100, 125, 150, 200, 300, 400, 500])
+        XCTAssertEqual(Array(button.itemTitles.dropFirst()), GenericCanvasViewController.sizes.map { "\($0)%" })
+        XCTAssertEqual(canvas.size, 100)
+        XCTAssertFalse(canvas.canZoom(#selector(GenericCanvasViewController.actualSize(_:))))
+
+        windowController.zoomIn(nil)
+        XCTAssertEqual(canvas.size, 125)
+        XCTAssertEqual(button.title, "125%")
+        windowController.zoomOut(nil)
+        windowController.zoomOut(nil)
+        XCTAssertEqual(canvas.size, 75)
+        windowController.actualSize(nil)
+        XCTAssertEqual(canvas.size, 100)
+        XCTAssertEqual(button.title, "100%")
+        // what is in the middle of the view stays in the middle
+        func middle() -> NSPoint {
+            let seen = canvas.scrollView.documentVisibleRect
+            return NSPoint(x: seen.midX, y: seen.midY)
+        }
+        canvas.show(middle: NSPoint(x: 900, y: 700))
+        let before = middle()
+        windowController.zoomIn(nil)
+        windowController.zoomIn(nil)
+        windowController.zoomIn(nil)
+        XCTAssertEqual(canvas.size, 200)
+        XCTAssertEqual(middle().x, before.x, accuracy: 2)
+        XCTAssertEqual(middle().y, before.y, accuracy: 2)
+        windowController.zoomOut(nil)
+        XCTAssertEqual(middle().x, before.x, accuracy: 2)
+        XCTAssertEqual(middle().y, before.y, accuracy: 2)
+        // to the largest size, and no further
+        for _ in 0..<12 { windowController.zoomIn(nil) }
+        XCTAssertEqual(canvas.size, 500)
+        XCTAssertEqual(canvas.scrollView.magnification, 7.5, accuracy: 0.001)
+        XCTAssertEqual(button.title, "500%")
+        XCTAssertFalse(canvas.canZoom(#selector(GenericCanvasViewController.zoomIn(_:))))
+        XCTAssertTrue(canvas.canZoom(#selector(GenericCanvasViewController.zoomOut(_:))))
+        // to the smallest
+        for _ in 0..<12 { windowController.zoomOut(nil) }
+        XCTAssertEqual(canvas.size, 25)
+        XCTAssertFalse(canvas.canZoom(#selector(GenericCanvasViewController.zoomOut(_:))))
+        // the last item of the size button
+        button.selectItem(at: button.numberOfItems - 1)
+        canvas.magnify(button)
+        XCTAssertEqual(canvas.size, 500)
+        // between two sizes of the list (after a pinch): the next of the list
+        canvas.scrollView.magnification = 2.0
+        XCTAssertEqual(canvas.nextSizeUp, 150)
+        XCTAssertEqual(canvas.nextSizeDown, 125)
+
+        // the items of the View menu
+        let view = try XCTUnwrap(NSApp.mainMenu?.item(withTitle: "View")?.submenu)
+        let items = view.items.filter { ["Zoom In", "Zoom Out", "Actual Size"].contains($0.title) }
+        XCTAssertEqual(items.map { $0.title }, ["Zoom In", "Zoom Out", "Actual Size"])
+        AppDelegate.givePlusAndMinus(toTheNotebook: false)
+        XCTAssertEqual(items.map { $0.keyEquivalent }, ["+", "-", "0"])
+        XCTAssertTrue(items.allSatisfy { $0.keyEquivalentModifierMask == .command })
+        // while a Notebook window is in front, the keys are those of Bigger and Smaller of the Format menu
+        let font = try XCTUnwrap(NSApp.mainMenu?.item(withTitle: "Format")?.submenu?.item(withTitle: "Font")?.submenu)
+        XCTAssertEqual([font.item(withTitle: "Bigger")?.keyEquivalent, font.item(withTitle: "Smaller")?.keyEquivalent], ["", ""])
+        AppDelegate.givePlusAndMinus(toTheNotebook: true)
+        XCTAssertEqual(items.map { $0.keyEquivalent }, ["", "", "0"])
+        XCTAssertEqual([font.item(withTitle: "Bigger")?.keyEquivalent, font.item(withTitle: "Smaller")?.keyEquivalent], ["+", "-"])
+        AppDelegate.givePlusAndMinus(toTheNotebook: false)
+        XCTAssertEqual(items.map { $0.keyEquivalent }, ["+", "-", "0"])
+    }
+
     func testInletsAndOutletsSayWhatTheyAre() throws {
-        XCTAssertEqual(Connector.toolTip(type: .alignedData, isOutlet: true), "Outlet: aligned data\nDrag from here to a green inlet of another tool.")
-        XCTAssertEqual(Connector.toolTip(type: .treedata, isOutlet: false), "Inlet: trees\nDrag an arrow here from a red outlet of another tool.")
+        XCTAssertEqual(Connector.toolTip(type: .alignedData, isOutlet: true), "Outlet: aligned data\nDrag from here to a green triangle inlet of another tool.")
+        XCTAssertEqual(Connector.toolTip(type: .treedata, isOutlet: false), "Inlet: trees\nDrag an arrow here from a vermilion triangle outlet of another tool.")
         // every kind says something of its own
         let kinds: [ConnectorType] = [.alignedData, .unalignedData, .treedata, .purple, .magenta, .orange, .readnumbers, .numberSummary, .taxa, .diagnosis, .treeDiagnosis]
         XCTAssertEqual(Set(kinds.map { Connector.describe(type: $0).carries }).count, kinds.count)
-        XCTAssertEqual(Set(kinds.map { Connector.describe(type: $0).color }).count, kinds.count)
+        XCTAssertEqual(Set(kinds.map { Connector.mark(of: $0) }).count, kinds.count)
+        // no two kinds look the same: each has its own color and shape
+        let every: [ConnectorType] = kinds + [.paupDistances, .treeDistances, .paupSession, .modelParameter]
+        XCTAssertEqual(Set(every.map { Connector.mark(of: $0) }).count, every.count)
+        // seven colors and black, which people who do not see every color can tell apart; the shape says the rest
+        XCTAssertEqual(Set(every.map { Connector.describe(type: $0).color }), ["green", "blue", "vermilion", "pink", "sky blue", "yellow", "orange", "black"])
+        XCTAssertEqual(Set(every.map { Connector.getColor(type: $0) }).count, 8)
+        XCTAssertEqual(Connector.mark(of: .alignedData), "green triangle")
+        XCTAssertEqual(Connector.mark(of: .paupDistances), "green diamond")
+        XCTAssertEqual(Connector.mark(of: .orange), "vermilion square")
+        XCTAssertEqual(Connector.mark(of: .diagnosis), "sky blue circle")
+        XCTAssertEqual(Connector.toolTip(type: .taxa, isOutlet: false), "Inlet: taxa and their ages\nDrag an arrow here from an orange triangle outlet of another tool.")
+        // the outline of each shape fills the place of the connector
+        for shape in [Connector.Shape.triangle, .square, .circle, .diamond] {
+            let box = Connector.path(of: shape, in: CGRect(x: 0, y: 0, width: 10, height: 10)).boundingBoxOfPath
+            XCTAssertGreaterThan(box.width, 8, shape.rawValue)
+            XCTAssertGreaterThan(box.height, 8, shape.rawValue)
+        }
 
         // on the canvas: each inlet and outlet of a tool has its tip
         let document = makeDocument()
@@ -330,11 +450,11 @@ class DocumentTests: XCTestCase {
             return items(in: controller.view).compactMap { $0.toolTip }.sorted()
         }
         let ofModel = try tips(of: model)
-        XCTAssertTrue(ofModel.contains("Outlet: the model\nDrag from here to a purple inlet of another tool."), "\(ofModel)")
-        XCTAssertTrue(ofModel.contains("Inlet: aligned data\nDrag an arrow here from a green outlet of another tool."), "\(ofModel)")
+        XCTAssertTrue(ofModel.contains("Outlet: the model\nDrag from here to a pink triangle inlet of another tool."), "\(ofModel)")
+        XCTAssertTrue(ofModel.contains("Inlet: aligned data\nDrag an arrow here from a green triangle outlet of another tool."), "\(ofModel)")
         XCTAssertTrue(ofModel.contains { $0.hasPrefix("Inlet: taxa and their ages") }, "\(ofModel)")
         let ofChain = try tips(of: mcmc)
-        XCTAssertTrue(ofChain.contains("Inlet: the model\nDrag an arrow here from a purple outlet of another tool."), "\(ofChain)")
+        XCTAssertTrue(ofChain.contains("Inlet: the model\nDrag an arrow here from a pink triangle outlet of another tool."), "\(ofChain)")
         XCTAssertTrue(ofChain.contains { $0.hasPrefix("Outlet: sampled parameters") } && ofChain.contains { $0.hasPrefix("Outlet: trees") }, "\(ofChain)")
     }
 

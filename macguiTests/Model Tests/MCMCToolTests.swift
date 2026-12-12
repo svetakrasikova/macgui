@@ -2337,7 +2337,7 @@ class MCMCToolTests: XCTestCase {
         XCTAssertEqual(status.convert(status.bounds, to: nil).minX, barFrame.minX + 12, accuracy: 3, "what the bar says is at its left end")
         XCTAssertLessThan(status.convert(status.bounds, to: nil).maxX, controlFrames[0].minX + 1, "and to the left of the controls")
         // the zoom selector sets the size the workspace is shown at
-        XCTAssertEqual(zoom.itemTitles, ["100%", "25%", "50%", "75%", "100%", "125%", "150%", "200%", "300%", "400%"])
+        XCTAssertEqual(zoom.itemTitles, ["100%", "25%", "50%", "75%", "100%", "125%", "150%", "200%", "300%", "400%", "500%"])
         zoom.selectItem(at: 2)
         analysisView.zoomChosen(zoom)
         XCTAssertEqual(analysisView.canvasViewController?.scrollView.magnification ?? 0, 0.75, accuracy: 0.001)

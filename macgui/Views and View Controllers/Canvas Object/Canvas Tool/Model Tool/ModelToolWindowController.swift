@@ -386,7 +386,15 @@ class ModelToolWindowController: InspectorWindowController {
     
     
     
+    // MARK: - Zoom In, Zoom Out and Actual Size of the View menu
+
+    @IBAction func zoomIn(_ sender: Any?) { (contentViewController as? ModelToolViewController)?.canvasViewController?.zoomIn(sender) }
+    @IBAction func zoomOut(_ sender: Any?) { (contentViewController as? ModelToolViewController)?.canvasViewController?.zoomOut(sender) }
+    @IBAction func actualSize(_ sender: Any?) { (contentViewController as? ModelToolViewController)?.canvasViewController?.actualSize(sender) }
+
     @objc func changeModelZoomTitle(notification: Notification){
+        // (of the canvas of this window, not of another window's)
+        if let canvas = notification.object as? NSViewController, canvas.isViewLoaded, let other = canvas.view.window, other !== window { return }
         let userInfo = notification.userInfo! as! [String : Float]
         let magnification = userInfo["magnification"]!/0.015
         let title = String(format:"%.0f", magnification)
@@ -403,6 +411,8 @@ class ModelToolWindowController: InspectorWindowController {
                                                object: nil)
         
         ModelNotificationActionHandler.sharedNotificationActionHandler.delegate = self
+        // (the size button of the storyboard ends at 400%)
+        if let zoom = zoom, zoom.itemTitles.last == "400%" { zoom.addItem(withTitle: "500%") }
         addDimensionsButton()
     }
 
