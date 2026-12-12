@@ -61,7 +61,7 @@ for (i in 1:n_data_subsets) {
     Q[i] := fnGTR(er[i],pi[i])
 
     # +Gamma for subset i
-    alpha[i] ~ dnUniform(0, 1E8)
+    alpha[i] ~ dnExponential(2.0)
     gamma_rates[i] := fnDiscretizeGamma( alpha[i], alpha[i], 4, false )
 
     # add moves for the alpha parameter

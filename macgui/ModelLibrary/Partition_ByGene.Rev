@@ -4,7 +4,7 @@
 #@ data: DNA
 #@ matrices: 2
 #@ source: tutorials/partition/scripts/mcmc_Partition_gene.Rev
-#@ version: 1
+#@ version: 2
 
 # The script of the RevBayes tutorial, with the scripts it sources written into it. The files it
 # reads stand for the data and the tree connected to the Model Tool; what it says about monitors
@@ -64,7 +64,7 @@ for (i in 1:n_data_subsets) {
     Q[i] := fnGTR(er[i],pi[i]) 
   
     # +Gamma for partition i
-    alpha[i] ~ dnUniform(0, 1E8)
+    alpha[i] ~ dnExponential(2.0)
     gamma_rates[i] := fnDiscretizeGamma( alpha[i], alpha[i], 4, false )
 
     # add moves for the alpha parameter
