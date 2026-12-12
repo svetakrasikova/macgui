@@ -531,6 +531,10 @@ class MCMCToolTests: XCTestCase {
         defer { viewer?.close(); summaryController.consensusWindowController?.close() }
 
         // the main thread is asked to do something every fiftieth of a second: how late it is says how long it was held up
+        // (A document that an earlier test left open and edited is saved by the system, on the main thread, at a
+        // time of its own choosing: that took 0.8 s once, in the middle of this, and is not what is measured here.)
+        for document in NSDocumentController.shared.documents { document.updateChangeCount(.changeCleared) }
+
         var longestWait: TimeInterval = 0
         var lastBeat = Date()
         let beat = Timer.scheduledTimer(withTimeInterval: 0.02, repeats: true) { _ in
