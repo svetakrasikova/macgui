@@ -51,7 +51,7 @@ class PaupPreferencesController: NSViewController {
         buttons.orientation = .horizontal
         buttons.spacing = 12
 
-        let note = NSTextField(wrappingLabelWithString: "PAUP* is not part of this program. Choose the copy of PAUP* that is on your computer: the program itself, the file that is run. You do this once. The program remembers where PAUP* is, and the PAUP* Tool is unlocked. (PAUP* is available at phylosolutions.com.)")
+        let note = NSTextField(wrappingLabelWithString: "PAUP* is not part of this program. Locate the copy of PAUP* that is on your computer by choosing the PAUP* executable. You do this once, and the program remembers PAUP*'s location. Once located, the PAUP* Tool is unlocked. PAUP* is available at phylosolutions.com.")
         note.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         note.textColor = .secondaryLabelColor
         note.alignment = .center
