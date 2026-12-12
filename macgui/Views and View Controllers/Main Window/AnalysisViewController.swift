@@ -10,7 +10,35 @@ import Cocoa
 
 class AnalysisViewController: NSViewController {
     
-    let tools: [ToolType]  = ToolType.allCases
+    /// The tools of the strip are in groups, in the order they are used in an analysis. Each
+    /// group has a name, shown above it, and its tools in two rows.
+    static let toolGroups: [(name: String, rows: [[ToolType]])] = [
+        ("Data", [[.readdata, .readtree, .readtaxa, .readnumbers], [.align, .concatenate, .datafilter, .partition]]),
+        ("Model", [[.model], [.simulate]]),
+        ("Inference", [[.mcmc, .bootstrap], [.parsimony, .loop]]),
+        ("Results", [[.treeset, .treesetsummary, .treesetdiagnose, .root, .mds], [.numberset, .numbersetsummary, .numbersetdiagnose, .treecompare]]),
+    ]
+
+    /// The tools of a group, in the order the strip is given them: it fills a column at a time,
+    /// from the top, so they are given a column at a time.
+    static func tools(ofGroup group: Int) -> [ToolType] {
+        let rows = toolGroups[group].rows
+        let columns = rows.map { $0.count }.max() ?? 0
+        return (0..<columns).flatMap { column in rows.compactMap { column < $0.count ? $0[column] : nil } }
+    }
+
+    /// Every tool of the strip, group after group.
+    let tools: [ToolType] = AnalysisViewController.toolGroups.indices.flatMap { AnalysisViewController.tools(ofGroup: $0) }
+
+    /// The names of the groups, above them in the strip, and the lines between one group and the next.
+    private(set) var groupLabels: [NSTextField] = []
+    private var groupDividers: [NSBox] = []
+    /// The line from the name of each group to the right edge of the group.
+    private(set) var groupLines: [NSBox] = []
+
+    /// The height of the name of a group, and the room between two groups (a line is in the middle of it).
+    static let groupNameHeight: CGFloat = 16
+    static let groupGap: CGFloat = 22
     
     var canvasViewController: CanvasViewController? {
         return children[0] as? CanvasViewController
@@ -39,16 +67,12 @@ class AnalysisViewController: NSViewController {
     static let notebookIconSize: CGFloat = CGFloat(toolRows) * toolIconSize + CGFloat(toolRows - 1) * toolRowGap
     
     /// The height of the strip of tools below the workspace.
-    static let toolStripHeight: CGFloat = notebookIconSize + 20
+    static let toolStripHeight: CGFloat = notebookIconSize + 20 + groupNameHeight
     
-    /// The tool at a place in the strip. The strip fills a column at a time, from the top; the
-    /// tools are given to it so that they read along the rows: the first half of them in the
-    /// first row, the rest in the second.
-    func tool(atPlace place: Int) -> ToolType {
-        let rows = AnalysisViewController.toolRows
-        let columns = (tools.count + rows - 1) / rows
-        let index = (place % rows) * columns + place / rows
-        return tools[min(index, tools.count - 1)]
+    /// The tool at a place in the strip: of a group (a section of the strip), and in it.
+    func tool(at indexPath: IndexPath) -> ToolType {
+        let group = AnalysisViewController.tools(ofGroup: min(max(indexPath.section, 0), AnalysisViewController.toolGroups.count - 1))
+        return group[min(max(indexPath.item, 0), group.count - 1)]
     }
     
     /// The lab notebook of the analysis: the first thing in the strip of tools.
@@ -228,7 +252,7 @@ class AnalysisViewController: NSViewController {
     
     // MARK: - The strip of tools
     
-    /// The tools are in two rows, from the left, in the middle of the height of their strip.
+    /// The tools are in two rows, from the left, in their groups; the name of each group is above it.
     func layOutToolStrip() {
         guard let toolView = toolView, let scrollView = toolView.enclosingScrollView,
               let layout = toolView.collectionViewLayout as? NSCollectionViewFlowLayout else { return }
@@ -243,7 +267,9 @@ class AnalysisViewController: NSViewController {
         let height = scrollView.contentView.bounds.height
         let rowGap = AnalysisViewController.toolRowGap
         let rowsHeight = AnalysisViewController.notebookIconSize
-        let above = max(((height - rowsHeight) / 2).rounded(.down), 0)
+        let nameHeight = AnalysisViewController.groupNameHeight
+        // the rows, with the names of the groups over them, are in the middle of the height of the strip
+        let above = max(((height - rowsHeight - nameHeight) / 2).rounded(.down), 0) + nameHeight
         // The lab notebook is the first thing in the strip, as high as the rows of
         // tools; the tools follow it. It is in the strip itself, and scrolls with them.
         let margin: CGFloat = 14, gap: CGFloat = 10
@@ -271,6 +297,8 @@ class AnalysisViewController: NSViewController {
             layout.sectionInset = insets
             layout.invalidateLayout()
         }
+        stripInsets = insets
+        layOutGroupNames()
         // level with the first row of tools, wherever the strip has put them
         if let notebook = notebookButton, toolView.numberOfSections > 0, toolView.numberOfItems(inSection: 0) > 0,
            let first = toolView.layoutAttributesForItem(at: IndexPath(item: 0, section: 0))?.frame, first.height > 0,
@@ -279,6 +307,73 @@ class AnalysisViewController: NSViewController {
         }
     }
     
+    /// The room around the first group of tools. The groups after it have the room between two
+    /// groups at their left, in place of that for the notebook.
+    private var stripInsets = NSEdgeInsets()
+
+    func insets(ofGroup group: Int) -> NSEdgeInsets {
+        var insets = stripInsets
+        let last = AnalysisViewController.toolGroups.count - 1
+        if group > 0 { insets.left = AnalysisViewController.groupGap / 2 }
+        if group < last { insets.right = AnalysisViewController.groupGap / 2 }
+        return insets
+    }
+
+    /// The name of each group is above its first tool, and a line is between one group and the next.
+    private func layOutGroupNames() {
+        guard let toolView = toolView else { return }
+        let groups = AnalysisViewController.toolGroups
+        if groupLabels.count != groups.count {
+            groupLabels.forEach { $0.removeFromSuperview() }
+            groupDividers.forEach { $0.removeFromSuperview() }
+            groupLines.forEach { $0.removeFromSuperview() }
+            groupLabels = groups.map { group in
+                let label = NSTextField(labelWithString: group.name)
+                label.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+                label.textColor = .secondaryLabelColor
+                label.setAccessibilityLabel("\(group.name) tools")
+                toolView.addSubview(label)
+                return label
+            }
+            groupLines = groups.map { _ in
+                // in the color of the name it follows
+                let line = NSBox()
+                line.boxType = .custom
+                line.borderWidth = 0
+                line.fillColor = .secondaryLabelColor
+                toolView.addSubview(line)
+                return line
+            }
+            groupDividers = groups.dropFirst().map { _ in
+                let line = NSBox()
+                line.boxType = .separator
+                toolView.addSubview(line)
+                return line
+            }
+        }
+        guard toolView.numberOfSections == groups.count else { return }
+        let nameHeight = AnalysisViewController.groupNameHeight
+        for (index, label) in groupLabels.enumerated() {
+            guard toolView.numberOfItems(inSection: index) > 0,
+                  let first = toolView.layoutAttributesForItem(at: IndexPath(item: 0, section: index))?.frame, first.height > 0 else { continue }
+            let count = toolView.numberOfItems(inSection: index)
+            let right = (0..<count).compactMap { toolView.layoutAttributesForItem(at: IndexPath(item: $0, section: index))?.frame.maxX }.max() ?? first.maxX
+            // the rows of the group: the first tool is in the upper one
+            let top = toolView.isFlipped ? first.minY : first.maxY
+            label.sizeToFit()
+            let y = toolView.isFlipped ? top - nameHeight : top + nameHeight - label.frame.height
+            label.setFrameOrigin(NSPoint(x: first.minX, y: y))
+            // a line from the name to the right edge of the group, level with the middle of the name
+            let start = label.frame.maxX + 6
+            groupLines[index].frame = NSRect(x: start, y: label.frame.midY.rounded(.down), width: max(right - start, 0), height: 1)
+            if index > 0 {
+                let rows = AnalysisViewController.notebookIconSize
+                let lineY = toolView.isFlipped ? top - nameHeight : top - rows
+                groupDividers[index - 1].frame = NSRect(x: first.minX - AnalysisViewController.groupGap / 2, y: lineY, width: 1, height: rows + nameHeight)
+            }
+        }
+    }
+
     override func viewDidLayout() {
         super.viewDidLayout()
         layOutToolStrip()
@@ -352,30 +447,42 @@ final class BarButton: NSButton {
 // MARK: - NSCollectionViewDelegate methods for handling drag from the collection view
 
 extension AnalysisViewController: NSCollectionViewDelegate {
-    func collectionView(_ collectionView: NSCollectionView, canDragItemsAt indexes: IndexSet, with event: NSEvent) -> Bool {
+    func collectionView(_ collectionView: NSCollectionView, canDragItemsAt indexPaths: Set<IndexPath>, with event: NSEvent) -> Bool {
         // a tool that is locked (the PAUP* Tool, until PAUP* has been chosen) cannot be put in the workspace
-        return !indexes.contains { tool(atPlace: $0) == .parsimony && !PaupLocation.isAvailable }
+        return !indexPaths.contains { tool(at: $0) == .parsimony && !PaupLocation.isAvailable }
     }
     func collectionView(_ collectionView: NSCollectionView, pasteboardWriterForItemAt indexPath: IndexPath) -> NSPasteboardWriting? {
-        let name = tool(atPlace: indexPath.item).rawValue
+        let name = tool(at: indexPath).rawValue
         return name as NSString
     }
         
 }
 
 
+// MARK: - The room around each group of tools
+
+extension AnalysisViewController: NSCollectionViewDelegateFlowLayout {
+    func collectionView(_ collectionView: NSCollectionView, layout collectionViewLayout: NSCollectionViewLayout, insetForSectionAt section: Int) -> NSEdgeInsets {
+        return insets(ofGroup: section)
+    }
+}
+
 // MARK: - NSCollectionViewDataSource methods
 
 extension AnalysisViewController: NSCollectionViewDataSource {
     
+    func numberOfSections(in collectionView: NSCollectionView) -> Int {
+        return AnalysisViewController.toolGroups.count
+    }
+
     func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int {
-        return ToolType.allCases.count
+        return AnalysisViewController.tools(ofGroup: section).count
     }
     
     func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
         let tool = toolView.makeItem(withIdentifier: NSUserInterfaceItemIdentifier(rawValue: "Tool"), for: indexPath) as! Tool
-        tool.name = self.tool(atPlace: indexPath.item).rawValue
-        tool.image = NSImage(named: self.tool(atPlace: indexPath.item).rawValue)
+        tool.name = self.tool(at: indexPath).rawValue
+        tool.image = NSImage(named: self.tool(at: indexPath).rawValue)
         return tool
     }
     

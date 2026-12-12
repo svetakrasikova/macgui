@@ -2314,11 +2314,55 @@ class MCMCToolTests: XCTestCase {
         XCTAssertGreaterThan(next.minX, firstTool.maxX)
         XCTAssertEqual(min(firstTool.minY, under.minY), notebook.frame.minY, accuracy: 1)
         XCTAssertEqual(max(firstTool.maxY, under.maxY), notebook.frame.maxY, accuracy: 1)
-        XCTAssertEqual(try XCTUnwrap(strip.enclosingScrollView).frame.height, 156, accuracy: 0.5)
-        // the tools read along the rows: the first half in the first row, the rest in the second
-        let all = ToolType.allCases, columns = (all.count + 1) / 2
-        XCTAssertEqual((0..<all.count).filter { $0 % 2 == 0 }.map { analysisView.tool(atPlace: $0) }, Array(all.prefix(columns)))
-        XCTAssertEqual((0..<all.count).filter { $0 % 2 == 1 }.map { analysisView.tool(atPlace: $0) }, Array(all.dropFirst(columns)))
+        XCTAssertEqual(try XCTUnwrap(strip.enclosingScrollView).frame.height, 172, accuracy: 0.5)
+        // The tools are in four groups, in the order they are used: each has its name above it,
+        // and its tools in two rows that read from the left.
+        let groups = AnalysisViewController.toolGroups
+        XCTAssertEqual(groups.map { $0.name }, ["Data", "Model", "Inference", "Results"])
+        XCTAssertEqual(groups[0].rows, [[.readdata, .readtree, .readtaxa, .readnumbers], [.align, .concatenate, .datafilter, .partition]])
+        XCTAssertEqual(groups[1].rows, [[.model], [.simulate]])
+        XCTAssertEqual(groups[2].rows, [[.mcmc, .bootstrap], [.parsimony, .loop]])
+        XCTAssertEqual(groups[3].rows, [[.treeset, .treesetsummary, .treesetdiagnose, .root, .mds], [.numberset, .numbersetsummary, .numbersetdiagnose, .treecompare]])
+        // every tool is in one group, once
+        XCTAssertEqual(analysisView.tools.count, ToolType.allCases.count)
+        XCTAssertEqual(Set(analysisView.tools), Set(ToolType.allCases))
+        XCTAssertEqual(strip.numberOfSections, 4)
+        XCTAssertEqual(analysisView.groupLabels.map { $0.stringValue }, ["Data", "Model", "Inference", "Results"])
+        var endOfTheGroupBefore = notebook.frame.maxX
+        for (index, group) in groups.enumerated() {
+            XCTAssertEqual(strip.numberOfItems(inSection: index), group.rows[0].count + group.rows[1].count)
+            func frame(_ item: Int) throws -> NSRect { return try XCTUnwrap(strip.layoutAttributesForItem(at: IndexPath(item: item, section: index))?.frame) }
+            // the strip fills a column at a time: the first two places are the first tool of each row
+            XCTAssertEqual(analysisView.tool(at: IndexPath(item: 0, section: index)), group.rows[0][0])
+            XCTAssertEqual(analysisView.tool(at: IndexPath(item: 1, section: index)), group.rows[1][0])
+            let upper = try frame(0), lower = try frame(1)
+            XCTAssertEqual(upper.minX, lower.minX, accuracy: 0.5, group.name)
+            XCTAssertEqual(upper.midY, firstTool.midY, accuracy: 0.5, "the upper row of \(group.name) is level with that of the first group")
+            XCTAssertEqual(lower.midY, under.midY, accuracy: 0.5, group.name)
+            // the group comes after the one before it, with more room between them than between two tools
+            XCTAssertGreaterThan(upper.minX, endOfTheGroupBefore + 12, group.name)
+            // its name is above its first tool, and does not touch the tools
+            let label = analysisView.groupLabels[index]
+            XCTAssertTrue(label.isDescendant(of: strip))
+            XCTAssertEqual(label.frame.minX, upper.minX, accuracy: 0.5, group.name)
+            XCTAssertFalse(label.frame.intersects(upper), group.name)
+            XCTAssertTrue(strip.isFlipped ? label.frame.maxY <= upper.minY + 0.5 : label.frame.minY >= upper.maxY - 0.5, "\(group.name): \(label.frame) is not above \(upper)")
+            XCTAssertGreaterThanOrEqual(label.frame.minY, 0)
+            XCTAssertLessThanOrEqual(label.frame.maxY, strip.bounds.height)
+            let count = strip.numberOfItems(inSection: index)
+            endOfTheGroupBefore = try (0..<count).map { try frame($0).maxX }.max() ?? endOfTheGroupBefore
+            // a line goes from the name to the right edge of the group, level with the name
+            let line = analysisView.groupLines[index].frame
+            XCTAssertTrue(analysisView.groupLines[index].isDescendant(of: strip))
+            XCTAssertGreaterThan(line.minX, label.frame.maxX, group.name)
+            XCTAssertEqual(line.maxX, endOfTheGroupBefore, accuracy: 0.5, group.name)
+            XCTAssertEqual(line.midY, label.frame.midY, accuracy: 1.5, group.name)
+            XCTAssertGreaterThan(line.width, 0, group.name)
+            XCTAssertEqual(analysisView.groupLines[index].fillColor, label.textColor, "the line is in the color of the name")
+        }
+        // the last tool of Results is alone in its column, in the upper row
+        XCTAssertEqual(analysisView.tool(at: IndexPath(item: 8, section: 3)), .mds)
+        XCTAssertEqual(try XCTUnwrap(strip.layoutAttributesForItem(at: IndexPath(item: 8, section: 3))?.frame).midY, firstTool.midY, accuracy: 0.5)
         let controls: [NSView] = buttons + [zoom]
         let controlFrames = controls.map { $0.convert($0.bounds, to: nil) }
         for (index, frame) in controlFrames.enumerated() {
@@ -2356,13 +2400,14 @@ class MCMCToolTests: XCTestCase {
             }
         }
 
-        // the tools are in two rows from the left, in the middle of the height of their strip
+        // the tools are in two rows from the left; with the names of the groups above them, they
+        // are in the middle of the height of their strip (the names take 16 points)
         let stripHeight = try XCTUnwrap(strip.enclosingScrollView).contentView.bounds.height
         let count = strip.numberOfItems(inSection: 0)
-        XCTAssertEqual(count, ToolType.allCases.count)
+        XCTAssertEqual(count, 8)
         let frames = try (0..<count).map { try XCTUnwrap(strip.layoutAttributesForItem(at: IndexPath(item: $0, section: 0))).frame }
         for (index, frame) in frames.enumerated() {
-            XCTAssertEqual(frame.midY, stripHeight / 2 + (index % 2 == 0 ? -36 : 36), accuracy: 1, "tool \(index) is not in its row")
+            XCTAssertEqual(frame.midY, stripHeight / 2 + 8 + (index % 2 == 0 ? -36 : 36), accuracy: 1, "tool \(index) is not in its row")
             XCTAssertEqual(frame.size, NSSize(width: 64, height: 64))
             if index > 1 { XCTAssertGreaterThan(frame.minX, frames[index - 2].maxX, "tool \(index) is not to the right of the one before it in its row") }
         }

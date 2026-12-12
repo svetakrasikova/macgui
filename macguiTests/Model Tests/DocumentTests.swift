@@ -618,7 +618,7 @@ class DocumentTests: XCTestCase {
         XCTAssertEqual(canvasFrame.minY, stripFrame.maxY, accuracy: 1, "the workspace ends where the strip of tools begins")
         XCTAssertEqual(canvasFrame.maxY, barFrame.minY, accuracy: 1, "and begins under the bar")
         // every tool is in the strip; in a window this wide most are in sight, and the rest are scrolled to
-        XCTAssertEqual(analysisView.toolView.numberOfItems(inSection: 0), ToolType.allCases.count, "the tools are in the strip")
+        XCTAssertEqual((0..<analysisView.toolView.numberOfSections).map { analysisView.toolView.numberOfItems(inSection: $0) }.reduce(0, +), ToolType.allCases.count, "the tools are in the strip")
         XCTAssertGreaterThanOrEqual(analysisView.toolView.visibleItems().count, 11)
 
         // a picture of the window, to look at
