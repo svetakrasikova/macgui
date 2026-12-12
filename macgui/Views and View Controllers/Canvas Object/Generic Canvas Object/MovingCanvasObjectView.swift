@@ -117,6 +117,12 @@ class MovingCanvasObjectView: CanvasObjectView {
             high.y = min(high.y, limit.height - view.frame.height - origin.y)
         }
         var step = offset
+        // with Snap to Grid, the object that is dragged goes to the nearest place on the grid
+        // (the others that are selected go with it by as much, and keep their places with respect to it)
+        if canvas.snapsObjectsToGrid {
+            let snapped = GenericCanvasView.snappedToGrid(NSPoint(x: frame.origin.x + offset.x, y: frame.origin.y + offset.y))
+            step = NSPoint(x: snapped.x - frame.origin.x, y: snapped.y - frame.origin.y)
+        }
         if low.x <= high.x { step.x = min(max(step.x, low.x), high.x) } else { step.x = 0 }
         if low.y <= high.y { step.y = min(max(step.y, low.y), high.y) } else { step.y = 0 }
         for view in moved {

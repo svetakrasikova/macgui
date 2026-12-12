@@ -43,6 +43,27 @@ class GenericCanvasView: NSView {
     }
 
     weak var delegate: GenericCanvasViewController? = nil
+
+    // MARK: - Snap to Grid
+
+    /// The distance between two lines of the grid that is drawn on the workspace.
+    static let gridSpacing: CGFloat = 10
+
+    /// Whether Snap to Grid of the View menu is on: a tool that is dragged on the workspace, or
+    /// dropped on it, then goes only where its edges are on lines of the grid. It is kept
+    /// between runs of the program.
+    static var snapsToGrid: Bool {
+        get { return UserDefaults.standard.bool(forKey: "snapToGrid") }
+        set { UserDefaults.standard.set(newValue, forKey: "snapToGrid") }
+    }
+
+    /// Whether what is moved on this canvas snaps to a grid. (Only the workspace has one.)
+    var snapsObjectsToGrid: Bool { return false }
+
+    /// The place on the grid that is nearest to a place.
+    static func snappedToGrid(_ point: NSPoint) -> NSPoint {
+        return NSPoint(x: (point.x / gridSpacing).rounded() * gridSpacing, y: (point.y / gridSpacing).rounded() * gridSpacing)
+    }
     
     var selectionStartPoint: NSPoint?
     var selectionBox: CAShapeLayer!

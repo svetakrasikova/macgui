@@ -392,6 +392,16 @@ class DocumentTests: XCTestCase {
         let view = try XCTUnwrap(NSApp.mainMenu?.item(withTitle: "View")?.submenu)
         let items = view.items.filter { ["Zoom In", "Zoom Out", "Actual Size"].contains($0.title) }
         XCTAssertEqual(items.map { $0.title }, ["Zoom In", "Zoom Out", "Actual Size"])
+        // Snap to Grid is below them, and is checked while it is on
+        let snap = try XCTUnwrap(view.item(withTitle: "Snap to Grid"))
+        XCTAssertGreaterThan(view.index(of: snap), view.index(of: items[2]))
+        let wasSnapping = GenericCanvasView.snapsToGrid
+        XCTAssertEqual(snap.state, wasSnapping ? .on : .off)
+        _ = snap.target?.perform(snap.action, with: snap)
+        XCTAssertEqual(GenericCanvasView.snapsToGrid, !wasSnapping)
+        XCTAssertEqual(snap.state, wasSnapping ? .off : .on)
+        _ = snap.target?.perform(snap.action, with: snap)
+        XCTAssertEqual(GenericCanvasView.snapsToGrid, wasSnapping)
         AppDelegate.givePlusAndMinus(toTheNotebook: false)
         XCTAssertEqual(items.map { $0.keyEquivalent }, ["+", "-", "0"])
         XCTAssertTrue(items.allSatisfy { $0.keyEquivalentModifierMask == .command })

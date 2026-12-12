@@ -213,7 +213,9 @@ class CanvasViewController: GenericCanvasViewController {
         guard let analysis = analysis else { return nil }
         let size = NSSize(width: dimension, height: dimension)
         let origin = NSPoint(x: center.x - size.width/2, y: center.y - size.height/2)
-        let adjustedOrigin = origin.adjustOriginToFitContentSize(content: self.canvasView.frame.size, dimension: dimension)
+        var adjustedOrigin = origin.adjustOriginToFitContentSize(content: self.canvasView.frame.size, dimension: dimension)
+        // (with Snap to Grid, a tool that is dropped is put on the grid)
+        if canvasView.snapsObjectsToGrid { adjustedOrigin = GenericCanvasView.snappedToGrid(adjustedOrigin) }
         let frame = NSRect(origin: adjustedOrigin, size: size)
         return initToolObjectWithName(name, frame: frame, analysis: analysis, index: index)
     }

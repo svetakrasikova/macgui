@@ -111,6 +111,21 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             view.insertItem(NSMenuItem(title: "Actual Size", action: #selector(MainWindowController.actualSize(_:)), keyEquivalent: "0"), at: home + 3)
             AppDelegate.givePlusAndMinus(toTheNotebook: AppDelegate.formatMenuIsFor(NSApp.keyWindow))
         }
+        // Snap to Grid, below them: whether a tool that is dragged goes only to the lines of the grid
+        if let view = mainMenu.item(withTitle: "View")?.submenu, !view.items.contains(where: { $0.action == #selector(toggleSnapToGrid(_:)) }) {
+            let after = (view.items.firstIndex { $0.action == #selector(MainWindowController.actualSize(_:)) } ?? -1) + 1
+            let snap = NSMenuItem(title: "Snap to Grid", action: #selector(toggleSnapToGrid(_:)), keyEquivalent: "")
+            snap.target = self
+            snap.state = GenericCanvasView.snapsToGrid ? .on : .off
+            view.insertItem(NSMenuItem.separator(), at: after)
+            view.insertItem(snap, at: after + 1)
+        }
+    }
+
+    /// Snap to Grid of the View menu: turned on or off, for every workspace.
+    @objc func toggleSnapToGrid(_ sender: Any?) {
+        GenericCanvasView.snapsToGrid.toggle()
+        (sender as? NSMenuItem)?.state = GenericCanvasView.snapsToGrid ? .on : .off
     }
 
     // MARK: - The tutorials

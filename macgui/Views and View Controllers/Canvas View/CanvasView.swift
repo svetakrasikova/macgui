@@ -18,6 +18,8 @@ class CanvasView: GenericCanvasView {
        }
    }
     
+    override var snapsObjectsToGrid: Bool { return GenericCanvasView.snapsToGrid }
+
     override func performDragOperation(_ draggingInfo: NSDraggingInfo) -> Bool {
         isReceivingDrag = false
         let pasteBoard = draggingInfo.draggingPasteboard

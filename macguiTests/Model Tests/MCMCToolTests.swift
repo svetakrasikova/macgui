@@ -2051,6 +2051,26 @@ class MCMCToolTests: XCTestCase {
         views[2].mouseUp(with: try event(.leftMouseUp, at: middle(views[2])))
         XCTAssertEqual(selected(), [false, false, true])
 
+        // Snap to Grid: a tool that is dragged goes only to the lines of the grid
+        let wasSnapping = GenericCanvasView.snapsToGrid
+        defer { GenericCanvasView.snapsToGrid = wasSnapping }
+        GenericCanvasView.snapsToGrid = false
+        views[2].setFrameOrigin(NSPoint(x: 203, y: 107))
+        views[2].move(by: NSPoint(x: 3, y: 1), on: canvas.canvasView)
+        XCTAssertEqual(views[2].frame.origin, NSPoint(x: 206, y: 108), "without it a tool goes where it is dragged")
+        GenericCanvasView.snapsToGrid = true
+        views[2].move(by: NSPoint(x: 1, y: 1), on: canvas.canvasView)
+        XCTAssertEqual(views[2].frame.origin, NSPoint(x: 210, y: 110))
+        views[2].move(by: NSPoint(x: 4, y: -4), on: canvas.canvasView)
+        XCTAssertEqual(views[2].frame.origin, NSPoint(x: 210, y: 110), "less than half a square: it stays")
+        views[2].move(by: NSPoint(x: 6, y: -16), on: canvas.canvasView)
+        XCTAssertEqual(views[2].frame.origin, NSPoint(x: 220, y: 90))
+        XCTAssertEqual(GenericCanvasView.snappedToGrid(NSPoint(x: 44.9, y: 45.1)), NSPoint(x: 40, y: 50))
+        // a tool that is dropped is put on the grid
+        let dropped = try XCTUnwrap(canvas.createToolFromCenter(NSPoint(x: 333, y: 248), dimension: 50, name: ToolType.readdata.rawValue, index: nil))
+        XCTAssertEqual(dropped.frameOnCanvas.origin, NSPoint(x: 310, y: 220))
+        GenericCanvasView.snapsToGrid = false
+
         // a tool can be moved past what is seen of the canvas: the sheet is made larger for it
         let sheet = canvas.canvasView.frame.size
         var place = views[2].frame.origin
