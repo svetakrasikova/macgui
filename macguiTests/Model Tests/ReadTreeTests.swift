@@ -5314,6 +5314,81 @@ class ReadTreeTests: XCTestCase {
         }
     }
 
+    /// A fossilized birth-death process with no ages for its taxa is not written: the model says what it needs.
+    func testAModelOfFossilsIsNotWrittenWithoutTheAgesOfTheTaxa() throws {
+        let library = ModelLibrary(downloadFolder: directory.appendingPathComponent("downloaded"))
+        let entry = try XCTUnwrap(library.model(withID: "FossilizedBirthDeath"))
+        func problems(of model: Model) -> [String] {
+            do {
+                _ = try ModelRevGenerator(model: model, dataDirectory: directory.appendingPathComponent("no-ages")).generate()
+            } catch ModelRevError.problems(let list) {
+                return list
+            } catch {
+                return ["\(error)"]
+            }
+            return []
+        }
+
+        // only the characters are connected: the taxa of the alignment have no ages
+        let analysis = Analysis(name: "no ages")
+        keptAnalyses.append(analysis)
+        let model = Model(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [model]
+        model.alignedDataMatrices = try ReadData(frameOnCanvas: frame, analysis: analysis)
+            .readMatrixDataTask(try file("morphology.nex", ReadTreeTests.morphology))
+        _ = model.readRev(entry.text)
+        let first = problems(of: model)
+        XCTAssertEqual(first.count, 1, "\(first)")
+        XCTAssertTrue(first.first?.contains("fbd_tree") == true && first.first?.contains("needs the ages of the taxa") == true
+                      && first.first?.contains("Connect a Read Taxa tool") == true, "\(first)")
+
+        // a table in which every taxon is of the present
+        let tool = ReadTaxa(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [tool, model]
+        try tool.read(try file("present.tsv", "taxon\tage\nHuman\t0\nChimp\t0\nGorilla\t0\nOrangutan\t0\nGibbon\t0\n"))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: tool, type: .taxa)))
+        let second = problems(of: model)
+        XCTAssertEqual(second.count, 1, "\(second)")
+        XCTAssertTrue(second.first?.contains("every taxon in the table of the Read Taxa tool has age 0") == true, "\(second)")
+
+        // a table with the fossils: nothing is wrong
+        try tool.read(try file("taxa.tsv", ReadTreeTests.taxaTable))
+        XCTAssertEqual(problems(of: model), [])
+    }
+
+    /// The rate matrix of a library model of morphology has as many states as the characters of the data,
+    /// whenever the data is connected.
+    func testTheRateMatrixOfMorphologyHasTheStatesOfTheData() throws {
+        let library = ModelLibrary(downloadFolder: directory.appendingPathComponent("downloaded"))
+        let fourStates = ReadTreeTests.morphology.replacingOccurrences(of: "symbols=\"01\"", with: "symbols=\"0123\"")
+            .replacingOccurrences(of: "00110101", with: "00213101").replacingOccurrences(of: "11001010", with: "13002010")
+        for id in ["Mk", "Mkv", "Mkv_Gamma"] {
+            let entry = try XCTUnwrap(library.model(withID: id))
+            // read with no data: the matrix is there, and the model says what it waits for when it is written
+            let analysis = Analysis(name: id)
+            keptAnalyses.append(analysis)
+            let model = Model(frameOnCanvas: frame, analysis: analysis)
+            analysis.tools = [model]
+            let imported = model.readRev(entry.text)
+            XCTAssertTrue(imported.problems.isEmpty, imported.notesText)
+            let matrix = try XCTUnwrap(model.nodes.first { $0.parameterName == "Q_morpho" }, id)
+            XCTAssertEqual((matrix.constantValue as? TypeBundle)?.valueString, "fnJC(@states@)", id)
+            XCTAssertThrowsError(try ModelRevGenerator(model: model, dataDirectory: directory).generate(), id) { error in
+                XCTAssertTrue(error.localizedDescription.contains("the number of states comes from the data"), error.localizedDescription)
+            }
+            // characters with two states are connected after: a matrix of two states
+            let reader = ReadData(frameOnCanvas: frame, analysis: analysis)
+            model.alignedDataMatrices = try reader.readMatrixDataTask(try file("two.nex", ReadTreeTests.morphology))
+            let phyMorpho = try XCTUnwrap(model.nodes.first { $0.parameterName == "phyMorpho" }, id)
+            phyMorpho.observedValue = TypeBundle(value: model.dataMatrices[0], type: phyMorpho.node.type, dimension: 0, valueString: "")
+            XCTAssertTrue(try build(model, named: "\(id)-two").contains("Q_morpho <- fnJC(2)\n"), id)
+            // then characters with four states: a matrix of four, and RevBayes runs the model
+            model.alignedDataMatrices = try reader.readMatrixDataTask(try file("four.nex", fourStates))
+            phyMorpho.observedValue = TypeBundle(value: model.dataMatrices[0], type: phyMorpho.node.type, dimension: 0, valueString: "")
+            XCTAssertTrue(try build(model, named: "\(id)-four").contains("Q_morpho <- fnJC(4)\n"), id)
+        }
+    }
+
     func testATreeIsHeldToGroupsOfTaxa() throws {
         let script = """
         taxa <- readTaxonData("data/taxa.tsv")

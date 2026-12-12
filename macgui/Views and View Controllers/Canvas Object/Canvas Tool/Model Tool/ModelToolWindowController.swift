@@ -41,6 +41,24 @@ class ModelToolWindowController: InspectorWindowController {
         (contentViewController as? ModelToolViewController)?.canvasViewController?.selectAll(sender)
     }
 
+    private var modelCanvas: ModelCanvasViewController? {
+        return (contentViewController as? ModelToolViewController)?.canvasViewController
+    }
+
+    /// Edit > Copy, Cut and Paste, when no text is being edited: the selected variables and
+    /// plates of the model are copied, and pasted into this model or another.
+    @IBAction func copy(_ sender: Any?) { modelCanvas?.copySelection() }
+    @IBAction func cut(_ sender: Any?) { modelCanvas?.cutSelection() }
+    @IBAction func paste(_ sender: Any?) { modelCanvas?.pasteParts() }
+
+    @objc func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        switch menuItem.action {
+        case #selector(copy(_:)), #selector(cut(_:)): return modelCanvas?.canCopy ?? false
+        case #selector(paste(_:)): return modelCanvas?.canPaste ?? false
+        default: return true
+        }
+    }
+
     /// Tidy the graph of the model.
     @IBAction func neatenGraph(_ sender: Any?) {
         (contentViewController as? ModelToolViewController)?.canvasViewController?.neatenGraph()

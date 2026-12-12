@@ -4,7 +4,7 @@
 #@ data: Standard
 #@ tree: rooted
 #@ source: tutorials/morph/scripts/mcmc_ase_mk.Rev
-#@ version: 1
+#@ version: 2
 
 # The script of the RevBayes tutorial, with the scripts it sources written into it. The files it
 # reads stand for the data and the tree connected to the Model Tool; what it says about monitors
@@ -51,7 +51,8 @@ phylogeny <- readTrees("data/mammals_thinned.tree")[1]
 
 # Create the Q matrix. These data are binary, so we initialize the Jukes-Cantor matrix with
 # three states
-Q_morpho <- fnJC(3)
+# (In the Model Tool: the matrix has as many states as the characters of the data connected to it.)
+Q_morpho <- fnJC(morpho.getStateDescriptions().size())
 
 # Specify a prior on the rate of morphological evolution
 mu_morpho ~ dnExponential( 1.0 )

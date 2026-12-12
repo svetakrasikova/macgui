@@ -213,4 +213,160 @@ class ModelPlateTests: XCTestCase {
         canvas.resetCanvasView()
         XCTAssertEqual(model.edges.count, 1, "and only once")
     }
+
+    // MARK: - Copy and Paste
+
+    func select(_ tools: [ToolObject]) {
+        for canvasObject in canvas.canvasObjects {
+            let chosen = tools.contains { $0 === canvasObject.tool }
+            canvasObject.isPartOfMultipleSelection = chosen
+            canvasObject.viewSelected = chosen
+        }
+    }
+
+    /// A prior and the variable it is the parameter of.
+    func priorAndVariable() throws -> (rate: ModelNode, x: ModelNode) {
+        let rate = try XCTUnwrap(drop("RealPos:constant:0", at: NSPoint(x: 200, y: 200)))
+        let x = try XCTUnwrap(drop("RealPos:randomVariable:0", at: NSPoint(x: 400, y: 300)))
+        rate.parameterName = "rate"
+        x.parameterName = "x"
+        try connect(rate, to: x)
+        x.distribution = try XCTUnwrap(RevBayesCatalog.shared.distributions.first { $0.revName == "dnExponential" })
+        x.distributionParameters = [rate, 0]
+        return (rate, x)
+    }
+
+    /// Variables copied together are pasted as variables of their own: with other names, and
+    /// with the copy of the one as the parameter of the copy of the other.
+    func testCopiedVariablesArePastedWithTheArrowBetweenThem() throws {
+        canvas.pasteboard = NSPasteboard.withUniqueName()
+        defer { canvas.pasteboard.releaseGlobally() }
+        let (rate, x) = try priorAndVariable()
+        XCTAssertFalse(canvas.canCopy, "nothing is selected")
+        XCTAssertFalse(canvas.canPaste, "nothing was copied")
+
+        select([rate, x])
+        XCTAssertTrue(canvas.canCopy)
+        XCTAssertTrue(canvas.copySelection())
+        XCTAssertTrue(canvas.canPaste)
+        let pasted = canvas.pasteParts()
+
+        XCTAssertEqual(model.nodes.count, 4)
+        XCTAssertEqual(pasted.nodes.compactMap { $0.parameterName }, ["rate_2", "x_2"])
+        let rate2 = pasted.nodes[0], x2 = pasted.nodes[1]
+        XCTAssertFalse(rate2 === rate || x2 === x, "they are other variables")
+        XCTAssertTrue(x2.distributionParameters.first as? ModelNode === rate2, "the copy of the rate is the parameter of the copy of x")
+        XCTAssertTrue(x.distributionParameters.first as? ModelNode === rate, "what was copied is as it was")
+        XCTAssertEqual(x2.distribution?.revName, "dnExponential")
+        XCTAssertEqual(model.edges.count, 2)
+        XCTAssertTrue(model.edges.contains { $0.from === rate2 && $0.to === x2 })
+        XCTAssertEqual(x2.frameOnCanvas.origin.x, x.frameOnCanvas.origin.x + 20, "pasted beside what was copied")
+        XCTAssertEqual(canvas.children.compactMap { $0 as? ArrowViewController }.count, 2, "both arrows are drawn")
+        XCTAssertEqual(Set(canvas.selectedParts.nodes.compactMap { $0.parameterName }), ["rate_2", "x_2"], "what was pasted is selected")
+
+        // pasted again: other names again, a little further on
+        let again = canvas.pasteParts()
+        XCTAssertEqual(again.nodes.compactMap { $0.parameterName }, ["rate_3", "x_3"])
+        XCTAssertEqual(again.nodes[1].frameOnCanvas.origin.x, x.frameOnCanvas.origin.x + 40)
+        XCTAssertEqual(model.edges.count, 3)
+    }
+
+    /// A variable copied without its parameter keeps the parameter in the model it was copied
+    /// from, and is left without it in another model.
+    func testAVariableCopiedWithoutItsParameter() throws {
+        let (rate, x) = try priorAndVariable()
+        let data = try XCTUnwrap(ModelClipboard.archive(nodes: [x], plates: [], of: model))
+
+        let here = ModelClipboard.paste(data, into: model, offset: NSPoint(x: 20, y: -20))
+        XCTAssertEqual(here.nodes.count, 1)
+        XCTAssertEqual(here.nodes[0].parameterName, "x_2")
+        XCTAssertTrue(here.nodes[0].distributionParameters.first as? ModelNode === rate, "the same rate is its parameter")
+        XCTAssertEqual(model.nodes.count, 3, "the rate was not copied")
+        XCTAssertTrue(model.edges.contains { $0.from === rate && $0.to === here.nodes[0] }, "with an arrow from it")
+        XCTAssertEqual(model.edges.count, 2)
+
+        let other = Model(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)
+        let there = ModelClipboard.paste(data, into: other)
+        XCTAssertEqual(other.nodes.count, 1)
+        XCTAssertEqual(there.nodes[0].parameterName, "x", "the name is free in the other model")
+        XCTAssertFalse(there.nodes[0].distributionParameters.contains { $0 is ModelNode }, "the parameter is left to be chosen")
+        XCTAssertEqual(there.nodes[0].distributionParameters.count, 2)
+        XCTAssertEqual(there.nodes[0].distribution?.revName, "dnExponential")
+        XCTAssertTrue(other.edges.isEmpty)
+        XCTAssertTrue(there.nodes[0].analysis === analysis)
+        XCTAssertFalse((there.nodes[0].inlets + there.nodes[0].outlets).contains { $0.isConnected }, "no connector is taken")
+    }
+
+    /// A plate is copied with the variables on it, and pasted with an index of its own.
+    func testAPlateIsCopiedWithTheVariablesOnIt() throws {
+        drop("Plate:Plate", at: NSPoint(x: 200, y: 200))
+        let alpha = try XCTUnwrap(drop("RealPos:constant:0", at: NSPoint(x: 200, y: 200)))
+        alpha.parameterName = "alpha"
+        let plate = model.plates[0]
+        XCTAssertTrue(plate.contains(node: alpha))
+
+        let data = try XCTUnwrap(ModelClipboard.archive(nodes: [], plates: [plate], of: model))
+        let pasted = ModelClipboard.paste(data, into: model, offset: NSPoint(x: 20, y: -20))
+        XCTAssertEqual(pasted.plates.count, 1)
+        XCTAssertEqual(pasted.nodes.compactMap { $0.parameterName }, ["alpha_2"], "the variable on the plate came with it")
+        XCTAssertTrue(pasted.plates[0].contains(node: pasted.nodes[0]))
+        XCTAssertFalse(pasted.plates[0].contains(node: alpha))
+        XCTAssertFalse(plate.contains(node: pasted.nodes[0]))
+        XCTAssertNotEqual(pasted.plates[0].index, plate.index, "two plates of a model do not have the same index")
+        XCTAssertEqual(pasted.plates[0].upperRange, plate.upperRange)
+        XCTAssertEqual(pasted.nodes[0].loopEmbedLevel, alpha.loopEmbedLevel)
+
+        // the variable alone, without its plate, is not on a plate
+        let alone = ModelClipboard.paste(try XCTUnwrap(ModelClipboard.archive(nodes: [alpha], plates: [], of: model)), into: model)
+        XCTAssertEqual(alone.nodes.count, 1)
+        XCTAssertTrue(alone.plates.isEmpty)
+        XCTAssertFalse(model.plates.contains { $0.contains(node: alone.nodes[0]) })
+        XCTAssertEqual(alone.nodes[0].loopEmbedLevel, 0)
+    }
+
+    /// Cut copies the selection and removes it; Paste puts it back.
+    func testCutRemovesWhatItCopies() throws {
+        canvas.pasteboard = NSPasteboard.withUniqueName()
+        defer { canvas.pasteboard.releaseGlobally() }
+        let (rate, x) = try priorAndVariable()
+        select([rate, x])
+        canvas.cutSelection()
+        XCTAssertTrue(model.nodes.isEmpty)
+        XCTAssertTrue(model.edges.isEmpty)
+
+        let pasted = canvas.pasteParts()
+        XCTAssertEqual(pasted.nodes.compactMap { $0.parameterName }, ["rate", "x"], "the names are free again")
+        XCTAssertEqual(model.edges.count, 1)
+        XCTAssertTrue(pasted.nodes[1].distributionParameters.first as? ModelNode === pasted.nodes[0])
+    }
+
+    /// Pasting gives the variables it makes the analysis of the model. The analysis is neither
+    /// let go of by that (pasting twice once stopped the program) nor kept when it is done with.
+    func testPastingNeitherLetsGoOfTheAnalysisNorKeepsIt() throws {
+        let (_, x) = try priorAndVariable()
+        let data = try XCTUnwrap(ModelClipboard.archive(nodes: [x], plates: [], of: model))
+        weak var gone: Analysis?
+        autoreleasepool {
+            let other = Analysis(name: "other")
+            let model = Model(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: other)
+            other.tools = [model]
+            for _ in 1...5 { ModelClipboard.paste(data, into: model) }
+            XCTAssertEqual(model.nodes.count, 5)
+            XCTAssertEqual(Set(model.nodes.compactMap { $0.parameterName }), ["x", "x_2", "x_3", "x_4", "x_5"])
+            XCTAssertTrue(model.nodes.allSatisfy { $0.analysis === other })
+            gone = other
+        }
+        XCTAssertNil(gone, "the analysis is not kept by the pasting")
+    }
+
+    /// Rev text kept with a variable names other variables: a name that is changed on pasting
+    /// is changed there too, and only where it is the whole name.
+    func testNamesInRevTextFollowAVariableThatIsRenamed() {
+        let renamed = [(from: "rate", to: "rate_2"), (from: "x", to: "x_2")]
+        XCTAssertEqual(ModelClipboard.rename("dnExponential(rate) + x[i] * rates.size() - max_rate", renamed),
+                       "dnExponential(rate_2) + x_2[i] * rates.size() - max_rate")
+        XCTAssertEqual(ModelClipboard.rename("tree.rate(x)", renamed), "tree.rate(x_2)", "a method of the same name is not a variable")
+        XCTAssertEqual(ModelClipboard.freeName(like: "x_2", taken: ["x", "x_2"]), "x_3")
+        XCTAssertEqual(ModelClipboard.freeName(like: "Parameter 1", taken: ["Parameter 1", "Parameter 2"]), "Parameter 3")
+    }
 }

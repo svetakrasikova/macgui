@@ -63,8 +63,8 @@
     {
       "id": "FossilizedBirthDeath",
       "file": "FossilizedBirthDeath.Rev",
-      "version": 1,
-      "sha256": "c10a077b4f4c476b42eff6ce007e2591e264f3f7efa1655c7b9723e66d1905fa"
+      "version": 2,
+      "sha256": "340b7fa9c2223bf0a3d5dabd609f4eef71096d092a82d88ec25d535f86590469"
     },
     {
       "id": "FreeK_AncestralStates",
@@ -159,26 +159,26 @@
     {
       "id": "Mk",
       "file": "Mk.Rev",
-      "version": 1,
-      "sha256": "945c0ab7694110a73d4dde25253a168a1653006933465fd2cc321fdd001fb0c1"
+      "version": 2,
+      "sha256": "e710dd7b3aeaf8f1e6875f29f42cdcfae8177f233bba1e67f74e33c814cdcf75"
     },
     {
       "id": "Mk_AncestralStates",
       "file": "Mk_AncestralStates.Rev",
-      "version": 1,
-      "sha256": "f423d008d81108c4d13587a9d7eb012dcddf87949eb64800cf6e7b7d95870246"
+      "version": 2,
+      "sha256": "6eafb32c5e60b72b927d4be1aa0db161b66ab3b73d674e236fe84bdff1a227f7"
     },
     {
       "id": "Mkv",
       "file": "Mkv.Rev",
-      "version": 1,
-      "sha256": "8c47bb8c54402d34fccd7289430c6ec86fcd7cbfb1b3bf3db446a1212e704038"
+      "version": 2,
+      "sha256": "a294c80623442515c62f03f3ec76e17a2fb75b4144b2447665a2eb64a18f1c4b"
     },
     {
       "id": "Mkv_Gamma",
       "file": "Mkv_Gamma.Rev",
-      "version": 2,
-      "sha256": "a8d6dafa4600d83949fb9333c7d749c8e42964f2e1c6bfb7e4fe78ad277b9a03"
+      "version": 3,
+      "sha256": "def51d5606aedc16bfa5c4465bb277fcf1fa2c62cd213a21608569d5f844af20"
     },
     {
       "id": "NonReversible",

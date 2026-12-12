@@ -41,6 +41,72 @@ class RevImportTests: XCTestCase {
         return Set(try node(name).distributionParameters.compactMap { ($0 as? ModelNode)?.parameterName })
     }
 
+    // MARK: - Copy and paste of a whole model
+
+    func libraryScript(_ name: String) throws -> String {
+        let folder = try XCTUnwrap(Bundle.main.url(forResource: "ModelLibrary", withExtension: nil))
+        return try String(contentsOf: folder.appendingPathComponent(name + ".Rev"), encoding: .utf8)
+    }
+
+    func script(of model: Model) throws -> [String] {
+        return try ModelRevGenerator(model: model, dataDirectory: directory).generate().lines
+    }
+
+    /// A model that is copied whole and pasted into an empty Model Tool with the same data is
+    /// the same model: it is written as the same script. Pasted a second time, every variable
+    /// has a name of its own, in the text kept with the variables too.
+    func testAModelCopiedWholeIsWrittenAsTheSameScript() throws {
+        for name in ["GTR_Gamma_Inv", "HKY", "Partition_Uniform", "RelaxedClock_UCLN"] {
+            let original = Model(frameOnCanvas: model.frameOnCanvas, analysis: analysis)
+            original.alignedDataMatrices = [matrix]
+            let read = original.readRev(try libraryScript(name))
+            XCTAssertFalse(original.nodes.isEmpty, "\(name): \(read.notesText)")
+            let data = try XCTUnwrap(ModelClipboard.archive(nodes: original.nodes, plates: original.plates, of: original), name)
+
+            let copy = Model(frameOnCanvas: model.frameOnCanvas, analysis: analysis)
+            copy.alignedDataMatrices = [matrix]
+            let pasted = ModelClipboard.paste(data, into: copy)
+            XCTAssertEqual(pasted.nodes.count, original.nodes.count, name)
+            XCTAssertEqual(copy.plates.count, original.plates.count, name)
+            XCTAssertEqual(copy.edges.count, original.edges.count, name)
+            XCTAssertEqual(copy.nodes.map { $0.parameterName ?? "" }, original.nodes.map { $0.parameterName ?? "" }, name)
+            XCTAssertFalse(copy.nodes.contains { node in original.nodes.contains { $0 === node } }, name)
+            let variables = { (lines: [String]) in lines.filter { !$0.contains("moves.append") && !$0.hasPrefix("#") } }
+            XCTAssertEqual(variables(try script(of: copy)), variables(try script(of: original)), name)
+
+            ModelClipboard.paste(data, into: copy)
+            let names = copy.nodes.compactMap { $0.parameterName }
+            XCTAssertEqual(names.count, 2 * original.nodes.count, name)
+            XCTAssertEqual(Set(names).count, names.count, "\(name): every variable has a name of its own")
+            XCTAssertEqual(copy.edges.count, 2 * original.edges.count, name)
+            XCTAssertEqual(Set(copy.plates.map { $0.index }).count, copy.plates.count, "\(name): and every plate an index of its own")
+            XCTAssertNoThrow(try script(of: copy), name)
+        }
+    }
+
+    /// The substitution model of one Model Tool is pasted into the model of another: the
+    /// variables are added beside those that are there, each with a name of its own.
+    func testASubstitutionModelIsPastedIntoTheFossilizedBirthDeathModel() throws {
+        let gtr = Model(frameOnCanvas: model.frameOnCanvas, analysis: analysis)
+        gtr.alignedDataMatrices = [matrix]
+        _ = gtr.readRev(try libraryScript("GTR_Gamma"))
+        _ = model.readRev(try libraryScript("FossilizedBirthDeath"))
+        let before = model.nodes.count, edgesBefore = model.edges.count
+        XCTAssertGreaterThan(before, 5)
+
+        let part = gtr.nodes.filter { ["er", "pi", "Q", "alpha"].contains($0.parameterName ?? "") }
+        XCTAssertEqual(part.count, 4, gtr.nodes.compactMap { $0.parameterName }.joined(separator: " "))
+        let pasted = ModelClipboard.paste(try XCTUnwrap(ModelClipboard.archive(nodes: part, plates: [], of: gtr)), into: model)
+        XCTAssertEqual(model.nodes.count, before + 4)
+        let names = model.nodes.compactMap { $0.parameterName }
+        XCTAssertEqual(Set(names).count, names.count, "every variable has a name of its own")
+        let q = try XCTUnwrap(pasted.nodes.first { ($0.parameterName ?? "").hasPrefix("Q") })
+        XCTAssertEqual(Set(q.distributionParameters.compactMap { $0 as? ModelNode }.map { node in pasted.nodes.contains { $0 === node } }), [true],
+                       "the matrix of rates is made from the pasted rates and frequencies")
+        XCTAssertEqual(model.edges.count, edgesBefore + 2)
+        XCTAssertTrue(pasted.nodes.allSatisfy { $0.analysis === analysis })
+    }
+
     // MARK: - The TensorPhylo plugin
 
     func testTheTensorPhyloPluginIsLoadedForADistributionThatNeedsIt() throws {

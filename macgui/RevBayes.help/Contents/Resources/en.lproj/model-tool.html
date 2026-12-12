@@ -28,6 +28,8 @@
 
 <p>A <b>plate</b> is a box drawn around variables that are repeated. For example, if every branch of the tree has its own length, the branch length is drawn once and a plate is put around it to show that there is one for each branch.</p>
 <p>To add a variable to the model, drag it from the list on the left side of the window onto the canvas. To make one variable depend on another, drag from the first variable to the second.</p>
+<p>To copy part of a model, select the variables and plates you want and choose Copy from the Edit menu, or press Command-C. Choose Paste, or press Command-V, to add a copy of them to the model. The copy is selected, so you can drag it to where you want it. You can also paste into the model of another Model Tool, in the same analysis or in another document: open that Model Tool and choose Paste. This is how you bring the substitution model of one analysis into another.</p>
+<p>A copy keeps the arrows among the variables you copied. A plate is copied with the variables on it. If a variable you copied takes a parameter from a variable you did not copy, the copy keeps that parameter when you paste into the same model; in another model the parameter is left for you to choose. A variable whose name is already used in the model is given a new name when it is pasted: a copy of <code>rate</code> is named <code>rate_2</code>. Data that the other model does not have is not attached to the copy. Cut, or Command-X, copies the selection and removes it.</p>
 <p>To select everything on the canvas, choose Select All from the Edit menu, or press Command-A. If you have scrolled away from the model and want to get back to it, choose Home from the View menu.</p>
 
 <a name="model-variables"></a>
@@ -39,7 +41,7 @@
 <dt>Deterministic variable</dt>
 <dd>Give the variable a name, choose the function, and give the arguments of the function.</dd>
 <dt>Constant</dt>
-<dd>Give the constant a name and a value.</dd>
+<dd>Give the constant a name and a value. In the models of morphological characters from the model library, the value of the rate matrix is <code>fnJC(@states@)</code>. When the model is run, <code>@states@</code> is replaced by the number of states of the characters in the data connected to the Model Tool, so the matrix is right for characters with two states or with more. If you want a matrix of a fixed size, type the number in place of <code>@states@</code>.</dd>
 </dl>
 
 <a name="model-plates"></a>

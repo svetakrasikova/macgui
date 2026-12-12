@@ -234,6 +234,7 @@
 		DF17E4062EF0000100DF17E4 /* macguiTests/Model Tests/PartitionToolTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF17E4052EF0000100DF17E4 /* macguiTests/Model Tests/PartitionToolTests.swift */; };
 		C0FFEE000000000000000A16 /* macgui/Model/Model Tool/ModelInputTrees.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A15 /* macgui/Model/Model Tool/ModelInputTrees.swift */; };
 		C0FFEE000000000000000A18 /* macgui/Model/Model Tool/ModelExtras.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A17 /* macgui/Model/Model Tool/ModelExtras.swift */; };
+		C0FFEE000000000000000B06 /* macgui/Model/Model Tool/ModelClipboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000B05 /* macgui/Model/Model Tool/ModelClipboard.swift */; };
 		C0FFEE000000000000000A1A /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreeViewOptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A19 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreeViewOptions.swift */; };
 		C0FFEE000000000000000A1C /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/ReadTaxa.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A1B /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/ReadTaxa.swift */; };
 		C0FFEE000000000000000A2C /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/RootTool.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A2B /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/RootTool.swift */; };
@@ -488,6 +489,7 @@
 		DF17E4052EF0000100DF17E4 /* macguiTests/Model Tests/PartitionToolTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macguiTests/Model Tests/PartitionToolTests.swift"; sourceTree = SOURCE_ROOT; };
 		C0FFEE000000000000000A15 /* macgui/Model/Model Tool/ModelInputTrees.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Model/Model Tool/ModelInputTrees.swift"; sourceTree = SOURCE_ROOT; };
 		C0FFEE000000000000000A17 /* macgui/Model/Model Tool/ModelExtras.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Model/Model Tool/ModelExtras.swift"; sourceTree = SOURCE_ROOT; };
+		C0FFEE000000000000000B05 /* macgui/Model/Model Tool/ModelClipboard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Model/Model Tool/ModelClipboard.swift"; sourceTree = SOURCE_ROOT; };
 		C0FFEE000000000000000A19 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreeViewOptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreeViewOptions.swift"; sourceTree = SOURCE_ROOT; };
 		C0FFEE000000000000000A1B /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/ReadTaxa.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/ReadTaxa.swift"; sourceTree = SOURCE_ROOT; };
 		C0FFEE000000000000000A2B /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/RootTool.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/RootTool.swift"; sourceTree = SOURCE_ROOT; };
@@ -538,6 +540,7 @@
 				C0FFEE000000000000000A11 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/ReadTree.swift */,
 				C0FFEE000000000000000A15 /* macgui/Model/Model Tool/ModelInputTrees.swift */,
 				C0FFEE000000000000000A17 /* macgui/Model/Model Tool/ModelExtras.swift */,
+				C0FFEE000000000000000B05 /* macgui/Model/Model Tool/ModelClipboard.swift */,
 				C0FFEE000000000000000A19 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreeViewOptions.swift */,
 				A11CE0132EC0000100A11CE0 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreePrint.swift */,
 				A11CE0152EC0000100A11CE0 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Model Tool/ModelPrint.swift */,
@@ -1361,6 +1364,7 @@
 				C0FFEE000000000000000A12 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/ReadTree.swift in Sources */,
 				C0FFEE000000000000000A16 /* macgui/Model/Model Tool/ModelInputTrees.swift in Sources */,
 				C0FFEE000000000000000A18 /* macgui/Model/Model Tool/ModelExtras.swift in Sources */,
+				C0FFEE000000000000000B06 /* macgui/Model/Model Tool/ModelClipboard.swift in Sources */,
 				C0FFEE000000000000000A1A /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreeViewOptions.swift in Sources */,
 				A11CE0142EC0000100A11CE0 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreePrint.swift in Sources */,
 				A11CE0182EC0000100A11CE0 /* macgui/Views and View Controllers/Help/HelpButton.swift in Sources */,

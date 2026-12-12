@@ -2413,6 +2413,23 @@ class RevModelReader {
         return (name, indices.isEmpty ? [] : frames)
     }
 
+    /// A function that is given the number of states of the data (fnJC(morpho.getStateDescriptions().size())):
+    /// the number is not taken now. It is taken from the data when the model is written, so that it
+    /// is right for data that is connected later, or changed.
+    private func statesFollowingTheData(_ expression: RevExpr) -> RevExpr {
+        guard case .call(.name(let function), let arguments) = expression, function.hasPrefix("fn") else { return expression }
+        var changed = false
+        let followed: [RevArgument] = arguments.map { argument in
+            if case .call(.member(.call(.member(.name(let data), "getStateDescriptions"), let none), "size"), let asked) = argument.value,
+               none.isEmpty, asked.isEmpty, case .data? = values[data] {
+                changed = true
+                return RevArgument(label: argument.label, value: .name(RevLiteral.statesPlaceholder))
+            }
+            return argument
+        }
+        return changed ? .call(.name(function), followed) : expression
+    }
+
     private func assignment(target expression: RevExpr, op: String, value written: RevExpr) {
 
         // A number worked out from the indices of the loops, to number elements by (index = i + 1).
@@ -2423,7 +2440,7 @@ class RevModelReader {
             counters[counter] = written
             return
         }
-        let value = withoutCounters(written)
+        let value = statesFollowingTheData(withoutCounters(written))
         // (something worked out from variables of the model and given a name outside the model: s = Q_0[1].size())
         if op == "=" || op == "<-", frames.isEmpty, case .name(let name) = expression,
            RevModelReader.variables(in: value).contains(where: { nodes[$0] != nil }) {
@@ -3886,6 +3903,8 @@ class RevModelReader {
         case .bool(let flag):
             return flag ? "TRUE" : "FALSE"
         case .name(let name):
+            // the number of states of the data, taken when the model is written
+            if name == RevLiteral.statesPlaceholder { return name }
             // a name the script gave to a number
             if case .number(let value, let isInteger)? = values[name] ?? constants[name] {
                 return isInteger && abs(value) < 1e15 ? String(RevModelReader.whole(value)) : ModelRevGenerator.number(value)

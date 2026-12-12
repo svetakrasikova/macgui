@@ -14,5 +14,6 @@
 <h1 class="tool"><img class="tool" src="images/readtaxa.png" alt="">Read Taxa Tool</h1>
 <p class="lead">This tool reads a table of taxa and their ages. You need it for analyses in which the tips of the tree are not all the same age, such as analyses that include fossils or viruses sampled in different years.</p>
 <p>Press the <b>i</b> button on the tool to choose the file. The file should have one line for each taxon. Each line has the name of the taxon followed by its age. If the age is not known exactly, you can give the youngest and the oldest age instead. The taxa are passed on through the orange triangle outlet, which you connect to a Statistical Model Tool.</p>
+<p>A model with a fossilized birth-death process needs this tool. If no Read Taxa Tool is connected to the model, or if every taxon in the table has age 0, the model is not run, and a message tells you that the ages of the taxa are needed.</p>
 </body>
 </html>

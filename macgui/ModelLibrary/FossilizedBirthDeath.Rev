@@ -1,10 +1,10 @@
 #@ title: Fossilized birth-death process (fossils and morphology)
 #@ category: Time trees and clocks
-#@ description: A dated tree of living and fossil species under the fossilized birth-death process, with the age of each fossil uncertain within its range, and morphological characters under the Mk model with a strict clock. From the tutorial "Estimating a time-calibrated phylogeny of fossil and extant taxa". Needs a Read Taxa tool holding the taxa and their ages, and a matrix of binary morphological characters. The origin of the tree is between 37 and 55, as for the bears of the tutorial: change it to suit the fossils.
+#@ description: A dated tree of living and fossil species under the fossilized birth-death process, with the age of each fossil uncertain within its range, and morphological characters under the Mk model with a strict clock. From the tutorial "Estimating a time-calibrated phylogeny of fossil and extant taxa". Needs a Read Taxa tool holding the taxa and their ages, and a matrix of morphological characters. The origin of the tree is between 37 and 55, as for the bears of the tutorial: change it to suit the fossils.
 #@ data: Standard
 #@ taxa: ages
 #@ source: tutorials/fbd_simple/scripts/FBD_tutorial.Rev
-#@ version: 1
+#@ version: 2
 
 # The script of the RevBayes tutorial. The files it reads stand for the table of taxa and the data
 # connected to the Model Tool; what it says about monitors and running the analysis is passed over
@@ -125,7 +125,8 @@ num_samp_anc := fbd_tree.numSampledAncestors();
 ###########################################
 #Create the Q matrix. These data are binary, so we initialize the Jukes-Cantor matrix with
 # two states
-Q_morpho <- fnJC(2)
+# (In the Model Tool: the matrix has as many states as the characters of the data connected to it.)
+Q_morpho <- fnJC(morpho.getStateDescriptions().size())
 
 #Set up Gamma-distributed rate variation.
 alpha_morpho ~ dnExponential( 1.0 )

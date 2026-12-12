@@ -104,6 +104,10 @@ class RevLiteral: NSObject, NSCoding {
     /// the variable is on: `part_rate[@plate@]` is the element for each pass.
     static let platePlaceholder = "@plate@"
 
+    /// Where the text of a constant says this, the generator writes how many states the
+    /// characters of the data have: `fnJC(@states@)` is a rate matrix of the size of the data.
+    static let statesPlaceholder = "@states@"
+
     var usesData: Bool { return text.contains(RevLiteral.dataPlaceholder) }
 
     init(text: String, nodes: [ModelNode] = []) {

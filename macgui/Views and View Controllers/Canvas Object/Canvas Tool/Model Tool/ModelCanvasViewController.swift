@@ -180,6 +180,87 @@ class ModelCanvasViewController: GenericCanvasViewController {
     
     
     
+    // MARK: - Copy and Paste
+
+    /// How many times the parts copied last have been pasted here: each paste is put a little
+    /// further from where the parts were, so that it does not cover the one before.
+    private var pastesOfCopy = 0
+    private var changeCountOfCopy = -1
+
+    /// Where copied parts are put and taken from. (The tests use one of their own.)
+    var pasteboard = NSPasteboard.general
+
+    /// The variables and plates that are selected.
+    var selectedParts: (nodes: [ModelNode], plates: [Plate]) {
+        let selected = canvasObjects.filter { $0.viewSelected }
+        return (selected.compactMap { $0.tool as? ModelNode }, selected.compactMap { $0.tool as? Plate })
+    }
+
+    var canCopy: Bool {
+        let parts = selectedParts
+        return !parts.nodes.isEmpty || !parts.plates.isEmpty
+    }
+
+    var canPaste: Bool {
+        return model != nil && pasteboard.data(forType: ModelClipboard.pasteboardType) != nil
+    }
+
+    /// Edit > Copy: the selected variables and plates, with the variables on those plates and
+    /// the arrows among them, are put on the pasteboard.
+    @discardableResult
+    func copySelection() -> Bool {
+        guard let model = self.model else { return false }
+        let parts = selectedParts
+        guard let data = ModelClipboard.archive(nodes: parts.nodes, plates: parts.plates, of: model) else { return false }
+        pasteboard.clearContents()
+        pasteboard.setData(data, forType: ModelClipboard.pasteboardType)
+        return true
+    }
+
+    /// Edit > Cut: the selection is copied and then removed.
+    func cutSelection() {
+        guard copySelection() else { return }
+        deleteSelectedCanvasObjects()
+    }
+
+    /// Edit > Paste: the parts on the pasteboard are added to the model and selected.
+    @discardableResult
+    func pasteParts() -> PastedModelParts {
+        guard let model = self.model, let data = pasteboard.data(forType: ModelClipboard.pasteboardType) else { return PastedModelParts() }
+        if changeCountOfCopy != pasteboard.changeCount {
+            changeCountOfCopy = pasteboard.changeCount
+            pastesOfCopy = 0
+        }
+        pastesOfCopy += 1
+        let step = CGFloat(20 * pastesOfCopy)
+        let pasted = ModelClipboard.paste(data, into: model, offset: NSPoint(x: step, y: -step))
+        guard !pasted.isEmpty else { return pasted }
+        keepOnCanvas(pasted)
+        resetCanvasView()
+        for canvasObject in canvasObjects {
+            let isPasted = pasted.nodes.contains { $0 === canvasObject.tool } || pasted.plates.contains { $0 === canvasObject.tool }
+            canvasObject.isPartOfMultipleSelection = isPasted
+            canvasObject.viewSelected = isPasted
+        }
+        if let window = canvasView.window { window.makeFirstResponder(canvasView) }
+        return pasted
+    }
+
+    /// Move pasted parts, together, so that none of them is off the canvas.
+    private func keepOnCanvas(_ pasted: PastedModelParts) {
+        let tools: [ToolObject] = pasted.nodes + pasted.plates
+        guard let first = tools.first else { return }
+        let box = tools.dropFirst().reduce(first.frameOnCanvas) { $0.union($1.frameOnCanvas) }
+        let bounds = canvasView.bounds
+        var dx: CGFloat = 0, dy: CGFloat = 0
+        if box.maxX > bounds.maxX { dx = bounds.maxX - box.maxX }
+        if box.minX + dx < bounds.minX { dx = bounds.minX - box.minX }
+        if box.maxY > bounds.maxY { dy = bounds.maxY - box.maxY }
+        if box.minY + dy < bounds.minY { dy = bounds.minY - box.minY }
+        guard dx != 0 || dy != 0 else { return }
+        for tool in tools { tool.frameOnCanvas = tool.frameOnCanvas.offsetBy(dx: dx, dy: dy) }
+    }
+
     func resetCanvasView(){
         
         resettingCanvasView = true

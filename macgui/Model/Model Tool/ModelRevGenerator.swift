@@ -1141,6 +1141,12 @@ class ModelRevGenerator {
         return parameter.type == "Taxon" && parameter.dimension == 1
     }
 
+    /// Whether a distribution on trees is a fossilized birth-death process, which is
+    /// about taxa of different ages.
+    static func needsAges(_ distribution: Distribution) -> Bool {
+        return distribution.revName.contains("FBD") || distribution.revName.contains("FossilizedBirthDeath")
+    }
+
     /// Whether a parameter is for the outgroup of a tree.
     private static func isOutgroup(_ parameter: Parameter) -> Bool {
         return parameter.name == "outgroup" && parameter.type == "Clade"
@@ -1169,6 +1175,17 @@ class ModelRevGenerator {
         return "clade(" + taxa.map { quoted($0) }.joined(separator: ", ") + ")"
     }
 
+    /// How many states the characters have in the data a constant is used for: the alignment
+    /// a variable that takes the constant is observed to be, or the only one connected.
+    private func numberOfStates(for node: ModelNode) -> Int? {
+        let observed = model.nodes.filter { user in user.distributionParameters.contains { ($0 as? ModelNode) === node } }
+            .compactMap { ($0.observedValue as? TypeBundle)?.value as? DataMatrix }.first.map { current($0) }
+        guard let matrix = observed ?? onlyMatrix else { return nil }
+        if matrix.dataType == .NaturalNumbers { return matrix.numberOfCountStates }
+        let states = matrix.stateLabels.filter { $0 != "?" && $0 != " " && $0 != "-" }.count
+        return states > 0 ? states : nil
+    }
+
     private func constantValue(of node: ModelNode) -> String? {
         if let bundle = node.constantValue as? TypeBundle {
             if let matrix = bundle.value as? DataMatrix {
@@ -1177,6 +1194,14 @@ class ModelRevGenerator {
             if bundle.inputTreeNumber != nil {
                 // (a tree that is not there has been reported already; the name stands in for it)
                 return treeName(bundle, for: node) ?? "tree_missing"
+            }
+            if bundle.valueString.contains(RevLiteral.statesPlaceholder) {
+                // the number of states of the data the constant is used for
+                guard let states = numberOfStates(for: node) else {
+                    problems.append("\(node.descriptiveName): the number of states comes from the data. Connect the data to the Model Tool.")
+                    return nil
+                }
+                return bundle.valueString.replacingOccurrences(of: RevLiteral.statesPlaceholder, with: String(states))
             }
             return bundle.valueString.isEmpty ? nil : bundle.valueString
         }
@@ -1289,6 +1314,19 @@ class ModelRevGenerator {
                       let matrix = (node.observedValue as? TypeBundle)?.value as? DataMatrix {
                 // the data type of the alignment the variable is clamped to
                 text = ModelRevGenerator.quoted(ModelRevGenerator.revDataType(of: current(matrix)))
+            }
+            // A fossilized birth-death process is about taxa sampled in the past: it is not
+            // written for taxa that all have age 0, which is what the taxa of an alignment have.
+            if let taxa = text, ModelRevGenerator.isTaxa(parameter), ModelRevGenerator.needsAges(distribution),
+               !(value is ModelNode), !(value is String) {
+                let fromTable = taxa == ModelRevGenerator.taxaTableName
+                if fromTable && !model.taxaSources.isEmpty {
+                    if !model.inputTaxa.contains(where: { $0.maxAge > 0 }) {
+                        problems.append("\(node.descriptiveName): \(distribution.revName) needs taxa that were sampled in the past, but every taxon in the table of the Read Taxa tool has age 0. Read a table that gives the ages of the fossils.")
+                    }
+                } else if fromTable || taxa.hasPrefix("taxa_") {
+                    problems.append("\(node.descriptiveName): \(distribution.revName) needs the ages of the taxa. Connect a Read Taxa tool holding a table of the taxa and their ages to the Model Tool.")
+                }
             }
             if text == nil, ignoreObservations, parameter.name == "nSites",
                let matrix = (node.observedValue as? TypeBundle)?.value as? DataMatrix {
