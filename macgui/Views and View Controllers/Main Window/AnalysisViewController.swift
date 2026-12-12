@@ -498,11 +498,11 @@ final class ConnectorKeyMark: NSView {
 }
 
 /// What the Key button of the bar shows: each kind of inlet and outlet with what it means,
-/// and what each shape is for. It says what the help book says (see its page on the workspace).
+/// and what each shape is for.
 final class ConnectorKeyViewController: NSViewController {
 
-    static let heading = "What the colors and shapes mean"
-    static let lead = "The color tells you what passes through an inlet or outlet. The shape tells you what it is for. An arrow joins an outlet to an inlet of the same color and shape."
+    static let heading = "Inlet/Outlet Key"
+    static let lead = "The shape and color of an inlet or outlet indicate what is passed into or from a tool."
 
     /// The name of a kind of connector as the key writes it: "Green triangle".
     static func name(of type: ConnectorType) -> String {
@@ -520,10 +520,11 @@ final class ConnectorKeyViewController: NSViewController {
     }
 
     private func row(_ mark: ConnectorKeyMark, _ name: String, _ meaning: String) -> NSView {
-        let nameLabel = label(name, weight: .medium)
-        nameLabel.translatesAutoresizingMaskIntoConstraints = false
-        nameLabel.widthAnchor.constraint(equalToConstant: 112).isActive = true
-        let row = NSStackView(views: [mark, nameLabel, label(meaning, color: .secondaryLabelColor)])
+        // the mark says which it is; its name is for VoiceOver
+        mark.setAccessibilityElement(true)
+        mark.setAccessibilityRole(.image)
+        mark.setAccessibilityLabel(name)
+        let row = NSStackView(views: [mark, label(meaning)])
         row.orientation = .horizontal
         row.alignment = .centerY
         row.spacing = 8
@@ -532,7 +533,7 @@ final class ConnectorKeyViewController: NSViewController {
     }
 
     override func loadView() {
-        let width: CGFloat = 560
+        let width: CGFloat = 340
         let lead = NSTextField(wrappingLabelWithString: ConnectorKeyViewController.lead)
         lead.font = NSFont.systemFont(ofSize: 12)
         lead.textColor = .secondaryLabelColor

@@ -76,31 +76,31 @@ class Connector: NSObject, NSCoding {
         }
     }
 
-    /// The key to the connectors, as the bar above the workspace and the help book show it: each
-    /// kind a tool of the workspace can have, with what it means.
+    /// The key to the connectors, as the bar above the workspace shows it: each kind a tool
+    /// of the workspace can have, with what it means.
     static let key: [(type: ConnectorType, meaning: String)] = [
-        (.alignedData, "An alignment."),
-        (.unalignedData, "Sequences that have not been aligned."),
-        (.paupDistances, "A distance matrix that PAUP* makes of an alignment."),
-        (.treedata, "Trees."),
-        (.orange, "Sampled trees that are to be summarized."),
-        (.treeDiagnosis, "Sampled trees that are to be checked for convergence."),
-        (.treeDistances, "The distances between trees."),
-        (.purple, "A model."),
-        (.paupSession, "The criterion and its settings, from one PAUP* tool to the next."),
-        (.magenta, "Sampled values of the parameters."),
-        (.numberSummary, "Sampled values of the parameters that are to be summarized."),
-        (.diagnosis, "Sampled values of the parameters that are to be checked for convergence."),
-        (.readnumbers, "Tables of numbers, and the other files read by the Read Numbers Tool."),
-        (.taxa, "Taxa and their ages."),
+        (.alignedData, "Alignment (character matrix)"),
+        (.unalignedData, "Unaligned sequences"),
+        (.paupDistances, "Distance matrix"),
+        (.treedata, "Tree(s)"),
+        (.orange, "Set of trees to be summarized"),
+        (.treeDiagnosis, "Sample of trees to be checked for convergence"),
+        (.treeDistances, "Distance matrix of tree-to-tree distances"),
+        (.purple, "Model"),
+        (.paupSession, "Criterion and settings"),
+        (.magenta, "Set of parameter values"),
+        (.numberSummary, "Set of parameter values to be summarized"),
+        (.diagnosis, "Set of parameter values to be checked for convergence"),
+        (.readnumbers, "Tables of numbers read by the Read Numbers Tool"),
+        (.taxa, "Taxa and their ages"),
     ]
 
     /// What each shape is for, as the key says it.
     static let shapeKey: [(shape: Shape, meaning: String)] = [
-        (.triangle, "Passed on to a tool that uses it."),
-        (.square, "Passed on to be summarized."),
-        (.circle, "Passed on to be checked for convergence."),
-        (.diamond, "Distances that were made from it."),
+        (.triangle, "Input"),
+        (.square, "Summarize"),
+        (.circle, "Check convergence"),
+        (.diamond, "Distances"),
     ]
 
     /// What a connector of a type is called where one is named: its color and its shape ("green triangle").
