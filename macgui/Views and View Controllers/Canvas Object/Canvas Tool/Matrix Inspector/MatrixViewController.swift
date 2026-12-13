@@ -52,7 +52,33 @@ class MatrixViewController: NSViewController {
     }
     
     
+    /// What a scroll view of the viewer scrolls: a view as tall as all the rows, with its first
+    /// row at the top.
+    private final class RowsView: NSView {
+        override var isFlipped: Bool { return true }
+    }
+
+    /// The height of all the rows of a table of the viewer, as it is laid out in the view that is scrolled.
+    private func heightOfRows(of matrix: NSMatrix, in rows: NSView) -> CGFloat {
+        rows.layoutSubtreeIfNeeded()
+        let fitting = matrix.fittingSize.height
+        return fitting > 0 ? fitting : matrix.frame.height
+    }
+
     override func viewDidLoad() {
+        super.viewDidLoad()
+        // The views that are scrolled take their height from the rows, not from the part of the
+        // window that shows them: otherwise the rows below that part could not be scrolled to.
+        let names = RowsView(frame: taxaNamesView.frame)
+        names.autoresizingMask = [.width]
+        taxaNamesScrollView.documentView = names
+        taxaNamesView = names
+        let characters = RowsView(frame: matrixView.frame)
+        characters.autoresizingMask = []
+        matrixScrollView.documentView = characters
+        matrixView = characters
+        // (the names are scrolled with the characters, which have the scroller)
+        taxaNamesScrollView.hasVerticalScroller = false
         if let matrixScrollView = self.matrixScrollView as? SynchroScrollView, let taxaNamesScrollView = self.taxaNamesScrollView as? SynchroScrollView {
             matrixScrollView.setSynchronizedScrollView(view: taxaNamesScrollView)
             taxaNamesScrollView.setSynchronizedScrollView(view: matrixScrollView)
@@ -166,7 +192,12 @@ class MatrixViewController: NSViewController {
         taxaMatrix.leadingAnchor.constraint(equalTo: taxaNamesView.leadingAnchor).isActive = true
         taxaMatrix.topAnchor.constraint(equalTo: taxaNamesView.topAnchor).isActive = true
         taxaMatrix.trailingAnchor.constraint(equalTo: taxaNamesView.trailingAnchor).isActive = true
-       
+        // (a little taller than the rows, so that the names follow the characters to the last row
+        // when the characters have a scroller along the bottom)
+        taxaNamesView.setFrameSize(NSSize(width: max(taxaNamesView.frame.width, taxaNamesScrollView.contentSize.width),
+                                          height: heightOfRows(of: taxaMatrix, in: taxaNamesView) + NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)))
+        taxaNamesScrollView.contentView.scroll(to: .zero)
+        taxaNamesScrollView.reflectScrolledClipView(taxaNamesScrollView.contentView)
         if let preferredWidth = taxaNamesWidth {
             splitView.setPosition(preferredWidth, ofDividerAt: 0)
         }
@@ -311,8 +342,11 @@ class MatrixViewController: NSViewController {
         initializeDataMatrix()
         
         guard let dataMatrix = self.dataMatrix else { return }
-        let size = NSSize(width: dataMatrix.frame.size.width, height: matrixView.frame.size.height)
+        matrixView.setFrameSize(NSSize(width: dataMatrix.frame.size.width, height: matrixView.frame.size.height))
+        let size = NSSize(width: dataMatrix.frame.size.width, height: heightOfRows(of: dataMatrix, in: matrixView))
         matrixView.setFrameSize(size)
+        matrixScrollView.contentView.scroll(to: .zero)
+        matrixScrollView.reflectScrolledClipView(matrixScrollView.contentView)
         matrixView.addSubview(dataMatrix)
         dataMatrix.topAnchor.constraint(equalTo: matrixView.topAnchor).isActive = true
         dataMatrix.leadingAnchor.constraint(equalTo: matrixView.leadingAnchor).isActive = true

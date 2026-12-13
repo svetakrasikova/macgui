@@ -8334,6 +8334,50 @@ class ReadTreeTests: XCTestCase {
         }
     }
 
+    /// An alignment with more taxa than the window shows can be scrolled down to the last of them,
+    /// and the names go with the characters.
+    func testTheInspectorScrollsDownToTheLastTaxon() throws {
+        let window = try XCTUnwrap(NSStoryboard.loadWC(StoryBoardName.matrixInspector) as? NSWindowController)
+        let inspector = try XCTUnwrap(window.contentViewController as? MatrixInspectorViewController)
+        _ = inspector.view
+        let viewer = try XCTUnwrap(inspector.matrixViewer)
+        _ = viewer.view
+        var lines = ["#NEXUS", "begin data;", "dimensions ntax=120 nchar=40;", "format datatype=DNA missing=? gap=-;", "matrix"]
+        for taxon in 1...120 { lines.append("Taxon_\(taxon)  " + String(repeating: ["A", "C", "G", "T"][taxon % 4], count: 40)) }
+        lines += [";", "end;"]
+        viewer.dataMatrices = try ReadData(frameOnCanvas: frame, analysis: Analysis())
+            .readMatrixDataTask(try file("many.nex", lines.joined(separator: "\n")))
+        viewer.showSelectedMatrix(matrixIndex: 0)
+        window.showWindow(nil)
+        defer { window.close() }
+        window.window?.layoutIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+
+        let characters = try XCTUnwrap(viewer.matrixScrollView)
+        let names = try XCTUnwrap(viewer.taxaNamesScrollView)
+        let rows = try XCTUnwrap(viewer.dataMatrix).frame.height
+        XCTAssertGreaterThan(rows, 122 * 10)
+        XCTAssertEqual(characters.documentView?.frame.height ?? 0, rows, accuracy: 0.5)
+        XCTAssertEqual(viewer.taxaMatrix?.frame.height ?? 0, rows, accuracy: 0.5, "the names have rows of the height of the characters")
+        XCTAssertGreaterThan(rows, characters.contentSize.height, "the window is shorter than the alignment")
+        // as it is first shown: the headings and the first taxon
+        XCTAssertEqual(characters.documentVisibleRect.minY, 0, accuracy: 0.5)
+        XCTAssertEqual(viewer.dataMatrix?.frame.minY ?? -1, 0, accuracy: 0.5)
+        // scrolled to the bottom: the last taxon is in the window, and its name is beside it
+        let bottom = rows - characters.contentSize.height
+        characters.contentView.scroll(to: NSPoint(x: 0, y: bottom))
+        characters.reflectScrolledClipView(characters.contentView)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        XCTAssertEqual(characters.documentVisibleRect.maxY, rows, accuracy: 0.5)
+        XCTAssertEqual(names.documentVisibleRect.minY, bottom, accuracy: 0.5)
+        XCTAssertEqual((viewer.taxaMatrix?.cell(atRow: 121, column: 0) as? NSTextFieldCell)?.stringValue, "Taxon 120")
+        if let view = window.window?.contentView, let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            try? bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("matrix-scrolled.png"))
+            print("MATRIX PICTURE:", NSTemporaryDirectory() + "matrix-scrolled.png")
+        }
+    }
+
     /// The inspector of a Read Data tool shows every kind of data, also numbers of which there is
     /// one for each taxon (written with several letters, but one column of the table).
     func testTheInspectorShowsDataOfNumbers() throws {

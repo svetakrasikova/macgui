@@ -88,3 +88,17 @@ configure_file("${CMAKE_BINARY_DIR}/GitVersion.cpp.in" "${CMAKE_BINARY_DIR}/GitV
 add_library(revbayes STATIC ${RB_SOURCES} "${CMAKE_BINARY_DIR}/GitVersion.cpp")
 target_include_directories(revbayes PRIVATE ${RB_INCLUDE_DIRS})
 target_include_directories(revbayes SYSTEM PRIVATE "${BOOST_INCLUDEDIR}")
+
+# The help pages, which newer versions of RevBayes compile into the program:
+# RbHelpDatabase.cpp includes them as RbHelpText.inc. The file is made in the
+# build directory, as RevBayes' own build does, from the pages in help/md.
+if(EXISTS "${REVBAYES_DIR}/help/embed_help.cmake")
+  file(GLOB RB_HELP_PAGES CONFIGURE_DEPENDS "${REVBAYES_DIR}/help/md/*.md")
+  set(RB_HELP_TEXT "${CMAKE_BINARY_DIR}/generated/RbHelpText.inc")
+  add_custom_command(OUTPUT "${RB_HELP_TEXT}"
+    COMMAND "${CMAKE_COMMAND}" "-DHELP_DIR=${REVBAYES_DIR}/help/md" "-DOUT=${RB_HELP_TEXT}" -P "${REVBAYES_DIR}/help/embed_help.cmake"
+    DEPENDS ${RB_HELP_PAGES} "${REVBAYES_DIR}/help/embed_help.cmake")
+  add_custom_target(rb-help-text DEPENDS "${RB_HELP_TEXT}")
+  add_dependencies(revbayes rb-help-text)
+  target_include_directories(revbayes PRIVATE "${CMAKE_BINARY_DIR}/generated")
+endif()
