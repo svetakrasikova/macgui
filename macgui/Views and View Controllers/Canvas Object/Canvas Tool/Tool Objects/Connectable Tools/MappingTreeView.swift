@@ -563,7 +563,7 @@ final class MappingTreeView: NSView {
         for (kind, words) in [(SampledHistories.Event.Kind.substitution, "substitution"), (.insertion, "insertion"), (.deletion, "deletion")] {
             entry(words) { center in self.drawMark(kind, at: center, color: self.markColor(kind)) }
         }
-        entry("History origin") { center in self.drawMark(.start, at: center, color: .labelColor) }
+        entry("history origin") { center in self.drawMark(.start, at: center, color: .labelColor) }
         if mapped.selection == .all {
             entry("the number at a mark is its site (a dot: in no site)") { _ in }
         }

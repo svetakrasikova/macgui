@@ -65,7 +65,10 @@ struct SampledAlignments: Codable, Equatable {
             }
             // States of more than one character (the numbers of NaturalNumbers) are written with spaces
             // between them. An alignment of one site has no space to show it: its rows then differ in length.
-            let wide = lines.contains { $0.rows.contains { $0.contains(" ") } || Set($0.rows.map { $0.count }).count > 1 }
+            // (The length of a row is its number of characters: one that can have several states,
+            // written "(0,1)", is one of them.)
+            let wide = lines.contains { $0.rows.contains { $0.contains(" ") }
+                || Set($0.rows.map { SampledHistories.cells(of: $0, wide: false).count }).count > 1 }
             for line in lines {
                 all.append(Sample(run: index + 1, iteration: line.iteration, taxa: taxa, rows: line.rows.map { SampledHistories.cells(of: $0, wide: wide) }))
             }
@@ -300,6 +303,34 @@ final class AlignmentSetWindowController: NSWindowController {
     private(set) var samples: [SampledAlignments.Sample] = []
     /// The Rev name of the variable whose samples are shown.
     private var shownName: String?
+    /// What the samples that are shown were read from.
+    private var shownRecord: SampledAlignments?
+    /// The place of each sample in its run, the number of samples of each run, and how many of
+    /// the samples have the same alignment as each.
+    private var places: [Int] = [], runSizes: [Int: Int] = [:], sameCounts: [Int] = []
+
+    /// The samples of a variable, taken apart, with what is shown of each.
+    private struct Read {
+        var samples: [SampledAlignments.Sample]
+        var places: [Int]
+        var runSizes: [Int: Int]
+        var sameCounts: [Int]
+
+        init(_ record: SampledAlignments?) {
+            let samples = record?.samples() ?? []
+            self.samples = samples
+            (places, runSizes) = HistorySet.places(ofRuns: samples.map { $0.run })
+            var counts: [[[String]]: Int] = [:]
+            let keys = samples.map { [$0.taxa] + $0.rows }
+            for key in keys { counts[key, default: 0] += 1 }
+            sameCounts = keys.map { counts[$0] ?? 1 }
+        }
+    }
+
+    /// Long samples are taken apart here, not on the main thread.
+    private let readQueue = DispatchQueue(label: "macgui.alignmentset.read", qos: .userInitiated)
+    /// Counts what was asked to be shown; true while samples are being taken apart.
+    private var asked = 0, isReading = false
 
     init(tool: AlignmentSet) {
         self.tool = tool
@@ -312,7 +343,11 @@ final class AlignmentSetWindowController: NSWindowController {
         buildContent()
         observers = [
             tool.observe(\AlignmentSet.version, options: [.new]) { [weak self] _, _ in self?.reload() },
-            tool.observe(\AlignmentSet.burninFraction, options: [.new]) { [weak self] _, _ in self?.reload() },
+            // (the burn-in changes only how the sample that is shown is marked)
+            tool.observe(\AlignmentSet.burninFraction, options: [.new]) { [weak self] _, _ in
+                guard let self = self else { return }
+                self.show(sample: self.slider.integerValue)
+            },
         ]
         reload()
         window.center()
@@ -424,13 +459,40 @@ final class AlignmentSetWindowController: NSWindowController {
 
     /// The variable that is chosen: its samples are read, and the last of them is shown. As a chain
     /// runs, samples are added: someone who is looking at an earlier sample of the same variable stays on it.
+    /// (Samples that are long are taken apart in the background; what was shown stays until they are.)
     private func showAlignment() {
         let row = alignmentPopup.indexOfSelectedItem
-        let name = row >= 0 && row < tool.alignments.count ? tool.alignments[row].name : nil
+        let record = row >= 0 && row < tool.alignments.count ? tool.alignments[row] : nil
+        asked += 1
+        if record == shownRecord, record != nil { return }   // nothing new of this variable
+        let size = record?.runs.reduce(0) { $0 + $1.utf8.count } ?? 0
+        if size <= HistorySet.mostReadAtOnce {
+            take(Read(record), of: record)
+            return
+        }
+        if record?.name != shownName { sizeLabel.stringValue = "Reading the samples…" }
+        guard !isReading else { return }   // (what is asked meanwhile is read when this is done)
+        isReading = true
+        let request = asked
+        readQueue.async { [weak self] in
+            let read = Read(record)
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.isReading = false
+                if request == self.asked { self.take(read, of: record) } else { self.showAlignment() }
+            }
+        }
+    }
+
+    /// Shows samples that were taken apart.
+    private func take(_ read: Read, of record: SampledAlignments?) {
+        let name = record?.name
         let stays = name != nil && name == shownName && !samples.isEmpty && slider.integerValue < samples.count
         let shown = slider.integerValue
         shownName = name
-        samples = row >= 0 && row < tool.alignments.count ? tool.alignments[row].samples() : []
+        shownRecord = record
+        samples = read.samples
+        (places, runSizes, sameCounts) = (read.places, read.runSizes, read.sameCounts)
         let count = max(samples.count, 1)
         slider.maxValue = Double(count)
         stepper.maxValue = Double(count)
@@ -453,13 +515,11 @@ final class AlignmentSetWindowController: NSWindowController {
         slider.integerValue = index + 1
         stepper.integerValue = index + 1
         let sample = samples[index]
-        let ofRun = samples.filter { $0.run == sample.run }
-        let placeInRun = ofRun.firstIndex { $0.iteration == sample.iteration } ?? 0
-        let isBurnin = placeInRun < HistorySet.burninCount(of: ofRun.count, fraction: tool.burninFraction)
-        let runs = Set(samples.map { $0.run }).count
+        let isBurnin = places[index] < HistorySet.burninCount(of: runSizes[sample.run] ?? 0, fraction: tool.burninFraction)
+        let runs = runSizes.count
         sampleLabel.stringValue = "\(index + 1) of \(samples.count): generation \(sample.iteration)" + (runs > 1 ? " of run \(sample.run)" : "") + (isBurnin ? " (burn-in)" : "")
         // how many of the samples have this same alignment
-        let same = samples.filter { $0.rows == sample.rows && $0.taxa == sample.taxa }.count
+        let same = sameCounts[index]
         sizeLabel.stringValue = "\(sample.taxa.count) \(sample.taxa.count == 1 ? "taxon" : "taxa"), \(sample.siteCount) \(sample.siteCount == 1 ? "site" : "sites"). "
             + (same == 1 ? "No other sample has this alignment." : "\(same) of the \(samples.count) samples have this alignment.")
         textView.string = sample.text

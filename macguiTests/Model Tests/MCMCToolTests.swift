@@ -2798,6 +2798,78 @@ class MCMCToolTests: XCTestCase {
 
     /// The Alignment Set Tool: the alignments of the files of mnAlignment, read while they are
     /// written (whole lines only), shown one at a time, and saved with the document.
+    /// Samples that are long are taken apart in the background: the window is filled when that is
+    /// done, someone looking at an earlier sample stays on it, and what was asked meanwhile is shown last.
+    func testLongSamplesAreReadInTheBackground() throws {
+        func alignments(_ count: Int) -> String {
+            var text = "Iteration\tA\tB\n"
+            for i in 1...count { text += "\(i * 10)\t\(String(repeating: i % 2 == 0 ? "A" : "C", count: 200))\t\(String(repeating: "G", count: 200))\n" }
+            return text
+        }
+        func wait(until done: () -> Bool) {
+            for _ in 0..<200 where !done() { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+        }
+        let long = alignments(1000)
+        XCTAssertGreaterThan(long.utf8.count, HistorySet.mostReadAtOnce)
+        let tool = AlignmentSet(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)
+        tool.take(alignments: [SampledAlignments(name: "x", label: "", runs: [long]), SampledAlignments(name: "y", label: "", runs: [alignments(3)])])
+        let window = AlignmentSetWindowController(tool: tool)
+        XCTAssertTrue(window.samples.isEmpty, "the long samples are not read on the main thread")
+        wait { window.samples.count == 1000 }
+        XCTAssertEqual(window.samples.count, 1000)
+        XCTAssertEqual(window.slider.integerValue, 1000, "the last sample is shown")
+        XCTAssertTrue(window.sizeLabel.stringValue.contains("500 of the 1000 samples have this alignment"), window.sizeLabel.stringValue)
+        // an earlier sample stays shown when the chain adds samples
+        window.show(sample: 7)
+        tool.take(alignments: [SampledAlignments(name: "x", label: "", runs: [alignments(1100)]), SampledAlignments(name: "y", label: "", runs: [alignments(3)])])
+        wait { window.samples.count == 1100 }
+        XCTAssertEqual(window.samples.count, 1100)
+        XCTAssertEqual(window.slider.integerValue, 7)
+        XCTAssertTrue(window.sampleLabel.stringValue.hasPrefix("7 of 1100: generation 70 (burn-in)"), window.sampleLabel.stringValue)
+        // what is asked while samples are read is what is shown in the end
+        tool.take(alignments: [SampledAlignments(name: "x", label: "", runs: [alignments(1200)]), SampledAlignments(name: "y", label: "", runs: [alignments(3)])])
+        window.choose(alignment: 1)
+        wait { window.samples.count == 3 }
+        XCTAssertEqual(window.samples.count, 3)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertEqual(window.samples.count, 3, "the samples read for the variable shown before do not replace them")
+
+        // the mappings, likewise
+        func histories(_ count: Int) -> SampledHistories {
+            var map = "Iteration\tNode\tTime\tEvent\tLink\tAfter\tColumn\tFrom\tTo\n", rows = "Iteration\tA\tB\n", trees = ""
+            for i in 1...count {
+                for site in 1...40 { map += "\(i * 10)\t3\tNA\tstart\t\(site)\t\(site - 1)\t\(site)\tNA\tA\n" }
+                map += "\(i * 10)\t1\t0.5\tsubstitution\t1\tNA\t1\tA\tC\n"
+                rows += "\(i * 10)\tC\(String(repeating: "A", count: 39))\t\(String(repeating: "A", count: 40))\n"
+                trees += "\(i * 10)\t(A[&index=1]:1,B[&index=2]:1)[&index=3]:0;\n"
+            }
+            sampledTrees = "Iteration\tpsi\n" + trees
+            return SampledHistories(name: "seq", label: "", treeName: "psi", maps: [map], alignments: [rows])
+        }
+        var sampledTrees = ""
+        let many = histories(400)
+        XCTAssertGreaterThan(many.maps[0].utf8.count, HistorySet.mostReadAtOnce)
+        let set = HistorySet(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)
+        set.take(histories: [many], trees: [SampledTrees(name: "psi", runs: [sampledTrees])])
+        let viewer = HistorySetWindowController(tool: set)
+        XCTAssertTrue(viewer.samples.isEmpty, "the long samples are not read on the main thread")
+        wait { viewer.samples.count == 400 }
+        XCTAssertEqual(viewer.samples.count, 400)
+        XCTAssertEqual(viewer.slider.integerValue, 400)
+        XCTAssertNotNil(viewer.treeView.mapped, "the mapping of the last sample is drawn on its tree")
+        XCTAssertEqual(viewer.modelStates, ["A", "C", "G", "T"])
+        viewer.show(sample: 5)
+        let more = histories(450)
+        set.take(histories: [more], trees: [SampledTrees(name: "psi", runs: [sampledTrees])])
+        wait { viewer.samples.count == 450 }
+        XCTAssertEqual(viewer.samples.count, 450)
+        XCTAssertEqual(viewer.slider.integerValue, 5, "an earlier sample stays shown")
+        XCTAssertTrue(viewer.sampleLabel.stringValue.hasPrefix("5 of 450: generation 50 (burn-in)"), viewer.sampleLabel.stringValue)
+        // a change of the burn-in marks the sample anew, and reads nothing
+        set.burninFraction = 0.0
+        XCTAssertTrue(viewer.sampleLabel.stringValue.hasPrefix("5 of 450: generation 50") && !viewer.sampleLabel.stringValue.contains("burn-in"), viewer.sampleLabel.stringValue)
+    }
+
     func testTheAlignmentSetToolHoldsSampledAlignments() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("alignments-while-running-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -3659,6 +3731,14 @@ class MCMCToolTests: XCTestCase {
         XCTAssertEqual(SampledHistories.cells(of: "12 - 7", wide: true), ["12", "-", "7"])
         XCTAssertEqual(SampledHistories.cells(of: "12", wide: true), ["12"])
         XCTAssertEqual(SampledHistories.cells(of: "AC-", wide: false), ["A", "C", "-"])
+        // a character that can have several states is one cell, as RevBayes writes it
+        XCTAssertEqual(SampledHistories.cells(of: "0(0,1)1-", wide: false), ["0", "(0,1)", "1", "-"])
+        XCTAssertEqual(SampledHistories.cells(of: "(0,1,2)", wide: false), ["(0,1,2)"])
+        XCTAssertEqual(SampledHistories.cells(of: "3 (1,12) -", wide: true), ["3", "(1,12)", "-"])
+        // and it does not make the rows of an alignment look as if they had different numbers of sites
+        let polymorphic = SampledAlignments(name: "x", label: "", runs: ["Iteration\tA\tB\n10\t0(0,1)1\t011\n"]).samples()
+        XCTAssertEqual(polymorphic.first?.rows, [["0", "(0,1)", "1"], ["0", "1", "1"]])
+        XCTAssertEqual(polymorphic.first?.siteCount, 3)
 
         // the tool: what it holds, the means after the burn-in, and what a document keeps
         let tool = HistorySet(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)

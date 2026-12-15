@@ -607,7 +607,7 @@ final class HistorySetSummaryWindowController: NSWindowController, NSTableViewDa
         } else if case .all = made.scope {
             noteLabel.stringValue = "The numbers are of the mappings of all \(made.alignments) alignments together: for each sample, the events of its mapping of every alignment are added up. To summarize one site, choose one alignment."
         } else if let count = made.fixedSites {
-            noteLabel.stringValue = "The alignment is the same in all \(mappings) (\(count) \(count == 1 ? "site" : "sites")), so the mappings of one site can be summarized too."
+            noteLabel.stringValue = "The alignment is the same in \(made.mappings == 1 ? "the one mapping" : "all " + mappings) (\(count) \(count == 1 ? "site" : "sites")), so the mappings of one site can be summarized too."
         } else {
             noteLabel.stringValue = "The alignment differs among the mappings, so a site of one mapping is not the same site of another. The mappings are summarized over all sites."
         }

@@ -163,10 +163,26 @@ struct SampledHistories: Codable, Equatable {
     /// The characters of a row of an alignment as mnAlignment writes it: with spaces between
     /// them if the states are numbers, and without if each is one character. (A row without a
     /// space is one number if the states of the sample are known to be longer than a character.)
+    /// A character that can have several states is written in parentheses, with commas between
+    /// the states ("(0,1)"): it is one cell, as it is written.
     static func cells(of row: String, wide: Bool) -> [String] {
         if row.contains(" ") { return row.split(separator: " ").map(String.init) }
         if row.isEmpty { return [] }
-        return wide ? [row] : row.map { String($0) }
+        if wide { return [row] }
+        guard row.contains("(") else { return row.map { String($0) } }
+        var cells: [String] = [], group: String? = nil
+        for character in row {
+            if var open = group {
+                open.append(character)
+                if character == ")" { cells.append(open); group = nil } else { group = open }
+            } else if character == "(" {
+                group = "("
+            } else {
+                cells.append(String(character))
+            }
+        }
+        if let open = group { cells.append(open) }   // (a row that was cut off in the group)
+        return cells
     }
 
     /// The alignments of a file of mnAlignment, by iteration: a column for each taxon, and in it
@@ -587,6 +603,22 @@ class HistorySet: Connectable {
         return IndexedTree(newick: newick)
     }
 
+    /// Samples larger than this, in bytes of the text RevBayes wrote, are taken apart in the
+    /// background by a window that shows them, so that the window is not held up.
+    static let mostReadAtOnce = 256 * 1024
+
+    /// For samples in the order they were taken, run by run: the place of each in its run
+    /// (from 0), and the number of samples of each run.
+    static func places(ofRuns runs: [Int]) -> (place: [Int], sizes: [Int: Int]) {
+        var sizes: [Int: Int] = [:], place: [Int] = []
+        place.reserveCapacity(runs.count)
+        for run in runs {
+            place.append(sizes[run, default: 0])
+            sizes[run, default: 0] += 1
+        }
+        return (place, sizes)
+    }
+
     /// Whether a sample of a run is in the burn-in: the first part of the samples of its run.
     static func burninCount(of samples: Int, fraction: Double) -> Int {
         return Int((Double(samples) * min(max(fraction, 0.0), 0.9)).rounded(.down))
@@ -736,6 +768,34 @@ final class HistorySetWindowController: NSWindowController {
     private(set) var modelStates: [String] = []
     /// The Rev name of the alignment whose samples are shown.
     private var shownName: String?
+    /// What the samples that are shown were read from.
+    private var shownRecord: SampledHistories?
+    /// The place of each sample in its run, and the number of samples of each run.
+    private var places: [Int] = [], runSizes: [Int: Int] = [:]
+
+    /// The samples of an alignment, taken apart, with what is shown of them.
+    private struct Read {
+        var samples: [SampledHistories.Sample]
+        var modelStates: [String]
+        var hasIndels: Bool
+        var places: [Int]
+        var runSizes: [Int: Int]
+
+        init(_ record: SampledHistories?) {
+            let samples = record?.samples() ?? []
+            self.samples = samples
+            modelStates = record.map { $0.states ?? SampledHistories.statesSeen(in: samples) } ?? []
+            // an alignment that is fixed (an ordinary substitution model) has substitutions only: no
+            // character is inserted or deleted, so there are no hidden histories to show
+            hasIndels = samples.isEmpty || samples.contains { $0.events.contains { $0.kind == .insertion || $0.kind == .deletion } }
+            (places, runSizes) = HistorySet.places(ofRuns: samples.map { $0.run })
+        }
+    }
+
+    /// Long samples are taken apart here, not on the main thread.
+    private let readQueue = DispatchQueue(label: "macgui.historyset.read", qos: .userInitiated)
+    /// Counts what was asked to be shown; true while samples are being taken apart.
+    private var asked = 0, isReading = false
 
     init(tool: HistorySet) {
         self.tool = tool
@@ -748,7 +808,11 @@ final class HistorySetWindowController: NSWindowController {
         buildContent()
         observers = [
             tool.observe(\HistorySet.version, options: [.new]) { [weak self] _, _ in self?.reload() },
-            tool.observe(\HistorySet.burninFraction, options: [.new]) { [weak self] _, _ in self?.reload() },
+            // (the burn-in changes only how the sample that is shown is marked)
+            tool.observe(\HistorySet.burninFraction, options: [.new]) { [weak self] _, _ in
+                guard let self = self else { return }
+                self.show(sample: self.slider.integerValue)
+            },
         ]
         reload()
         window.center()
@@ -888,7 +952,7 @@ final class HistorySetWindowController: NSWindowController {
         alignmentPopup.isEnabled = !tool.histories.isEmpty
         if !tool.histories.isEmpty { alignmentPopup.selectItem(at: min(chosen, tool.histories.count - 1)) }
         statusLabel.stringValue = tool.histories.isEmpty
-            ? "No mappings have been sampled. Connect the tool to an MCMC Tool whose model has an alignment with the distribution dnPhyloTKF91, and run the analysis."
+            ? "No mappings have been sampled. Connect the tool to an MCMC Tool whose model has an alignment with the distribution dnPhyloCTMC or dnPhyloTKF91, and run the analysis."
             : "The set holds \(tool.holds)."
         showAlignment()
     }
@@ -908,24 +972,52 @@ final class HistorySetWindowController: NSWindowController {
     }
 
     /// The alignment that is chosen: its samples are read, and the last of them is shown.
+    /// (Samples that are long are taken apart in the background; what was shown stays until they are.)
     private func showAlignment() {
         let row = alignmentPopup.indexOfSelectedItem
+        let record = row >= 0 && row < tool.histories.count ? tool.histories[row] : nil
+        asked += 1
+        if record == shownRecord, record != nil {
+            show(sample: slider.integerValue)   // nothing new of this alignment (its trees may be)
+            return
+        }
+        let size = record.map { ($0.maps + $0.alignments).reduce(0) { $0 + $1.utf8.count } } ?? 0
+        if size <= HistorySet.mostReadAtOnce {
+            take(Read(record), of: record)
+            return
+        }
+        if record?.name != shownName { sampleLabel.stringValue = "Reading the samples…" }
+        guard !isReading else { return }   // (what is asked meanwhile is read when this is done)
+        isReading = true
+        let request = asked
+        readQueue.async { [weak self] in
+            let read = Read(record)
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.isReading = false
+                if request == self.asked { self.take(read, of: record) } else { self.showAlignment() }
+            }
+        }
+    }
+
+    /// Shows samples that were taken apart.
+    private func take(_ read: Read, of record: SampledHistories?) {
         // (as a chain runs, samples are added: someone who is looking at an earlier sample of the same
         // alignment stays on it; otherwise the last sample is shown)
-        let name = row >= 0 && row < tool.histories.count ? tool.histories[row].name : nil
+        let name = record?.name
         let stays = name != nil && name == shownName && !samples.isEmpty && slider.integerValue < samples.count
         let shown = slider.integerValue
         shownName = name
-        samples = row >= 0 && row < tool.histories.count ? tool.histories[row].samples() : []
-        modelStates = row >= 0 && row < tool.histories.count ? (tool.histories[row].states ?? SampledHistories.statesSeen(in: samples)) : []
+        shownRecord = record
+        samples = read.samples
+        modelStates = read.modelStates
+        (places, runSizes) = (read.places, read.runSizes)
         let count = max(samples.count, 1)
         slider.maxValue = Double(count)
         stepper.maxValue = Double(count)
         slider.isEnabled = samples.count > 1
         stepper.isEnabled = samples.count > 1
-        // an alignment that is fixed (an ordinary substitution model) has substitutions only: no
-        // character is inserted or deleted, so there are no hidden histories to show
-        let hasIndels = samples.isEmpty || samples.contains { $0.events.contains { $0.kind == .insertion || $0.kind == .deletion } }
+        let hasIndels = read.hasIndels
         showPopup.item(at: 2)?.isEnabled = hasIndels
         if !hasIndels, showPopup.indexOfSelectedItem == 2 { showPopup.selectItem(at: 0) }
         show(sample: stays ? shown : samples.count)
@@ -946,14 +1038,11 @@ final class HistorySetWindowController: NSWindowController {
         slider.integerValue = index + 1
         stepper.integerValue = index + 1
         var sample = samples[index]
-        let ofRun = samples.filter { $0.run == sample.run }
-        let placeInRun = ofRun.firstIndex { $0.iteration == sample.iteration } ?? 0
-        let isBurnin = placeInRun < HistorySet.burninCount(of: ofRun.count, fraction: tool.burninFraction)
-        let runs = Set(samples.map { $0.run }).count
+        let isBurnin = places[index] < HistorySet.burninCount(of: runSizes[sample.run] ?? 0, fraction: tool.burninFraction)
+        let runs = runSizes.count
         sampleLabel.stringValue = "\(index + 1) of \(samples.count): generation \(sample.iteration)" + (runs > 1 ? " of run \(sample.run)" : "") + (isBurnin ? " (burn-in)" : "")
-        let row = alignmentPopup.indexOfSelectedItem
-        guard row >= 0, row < tool.histories.count else { return }
-        let histories = tool.histories[row]
+        // (the alignment the samples are of, which is not the one in the menu while that one is being read)
+        guard let histories = shownRecord else { return }
         let tree = tool.tree(of: histories, run: sample.run, iteration: sample.iteration)
         // (the alignment that is shown is that of the history: every column is one link)
         if let tree = tree { sample = sample.withAlignmentOfHistory(on: tree) }
