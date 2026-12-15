@@ -96,5 +96,9 @@
 <dt>Simulate data from the posterior</dt>
 <dd>This is used to judge how well the model fits the data (posterior predictive simulation). After the chain has finished, new data sets are simulated using parameter values sampled by the chain. Each simulated data set is written to the folder with the other output files. 'Use one sample of the chain in every' determines how many of the samples are used. For example, a value of 10 means that every tenth sample is used.</dd>
 </dl>
+<h2>Results that are out of date</h2>
+<p>When a run starts, the tool records what the run is given: the model, the alignments, the trees, the tables of numbers and the settings of the chain. If you change any of these after the run, the results no longer belong to the analysis as it is now. The MCMC Tool and the tools that hold its results (the Tree Set, Number Set, Stochastic Mapping and Alignment Set tools, and the tools that summarize them) then show an orange clock at the bottom of the tool. A window that shows such results says "Out of date" under its title.</p>
+<p>The results themselves are not changed or deleted. Run the analysis again to replace them, or choose Clear Results to remove them. If you change the analysis back to what it was, the mark goes away.</p>
+<p>Moving a tool on the workspace does not make results out of date. Results of runs made with an earlier version of the program are not marked, because nothing was recorded for them.</p>
 </body>
 </html>

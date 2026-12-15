@@ -53,12 +53,14 @@ struct ModelRevScript {
     /// lengths for the branches that had none.
     var startingTreeNotes: [String] = []
 
-    /// The starting trees that have taxa the model does not have, with those taxa: the chain
+    /// The starting trees that have taxa no alignment has, with those taxa: the chain
     /// starts from each without them (see `Tree.pruned(to:)`). The user is asked before a run.
     var prunedStartingTrees: [(variable: String, removed: [String])] = []
 
-    /// The taxa the model names one by one (taxa <- v(taxon("A"), ...)) that no alignment given
-    /// to the model has: taxa of the tree that have no data. Empty if the model has no alignments.
+    /// The taxa the model names one by one (taxa <- v(taxon("A"), ...)) for a tree that is given
+    /// no tree to start from, that no alignment given to the model has: taxa of the tree that
+    /// have no data. Empty if the model has no alignments. (A tree with a tree to start from has
+    /// the taxa of that tree, which is held to the alignments.)
     var namedTaxaWithoutData: [String] = []
 
     /// The alignments the script reads, with the file each has to be written to.
@@ -196,7 +198,7 @@ class ModelRevGenerator {
         if !model.dataMatrices.isEmpty {
             let withData = Set(model.dataMatrices.flatMap { $0.taxonNames }.map(TreeFileReader.plainName))
             var seen = Set<String>()
-            script.namedTaxaWithoutData = ordered.flatMap { namedTaxa(of: $0) ?? [] }
+            script.namedTaxaWithoutData = ordered.filter { $0.startingValue?.inputTreeNumber == nil }.flatMap { namedTaxa(of: $0) ?? [] }
                 .filter { !withData.contains(TreeFileReader.plainName($0)) && seen.insert($0).inserted }
         }
 
@@ -882,20 +884,23 @@ class ModelRevGenerator {
 
     // MARK: - Trees that are read
 
-    /// The taxa of a tree variable, if the model says which they are before a tree is read: taxa
-    /// written out by name, or those of the alignments. Nil if they are taken from a tree or a
-    /// table, or the alignments are brought to the taxa of a tree.
+    /// The taxa a tree variable has by the data, if it has them by the data: those of the
+    /// alignments the model is given (of all of them, if the taxa are written out by name or the
+    /// alignments are brought together; or else of the alignment the variable takes its taxa
+    /// from). Nil if the model has no alignment, the taxa are taken from a tree or a table, or
+    /// the alignments are brought to the taxa of a tree.
+    ///
+    /// (Taxa written out by name do not hold a tree to them: RevBayes gives a variable the taxa
+    /// of the tree it is set to, whatever taxa its distribution was given.)
     private func statedTaxa(of node: ModelNode) -> [String]? {
-        guard let distribution = node.distribution, model.matchesTaxaToTree < 1, !usesTaxaTable, !model.usesOwnTaxa else { return nil }
-        if let named = namedTaxa(of: node) { return named }
+        guard let distribution = node.distribution, model.matchesTaxaToTree < 1, !usesTaxaTable, !model.usesOwnTaxa, !model.dataMatrices.isEmpty else { return nil }
+        var seen = Set<String>()
+        let ofAll = model.dataMatrices.flatMap { $0.taxonNames }.filter { seen.insert($0).inserted }
+        if namedTaxa(of: node) != nil { return ofAll }
         for (index, parameter) in distribution.parameters.enumerated() where ModelRevGenerator.isTaxa(parameter) && !parameter.isOptional {
             let value: Any? = index < node.distributionParameters.count ? node.distributionParameters[index] : nil
             if value is RevLiteral || value is ModelNode || value is String { return nil }
-            let matrices = model.dataMatrices
-            if model.unitesTaxa, matrices.count > 1 {
-                var seen = Set<String>()
-                return matrices.flatMap { $0.taxonNames }.filter { seen.insert($0).inserted }
-            }
+            if model.unitesTaxa, model.dataMatrices.count > 1 { return ofAll }
             if let pair = value as? MatrixTaxaPair { return model.matrix(named: pair.matrixName)?.taxonNames }
             return onlyMatrix?.taxonNames
         }
@@ -1141,7 +1146,7 @@ class ModelRevGenerator {
                             }
                         } else if start.inputTreeNumber != nil {
                             if let treeName = treeName(start, for: node) {
-                                // The tree the chain starts from has the taxa of the model. A tree with all of them
+                                // The tree the chain starts from has the taxa of the data. A tree with all of them
                                 // and others besides is taken without the others; a tree that lacks one cannot be used.
                                 var startTree: Tree? = nil
                                 if let number = start.inputTreeNumber, number >= 1, number <= model.inputTrees.count { startTree = model.inputTrees[number - 1] }
@@ -1151,12 +1156,12 @@ class ModelRevGenerator {
                                     let lacking = stated.filter { !inTree.contains(TreeFileReader.plainName($0)) }
                                     let extra = tree.taxonNames.filter { !inModel.contains(TreeFileReader.plainName($0)) }
                                     if !lacking.isEmpty {
-                                        problems.append("\(node.descriptiveName): the tree it starts from lacks \(ModelRevGenerator.listed(lacking)), which the model has. A starting tree must have every taxon of the model.")
+                                        problems.append("\(node.descriptiveName): the tree it starts from lacks \(ModelRevGenerator.listed(lacking)), which the data \(lacking.count == 1 ? "has" : "have"). A starting tree must have every taxon of the alignments.")
                                     } else if !extra.isEmpty, let pruned = tree.pruned(to: inModel) {
                                         startTree = pruned
                                         isPruned = true
                                         script.prunedStartingTrees.append((target, extra))
-                                        script.startingTreeNotes.append("The tree that \(target) starts from has \(extra.count == 1 ? "a taxon" : "\(extra.count) taxa") the model does not have: \(ModelRevGenerator.listed(extra)). The chain starts from the tree without \(extra.count == 1 ? "it" : "them").")
+                                        script.startingTreeNotes.append("The tree that \(target) starts from has \(extra.count == 1 ? "a taxon" : "\(extra.count) taxa") that no alignment has: \(ModelRevGenerator.listed(extra)). The chain starts from the tree without \(extra.count == 1 ? "it" : "them").")
                                     }
                                 }
                                 // A tree that the model takes as rooted is not started from a tree without a root.

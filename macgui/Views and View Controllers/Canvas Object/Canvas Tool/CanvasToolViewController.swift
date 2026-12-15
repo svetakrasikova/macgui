@@ -75,6 +75,39 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
     
     /// A warning mark in the corner of a tool whose state is not resolved.
     var stateBadge: NSImageView?
+    /// The mark of a tool whose results are of a run of the analysis as it was (see `MCMC.resultsAreOutOfDate`).
+    var outOfDateBadge: NSImageView?
+    /// The windows that show what the tool holds: they say it too.
+    private var viewerWindows = NSHashTable<NSWindow>.weakObjects()
+
+    /// Whether the tool holds results that are out of date.
+    var holdsResultsOutOfDate: Bool {
+        guard let tool = self.tool, tool is MCMC || hasContentsToInspect else { return false }
+        return tool.outOfDateRun != nil
+    }
+
+    private func updateOutOfDateBadge() {
+        let isOutOfDate = holdsResultsOutOfDate
+        if isOutOfDate, outOfDateBadge == nil {
+            let size: CGFloat = max(min(view.bounds.width, view.bounds.height) * 0.3, 12)
+            // at the bottom, in the middle: clear of the magnifying glass, the inlets and the outlets
+            let badge = NSImageView(frame: NSRect(x: ((view.bounds.width - size) / 2).rounded(), y: 1, width: size, height: size))
+            badge.image = NSImage(systemSymbolName: "clock.arrow.circlepath", accessibilityDescription: "Out of date")
+            badge.contentTintColor = .systemOrange
+            badge.imageScaling = .scaleProportionallyUpOrDown
+            badge.autoresizingMask = [.minXMargin, .maxXMargin, .maxYMargin]
+            badge.toolTip = MCMC.outOfDateNote
+            view.addSubview(badge, positioned: .above, relativeTo: imageView)
+            outOfDateBadge = badge
+        }
+        outOfDateBadge?.isHidden = !isOutOfDate
+        // (only the line that was put there is taken away again)
+        for window in viewerWindows.allObjects where isOutOfDate || window.subtitle == CanvasToolViewController.outOfDateSubtitle {
+            window.subtitle = isOutOfDate ? CanvasToolViewController.outOfDateSubtitle : ""
+        }
+    }
+
+    static let outOfDateSubtitle = "Out of date: the analysis has changed since this run"
     
     // MARK: - Tool Controller
     
@@ -656,6 +689,7 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
         // a PAUP* Tool is shown faded while it is locked (until PAUP* has been chosen in Settings)
         imageView?.alphaValue = tool is Parsimony && !PaupLocation.isAvailable ? Tool.lockedOpacity : 1
         stateBadge?.toolTip = reasons.isEmpty ? nil : "Not ready to run:\n" + reasons.map { "• " + $0 }.joined(separator: "\n")
+        updateOutOfDateBadge()
     }
     
     func showProgress(_ fraction: Double?) {
@@ -862,7 +896,20 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
         
     }
     
+    /// Shows what the tool holds, in its window. A window of results that are out of date says so under its title.
     func inspectorButtonClicked() {
+        let before = Set(NSApp.windows.filter { $0.isVisible }.map { ObjectIdentifier($0) })
+        showWhatTheToolHolds()
+        var shown = NSApp.windows.filter { $0.isVisible && !before.contains(ObjectIdentifier($0)) }
+        if shown.isEmpty, let key = NSApp.keyWindow, key !== view.window { shown = [key] }
+        let isOutOfDate = holdsResultsOutOfDate
+        for window in shown where window !== view.window {
+            viewerWindows.add(window)
+            if isOutOfDate { window.subtitle = CanvasToolViewController.outOfDateSubtitle }
+        }
+    }
+
+    private func showWhatTheToolHolds() {
         if self.tool is MCMC { return }
         if self.tool is NumberSet {
             numberSetWindowController?.showWindow(self)

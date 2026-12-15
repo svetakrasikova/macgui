@@ -3393,9 +3393,9 @@ class RevImportTests: XCTestCase {
         }
     }
 
-    /// The tree a chain starts from has the taxa of the model. A tree with all of them and others
-    /// besides is used without the others, and the user is told; a tree that lacks a taxon of the
-    /// model is not used at all.
+    /// The tree a chain starts from has the taxa of the alignments. A tree with all of them and
+    /// others besides is used without the others, and the user is told; a tree that lacks a taxon
+    /// of the alignments is not used at all.
     func testAStartingTreeWithTaxaTheModelDoesNotHaveIsPruned() throws {
         // the tree itself: the tips are taken out, and the distances between the others stay
         func tree(_ text: String) throws -> Tree { return try XCTUnwrap(TreeFileReader.trees(in: text).first) }
@@ -3470,7 +3470,7 @@ class RevImportTests: XCTestCase {
         XCTAssertEqual(more.prunedStartingTrees.first?.variable, "psi")
         XCTAssertEqual(Set(more.prunedStartingTrees.first?.removed ?? []), ["Gothic", "Basque"])
         XCTAssertEqual(more.startingTreeNotes.count, 1)
-        XCTAssertTrue(more.startingTreeNotes[0].hasPrefix("The tree that psi starts from has 2 taxa the model does not have: "), more.startingTreeNotes[0])
+        XCTAssertTrue(more.startingTreeNotes[0].hasPrefix("The tree that psi starts from has 2 taxa that no alignment has: "), more.startingTreeNotes[0])
         XCTAssertTrue(more.startingTreeNotes[0].hasSuffix(". The chain starts from the tree without them."), more.startingTreeNotes[0])
         XCTAssertTrue(more.text.contains("start_psi <- readBranchLengthTrees("), more.text)
         XCTAssertTrue(more.text.contains("psi.setValue(start_psi)"), more.text)
@@ -3482,7 +3482,7 @@ class RevImportTests: XCTestCase {
         // the check says so, and lets the analysis run
         let check = AnalysisCheck(analysis: analysis)
         XCTAssertTrue(check.canRun, "\(check.issues.map { $0.message })")
-        XCTAssertEqual(check.issues.filter { !$0.isError && $0.message.contains("the model does not have") }.count, 1, "\(check.issues.map { $0.message })")
+        XCTAssertEqual(check.issues.filter { !$0.isError && $0.message.contains("that no alignment has") }.count, 1, "\(check.issues.map { $0.message })")
         XCTAssertEqual(AnalysisCheck.prunedStartingTrees(in: analysis).map { $0.variable }, ["psi"])
         _ = mcmc
 
@@ -3494,7 +3494,7 @@ class RevImportTests: XCTestCase {
         let romanian = try XCTUnwrap(given.tSequence.first { $0.name == "Romanian" })
         romanian.name = "Dalmatian"
         XCTAssertThrowsError(try ModelRevGenerator(model: model, dataDirectory: directory).generate()) { error in
-            XCTAssertTrue("\(error.localizedDescription)".contains("the tree it starts from lacks Romanian, which the model has. A starting tree must have every taxon of the model."), error.localizedDescription)
+            XCTAssertTrue("\(error.localizedDescription)".contains("the tree it starts from lacks Romanian, which the data has. A starting tree must have every taxon of the alignments."), error.localizedDescription)
         }
         let refused = AnalysisCheck(analysis: analysis)
         XCTAssertFalse(refused.canRun)
@@ -3532,7 +3532,7 @@ class RevImportTests: XCTestCase {
         windowController.runAnalysis(nil)
         RunLoop.current.run(until: Date().addingTimeInterval(0.4))
         let question = try XCTUnwrap(windowController.pruneAlert)
-        XCTAssertEqual(question.messageText, "The starting tree has a taxon the model does not have.")
+        XCTAssertEqual(question.messageText, "The starting tree has a taxon that no alignment has.")
         XCTAssertTrue(question.informativeText.contains("\u{2022} psi: Basque"), question.informativeText)
         XCTAssertEqual(question.buttons.map { $0.title }, ["Run Without It", "Cancel"])
         XCTAssertNil(windowController.runner, "nothing has started")
@@ -3555,6 +3555,31 @@ class RevImportTests: XCTestCase {
         XCTAssertFalse(trees.trees.isEmpty, "trees were sampled")
         XCTAssertEqual(trees.trees.last?.taxonNames.count, 9, "of the taxa of the model")
         XCTAssertEqual(given.taxonNames.count, 10, "the tree that was read is as it was")
+
+        // the results are of the analysis as it is; changed, the tools that hold them are marked
+        func settle() { RunLoop.current.run(until: Date().addingTimeInterval(0.6)) }
+        func views(of node: NSViewController) -> [CanvasToolViewController] {
+            return node.children.flatMap { views(of: $0) } + ((node as? CanvasToolViewController).map { [$0] } ?? [])
+        }
+        let toolViews = views(of: windowController.contentViewController!)
+        XCTAssertEqual(toolViews.count, analysis.tools.count)
+        NotificationCenter.default.post(name: .didUpdateDocument, object: analysis)
+        settle()
+        XCTAssertFalse(mcmc.resultsAreOutOfDate)
+        XCTAssertFalse(toolViews.contains { $0.outOfDateBadge?.isHidden == false })
+        mcmc.generations = 30
+        NotificationCenter.default.post(name: .didUpdateDocument, object: analysis)
+        settle()
+        XCTAssertTrue(mcmc.resultsAreOutOfDate)
+        let marked = toolViews.filter { $0.outOfDateBadge?.isHidden == false }.compactMap { $0.tool }
+        XCTAssertTrue(marked.contains { $0 === mcmc })
+        XCTAssertTrue(marked.contains { $0 === trees }, "\(marked.map { $0.descriptiveName })")
+        XCTAssertFalse(marked.contains { $0 === model || $0 is ReadData || $0 is ReadTree }, "\(marked.map { $0.descriptiveName })")
+        XCTAssertEqual(marked.count, 1 + toolViews.filter { !($0.tool is MCMC) && $0.hasContentsToInspect && $0.tool?.outOfDateRun != nil }.count)
+        mcmc.generations = 10
+        NotificationCenter.default.post(name: .didUpdateDocument, object: analysis)
+        settle()
+        XCTAssertFalse(toolViews.contains { $0.outOfDateBadge?.isHidden == false }, "as it was again")
     }
 
     /// The tutorial documents on the words of Europe4 are what the words, the starting tree and
@@ -3610,7 +3635,9 @@ class RevImportTests: XCTestCase {
         XCTAssertTrue(filter.filterProblems.isEmpty)
         XCTAssertTrue(filter.summary.contains("word_3: 8 of 9 taxa"), filter.summary)
 
-        // a model that names the taxon is told that no alignment has it
+        // The model of the tutorial names the nine taxa and starts from a tree of the nine. Given
+        // the alignments without Romanian, its tree is started without Romanian (RevBayes gives a
+        // tree the taxa of the tree it is set to, whatever taxa were named).
         let document = Document()
         try document.read(from: try Data(contentsOf: RevImportTests.europe4Document("F81")), ofType: AnalysisArchivingTests.documentType)
         let tutorial = try XCTUnwrap(document.dataSource?.analyses.first)
@@ -3620,10 +3647,18 @@ class RevImportTests: XCTestCase {
         let given = model.alignedDataMatrices
         XCTAssertEqual(given.count, filter.dataMatrices.count)
         model.alignedDataMatrices = filter.dataMatrices
-        XCTAssertEqual(model.taxaWithoutDataWarnings(), ["The model names Romanian, which no alignment has. The taxon is in the tree without data. To leave it out of the analysis, take it out of the taxa of the model."])
+        XCTAssertEqual(AnalysisCheck.prunedStartingTrees(in: tutorial).map { $0.removed }, [["Romanian"]])
+        XCTAssertTrue(model.taxaWithoutDataWarnings().isEmpty, "the taxon is not in the tree the chain starts from")
         let checked = AnalysisCheck(analysis: tutorial)
         XCTAssertTrue(checked.canRun)
-        XCTAssertEqual(checked.issues.filter { $0.message.hasPrefix("The model names Romanian") && $0.tool === model && !$0.isError }.count, 1, "\(checked.issues.map { $0.message })")
+        XCTAssertEqual(checked.issues.map { $0.message }, ["The tree that psi starts from has a taxon that no alignment has: Romanian. The chain starts from the tree without it."])
+        // with no tree to start from, the taxon the model names stays in the tree, without data: the model is told
+        let psi = try XCTUnwrap(model.nodes.compactMap { $0 as? ModelNode }.first { $0.startingValue?.inputTreeNumber != nil })
+        let start = psi.startingValue
+        psi.startingValue = nil
+        XCTAssertEqual(model.taxaWithoutDataWarnings(), ["The model names Romanian, which no alignment has. The taxon is in the tree without data. To leave it out of the analysis, take it out of the taxa of the model."])
+        XCTAssertEqual(AnalysisCheck(analysis: tutorial).issues.filter { $0.message.hasPrefix("The model names Romanian") && $0.tool === model && !$0.isError }.count, 1)
+        psi.startingValue = start
         model.alignedDataMatrices = given
         XCTAssertTrue(AnalysisCheck(analysis: tutorial).issues.isEmpty)
 

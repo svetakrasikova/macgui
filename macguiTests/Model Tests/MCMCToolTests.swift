@@ -435,6 +435,97 @@ class MCMCToolTests: XCTestCase {
         XCTAssertEqual(found.samples?.elementTraces.map { $0.trees.count }, [1, 2])
     }
 
+    /// The results of a run are out of date once the analysis would give a run something else:
+    /// other data, another model, other settings of the chain. Moving a tool does not count.
+    func testResultsAreOutOfDateWhenWhatARunIsGivenHasChanged() throws {
+        try buildGTRGamma()
+        let treeSet = TreeSet(frameOnCanvas: frame, analysis: analysis)
+        let numbers = NumberSet(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools += [treeSet, numbers]
+        analysis.arrows.append(try XCTUnwrap(Connection(to: treeSet, from: mcmc, type: .treedata)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: numbers, from: mcmc, type: .parameterSamples)))
+        mcmc.burnin = 0
+        mcmc.generations = 20
+
+        // a tool that has not run has nothing that is out of date
+        XCTAssertNil(mcmc.ranOn)
+        XCTAssertFalse(mcmc.resultsAreOutOfDate)
+        // what a run is given is the same each time it is made, whatever folder it is written to
+        let first = try XCTUnwrap(mcmc.givenNow())
+        XCTAssertEqual(first.count, 64)
+        XCTAssertEqual(mcmc.givenNow(), first)
+        XCTAssertEqual(mcmc.givenNow(), first)
+
+        let finished = expectation(description: "the analysis finishes")
+        mcmc.run { _ in finished.fulfill() }
+        wait(for: [finished], timeout: 180)
+        XCTAssertFalse(numbers.traces.isEmpty)
+        XCTAssertEqual(mcmc.ranOn, first, "what the run was given")
+        XCTAssertFalse(mcmc.resultsAreOutOfDate)
+        XCTAssertNil(numbers.outOfDateRun)
+        XCTAssertNil(treeSet.outOfDateRun)
+
+        // moving and renaming tools: the same analysis
+        mcmc.frameOnCanvas = NSRect(x: 300, y: 200, width: 50, height: 50)
+        numbers.frameOnCanvas = NSRect(x: 400, y: 200, width: 50, height: 50)
+        NotificationCenter.default.post(name: .didUpdateDocument, object: analysis)
+        XCTAssertFalse(mcmc.resultsAreOutOfDate)
+
+        // a setting of the chain
+        let changes = MCMC.changes
+        mcmc.generations = 40
+        NotificationCenter.default.post(name: .didUpdateDocument, object: analysis)
+        XCTAssertGreaterThan(MCMC.changes, changes)
+        XCTAssertTrue(mcmc.resultsAreOutOfDate)
+        XCTAssertTrue(numbers.outOfDateRun === mcmc)
+        XCTAssertTrue(treeSet.outOfDateRun === mcmc)
+        XCTAssertTrue(mcmc.outOfDateRun === mcmc)
+        XCTAssertNil(model.outOfDateRun, "a tool before the chain holds none of its results")
+        mcmc.generations = 20
+        NotificationCenter.default.post(name: .didUpdateDocument, object: analysis)
+        XCTAssertFalse(mcmc.resultsAreOutOfDate, "as it was again")
+
+        // the model: a prior
+        let rate = try XCTUnwrap(model.nodes.compactMap { $0 as? ModelNode }.first { $0.descriptiveName.contains("bl_rate") })
+        let before = rate.constantValue
+        rate.constantValue = NSNumber(value: 20)
+        XCTAssertTrue(mcmc.resultsAreOutOfDate, "a change of the model says of itself that the document changed")
+        rate.constantValue = before
+        XCTAssertFalse(mcmc.resultsAreOutOfDate)
+
+        // the data: a taxon fewer in the alignment
+        let matrix = try XCTUnwrap(model.alignedDataMatrices.first)
+        var settings = DataFilter.Settings()
+        settings.deletedTaxa = [matrix.taxonNames[0]]
+        let fewer = try XCTUnwrap(DataFilter.filter(matrix, settings: settings).matrix)
+        XCTAssertEqual(fewer.numTaxa, matrix.numTaxa - 1)
+        let given = model.alignedDataMatrices
+        model.alignedDataMatrices = [fewer]
+        NotificationCenter.default.post(name: .didUpdateDocument, object: analysis)
+        XCTAssertTrue(mcmc.resultsAreOutOfDate)
+        model.alignedDataMatrices = given
+        NotificationCenter.default.post(name: .didUpdateDocument, object: analysis)
+        XCTAssertFalse(mcmc.resultsAreOutOfDate)
+
+        // saved with the document, and gone with the results
+        let saved = NSKeyedArchiver.archivedData(withRootObject: analysis)
+        let read = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: saved) as? Analysis)
+        RevImportTests.keptEurope4.append(read)
+        let readMCMC = try XCTUnwrap(read.tools.compactMap { $0 as? MCMC }.first)
+        XCTAssertEqual(readMCMC.ranOn, first)
+        XCTAssertFalse(readMCMC.resultsAreOutOfDate)
+        readMCMC.generations = 30
+        NotificationCenter.default.post(name: .didUpdateDocument, object: read)
+        XCTAssertTrue(readMCMC.resultsAreOutOfDate)
+        XCTAssertTrue(read.tools.compactMap { $0 as? NumberSet }.first?.outOfDateRun === readMCMC)
+        mcmc.generations = 40
+        NotificationCenter.default.post(name: .didUpdateDocument, object: analysis)
+        XCTAssertTrue(mcmc.resultsAreOutOfDate)
+        mcmc.clearResults()
+        XCTAssertNil(mcmc.ranOn)
+        XCTAssertFalse(mcmc.resultsAreOutOfDate, "there are no results")
+    }
+
     /// While a chain runs, its samples reach the tools that show them, and the chain's own thread
     /// does not read them. When the run ends the tools hold all that was sampled.
     func testTheToolsAreGivenTheSamplesWhileTheChainRuns() throws {

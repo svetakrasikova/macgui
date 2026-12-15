@@ -7,6 +7,27 @@
 //
 
 import Cocoa
+import CryptoKit
+
+extension ToolObject {
+
+    /// The MCMC Tool whose results this tool holds or is made from, if those results are out of
+    /// date: the tool itself, or one that is found against the arrows from this tool.
+    var outOfDateRun: MCMC? {
+        guard let analysis = analysisIfStillThere else { return nil }
+        var seen: Set<ObjectIdentifier> = [ObjectIdentifier(self)], next: [ToolObject] = [self]
+        while let tool = next.popLast() {
+            if let mcmc = tool as? MCMC {
+                if mcmc.resultsAreOutOfDate { return mcmc }
+                continue
+            }
+            for arrow in analysis.arrows where arrow.to === tool {
+                if seen.insert(ObjectIdentifier(arrow.from)).inserted { next.append(arrow.from) }
+            }
+        }
+        return nil
+    }
+}
 
 @objcMembers
 class MCMC: DataTool {
@@ -599,6 +620,7 @@ class MCMC: DataTool {
 
     required init?(coder aDecoder: NSCoder) {
         super.init(coder: aDecoder)
+        ranOn = aDecoder.decodeObject(forKey: "ranOn") as? String
         if aDecoder.containsValue(forKey: Key.generations.rawValue) {
             generations = aDecoder.decodeInteger(forKey: Key.generations.rawValue)
             burnin = aDecoder.decodeInteger(forKey: Key.burnin.rawValue)
@@ -666,6 +688,7 @@ class MCMC: DataTool {
 
     override func encode(with coder: NSCoder) {
         super.encode(with: coder)
+        if let ranOn = ranOn { coder.encode(ranOn, forKey: "ranOn") }
         coder.encode(generations, forKey: Key.generations.rawValue)
         coder.encode(burnin, forKey: Key.burnin.rawValue)
         coder.encode(runs, forKey: Key.runs.rawValue)
@@ -1227,6 +1250,77 @@ class MCMC: DataTool {
                       alignments: alignmentRecords)
     }
 
+    // MARK: - Results that are out of date
+
+    /// What the last run was given, as a hash (see `fingerprint(of:in:)`): nil if the tool has
+    /// not run, its results were cleared, or it ran before this was recorded.
+    private(set) var ranOn: String?
+
+    /// A hash of what a run is given: its script, and the files written for it to read (the
+    /// alignments, the trees, the tables). The folder the files are in differs from run to run
+    /// and is left out of the script, and so is the seed. Two runs with the same hash are runs
+    /// of the same analysis; moving a tool or renaming it does not change the hash.
+    static func fingerprint(of script: Script, in directory: URL) -> String {
+        var hash = SHA256()
+        var text = script.text
+        for path in Set([directory.path, directory.resolvingSymlinksInPath().path, directory.standardizedFileURL.path]).sorted(by: { $0.count > $1.count }) {
+            text = text.replacingOccurrences(of: path, with: "@")
+        }
+        text = text.components(separatedBy: "\n").filter { !$0.hasPrefix("seed(") }.joined(separator: "\n")
+        hash.update(data: Data(text.utf8))
+        let made = ["analysis.Rev", "setup.Rev"]
+        let root = directory.resolvingSymlinksInPath().path
+        var files: [(name: String, url: URL)] = []
+        if let all = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: [.isRegularFileKey]) {
+            for case let url as URL in all where (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
+                let name = String(url.resolvingSymlinksInPath().path.dropFirst(root.count))
+                if !made.contains(url.lastPathComponent) { files.append((name, url)) }
+            }
+        }
+        for file in files.sorted(by: { $0.name < $1.name }) {
+            hash.update(data: Data("\n\(file.name)\n".utf8))
+            if let bytes = try? Data(contentsOf: file.url) { hash.update(data: bytes) }
+        }
+        return hash.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// The hash of what a run would be given now. Nil if a run cannot be made ready (the model is not complete, say).
+    func givenNow() -> String? {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("RevBayesGUI-given-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        guard (try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)) != nil,
+              let script = try? self.script(outputDirectory: directory) else { return nil }
+        for (matrix, url) in script.dataFiles {
+            guard (try? matrix.writeDataFile(dataFileURL: url)) != nil else { return nil }
+        }
+        return MCMC.fingerprint(of: script, in: directory)
+    }
+
+    /// How many times a document has said that it changed: what is known of the results being out of date is as of one of these.
+    private(set) static var changes = 0
+    private static let watchesChanges: Void = {
+        for name in [Notification.Name.didUpdateDocument, .didAddNewArrow] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in MCMC.changes += 1 }
+        }
+    }()
+    private var outOfDate: (changes: Int, isOutOfDate: Bool)?
+
+    /// Whether the results of the last run are of an analysis that has since changed: the run
+    /// was given something else than a run would be given now (other data, another model, other
+    /// settings of the chain). False for a tool that has not run, or ran before what a run was
+    /// given was recorded. While an analysis runs, this is as it was when the run started.
+    var resultsAreOutOfDate: Bool {
+        _ = MCMC.watchesChanges
+        guard let ranOn = ranOn else { return false }
+        if let known = outOfDate, known.changes == MCMC.changes || isRunning || AnalysisRunner.runningAnalysis != nil { return known.isOutOfDate }
+        if isRunning || AnalysisRunner.runningAnalysis != nil { return false }
+        let isOutOfDate = givenNow() != ranOn
+        outOfDate = (MCMC.changes, isOutOfDate)
+        return isOutOfDate
+    }
+
+    static let outOfDateNote = "Out of date: these are results of a run of the analysis as it was. The data, the model or the settings of the chain have changed since. Run the analysis again to replace them."
+
     // MARK: - Running
 
     /// Writes the script and its data to a new directory. Returns the script file.
@@ -1334,6 +1428,8 @@ class MCMC: DataTool {
     /// Forget the samples of an earlier run, on the tools that collect them.
     func clearResults() {
         releaseResults()
+        ranOn = nil
+        outOfDate = nil
         sampledTreeCount = 0
         sampledParameterCount = 0
         progress = 0.0
@@ -1396,6 +1492,9 @@ class MCMC: DataTool {
                 log += "Warning: no move is used for \(script.variablesWithoutMoves.joined(separator: ", ")), so it will keep its starting value.\n\n"
             }
             for note in script.startingTreeNotes { log += "Note: \(note)\n\n" }
+            // (what this run is given: its results are out of date once the analysis would give a run something else)
+            if resumeFrom == nil { ranOn = MCMC.fingerprint(of: script, in: prepared.scriptFile.deletingLastPathComponent()) }
+            outOfDate = nil
         } catch {
             log = "The analysis could not be started.\n\n\(error.localizedDescription)\n"
             completion?(.failed(error.localizedDescription))

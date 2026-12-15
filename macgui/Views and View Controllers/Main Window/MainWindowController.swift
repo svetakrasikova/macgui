@@ -110,8 +110,8 @@ class MainWindowController: NSWindowController, NSWindowDelegate, NSUserInterfac
     /// The question that is being asked before a run that would start from a tree without some of its taxa, if one is.
     private(set) var pruneAlert: NSAlert?
 
-    /// Check the analysis and run it, tool by tool. If a tree a chain starts from has taxa the
-    /// model does not have, the user is asked whether to start from the tree without them; and
+    /// Check the analysis and run it, tool by tool. If a tree a chain starts from has taxa
+    /// no alignment has, the user is asked whether to start from the tree without them; and
     /// if tools hold results the run would replace, the user is asked that, before any tool is run.
     @IBAction func runAnalysis(_ sender: Any?) {
         guard runner?.isRunning != true, overwriteAlert == nil, pruneAlert == nil else { return }
@@ -132,9 +132,9 @@ class MainWindowController: NSWindowController, NSWindowDelegate, NSUserInterfac
         let removed = pruned.flatMap { $0.removed }
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = removed.count == 1 ? "The starting tree has a taxon the model does not have." : "The starting tree has taxa the model does not have."
+        alert.messageText = removed.count == 1 ? "The starting tree has a taxon that no alignment has." : "The starting tree has taxa that no alignment has."
         let lines = pruned.map { "\u{2022} \($0.variable): \(ModelRevGenerator.listed($0.removed))" }.joined(separator: "\n")
-        alert.informativeText = "The tree a chain starts from must have the taxa of the model, and no others. \(removed.count == 1 ? "This taxon is" : "These taxa are") in the tree and not in the model:\n\n\(lines)\n\nThe analysis can start from the tree without \(removed.count == 1 ? "it" : "them"): the other taxa keep their places and the distances between them. The tree that was read is not changed."
+        alert.informativeText = "The tree a chain starts from must have the taxa of the alignments, and no others. \(removed.count == 1 ? "This taxon is" : "These taxa are") in the tree and in no alignment:\n\n\(lines)\n\nThe analysis can start from the tree without \(removed.count == 1 ? "it" : "them"): the other taxa keep their places and the distances between them. The tree that was read is not changed."
         alert.addButton(withTitle: removed.count == 1 ? "Run Without It" : "Run Without Them")
         alert.addButton(withTitle: "Cancel")
         pruneAlert = alert
