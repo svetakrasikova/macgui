@@ -77,6 +77,25 @@ struct SampledAlignments: Codable, Equatable {
     }
 
     /// How many samples there are, without taking them apart.
+    /// Whether there is a sample at all (the first is looked for, and no further).
+    var hasSamples: Bool {
+        for text in runs {
+            for line in text.split(whereSeparator: { $0 == "\n" || $0 == "\r" }) {
+                if let end = line.firstIndex(of: "\t"), Int(line[..<end]) != nil { return true }
+            }
+        }
+        return false
+    }
+
+    /// The samples among lines of a file of alignments.
+    static func samples(among lines: Substring) -> Int {
+        var count = 0
+        for line in lines.split(whereSeparator: { $0 == "\n" || $0 == "\r" }) {
+            if let end = line.firstIndex(of: "\t"), Int(line[..<end]) != nil { count += 1 }
+        }
+        return count
+    }
+
     var sampleCount: Int {
         var count = 0
         for text in runs {
@@ -181,7 +200,9 @@ class AlignmentSet: Connectable {
     func take(alignments: [SampledAlignments]) {
         guard alignments != self.alignments else { return }
         self.alignments = alignments
-        packed = nil
+        if alignments.isEmpty { counted = GrowingTexts(); packed = nil }
+        knownCount = nil
+        packedVersion = -1
         version += 1
         NotificationCenter.default.post(name: .didUpdateDocument, object: self)
         NotificationCenter.default.post(name: .alignmentSetDidChange, object: self)
@@ -192,8 +213,21 @@ class AlignmentSet: Connectable {
         take(alignments: [])
     }
 
-    /// The number of samples of the first variable (every variable has as many).
-    var sampleCount: Int { return alignments.first?.sampleCount ?? 0 }
+    /// The number of samples of the first variable (every variable has as many). As a chain
+    /// runs the tool is given the same files again with lines added: only those are counted.
+    var sampleCount: Int {
+        if let known = knownCount { return known }
+        let count = counted.read(alignments.first?.runs ?? [], empty: 0) { $0 + SampledAlignments.samples(among: $1) }.reduce(0, +)
+        knownCount = count
+        return count
+    }
+    private var counted = GrowingTexts<Int>()
+    private var knownCount: Int?
+
+    /// The MCMC Tool the alignments come from.
+    var source: MCMC? {
+        return analysis.arrows.first { $0.to === self && $0.from is MCMC }?.from as? MCMC
+    }
 
     /// What the tool holds, in words.
     var holds: String {
@@ -259,16 +293,23 @@ class AlignmentSet: Connectable {
            let saved = try? JSONDecoder().decode([SampledAlignments].self, from: data) {
             alignments = saved
             packed = stored
+            packedVersion = version
         }
     }
 
     /// What is saved of the alignments (the text RevBayes wrote, compressed), made when it is
     /// first asked for and kept until they change.
+    /// (While a chain runs it is not made anew more often than `HistorySet.leastBetweenPackings`.)
     private var packed: Data?
+    private var packedVersion = -1
+    private var packedAt = Date.distantPast
     var packedAlignments: Data? {
         if alignments.isEmpty { return nil }
-        if packed == nil, let data = try? JSONEncoder().encode(alignments) {
+        let isFresh = packed != nil && (source?.isRunning ?? false) && Date().timeIntervalSince(packedAt) < HistorySet.leastBetweenPackings
+        if packed == nil || (packedVersion != version && !isFresh), let data = try? JSONEncoder().encode(alignments) {
             packed = try? (data as NSData).compressed(using: .zlib) as Data
+            packedVersion = version
+            packedAt = Date()
         }
         return packed
     }

@@ -2803,6 +2803,65 @@ class MCMCToolTests: XCTestCase {
     /// A summary is made in the background one at a time: of what is asked for while one is
     /// made, only the last is made, and it is the one shown. The summary of all alignments is the
     /// same when it is asked for again.
+    /// As a chain runs, a tool is given the files of its samples again with lines added: only what
+    /// was added is read, and a text that is not the one read before is read anew.
+    func testOnlyWhatIsAddedToGrowingSamplesIsRead() throws {
+        var texts = GrowingTexts<Int>()
+        var linesRead = 0
+        func count(_ given: [String]) -> [Int] {
+            return texts.read(given, empty: 0) { found, lines in
+                let lines = lines.split(separator: "\n")
+                linesRead += lines.count
+                return found + lines.count
+            }
+        }
+        XCTAssertEqual(count(["a\nb\n"]), [2])
+        XCTAssertEqual(linesRead, 2)
+        XCTAssertEqual(count(["a\nb\nc\nd"]), [4], "a last line that is not ended counts")
+        XCTAssertEqual(linesRead, 4, "the two lines read before were not read again")
+        XCTAssertEqual(count(["a\nb\nc\nd\ne\n"]), [5], "and it is not counted twice when it is ended")
+        XCTAssertEqual(linesRead, 6, "d was read again when it was ended, with e; a, b and c were not")
+        XCTAssertEqual(count(["a\nb\nc\nd\ne\n"]), [5])
+        XCTAssertEqual(linesRead, 6, "nothing was added")
+        XCTAssertEqual(count(["x\ny\nz\nu\nv\nw\n"]), [6], "another text, though longer, is read from its start")
+        XCTAssertEqual(count(["x\n"]), [1], "and so is a shorter one")
+        XCTAssertEqual(count(["x\n", "p\nq\n"]), [1, 2], "and when there is another run")
+
+        // the two tools count their samples so
+        func maps(_ samples: Int) -> SampledHistories {
+            var map = "Iteration\tNode\tTime\tEvent\tLink\tAfter\tColumn\tFrom\tTo\n", rows = "Iteration\tA\tB\n"
+            for i in 1...samples {
+                map += "\(i * 10)\t3\tNA\tstart\t1\t0\t1\tNA\tA\n\(i * 10)\t1\t0.5\tsubstitution\t1\tNA\t1\tA\tC\n"
+                rows += "\(i * 10)\tC\tA\n"
+            }
+            return SampledHistories(name: "seq", label: "", treeName: "psi", maps: [map], alignments: [rows])
+        }
+        func trees(_ samples: Int) -> [SampledTrees] {
+            return [SampledTrees(name: "psi", runs: ["Iteration\tpsi\n" + (1...samples).map { "\($0 * 10)\t(A[&index=1]:\($0),B[&index=2]:1)[&index=3]:0;\n" }.joined()])]
+        }
+        let set = HistorySet(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)
+        for samples in [3, 7, 7, 12, 5] {
+            set.take(histories: [maps(samples)], trees: trees(samples))
+            XCTAssertEqual(set.sampleCount, samples)
+            XCTAssertEqual(set.sampleCount, set.histories[0].sampleCount)
+            XCTAssertNotNil(set.tree(of: set.histories[0], run: 1, iteration: samples * 10), "the tree of the last sample")
+            XCTAssertNil(set.tree(of: set.histories[0], run: 1, iteration: (samples + 1) * 10), "no tree of a run before is left")
+        }
+        set.clear()
+        XCTAssertEqual(set.sampleCount, 0)
+        let alignments = AlignmentSet(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)
+        for samples in [2, 9, 9, 4] {
+            alignments.take(alignments: [SampledAlignments(name: "x", label: "", runs: [maps(samples).alignments[0]])])
+            XCTAssertEqual(alignments.sampleCount, samples)
+        }
+
+        // what is saved is what the tool holds, when no chain runs
+        set.take(histories: [maps(4)], trees: trees(4))
+        let first = try XCTUnwrap(set.packedHistories)
+        set.take(histories: [maps(6)], trees: trees(6))
+        XCTAssertNotEqual(set.packedHistories, first, "what is saved follows the samples")
+    }
+
     func testSummariesAreMadeOneAtATime() throws {
         func histories(_ name: String, substitutions: Int) -> SampledHistories {
             var map = "Iteration\tNode\tTime\tEvent\tLink\tAfter\tColumn\tFrom\tTo\n", rows = "Iteration\tA\tB\n"

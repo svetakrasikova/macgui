@@ -202,6 +202,32 @@ struct SampledHistories: Codable, Equatable {
         return found
     }
 
+    /// Whether there is a sample at all (the first line of a sample is looked for, and no further).
+    var hasSamples: Bool {
+        for text in maps {
+            for line in text.split(whereSeparator: { $0 == "\n" || $0 == "\r" }) {
+                if let end = line.firstIndex(of: "\t"), Int(line[..<end]) != nil { return true }
+            }
+        }
+        return false
+    }
+
+    /// What is counted of the lines of a file of mappings: the samples, and the iteration of the last line.
+    struct Counted {
+        var samples = 0
+        var last: Substring?
+
+        func adding(_ lines: Substring) -> Counted {
+            var counted = self
+            for line in lines.split(whereSeparator: { $0 == "\n" || $0 == "\r" }) {
+                guard let end = line.firstIndex(of: "\t") else { continue }
+                let iteration = line[..<end]
+                if iteration != counted.last, Int(iteration) != nil { counted.samples += 1; counted.last = iteration }
+            }
+            return counted
+        }
+    }
+
     /// How many samples there are, without reading the events (the iteration changes from line to line).
     var sampleCount: Int {
         var count = 0
@@ -214,6 +240,52 @@ struct SampledHistories: Codable, Equatable {
             }
         }
         return count
+    }
+}
+
+/// What was read of texts that grow while a chain runs (the files RevBayes writes, one for each
+/// run): each time, only the whole lines that were added are read. A text that is not the one
+/// read before with lines added (it is shorter, it does not have what was read last where that
+/// was, or there is another number of texts) is read anew.
+struct GrowingTexts<Found> {
+
+    private var ends: [Int] = []
+    /// The end of what was read of each text (up to 256 bytes of it), to know the text by.
+    private var tails: [[UInt8]] = []
+    private(set) var found: [Found] = []
+
+    private func isGrown(_ text: String, from end: Int, tail: [UInt8]) -> Bool {
+        let utf8 = text.utf8
+        guard utf8.count >= end else { return false }
+        let last = utf8.index(utf8.startIndex, offsetBy: end), first = utf8.index(last, offsetBy: -tail.count)
+        return utf8[first..<last].elementsEqual(tail)
+    }
+
+    /// Reads what was added to the texts: `read` is given, for a text, what was found in it so
+    /// far and the lines that were added, and gives what is found with them. A last line that
+    /// is not ended yet is read each time, and what is found with it is not kept.
+    mutating func read(_ texts: [String], empty: Found, _ read: (Found, Substring) -> Found) -> [Found] {
+        if texts.count != ends.count || texts.indices.contains(where: { !isGrown(texts[$0], from: ends[$0], tail: tails[$0]) }) {
+            ends = Array(repeating: 0, count: texts.count)
+            tails = Array(repeating: [], count: texts.count)
+            found = Array(repeating: empty, count: texts.count)
+        }
+        var all: [Found] = []
+        for (index, text) in texts.enumerated() {
+            let utf8 = text.utf8
+            let start = utf8.index(utf8.startIndex, offsetBy: ends[index])
+            let added = text[start...]
+            if let last = added.utf8.lastIndex(where: { $0 == 10 || $0 == 13 }) {
+                let after = added.utf8.index(after: last)
+                found[index] = read(found[index], added[..<after])
+                ends[index] = utf8.distance(from: utf8.startIndex, to: after)
+                tails[index] = Array(utf8[utf8.index(after, offsetBy: -min(ends[index], 256))..<after])
+                all.append(after < added.endIndex ? read(found[index], added[after...]) : found[index])
+            } else {
+                all.append(added.isEmpty ? found[index] : read(found[index], added))
+            }
+        }
+        return all
     }
 }
 
@@ -566,8 +638,9 @@ class HistorySet: Connectable {
         guard histories != self.histories || trees != self.trees else { return }
         self.histories = histories
         self.trees = trees
-        treesByRun = nil
-        packed = nil
+        if histories.isEmpty { counted = GrowingTexts(); readTrees = [:]; packed = nil }
+        knownCount = nil
+        packedVersion = -1
         version += 1
         NotificationCenter.default.post(name: .didUpdateDocument, object: self)
         NotificationCenter.default.post(name: .historySetDidChange, object: self)
@@ -578,8 +651,16 @@ class HistorySet: Connectable {
         take(histories: [], trees: [])
     }
 
-    /// The number of samples of the first alignment (every alignment has as many).
-    var sampleCount: Int { return histories.first?.sampleCount ?? 0 }
+    /// The number of samples of the first alignment (every alignment has as many). As a chain
+    /// runs the tool is given the same files again with lines added: only those are counted.
+    var sampleCount: Int {
+        if let known = knownCount { return known }
+        let count = counted.read(histories.first?.maps ?? [], empty: SampledHistories.Counted()) { $0.adding($1) }.reduce(0) { $0 + $1.samples }
+        knownCount = count
+        return count
+    }
+    private var counted = GrowingTexts<SampledHistories.Counted>()
+    private var knownCount: Int?
 
     /// What the tool holds, in words.
     var holds: String {
@@ -592,14 +673,21 @@ class HistorySet: Connectable {
         return analysis.arrows.first { $0.to === self && $0.from is MCMC }?.from as? MCMC
     }
 
-    private var treesByRun: [String: [[Int: String]]]?
+    /// The trees that were read of each tree of the model, by the iteration, for each run. (As a
+    /// chain runs, only the trees that were added are read.)
+    private var readTrees: [String: (version: Int, texts: GrowingTexts<[Int: String]>, runs: [[Int: String]])] = [:]
 
     /// The tree of a sample of an alignment, if it was written.
     func tree(of histories: SampledHistories, run: Int, iteration: Int) -> IndexedTree? {
-        if treesByRun == nil {
-            treesByRun = Dictionary(trees.map { ($0.name, $0.runs.map { IndexedTree.trees(in: $0) }) }, uniquingKeysWith: { first, _ in first })
+        let name = histories.treeName
+        var known = readTrees[name] ?? (-1, GrowingTexts(), [])
+        if known.version != version {
+            let texts = trees.first { $0.name == name }?.runs ?? []
+            known.runs = known.texts.read(texts, empty: [:]) { found, lines in found.merging(IndexedTree.trees(in: String(lines))) { _, new in new } }
+            known.version = version
+            readTrees[name] = known
         }
-        guard let all = treesByRun?[histories.treeName], run >= 1, run <= all.count, let newick = all[run - 1][iteration] else { return nil }
+        guard run >= 1, run <= known.runs.count, let newick = known.runs[run - 1][iteration] else { return nil }
         return IndexedTree(newick: newick)
     }
 
@@ -709,16 +797,28 @@ class HistorySet: Connectable {
             histories = saved.histories
             trees = saved.trees
             packed = stored
+            packedVersion = version
         }
     }
+
+    /// While a chain runs, what is saved of the samples is not made anew more often than this,
+    /// in seconds: the samples change every few seconds then, a document that has changed is
+    /// saved by itself, and making what is saved of long samples holds up the window. (What a
+    /// document saved meanwhile lacks are the last samples of a run that is not done.)
+    static let leastBetweenPackings: TimeInterval = 60
 
     /// What is saved of the histories, made when it is first asked for and kept until they change
     /// (a document is saved more often than its histories change, and they can be long).
     private var packed: Data?
+    private var packedVersion = -1
+    private var packedAt = Date.distantPast
     var packedHistories: Data? {
         if histories.isEmpty { return nil }
-        if packed == nil, let data = try? JSONEncoder().encode(Saved(histories: histories, trees: trees)) {
+        let isFresh = packed != nil && (source?.isRunning ?? false) && Date().timeIntervalSince(packedAt) < HistorySet.leastBetweenPackings
+        if packed == nil || (packedVersion != version && !isFresh), let data = try? JSONEncoder().encode(Saved(histories: histories, trees: trees)) {
             packed = try? (data as NSData).compressed(using: .zlib) as Data
+            packedVersion = version
+            packedAt = Date()
         }
         return packed
     }

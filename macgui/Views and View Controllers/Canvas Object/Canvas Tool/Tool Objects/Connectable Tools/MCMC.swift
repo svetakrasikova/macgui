@@ -1777,16 +1777,16 @@ class MCMC: DataTool {
                 if let took = historiesTook { self.lastHistoryPeekTook = took }
                 let current = self.currentReader === reader
                 self.peekInProgress = false
-                if current, let sampled = foundHistories, (sampled.histories.first?.sampleCount ?? 0) > 0 { self.hasShownHistoriesOfThisRun = true }
+                if current, let sampled = foundHistories, (sampled.histories.first?.hasSamples ?? false) { self.hasShownHistoriesOfThisRun = true }
                 // (with no mappings to wait for, the first alignments are the first batch)
-                if current, histories == nil, let sampled = foundAlignments, (sampled.first?.sampleCount ?? 0) > 0 { self.hasShownHistoriesOfThisRun = true }
+                if current, histories == nil, let sampled = foundAlignments, (sampled.first?.hasSamples ?? false) { self.hasShownHistoriesOfThisRun = true }
                 if current, found.samples != nil, found.treeCount + found.parameterSampleCount > 0 { self.hasShownSamplesOfThisRun = true }
                 self.readerLock.unlock()
                 guard current, self.isRunning else { return }
-                if let sampled = foundHistories, (sampled.histories.first?.sampleCount ?? 0) > 0 {
+                if let sampled = foundHistories, (sampled.histories.first?.hasSamples ?? false) {
                     self.sendHistoriesToConnectedTools(sampled.histories, trees: sampled.trees)
                 }
-                if let sampled = foundAlignments, (sampled.first?.sampleCount ?? 0) > 0 {
+                if let sampled = foundAlignments, (sampled.first?.hasSamples ?? false) {
                     self.sendAlignmentsToConnectedTools(sampled)
                 }
                 if let samples = found.samples {
