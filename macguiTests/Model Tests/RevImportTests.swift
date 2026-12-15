@@ -3088,6 +3088,35 @@ class RevImportTests: XCTestCase {
         return (analysis, model, mcmc)
     }
 
+    /// How often a script records the mappings and the alignments is kept by the MCMC Tool and
+    /// saved with it: a Stochastic Mapping Tool or an Alignment Set Tool that is joined to the
+    /// tool by hand later records as often, unless its number was changed.
+    func testToolsJoinedByHandRecordAsOftenAsTheScript() throws {
+        try XCTSkipUnless(Tutorials.coreHas("dnPhyloTKF91"), "The RevBayes this was built with has no dnPhyloTKF91.")
+        let (analysis, _, mcmc) = try smallTKF91Analysis(words: 2, onPlate: true)
+        XCTAssertEqual(mcmc.scriptMappingsEvery, 10, "from the mnTKF91StochasticMap of the script")
+        XCTAssertEqual(mcmc.scriptAlignmentsEvery, 10, "from the mnAlignment of the script")
+        // saved with the tool
+        let saved = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: NSKeyedArchiver.archivedData(withRootObject: mcmc)) as? MCMC)
+        XCTAssertEqual(saved.scriptMappingsEvery, 10)
+        XCTAssertEqual(saved.scriptAlignmentsEvery, 10)
+        // tools joined by hand
+        let frame = NSRect(x: 0, y: 0, width: 50, height: 50)
+        let mappings = HistorySet(frameOnCanvas: frame, analysis: analysis), alignments = AlignmentSet(frameOnCanvas: frame, analysis: analysis)
+        XCTAssertEqual(mappings.every, 100)
+        analysis.tools += [mappings, alignments]
+        analysis.arrows.append(try XCTUnwrap(Connection(to: mappings, from: mcmc, type: .histories)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: alignments, from: mcmc, type: .sampledAlignments)))
+        XCTAssertEqual(mappings.every, 10)
+        XCTAssertEqual(alignments.every, 10)
+        XCTAssertEqual(mcmc.historiesEvery, 10)
+        // a tool whose number was changed keeps it
+        let other = HistorySet(frameOnCanvas: frame, analysis: analysis)
+        other.every = 250
+        _ = try XCTUnwrap(Connection(to: other, from: mcmc, type: .histories))
+        XCTAssertEqual(other.every, 250)
+    }
+
     /// Tables of counts that one variable on a plate is observed to be are read with the same
     /// number of states, the greatest of theirs. A rate matrix whose number of states comes from
     /// the data has that number too, whichever table is the first.

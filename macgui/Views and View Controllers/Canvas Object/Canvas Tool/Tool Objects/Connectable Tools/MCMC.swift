@@ -618,6 +618,8 @@ class MCMC: DataTool {
             ignoresData = aDecoder.decodeBool(forKey: "ignoresData")
             checkpointEvery = max(aDecoder.decodeInteger(forKey: "checkpointEvery"), 0)
             threads = min(max(aDecoder.decodeInteger(forKey: "threads"), 1), MCMC.mostThreads)
+            if aDecoder.containsValue(forKey: "scriptMappingsEvery") { scriptMappingsEvery = max(aDecoder.decodeInteger(forKey: "scriptMappingsEvery"), 1) }
+            if aDecoder.containsValue(forKey: "scriptAlignmentsEvery") { scriptAlignmentsEvery = max(aDecoder.decodeInteger(forKey: "scriptAlignmentsEvery"), 1) }
             if let monitors = aDecoder.decodeObject(forKey: Key.monitors.rawValue) as? [MonitorSetting], !monitors.isEmpty {
                 self.monitors = monitors
             } else {
@@ -678,6 +680,8 @@ class MCMC: DataTool {
         coder.encode(ignoresData, forKey: "ignoresData")
         coder.encode(checkpointEvery, forKey: "checkpointEvery")
         coder.encode(threads, forKey: "threads")
+        if let every = scriptMappingsEvery { coder.encode(every, forKey: "scriptMappingsEvery") }
+        if let every = scriptAlignmentsEvery { coder.encode(every, forKey: "scriptAlignmentsEvery") }
         coder.encode(sampleEvery, forKey: Key.sampleEvery.rawValue)
         coder.encode(monitors, forKey: Key.monitors.rawValue)
         coder.encode(moves, forKey: Key.moves.rawValue)
@@ -805,12 +809,12 @@ class MCMC: DataTool {
     }
 
     /// How often the script the settings were read from records a stochastic mapping: for the
-    /// Stochastic Mapping Tool that is added for it.
-    private var scriptMappingsEvery: Int?
+    /// Stochastic Mapping Tool that is added for it, or joined to the tool later. It is saved with the tool.
+    private(set) var scriptMappingsEvery: Int?
 
     /// How often the script the settings were read from records the alignments, for the Alignment
-    /// Set tool that is added for it.
-    private var scriptAlignmentsEvery: Int?
+    /// Set tool that is added for it, or joined to the tool later. It is saved with the tool.
+    private(set) var scriptAlignmentsEvery: Int?
 
     /// The Alignment Set tools joined to the tool.
     var alignmentSets: [AlignmentSet] {

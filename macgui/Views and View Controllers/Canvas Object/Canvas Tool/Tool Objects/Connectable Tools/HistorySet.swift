@@ -620,8 +620,11 @@ class HistorySet: Connectable {
         didSet { if burninFraction != oldValue { NotificationCenter.default.post(name: .didUpdateDocument, object: self) } }
     }
 
+    /// How often a new Stochastic Mapping Tool or Alignment Set Tool records, in generations.
+    static let everyOfANewTool = 100
+
     /// A history is recorded every so many generations of the chain.
-    dynamic var every: Int = 100 {
+    dynamic var every: Int = HistorySet.everyOfANewTool {
         didSet { if every != oldValue { NotificationCenter.default.post(name: .didUpdateDocument, object: self) } }
     }
 

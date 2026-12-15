@@ -58,8 +58,15 @@ class Connection: NSObject, NSCoding {
             // (a PAUP* Tool reads the trees it is given when it is run)
             guard let to = to as? TreeSet, let from = from as? DataTool else { return }
             to.connectTreeData(from: from)
-        case .parameterSamples, .histories, .sampledAlignments:
-            break   // the Number Set, the History Set and the Alignment Set are filled when the chain is run
+        case .parameterSamples:
+            break   // the Number Set is filled when the chain is run
+        case .histories:
+            // (the History Set is filled when the chain is run. A script the settings of the MCMC Tool were
+            // read from says how often it records a mapping: a tool whose number is still the one a new
+            // tool has takes that of the script.)
+            if let mcmc = from as? MCMC, let set = to as? HistorySet, let every = mcmc.scriptMappingsEvery, set.every == HistorySet.everyOfANewTool { set.every = every }
+        case .sampledAlignments:
+            if let mcmc = from as? MCMC, let set = to as? AlignmentSet, let every = mcmc.scriptAlignmentsEvery, set.every == HistorySet.everyOfANewTool { set.every = every }
         case .paupSession, .paupCriterion, .paupDistances:
             break   // the tools are run as one session of PAUP* when the analysis is run
         case .purple:

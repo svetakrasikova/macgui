@@ -186,7 +186,7 @@ class AlignmentSet: Connectable {
     }
 
     /// An alignment is recorded every so many generations of the chain.
-    dynamic var every: Int = 100 {
+    dynamic var every: Int = HistorySet.everyOfANewTool {
         didSet { if every != oldValue { NotificationCenter.default.post(name: .didUpdateDocument, object: self) } }
     }
 
