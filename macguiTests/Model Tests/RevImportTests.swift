@@ -3415,7 +3415,7 @@ class RevImportTests: XCTestCase {
             XCTAssertEqual(model.plates.count, substitution == "NaturalClass" ? 2 : 1, "a plate over the words")
             XCTAssertEqual(mcmc.generations, 1000, "from the script")
             XCTAssertEqual(mcmc.burnin, 100, "from the script")
-            XCTAssertEqual(mcmc.parametersExclude, ["F81": ["pi"], "GTR": ["pi", "er"], "NaturalClass": ["pi", "er", "er_all"]][substitution], "from the script")
+            XCTAssertEqual(mcmc.parametersExclude, ["F81": ["pi"], "GTR": ["pi", "er"], "NaturalClass": ["pi", "er_all"]][substitution], "from the script")
             XCTAssertEqual(mcmc.threads, 1)
             XCTAssertFalse(mcmc.customMonitors.contains { $0.revName == "mnAlignment" }, "the Alignment Set Tool has the monitor written: it is not kept a second time")
             mcmc.addSummaryAndDiagnosisTools()
@@ -3432,6 +3432,7 @@ class RevImportTests: XCTestCase {
             for (tool, frame) in analysis.tidyToolFrames() { tool.frameOnCanvas = frame }
             let check = AnalysisCheck(analysis: analysis)
             XCTAssertTrue(check.canRun, check.report)
+            XCTAssertTrue(check.issues.isEmpty, "\(substitution): the check of a tutorial warns of nothing: " + check.report)
 
             // what the MCMC Tool writes for RevBayes
             let place = directory.appendingPathComponent("script-" + substitution)

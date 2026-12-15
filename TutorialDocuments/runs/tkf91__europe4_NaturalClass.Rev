@@ -84,8 +84,7 @@ for (k in 1:n_pairs) {
 for (k in 1:n_pairs) {
     er_all[k] := class_rates[ rate_index[k] ]
 }
-er := simplex(er_all)
-Q := fnGTR(er, pi)
+Q := fnGTR(simplex(er_all), pi)
 
 # Substitution rates that differ among the columns of an alignment
 alpha ~ dnExponential(1.0, offset=0.05)
@@ -108,7 +107,7 @@ for (i in 1:n_words) {
 
 mymodel = model(psi)
 
-monitors.append( mnModel(filename="output/analysis.log", printgen=10, exclude=["pi", "er", "er_all"]) )
+monitors.append( mnModel(filename="output/analysis.log", printgen=10, exclude=["pi", "er_all"]) )
 monitors.append( mnFile(psi, filename="output/analysis.trees", printgen=10) )
 monitors.append( mnFile(pi, filename="output/frequencies.log", printgen=10) )
 monitors.append( mnFile(class_rates, filename="output/class_rates.log", printgen=10) )
