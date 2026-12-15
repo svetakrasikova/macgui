@@ -152,6 +152,9 @@ class ModelRevGenerator {
 
     private var names: [ObjectIdentifier: String] = [:]
     private var dataNames: [ObjectIdentifier: String] = [:]
+    /// The number of states a table of counts is read with, if it is more than its own: the
+    /// greatest of the tables one variable on a plate is observed to be.
+    private var statesOfCounts: [ObjectIdentifier: Int] = [:]
     /// The Rev names of the trees that are read, by the number of the tree
     /// among those given to the model and the kind it is read as.
     private var treeNames: [String: String] = [:]
@@ -196,7 +199,7 @@ class ModelRevGenerator {
         // Tables of counts that one variable on a plate is observed to be, one after the other, are read
         // with the same number of states, the greatest of theirs: the variable has one model for them all
         // (the words of a language under dnPhyloTKF91, each of which has some of the segments only).
-        var statesOfCounts: [ObjectIdentifier: Int] = [:]
+        statesOfCounts = [:]
         for node in ordered {
             let tables = matricesOfThePasses(of: node).filter { $0.dataType == .NaturalNumbers && !$0.isAlleleCounts }
             guard let greatest = tables.map({ $0.numberOfCountStates }).max() else { continue }
@@ -1238,7 +1241,8 @@ class ModelRevGenerator {
         let observed = model.nodes.filter { user in user.distributionParameters.contains { ($0 as? ModelNode) === node } }
             .compactMap { ($0.observedValue as? TypeBundle)?.value as? DataMatrix }.first.map { current($0) }
         guard let matrix = observed ?? onlyMatrix else { return nil }
-        if matrix.dataType == .NaturalNumbers { return matrix.numberOfCountStates }
+        // (as many as the table is read with: one of the tables of a plate has the states of them all)
+        if matrix.dataType == .NaturalNumbers { return max(matrix.numberOfCountStates, statesOfCounts[ObjectIdentifier(matrix)] ?? 0) }
         let states = matrix.stateLabels.filter { $0 != "?" && $0 != " " && $0 != "-" }.count
         return states > 0 ? states : nil
     }

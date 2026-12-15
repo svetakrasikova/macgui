@@ -2800,6 +2800,49 @@ class MCMCToolTests: XCTestCase {
     /// written (whole lines only), shown one at a time, and saved with the document.
     /// Samples that are long are taken apart in the background: the window is filled when that is
     /// done, someone looking at an earlier sample stays on it, and what was asked meanwhile is shown last.
+    /// A summary is made in the background one at a time: of what is asked for while one is
+    /// made, only the last is made, and it is the one shown. The summary of all alignments is the
+    /// same when it is asked for again.
+    func testSummariesAreMadeOneAtATime() throws {
+        func histories(_ name: String, substitutions: Int) -> SampledHistories {
+            var map = "Iteration\tNode\tTime\tEvent\tLink\tAfter\tColumn\tFrom\tTo\n", rows = "Iteration\tA\tB\n"
+            for i in 1...300 {
+                for site in 1...20 { map += "\(i * 10)\t3\tNA\tstart\t\(site)\t\(site - 1)\t\(site)\tNA\tA\n" }
+                for site in 1...substitutions { map += "\(i * 10)\t1\t0.5\tsubstitution\t\(site)\tNA\t\(site)\tA\tC\n" }
+                rows += "\(i * 10)\t\(String(repeating: "C", count: substitutions))\(String(repeating: "A", count: 20 - substitutions))\t\(String(repeating: "A", count: 20))\n"
+            }
+            return SampledHistories(name: name, label: "", maps: [map], alignments: [rows])
+        }
+        let analysis = Analysis(name: "summaries")
+        let frame = NSRect(x: 0, y: 0, width: 50, height: 50)
+        let set = HistorySet(frameOnCanvas: frame, analysis: analysis)
+        let tool = HistorySetSummary(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [set, tool]
+        analysis.arrows.append(try XCTUnwrap(Connection(to: tool, from: set, type: .historySummary)))
+        set.burninFraction = 0
+        set.take(histories: [histories("x", substitutions: 2), histories("y", substitutions: 5)], trees: [])
+        let window = HistorySetSummaryWindowController(tool: tool)
+        // asked many times over while the first is made: the last is what is shown
+        for _ in 0..<20 { window.choose(.alignment(0)); window.choose(.all); window.choose(.alignment(1)) }
+        func wait(until done: () -> Bool) {
+            for _ in 0..<400 where !done() { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+        }
+        wait { window.summary.scope == .alignment(1) && window.statusLabel.stringValue != "Summarizing…" }
+        XCTAssertEqual(window.summary.scope, .alignment(1))
+        XCTAssertEqual(window.summary.mappings, 300)
+        XCTAssertEqual(window.summary.statistics.first { $0.name == MappingSummary.substitutions }?.mean, 5)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertEqual(window.summary.scope, .alignment(1), "nothing asked for earlier is shown after it")
+
+        let summarizer = MappingSummarizer(histories: set.histories, burninFraction: 0)
+        let all = summarizer.summary(scope: .all)
+        XCTAssertEqual(all.statistics.first { $0.name == MappingSummary.substitutions }?.mean, 7)
+        XCTAssertEqual(all.alignments, 2)
+        XCTAssertEqual(summarizer.summary(scope: .alignment(0)).statistics.first { $0.name == MappingSummary.substitutions }?.mean, 2)
+        XCTAssertEqual(summarizer.summary(scope: .alignment(1), site: 5).site, 5)
+        XCTAssertEqual(summarizer.summary(scope: .all), all)
+    }
+
     func testLongSamplesAreReadInTheBackground() throws {
         func alignments(_ count: Int) -> String {
             var text = "Iteration\tA\tB\n"

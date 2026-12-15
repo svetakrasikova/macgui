@@ -3047,7 +3047,7 @@ class RevImportTests: XCTestCase {
 
     /// A small analysis under the TKF91 model: the first words of Europe4 with the script of the
     /// tutorial, on a plate as there, or the first word alone as one variable.
-    func smallTKF91Analysis(words: Int, onPlate: Bool) throws -> (analysis: Analysis, model: Model, mcmc: MCMC) {
+    func smallTKF91Analysis(words: Int, onPlate: Bool, edit: (String) -> String = { $0 }) throws -> (analysis: Analysis, model: Model, mcmc: MCMC) {
         let folder = directory.appendingPathComponent("tkf91-\(words)-\(onPlate)")
         let wordsFolder = RevImportTests.europe4WordsFolder
         try FileManager.default.createDirectory(at: folder.appendingPathComponent(wordsFolder), withIntermediateDirectories: true)
@@ -3081,11 +3081,33 @@ class RevImportTests: XCTestCase {
         try model.connectAlignedData(from: data)
         analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: data, type: .alignedData)))
         analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: tree, type: .treedata)))
-        let notes = model.readRev(script)
+        let notes = model.readRev(edit(script))
         XCTAssertTrue(notes.notes.isEmpty, notes.notesText)
         analysis.tools.append(mcmc)
         analysis.arrows.append(try XCTUnwrap(Connection(to: mcmc, from: model, type: .purple)))
         return (analysis, model, mcmc)
+    }
+
+    /// Tables of counts that one variable on a plate is observed to be are read with the same
+    /// number of states, the greatest of theirs. A rate matrix whose number of states comes from
+    /// the data has that number too, whichever table is the first.
+    func testARateMatrixSizedFromTheDataHasTheStatesOfEveryTableOfAPlate() throws {
+        let (_, model, _) = try smallTKF91Analysis(words: 2, onPlate: true) { script in
+            let frequencies = "pi ~ dnDirichlet( rep(1.0, n_states) )\nmoves.append( mvBetaSimplex(pi, weight=8) )\nQ := fnF81(pi)"
+            XCTAssertTrue(script.contains(frequencies))
+            return script.replacingOccurrences(of: frequencies, with: "first = readCharacterDataDelimited(\"\(RevImportTests.europe4WordsFolder)/word_1.tsv\", type=\"NaturalNumbers\", stateLabels=n_states, header=FALSE)\nQ <- fnJC(first.getStateDescriptions().size())")
+                .replacingOccurrences(of: "exclude=[\"pi\"]", with: "exclude=[\"alpha\"]")
+                .replacingOccurrences(of: "monitors.append( mnFile(pi, filename=\"output/frequencies.log\", printgen=10) )\n", with: "")
+        }
+        let matrix = try XCTUnwrap(model.nodes.first { $0.parameterName == "Q" })
+        XCTAssertEqual((matrix.constantValue as? TypeBundle)?.valueString, "fnJC(" + RevLiteral.statesPlaceholder + ")")
+        XCTAssertEqual(model.dataMatrices.count, 2)
+        // the first table has fewer states than the second
+        model.dataMatrices[0].numberOfCountStates = 30
+        model.dataMatrices[1].numberOfCountStates = 84
+        let text = try ModelRevGenerator(model: model, dataDirectory: directory).generate().lines.joined(separator: "\n")
+        XCTAssertEqual(text.components(separatedBy: "stateLabels=84").count - 1, 2, text)
+        XCTAssertTrue(text.contains("Q <- fnJC(84)"), text)
     }
 
     /// The MCMC Tool gives the histories it samples to a History Set tool: for a model with an

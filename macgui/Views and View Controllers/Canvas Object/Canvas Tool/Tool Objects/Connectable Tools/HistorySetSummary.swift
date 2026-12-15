@@ -118,14 +118,16 @@ struct MappingSummary: Equatable {
 }
 
 /// Makes summaries of the mappings of a Stochastic Mapping Tool as it held them at one time.
-/// The samples of an alignment are taken apart when they are first needed and kept, so that a
-/// second summary of the same alignment (of another site) takes little time. (It is used from
-/// one thread at a time.)
+/// The samples of the alignment that was summarized last are kept as they were taken apart, so
+/// that a second summary of the same alignment (of another site) takes little time. Of all
+/// alignments together only the summary is kept: their samples, taken apart, would fill the
+/// memory of a model with hundreds of alignments. (It is used from one thread at a time.)
 final class MappingSummarizer {
 
     let histories: [SampledHistories]
     let burninFraction: Double
     private var kept: [Int: (used: [SampledHistories.Sample], burnin: Int)] = [:]
+    private var summaryOfAll: MappingSummary?
 
     init(histories: [SampledHistories], burninFraction: Double) {
         self.histories = histories
@@ -133,7 +135,8 @@ final class MappingSummarizer {
     }
 
     /// The samples of one alignment after the burn-in of each run, and how many were left out.
-    func samples(of index: Int) -> (used: [SampledHistories.Sample], burnin: Int) {
+    /// (They are kept, in place of those of another alignment, unless `keeping` is false.)
+    func samples(of index: Int, keeping: Bool = true) -> (used: [SampledHistories.Sample], burnin: Int) {
         if let known = kept[index] { return known }
         guard index >= 0, index < histories.count else { return ([], 0) }
         let all = histories[index].samples()
@@ -144,7 +147,7 @@ final class MappingSummarizer {
             burnin += left
             used.append(contentsOf: ofRun.dropFirst(left))
         }
-        kept[index] = (used, burnin)
+        if keeping { kept = [index: (used, burnin)] }
         return (used, burnin)
     }
 
@@ -164,6 +167,7 @@ final class MappingSummarizer {
     /// alignment. (A site is summarized only if the alignment is the same in every mapping: if
     /// it is not, the summary is of all sites, and its `site` is nil.)
     func summary(scope: MappingSummary.Scope, site: Int? = nil) -> MappingSummary {
+        if scope == .all, let known = summaryOfAll { return known }
         var summary = MappingSummary()
         summary.scope = scope
         var indexes = Array(histories.indices)
@@ -190,7 +194,7 @@ final class MappingSummarizer {
         var kinds: [String: SampledHistories.Event.Kind] = [:]
         var burnin = 0
         for (place, index) in indexes.enumerated() {
-            let (used, left) = samples(of: index)
+            let (used, left) = samples(of: index, keeping: scope != .all)
             burnin = max(burnin, left)
             var present = Set<Key>()
             for sample in used {
@@ -226,6 +230,7 @@ final class MappingSummarizer {
         let mappings = order.compactMap { counted[$0] }
         summary.mappings = mappings.count
         summary.burnin = burnin
+        defer { if scope == .all { summaryOfAll = summary } }
         guard !mappings.isEmpty else { return summary }
 
         summary.statistics = [
@@ -335,6 +340,9 @@ final class HistorySetSummaryWindowController: NSWindowController, NSTableViewDa
     private var summarizerVersion = -1
     private let queue = DispatchQueue(label: "mapping summary", qos: .userInitiated)
     private var request = 0
+    /// True while a summary is being made in the background: one is made at a time, and what
+    /// is asked for meanwhile is made when it is done (only the last that was asked for).
+    private var isSummarizing = false
     private var observers: [NSObjectProtocol] = []
     /// The Rev name of the alignment that is chosen (nil: all alignments).
     private var chosenName: String?
@@ -566,11 +574,14 @@ final class HistorySetSummaryWindowController: NSWindowController, NSTableViewDa
         let asked = request
         if HistorySetSummaryWindowController.summarizesInBackground {
             statusLabel.stringValue = summarizer.histories.isEmpty ? "" : "Summarizing…"
+            guard !isSummarizing else { return }
+            isSummarizing = true
             queue.async { [weak self] in
                 let made = summarizer.summary(scope: scope, site: wanted)
                 DispatchQueue.main.async {
-                    guard let self = self, self.request == asked else { return }
-                    self.show(made)
+                    guard let self = self else { return }
+                    self.isSummarizing = false
+                    if self.request == asked { self.show(made) } else { self.summarize() }
                 }
             }
         } else {
