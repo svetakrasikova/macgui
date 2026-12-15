@@ -3399,6 +3399,72 @@ class RevImportTests: XCTestCase {
     /// document. The documents are written again when asked to, by a file called
     /// "make-europe4-tutorials" in the folder of temporary files. (The test needs a RevBayes
     /// that has dnPhyloTKF91.)
+    /// The Data Filter Tool deletes a taxon from every table of counts that has it (the words of
+    /// a TKF91 analysis), and its window shows the taxa of all the alignments together.
+    func testTheDataFilterToolDeletesATaxonFromEveryTableOfCounts() throws {
+        let frame = NSRect(x: 0, y: 0, width: 50, height: 50)
+        let analysis = Analysis(name: "filter-words")
+        RevImportTests.keptEurope4.append(analysis)
+        let data = ReadData(frameOnCanvas: frame, analysis: analysis)
+        let words = try data.readMatrixDataTask(RevImportTests.europe4Data.appendingPathComponent(RevImportTests.europe4WordsFolder))
+        data.alignedDataMatrices = words
+        let filter = DataFilter(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [data, filter]
+        try filter.connectAlignedData(from: data)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: filter, from: data, type: .alignedData)))
+        data.propagateData()
+        XCTAssertEqual(filter.dataMatrices.count, RevImportTests.europe4Words)
+        XCTAssertTrue(zip(filter.dataMatrices, words).allSatisfy { $0 === $1 }, "a tool that has not been set passes the tables on as they came")
+        XCTAssertTrue(words.allSatisfy { DataFilter.deletesTaxaOnly(from: $0) })
+
+        // Romanian is in some of the words, and Latin in all of them
+        let withRomanian = words.filter { $0.getTaxaNames().contains("Romanian") }.count
+        XCTAssertTrue(withRomanian > 0 && withRomanian < words.count, "\(withRomanian)")
+        var settings = DataFilter.Settings()
+        settings.deletedTaxa = ["Romanian"]
+        filter.settings = settings
+        XCTAssertEqual(filter.dataMatrices.count, words.count)
+        XCTAssertFalse(filter.dataMatrices.contains { $0.getTaxaNames().contains("Romanian") })
+        XCTAssertEqual(zip(filter.dataMatrices, words).filter { $0 !== $1 }.count, withRomanian, "only the words that had the taxon are made anew")
+        XCTAssertTrue(words.contains { $0.getTaxaNames().contains("Romanian") }, "the tables that came are not changed")
+        for (made, came) in zip(filter.dataMatrices, words) {
+            XCTAssertEqual(made.matrixName, came.matrixName)
+            XCTAssertEqual(made.dataType, .NaturalNumbers)
+            XCTAssertEqual(made.numberOfCountStates, came.numberOfCountStates, "the states are those of the whole table")
+            XCTAssertEqual(made.getTaxaNames(), came.getTaxaNames().filter { $0 != "Romanian" })
+            // the counts of the taxa that are left, without the columns only the deleted taxon had a count in
+            let (taxa, rows, length) = DataFilter.counts(of: came)
+            let kept = taxa.indices.filter { taxa[$0] != "Romanian" }
+            let columns = (0..<length).filter { site in kept.contains { !TaxonDataContinuous.isGap(rows[$0][site]) } }
+            let left = DataFilter.counts(of: made)
+            XCTAssertEqual(left.siteCount, columns.count, came.matrixName)
+            XCTAssertFalse((0..<left.siteCount).contains { site in left.rows.allSatisfy { TaxonDataContinuous.isGap($0[site]) } }, "no column of gaps is left")
+            for (row, taxon) in kept.enumerated() {
+                XCTAssertEqual(left.rows[row].map { TaxonDataContinuous.isGap($0) ? -1 : $0 }, columns.map { TaxonDataContinuous.isGap(rows[taxon][$0]) ? -1 : rows[taxon][$0] })
+            }
+        }
+        XCTAssertTrue(filter.filterProblems.isEmpty)
+        XCTAssertTrue(filter.summary.contains("word_3: 8 of 9 taxa"), filter.summary)
+
+        // the window: all the alignments together first, with the taxa of all of them
+        let sheet = DataFilterSheet(sources: words, settings: DataFilter.Settings())
+        XCTAssertTrue(sheet.showsAll)
+        XCTAssertEqual(sheet.matrixPopUp.numberOfItems, words.count + 1)
+        XCTAssertEqual(sheet.matrixPopUp.titleOfSelectedItem, DataFilterSheet.allTitle)
+        XCTAssertEqual(Set(sheet.taxaPane.titles), ["Latin", "Romanian", "Portuguese", "Spanish", "Catalan", "French", "Walloon", "Friulian", "Italian"])
+        XCTAssertEqual(sheet.taxaPane.titles.count, 9, "each taxon once")
+        let place = try XCTUnwrap(sheet.taxaPane.includedPlaces.firstIndex(of: try XCTUnwrap(sheet.taxaPane.titles.firstIndex(of: "Romanian"))))
+        sheet.taxaPane.exclude(rows: IndexSet(integer: place))
+        XCTAssertEqual(sheet.settings.deletedTaxa, ["Romanian"])
+        XCTAssertEqual(sheet.summaryLabel.stringValue, "1 taxon is deleted from every alignment that has it: \(withRomanian) of \(words.count) alignments are changed.")
+        // one alignment: its taxa can be moved too, and its sites cannot
+        sheet.matrixPopUp.selectItem(at: 3)
+        sheet.matrixChosen(sheet.matrixPopUp)
+        XCTAssertEqual(sheet.matrixPopUp.titleOfSelectedItem, "word_3")
+        XCTAssertEqual(sheet.taxaPane.excludedPlaces.map { sheet.taxaPane.titles[$0] }, ["Romanian"])
+        XCTAssertEqual(sheet.summaryLabel.stringValue, "word_3: 8 of 9 taxa and 7 of 7 sites are kept.")
+    }
+
     func testTheEurope4Tutorials() throws {
         try XCTSkipUnless(Tutorials.coreHas("dnPhyloTKF91"), "The RevBayes this was built with has no dnPhyloTKF91.")
         for substitution in RevImportTests.europe4Models {

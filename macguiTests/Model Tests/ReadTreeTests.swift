@@ -804,7 +804,13 @@ class ReadTreeTests: XCTestCase {
         // and what is deleted on the right
         let sheet = DataFilterSheet(sources: read, settings: DataFilter.Settings())
         XCTAssertGreaterThan(sheet.panel.frame.height, sheet.panel.frame.width, "the window is taller than it is wide")
-        XCTAssertEqual(sheet.matrixPopUp.itemTitles, ["gene", "protein"])
+        // (with several alignments, all of them together are shown first: their taxa, each once, and no sites)
+        XCTAssertEqual(sheet.matrixPopUp.itemTitles, [DataFilterSheet.allTitle, "gene", "protein"])
+        XCTAssertTrue(sheet.showsAll)
+        XCTAssertEqual(sheet.taxaPane.titles, ["A", "B", "C", "D"])
+        XCTAssertTrue(sheet.sitesPane.titles.isEmpty)
+        sheet.matrixPopUp.selectItem(at: 1)
+        sheet.matrixChosen(sheet.matrixPopUp)
         XCTAssertEqual(sheet.tabs.tabViewItems.map { $0.label }, ["Taxa", "Sites"])
         XCTAssertEqual(DataFilterSheet.siteNoun(of: .Standard), "characters")
         let taxa = sheet.taxaPane, sites = sheet.sitesPane
@@ -884,13 +890,13 @@ class ReadTreeTests: XCTestCase {
         XCTAssertEqual(sites.excludedPlaces, [0, 1, 9])
 
         // the other alignment has the taxon deleted too, and sites of its own
-        sheet.matrixPopUp.selectItem(at: 1)
+        sheet.matrixPopUp.selectItem(at: 2)
         sheet.matrixChosen(sheet.matrixPopUp)
         XCTAssertEqual(taxa.titles, ["A", "B", "D"])
         XCTAssertEqual(taxa.excludedPlaces, [2])
         XCTAssertEqual(sites.titles.count, 5)
         XCTAssertTrue(sites.excludedPlaces.isEmpty)
-        sheet.matrixPopUp.selectItem(at: 0)
+        sheet.matrixPopUp.selectItem(at: 1)
         sheet.matrixChosen(sheet.matrixPopUp)
         XCTAssertEqual(sites.excludedPlaces, [0, 1, 9], "the sites of the first alignment are as they were left")
 
@@ -910,6 +916,8 @@ class ReadTreeTests: XCTestCase {
         earlier.deletedTaxa = ["C"]
         earlier.deletedSites = ["gene": [4, 5]]
         let reopened = DataFilterSheet(sources: read, settings: earlier)
+        reopened.matrixPopUp.selectItem(at: 1)
+        reopened.matrixChosen(reopened.matrixPopUp)
         XCTAssertEqual(reopened.taxaPane.excludedPlaces, [2])
         XCTAssertEqual(reopened.sitesPane.excludedPlaces, [3, 4])
         XCTAssertEqual(reopened.sitesPane.includedTable.tableColumns.first?.title, "Site")

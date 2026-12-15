@@ -46,8 +46,59 @@ class DataFilter: DataTool {
         var isChanged: Bool { return matrix !== source }
     }
 
-    /// The kinds of data the tool deletes from. An alignment of another kind is passed on as it came.
+    /// The kinds of data the tool deletes taxa and sites from.
     static let kinds: [DataType] = [.DNA, .RNA, .Protein]
+
+    /// Whether the tool deletes taxa from an alignment that is not of those kinds: a table of
+    /// counts (the words of a TKF91 analysis, for one). Sites are not deleted from such a table,
+    /// but a column in which no taxon that is left has a count is taken out with the taxa.
+    /// An alignment of any other kind is passed on as it came.
+    static func deletesTaxaOnly(from matrix: DataMatrix) -> Bool {
+        guard !kinds.contains(matrix.dataType) else { return false }
+        let names = matrix.getActiveTaxaNames()
+        return !names.isEmpty && names.allSatisfy { matrix.getTaxonData(name: $0) is TaxonDataContinuous }
+    }
+
+    /// The counts of a table, by taxon, each row as long as the longest (a row that is short has
+    /// gaps to its end).
+    static func counts(of matrix: DataMatrix) -> (taxa: [String], rows: [[Double]], siteCount: Int) {
+        let taxa = matrix.getActiveTaxaNames()
+        var rows = taxa.map { (matrix.getTaxonData(name: $0) as? TaxonDataContinuous)?.variables ?? [] }
+        let length = rows.map { $0.count }.max() ?? 0
+        for index in rows.indices where rows[index].count < length {
+            rows[index] += Array(repeating: TaxonDataContinuous.gap, count: length - rows[index].count)
+        }
+        return (taxa, rows, length)
+    }
+
+    /// What is left of a table of counts when the taxa that were chosen are deleted.
+    private static func filterCounts(_ matrix: DataMatrix, settings: Settings) -> Outcome {
+        let (taxa, rows, length) = counts(of: matrix)
+        var outcome = Outcome(source: matrix, matrix: matrix, taxa: taxa, siteCount: length, keptTaxa: taxa, keptSites: Array(0..<length), isFiltered: true)
+        let keptTaxa = taxa.indices.filter { !settings.deletedTaxa.contains(taxa[$0]) }
+        if keptTaxa.count == taxa.count { return outcome }
+        // (a column that only the deleted taxa had a count in: no taxon that is left has a character there)
+        let keptSites = (0..<length).filter { site in keptTaxa.contains { !TaxonDataContinuous.isGap(rows[$0][site]) } }
+        outcome.keptTaxa = keptTaxa.map { taxa[$0] }
+        outcome.keptSites = keptSites
+        guard !keptTaxa.isEmpty, !keptSites.isEmpty else {
+            outcome.matrix = nil
+            return outcome
+        }
+        let made = DataMatrix(name: matrix.matrixName)
+        made.dataFileName = matrix.dataFileName
+        made.outgroupTaxa = matrix.outgroupTaxa.filter { outcome.keptTaxa.contains($0) }
+        for taxon in keptTaxa {
+            guard let data = try? TaxonDataContinuous(name: taxa[taxon], characterDataVector: keptSites.map { rows[taxon][$0] }) else { return Outcome(source: matrix, matrix: matrix, taxa: taxa, siteCount: length, keptTaxa: taxa, keptSites: Array(0..<length), isFiltered: true) }
+            data.dataType = matrix.dataType
+            guard (try? made.addTaxonData(taxonData: data)) != nil else { return Outcome(source: matrix, matrix: matrix, taxa: taxa, siteCount: length, keptTaxa: taxa, keptSites: Array(0..<length), isFiltered: true) }
+        }
+        // (the states are those of the whole table, also when a state is no longer met in what is left)
+        made.stateLabels = matrix.stateLabels
+        if matrix.dataType == .NaturalNumbers { made.numberOfCountStates = matrix.numberOfCountStates }
+        outcome.matrix = made
+        return outcome
+    }
 
     override var dataToolType: DataTool.DataToolType {
         return .matrixData
@@ -141,6 +192,12 @@ class DataFilter: DataTool {
     /// The share of the sites at which each taxon has no data, and the share of the taxa
     /// that have no data at each site.
     static func missingShares(of matrix: DataMatrix) -> (taxa: [Double], sites: [Double]) {
+        if deletesTaxaOnly(from: matrix) {
+            // (of a table of counts: a count that is not known, or a gap)
+            let (taxa, rows, length) = counts(of: matrix)
+            return (rows.map { row in length == 0 ? 0 : Double(row.filter { $0.isNaN }.count) / Double(length) },
+                    (0..<length).map { site in taxa.isEmpty ? 0 : Double(rows.filter { $0[site].isNaN }.count) / Double(taxa.count) })
+        }
         let (taxa, rows, length) = DataFilter.rows(of: matrix)
         let kind = matrix.dataType
         let ofTaxa = rows.map { row in length == 0 ? 0 : Double(row.filter { isMissing($0, in: kind) }.count) / Double(length) }
@@ -174,6 +231,7 @@ class DataFilter: DataTool {
 
     /// What is left of an alignment when the taxa and the sites that were chosen are deleted.
     static func filter(_ matrix: DataMatrix, settings: Settings) -> Outcome {
+        if deletesTaxaOnly(from: matrix) { return filterCounts(matrix, settings: settings) }
         let (taxa, rows, length) = DataFilter.rows(of: matrix)
         var outcome = Outcome(source: matrix, matrix: matrix, taxa: taxa, siteCount: length, keptTaxa: taxa, keptSites: Array(0..<length),
                               isFiltered: kinds.contains(matrix.dataType))
@@ -246,7 +304,7 @@ class DataFilter: DataTool {
     /// What is left of an alignment, in a line.
     static func line(of outcome: Outcome) -> String {
         let name = outcome.source.matrixName
-        if !outcome.isFiltered { return "\(name): passed on as it came (the tool deletes from DNA, RNA and protein alignments only)." }
+        if !outcome.isFiltered { return "\(name): passed on as it came (the tool deletes from DNA, RNA and protein alignments, and taxa from tables of counts)." }
         if outcome.matrix == nil {
             return outcome.keptTaxa.isEmpty ? "\(name): no taxon is left, so the alignment is not passed on." : "\(name): no site is left, so the alignment is not passed on."
         }
@@ -258,6 +316,15 @@ class DataFilter: DataTool {
     var summary: String {
         guard !sourceMatrices.isEmpty else { return "No alignments have arrived at the tool yet." }
         return outcomes.map { DataFilter.line(of: $0) }.joined(separator: "\n")
+    }
+
+    /// What is left of several alignments, in a line: how many of them the taxa that were chosen are deleted from.
+    static func line(ofAll outcomes: [Outcome], deleting taxa: Set<String>) -> String {
+        let changed = outcomes.filter { $0.isChanged }.count, emptied = outcomes.filter { $0.matrix == nil }.count
+        if taxa.isEmpty && changed == 0 { return "\(outcomes.count) alignments, passed on as they came. A taxon that is excluded here is deleted from every alignment that has it." }
+        var text = "\(count(taxa.count, "taxon is", "taxa are")) deleted from every alignment that has \(taxa.count == 1 ? "it" : "them"): \(changed) of \(outcomes.count) alignments are changed."
+        if emptied > 0 { text += " Nothing is left of \(emptied) of them." }
+        return text
     }
 
     /// Why the tool cannot pass its data on: an alignment of which nothing is left.
@@ -622,8 +689,28 @@ final class DataFilterSheet: NSObject, NSTabViewDelegate {
     private(set) var settings: DataFilter.Settings
     let sources: [DataMatrix]
 
-    /// The alignment whose taxa and sites are shown.
+    /// The alignment whose taxa and sites are shown. With several alignments, the first row of
+    /// the menu is all of them together: their taxa, each once, and no sites. A taxon that is
+    /// excluded is deleted from every alignment that has it, whichever is shown.
     private(set) var shown = 0
+    var showsAll: Bool { return sources.count > 1 && shown == 0 }
+    /// The place of the alignment that is shown among the alignments.
+    private var shownSource: Int { return sources.count > 1 ? shown - 1 : shown }
+    static let allTitle = "All Alignments"
+
+    /// The taxa of all the alignments, each once, in the order they are first met, and the
+    /// share of missing data of each in the alignments that have it.
+    private var allTaxa: (names: [String], shares: [Double]) {
+        var names: [String] = [], sums: [String: (Double, Int)] = [:]
+        for (index, source) in sources.enumerated() {
+            for (place, taxon) in source.getActiveTaxaNames().enumerated() {
+                if sums[taxon] == nil { names.append(taxon) }
+                let share = shares[index].taxa.indices.contains(place) ? shares[index].taxa[place] : 0
+                sums[taxon] = ((sums[taxon]?.0 ?? 0) + share, (sums[taxon]?.1 ?? 0) + 1)
+            }
+        }
+        return (names, names.map { sums[$0].map { $0.0 / Double($0.1) } ?? 0 })
+    }
     private var shares: [(taxa: [Double], sites: [Double])] = []
 
     let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 470, height: 640), styleMask: [.titled, .resizable], backing: .buffered, defer: true)
@@ -656,7 +743,10 @@ final class DataFilterSheet: NSObject, NSTabViewDelegate {
         panel.title = "Data Filter"
         panel.minSize = NSSize(width: 420, height: 520)
 
-        matrixPopUp.addItems(withTitles: sources.map { $0.matrixName })
+        // (titles are added one by one: a menu takes two alignments of one name to be one item otherwise)
+        for title in (sources.count > 1 ? [DataFilterSheet.allTitle] : []) + sources.map({ $0.matrixName }) {
+            matrixPopUp.menu?.addItem(NSMenuItem(title: title, action: nil, keyEquivalent: ""))
+        }
         matrixPopUp.target = self
         matrixPopUp.action = #selector(matrixChosen(_:))
         let matrixRow = NSStackView(views: [NSTextField(labelWithString: "Alignment:"), matrixPopUp])
@@ -703,7 +793,7 @@ final class DataFilterSheet: NSObject, NSTabViewDelegate {
         tabs.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .vertical)
     }
 
-    private var source: DataMatrix? { return sources.indices.contains(shown) ? sources[shown] : nil }
+    private var source: DataMatrix? { return sources.indices.contains(shownSource) ? sources[shownSource] : nil }
 
     /// What the page of the sites is called for an alignment: sites for sequences, characters otherwise.
     static func siteNoun(of kind: DataType) -> String {
@@ -712,7 +802,15 @@ final class DataFilterSheet: NSObject, NSTabViewDelegate {
 
     /// Fill the two pages from the settings, for the alignment that is shown.
     func show() {
-        if sources.indices.contains(shown) { matrixPopUp.selectItem(at: shown) }
+        if (0..<matrixPopUp.numberOfItems).contains(shown) { matrixPopUp.selectItem(at: shown) }
+        if showsAll {
+            let all = allTaxa
+            taxaPane.set(noun: "taxa", titles: all.names, shares: all.shares,
+                         excluded: Set(all.names.indices.filter { settings.deletedTaxa.contains(all.names[$0]) }), isUsable: true)
+            sitesPane.set(noun: "sites", titles: [], shares: [], excluded: [], isUsable: false)
+            say()
+            return
+        }
         guard let source = source else {
             taxaPane.set(noun: "taxa", titles: [], shares: [], excluded: [], isUsable: false)
             sitesPane.set(noun: "sites", titles: [], shares: [], excluded: [], isUsable: false)
@@ -720,23 +818,26 @@ final class DataFilterSheet: NSObject, NSTabViewDelegate {
             resetButton.isEnabled = !settings.changesNothing
             return
         }
-        let (taxa, _, length) = DataFilter.rows(of: source)
+        let taxaOnly = DataFilter.deletesTaxaOnly(from: source)
+        let (taxa, length): ([String], Int)
+        if taxaOnly { let counts = DataFilter.counts(of: source); (taxa, length) = (counts.taxa, counts.siteCount) }
+        else { let rows = DataFilter.rows(of: source); (taxa, length) = (rows.taxa, rows.siteCount) }
         let usable = DataFilter.kinds.contains(source.dataType)
         let noun = DataFilterSheet.siteNoun(of: source.dataType)
         tabs.tabViewItems.last?.label = noun.prefix(1).uppercased() + noun.dropFirst()
-        taxaPane.set(noun: "taxa", titles: taxa, shares: shares[shown].taxa,
-                     excluded: Set(taxa.indices.filter { settings.deletedTaxa.contains(taxa[$0]) }), isUsable: usable)
+        taxaPane.set(noun: "taxa", titles: taxa, shares: shares[shownSource].taxa,
+                     excluded: Set(taxa.indices.filter { settings.deletedTaxa.contains(taxa[$0]) }), isUsable: usable || taxaOnly)
         let deleted = Set((settings.deletedSites[source.matrixName] ?? []).map { $0 - 1 })
-        sitesPane.set(noun: noun, titles: (0..<length).map { String($0 + 1) }, shares: shares[shown].sites, excluded: deleted, isUsable: usable)
+        sitesPane.set(noun: noun, titles: (0..<length).map { String($0 + 1) }, shares: shares[shownSource].sites, excluded: deleted, isUsable: usable)
         say()
     }
 
     /// Take what the two lists of each page hold into the settings.
     private func takeLists() {
-        guard let source = source else { return }
         for (place, taxon) in taxaPane.titles.enumerated() {
             if taxaPane.excluded.contains(place) { settings.deletedTaxa.insert(taxon) } else { settings.deletedTaxa.remove(taxon) }
         }
+        guard let source = source, !showsAll, DataFilter.kinds.contains(source.dataType) else { say(); return }
         let sites = sitesPane.excluded.sorted().map { $0 + 1 }
         settings.deletedSites[source.matrixName] = sites.isEmpty ? nil : sites
         say()
@@ -744,7 +845,11 @@ final class DataFilterSheet: NSObject, NSTabViewDelegate {
 
     /// Say what is left of the alignment that is shown.
     private func say() {
-        if let source = source { summaryLabel.stringValue = DataFilter.line(of: DataFilter.filter(source, settings: settings)) }
+        if showsAll {
+            summaryLabel.stringValue = DataFilter.line(ofAll: sources.map { DataFilter.filter($0, settings: settings) }, deleting: settings.deletedTaxa)
+        } else if let source = source {
+            summaryLabel.stringValue = DataFilter.line(of: DataFilter.filter(source, settings: settings))
+        }
         resetButton.isEnabled = !settings.changesNothing
     }
 
