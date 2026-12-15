@@ -87,7 +87,7 @@ class Document: NSDocument {
     }
 
     /// The documents that exist, whether or not the application lists them yet.
-    private static let all = NSHashTable<Document>.weakObjects()
+    static let all = NSHashTable<Document>.weakObjects()
 
     /// The document in which a change was last known to be made.
     private static weak var lastWorkedIn: Document?

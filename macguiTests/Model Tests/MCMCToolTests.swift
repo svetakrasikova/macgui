@@ -535,8 +535,11 @@ class MCMCToolTests: XCTestCase {
         // a change to the document the user is working in. A document that an earlier test left open is then
         // edited by what this chain does, and the system saves it, on the main thread, at a time of its own
         // choosing: that took 0.4 to 0.8 s, in the middle of this, and is not what is measured here. Such a
-        // document is not told of changes while this test runs.)
-        let leftOpen = NSDocumentController.shared.documents.compactMap { $0 as? Document }
+        // document is not told of changes while this test runs. That is every document there still is, and
+        // not only those the application lists: a document an earlier test made and never showed is one too,
+        // and it was the saving of such a one that held the main thread up for 0.7 s when the tests of
+        // documents had run before this one.)
+        let leftOpen = Document.all.allObjects
         for document in leftOpen {
             NotificationCenter.default.removeObserver(document, name: .didUpdateDocument, object: nil)
             document.updateChangeCount(.changeCleared)
