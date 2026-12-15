@@ -491,7 +491,8 @@ final class ConnectorKeyMark: NSView {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         context.addPath(Connector.path(of: shape, in: bounds.insetBy(dx: 1, dy: 1)))
         context.setFillColor(color.cgColor)
-        context.setStrokeColor(NSColor.darkGray.cgColor)
+        // (a black mark has a lighter outline, to be seen where the key is dark)
+        context.setStrokeColor((color == NSColor.black ? NSColor.gray : NSColor.darkGray).cgColor)
         context.setLineWidth(0.7)
         context.drawPath(using: .fillStroke)
     }

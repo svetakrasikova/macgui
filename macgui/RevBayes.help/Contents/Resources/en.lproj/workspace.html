@@ -28,8 +28,8 @@
 <p>The names in the list are the names of the scripts in the RevBayes tutorials, which you can read at revbayes.github.io/tutorials.</p>
 
 <h2>What the colors and shapes mean</h2>
-<p>The color of an inlet or outlet tells you what kind of information passes through it. Green is an alignment, blue is sequences that have not been aligned, vermilion is trees, sky blue is sampled values of the parameters, pink is a model, yellow is tables of numbers, and orange is taxa.</p>
-<p>The shape tells you what the information is for. A triangle is input for a tool. A square is something to be summarized. A circle is something to be checked for convergence. A diamond is distances. A star is what one PAUP* tool hands to the next: a distance matrix (green), the criterion and its settings (pink), or the trees PAUP* holds (vermilion).</p>
+<p>The color of an inlet or outlet tells you what kind of information passes through it. Green is an alignment, blue is sequences that have not been aligned (and, as a square, the alignments sampled for them), vermilion is trees, sky blue is sampled values of the parameters, pink is a model, yellow is tables of numbers, orange is taxa, and black is stochastic mappings.</p>
+<p>The shape tells you what the information is for. A triangle is input for a tool. A square is something to be summarized. (The blue square of sampled alignments is the exception. It passes the alignments on to the Alignment Set Tool, which does not summarize them.) A circle is something to be checked for convergence. A diamond is distances. A star is what one PAUP* tool hands to the next: a distance matrix (green), the criterion and its settings (pink), or the trees PAUP* holds (vermilion).</p>
 <p>The colors were chosen so that people who do not see every color can tell them apart. An arrow has the color of the outlet it comes from.</p>
 <dl>
 <dt><svg class="connector" width="14" height="14" viewBox="0 0 14 14"><polygon points="1,1 1,13 13,7" fill="#009E73" stroke="#555" stroke-width="0.7"/></svg>Green triangle</dt>
@@ -58,9 +58,9 @@
 <dd>Set of parameter values to be summarized</dd>
 <dt><svg class="connector" width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="6" fill="#56B4E9" stroke="#555" stroke-width="0.7"/></svg>Sky blue circle</dt>
 <dd>Set of parameter values to be checked for convergence</dd>
-<dt><svg class="connector" width="14" height="14" viewBox="0 0 14 14"><rect x="1.5" y="1.5" width="11" height="11" fill="#009E73" stroke="#555" stroke-width="0.7"/></svg>Green square</dt>
+<dt><svg class="connector" width="14" height="14" viewBox="0 0 14 14"><polygon points="1,1 1,13 13,7" fill="#000000" stroke="#999" stroke-width="0.7"/></svg>Black triangle</dt>
 <dd>Stochastic mappings of alignments (insertions, deletions, substitutions)</dd>
-<dt><svg class="connector" width="14" height="14" viewBox="0 0 14 14"><rect x="1.5" y="1.5" width="11" height="11" fill="#F0E442" stroke="#555" stroke-width="0.7"/></svg>Yellow square</dt>
+<dt><svg class="connector" width="14" height="14" viewBox="0 0 14 14"><rect x="1.5" y="1.5" width="11" height="11" fill="#000000" stroke="#999" stroke-width="0.7"/></svg>Black square</dt>
 <dd>Stochastic mappings to be summarized</dd>
 <dt><svg class="connector" width="14" height="14" viewBox="0 0 14 14"><rect x="1.5" y="1.5" width="11" height="11" fill="#0072B2" stroke="#555" stroke-width="0.7"/></svg>Blue square</dt>
 <dd>Sampled alignments</dd>

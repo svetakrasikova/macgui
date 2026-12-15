@@ -3787,6 +3787,17 @@ class MCMCToolTests: XCTestCase {
         let tool = HistorySet(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)
         XCTAssertEqual(tool.inlets.map { $0.type }, [.histories])
         XCTAssertEqual(tool.descriptiveName, "Stochastic Mapping Tool")
+        // mappings are black: a triangle from the MCMC Tool, a square to the tool that sums them up
+        XCTAssertEqual(Connector.mark(of: .histories), "black triangle")
+        XCTAssertEqual(Connector.mark(of: .historySummary), "black square")
+        XCTAssertEqual(Connector.mark(of: .sampledAlignments), "blue square")
+        XCTAssertEqual(Connector.getColor(type: .histories), NSColor.black)
+        // (a document saved when they had other colors has them by their kind, and opens the same)
+        XCTAssertEqual(ConnectorType(rawValue: "histories"), .histories)
+        XCTAssertEqual(ConnectorType(rawValue: "historySummary"), .historySummary)
+        // no two kinds of connector of the workspace look the same
+        let marks = Connector.key.map { Connector.mark(of: $0.type) }
+        XCTAssertEqual(Set(marks).count, marks.count, "\(marks)")
         XCTAssertEqual(tool.every, 100)
         XCTAssertEqual(tool.sampleCount, 0)
         tool.take(histories: [histories], trees: [SampledTrees(name: "psi", runs: [trees])])

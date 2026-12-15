@@ -1158,7 +1158,7 @@ extension MCMCWindowController: NSTableViewDataSource, NSTableViewDelegate, NSTa
         if sampled && fixed { return bothMappingsMonitorText }
         return fixed ? fixedMappingsMonitorText : mappingsMonitorText
     }
-    static let mappingsMonitorNeedsTool = " It is recorded when a Stochastic Mapping Tool is connected to the green square outlet of the MCMC Tool."
+    static let mappingsMonitorNeedsTool = " It is recorded when a Stochastic Mapping Tool is connected to the black triangle outlet of the MCMC Tool."
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard let tableColumn = tableColumn, let id = Column(rawValue: tableColumn.identifier.rawValue) else { return nil }

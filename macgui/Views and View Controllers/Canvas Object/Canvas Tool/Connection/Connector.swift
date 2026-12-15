@@ -47,7 +47,11 @@ class Connector: NSObject, NSCoding {
     // is for distances made of it. A star is what one PAUP* Tool hands to the next in a session
     // of PAUP*: a distance matrix (green), the criterion (pink), the trees PAUP* holds (vermilion). There are too many kinds of connector for each to have a
     // color that people who do not see every color can tell from the others, so there are
-    // seven colors (those of Okabe and Ito, made to be told apart by them) and four shapes.
+    // seven colors (those of Okabe and Ito, made to be told apart by them) and five shapes.
+    // Black, the eighth of their colors, is for stochastic mappings: a triangle from the MCMC
+    // Tool, a square to the tool that sums them up. (An arrow of the graph of a model is black
+    // too, but that is not on the workspace.) The one square that is not to be summed up is the
+    // blue one of sampled alignments: no color has a triangle left for them.
     // An outlet is joined to an inlet of the same color and the same shape.
 
     /// The shapes of a connector.
@@ -67,9 +71,9 @@ class Connector: NSObject, NSCoding {
         case .paupCriterion: return ("the criterion and its settings", "pink", .star)
         case .purple: return ("the model", "pink", .triangle)
         case .magenta: return ("sampled parameters", "sky blue", .triangle)
-        case .histories: return ("stochastic mappings of alignments", "green", .square)
+        case .histories: return ("stochastic mappings of alignments", "black", .triangle)
         case .sampledAlignments: return ("sampled alignments", "blue", .square)
-        case .historySummary: return ("stochastic mappings, to sum up", "yellow", .square)
+        case .historySummary: return ("stochastic mappings, to sum up", "black", .square)
         case .orange: return ("sampled trees, to sum up", "vermilion", .square)
         case .readnumbers: return ("tables of numbers", "yellow", .triangle)
         case .numberSummary: return ("sampled parameters, to sum up", "sky blue", .square)
