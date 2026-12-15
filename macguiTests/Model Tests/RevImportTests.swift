@@ -3595,7 +3595,7 @@ class RevImportTests: XCTestCase {
             XCTAssertEqual(sample.taxa.count, sample.rows.count)
             XCTAssertFalse(sample.taxa.isEmpty, "the taxa that have the word")
             XCTAssertNotNil(sample.sequences(in: try XCTUnwrap(set.tree(of: set.histories[RevImportTests.europe4Words - 1], run: 1, iteration: 0))))
-            let packed = set.packedHistories?.count ?? 0
+            let packed = set.savedSize
             let text = set.histories.reduce(0) { $0 + $1.maps.reduce(0) { $0 + $1.utf8.count } + $1.alignments.reduce(0) { $0 + $1.utf8.count } }
             print("EUROPE4 HISTORIES \(substitution): run \(String(format: "%.1f", Date().timeIntervalSince(started))) s, \(sampler.generations) generations, text of the histories \(text) bytes, \(packed) bytes as saved")
             let files = (try? FileManager.default.contentsOfDirectory(atPath: try XCTUnwrap(sampler.outputDirectory).path)) ?? []

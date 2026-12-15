@@ -2858,11 +2858,99 @@ class MCMCToolTests: XCTestCase {
             XCTAssertEqual(alignments.sampleCount, samples)
         }
 
-        // what is saved is what the tool holds, when no chain runs
-        set.take(histories: [maps(4)], trees: trees(4))
-        let first = try XCTUnwrap(set.packedHistories)
-        set.take(histories: [maps(6)], trees: trees(6))
-        XCTAssertNotEqual(set.packedHistories, first, "what is saved follows the samples")
+    }
+
+    /// The samples of mappings and alignments are saved compressed, in pieces: when they have
+    /// grown, only what was added is compressed, and what is read again is what was saved.
+    func testOnlyWhatIsAddedToTheSamplesIsPackedWhenTheyAreSaved() throws {
+        // a text in its pieces
+        var packed = PackedText(), budget = Int.max
+        var text = ""
+        func line(_ i: Int) -> String { return "\(i * 10)\t3\tNA\tstart\t1\t0\t1\tNA\tžə̑\(i % 7)\n" }
+        PackedText.bytesPacked = 0
+        var added = 0
+        for step in 1...200 {
+            let more = (1...50).map { line(step * 50 + $0) }.joined()
+            text += more
+            added += more.utf8.count
+            packed.pack(text, budget: &budget)
+            XCTAssertEqual(packed.lengths.reduce(0, +), text.utf8.count)
+            XCTAssertEqual(PackedText.read(packed.pieces)?.text, text, "step \(step)")
+        }
+        XCTAssertLessThanOrEqual(packed.pieces.count, 9, "the pieces are put together as the text grows: \(packed.lengths)")
+        XCTAssertLessThan(PackedText.bytesPacked, added * 10, "each byte is compressed a few times, and not once for every time the text was saved (\(PackedText.bytesPacked) for \(added))")
+        let before = PackedText.bytesPacked
+        packed.pack(text, budget: &budget)
+        XCTAssertEqual(PackedText.bytesPacked, before, "a text that has not grown is not packed again")
+        // with nothing left to put pieces together with, what was added is still packed
+        var none = 0
+        packed.pack(text + line(1), budget: &none)
+        XCTAssertEqual(PackedText.read(packed.pieces)?.text, text + line(1))
+        XCTAssertEqual(PackedText.bytesPacked, before + line(1).utf8.count)
+        // another text is packed anew
+        packed.pack("another\n", budget: &budget)
+        XCTAssertEqual(PackedText.read(packed.pieces)?.text, "another\n")
+        packed.pack("", budget: &budget)
+        XCTAssertEqual(PackedText.read(packed.pieces)?.text, "")
+
+        // the two tools: saved and read again, and saved again as the samples grow
+        func maps(_ samples: Int) -> SampledHistories {
+            var map = "Iteration\tNode\tTime\tEvent\tLink\tAfter\tColumn\tFrom\tTo\n", rows = "Iteration\tA\tB\n"
+            for i in 1...samples {
+                map += "\(i * 10)\t3\tNA\tstart\t1\t0\t1\tNA\tA\n\(i * 10)\t1\t0.5\tsubstitution\t1\tNA\t1\tA\tC\n"
+                rows += "\(i * 10)\tC\tA\n"
+            }
+            return SampledHistories(name: "seq", label: "", treeName: "psi", maps: [map, map], alignments: [rows, rows])
+        }
+        func trees(_ samples: Int) -> [SampledTrees] {
+            return [SampledTrees(name: "psi", runs: ["Iteration\tpsi\n" + (1...samples).map { "\($0 * 10)\t(A[&index=1]:\($0),B[&index=2]:1)[&index=3]:0;\n" }.joined(), "second"])]
+        }
+        // (the tools are saved and read with an analysis of their own, which is kept: a tool does not outlive its analysis)
+        let frame = NSRect(x: 0, y: 0, width: 50, height: 50)
+        let own = Analysis(name: "packing")
+        RevImportTests.keptEurope4.append(own)
+        let set = HistorySet(frameOnCanvas: frame, analysis: own)
+        let alignments = AlignmentSet(frameOnCanvas: frame, analysis: own)
+        own.tools = [set, alignments]
+        func readAgain(_ saved: Data) throws -> (HistorySet, AlignmentSet, Analysis) {
+            let read = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: saved) as? Analysis)
+            RevImportTests.keptEurope4.append(read)
+            return (try XCTUnwrap(read.tools.first as? HistorySet), try XCTUnwrap(read.tools.last as? AlignmentSet), read)
+        }
+        var archives: [Int: Data] = [:]
+        for samples in [400, 500, 500, 600] {
+            set.take(histories: [maps(samples)], trees: trees(samples))
+            alignments.take(alignments: [SampledAlignments(name: "x", label: "words", runs: maps(samples).alignments)])
+            let whole = [maps(samples)].reduce(0) { $0 + $1.maps.reduce(0) { $0 + $1.utf8.count } + $1.alignments.reduce(0) { $0 + $1.utf8.count } }
+            PackedText.bytesPacked = 0
+            let saved = NSKeyedArchiver.archivedData(withRootObject: own)
+            if let earlier = archives[samples] {
+                XCTAssertEqual(PackedText.bytesPacked, 0, "nothing was added")
+                XCTAssertEqual(saved, earlier)
+            } else if samples > 400 {
+                // (what was added, and now and then a piece that is put together with the one before it)
+                let all = whole + alignments.alignments.reduce(0) { $0 + $1.runs.reduce(0) { $0 + $1.utf8.count } } + set.trees.reduce(0) { $0 + $1.runs.reduce(0) { $0 + $1.utf8.count } }
+                XCTAssertLessThan(PackedText.bytesPacked, all * 3 / 4, "what was added was packed, and not all \(all) bytes again")
+            }
+            archives[samples] = saved
+            XCTAssertGreaterThan(set.savedSize, 0)
+            XCTAssertLessThan(set.savedSize, whole / 4, "compressed")
+            let (read, readAlignments, readAnalysis) = try readAgain(saved)
+            XCTAssertEqual(read.histories, set.histories, "\(samples)")
+            XCTAssertEqual(read.trees, set.trees)
+            XCTAssertEqual(read.sampleCount, samples * 2, "of the two runs")
+            XCTAssertEqual(readAlignments.alignments, alignments.alignments)
+            // tools that were read save what they read without packing it again
+            PackedText.bytesPacked = 0
+            let savedAgain = NSKeyedArchiver.archivedData(withRootObject: readAnalysis)
+            XCTAssertEqual(PackedText.bytesPacked, 0)
+            XCTAssertEqual(try readAgain(savedAgain).0.histories, set.histories)
+        }
+        // a tool that is emptied saves nothing, and filled again it saves what it holds
+        set.clear()
+        XCTAssertEqual(set.savedSize, 0)
+        set.take(histories: [maps(3)], trees: trees(3))
+        XCTAssertEqual(try readAgain(NSKeyedArchiver.archivedData(withRootObject: own)).0.histories, [maps(3)])
     }
 
     func testSummariesAreMadeOneAtATime() throws {

@@ -200,9 +200,8 @@ class AlignmentSet: Connectable {
     func take(alignments: [SampledAlignments]) {
         guard alignments != self.alignments else { return }
         self.alignments = alignments
-        if alignments.isEmpty { counted = GrowingTexts(); packed = nil }
+        if alignments.isEmpty { counted = GrowingTexts(); packedTexts = [] }
         knownCount = nil
-        packedVersion = -1
         version += 1
         NotificationCenter.default.post(name: .didUpdateDocument, object: self)
         NotificationCenter.default.post(name: .alignmentSetDidChange, object: self)
@@ -288,37 +287,45 @@ class AlignmentSet: Connectable {
         super.init(coder: aDecoder)
         if aDecoder.containsValue(forKey: "burninFraction") { burninFraction = aDecoder.decodeDouble(forKey: "burninFraction") }
         if aDecoder.containsValue(forKey: "every") { every = max(aDecoder.decodeInteger(forKey: "every"), 1) }
-        if let stored = aDecoder.decodeObject(forKey: "alignments") as? Data,
+        // (in documents of before the texts were saved in pieces, all of it was saved as one piece, under "alignments")
+        if let frame = aDecoder.decodeObject(forKey: "alignmentsFrame") as? Data, var saved = try? JSONDecoder().decode([SampledAlignments].self, from: frame),
+           let pieces = aDecoder.decodeObject(forKey: "alignmentsPieces") as? [[Data]], pieces.count == saved.reduce(0, { $0 + $1.runs.count }) {
+            let read = pieces.map { PackedText.read($0) }
+            if !read.contains(where: { $0 == nil }) {
+                var next = read.makeIterator()
+                for index in saved.indices { saved[index].runs = saved[index].runs.map { _ in (next.next() ?? nil)?.text ?? "" } }
+                alignments = saved
+                packedTexts = read.compactMap { $0?.packed }
+            }
+        } else if let stored = aDecoder.decodeObject(forKey: "alignments") as? Data,
            let data = try? (stored as NSData).decompressed(using: .zlib) as Data,
            let saved = try? JSONDecoder().decode([SampledAlignments].self, from: data) {
             alignments = saved
-            packed = stored
-            packedVersion = version
         }
     }
 
-    /// What is saved of the alignments (the text RevBayes wrote, compressed), made when it is
-    /// first asked for and kept until they change.
-    /// (While a chain runs it is not made anew more often than `HistorySet.leastBetweenPackings`.)
-    private var packed: Data?
-    private var packedVersion = -1
-    private var packedAt = Date.distantPast
-    var packedAlignments: Data? {
+    /// The texts as they are saved, each in its pieces: what was added to them since they were
+    /// last saved is packed, and no more (see PackedText).
+    private var packedTexts: [PackedText] = []
+    private var savedPieces: (frame: Data, pieces: [[Data]])? {
         if alignments.isEmpty { return nil }
-        let isFresh = packed != nil && (source?.isRunning ?? false) && Date().timeIntervalSince(packedAt) < HistorySet.leastBetweenPackings
-        if packed == nil || (packedVersion != version && !isFresh), let data = try? JSONEncoder().encode(alignments) {
-            packed = try? (data as NSData).compressed(using: .zlib) as Data
-            packedVersion = version
-            packedAt = Date()
-        }
-        return packed
+        let pieces = PackedText.pack(alignments.flatMap { $0.runs }, into: &packedTexts, budget: PackedText.budget)
+        let empty = alignments.map { SampledAlignments(name: $0.name, label: $0.label, runs: $0.runs.map { _ in "" }) }
+        guard let frame = try? JSONEncoder().encode(empty) else { return nil }
+        return (frame, pieces)
     }
+
+    /// How many bytes the alignments take as they are saved.
+    var savedSize: Int { return savedPieces?.pieces.reduce(0) { $0 + $1.reduce(0) { $0 + $1.count } } ?? 0 }
 
     override func encode(with coder: NSCoder) {
         super.encode(with: coder)
         coder.encode(burninFraction, forKey: "burninFraction")
         coder.encode(every, forKey: "every")
-        if let packed = packedAlignments { coder.encode(packed, forKey: "alignments") }
+        if let saved = savedPieces {
+            coder.encode(saved.frame, forKey: "alignmentsFrame")
+            coder.encode(saved.pieces, forKey: "alignmentsPieces")
+        }
     }
 }
 

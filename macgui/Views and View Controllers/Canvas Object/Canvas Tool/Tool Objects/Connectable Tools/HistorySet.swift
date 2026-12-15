@@ -289,6 +289,88 @@ struct GrowingTexts<Found> {
     }
 }
 
+/// A text that grows while a chain runs, as it is saved: compressed, in pieces that follow one
+/// another. When the text has grown, only what was added is compressed, as a new piece, so
+/// that saving long samples again and again during a run takes time by what was added and not
+/// by all of it. Pieces are put together now and then (a piece with the one before it when it
+/// is as long), so that there are few of them; how much is put together in one go is limited.
+/// A text that is not the one packed before with more at its end is packed anew.
+struct PackedText {
+
+    private(set) var pieces: [Data] = []
+    /// How many bytes of the text each piece holds.
+    private(set) var lengths: [Int] = []
+    /// The end of what was packed (up to 256 bytes of it), to know the text by.
+    private var tail: [UInt8] = []
+
+    /// How many bytes were compressed, in all (for the tests).
+    static var bytesPacked = 0
+
+    /// With more pieces than this, the last two are put together whatever their lengths.
+    static let mostPieces = 24
+
+    private static func packed(_ data: Data) -> Data? {
+        bytesPacked += data.count
+        return try? (data as NSData).compressed(using: .zlib) as Data
+    }
+
+    private static func unpacked(_ piece: Data) -> Data? {
+        return piece.isEmpty ? Data() : try? (piece as NSData).decompressed(using: .zlib) as Data
+    }
+
+    /// Packs what was added to the text since it was last packed. `budget` is how many bytes
+    /// may still be compressed again to put pieces together; what that costs is taken from it.
+    mutating func pack(_ text: String, budget: inout Int) {
+        let utf8 = text.utf8
+        var total = lengths.reduce(0, +)
+        var isGrown = utf8.count >= total
+        if isGrown, !tail.isEmpty {
+            let end = utf8.index(utf8.startIndex, offsetBy: total)
+            isGrown = utf8[utf8.index(end, offsetBy: -tail.count)..<end].elementsEqual(tail)
+        }
+        if !isGrown { pieces = []; lengths = []; tail = []; total = 0 }
+        if utf8.count > total {
+            let added = Data(utf8[utf8.index(utf8.startIndex, offsetBy: total)...])
+            guard let piece = PackedText.packed(added) else { return }
+            pieces.append(piece)
+            lengths.append(added.count)
+            tail = Array(utf8.suffix(256))
+        }
+        while pieces.count >= 2, lengths[lengths.count - 1] >= lengths[lengths.count - 2] || pieces.count > PackedText.mostPieces {
+            let last = pieces.count - 1, cost = lengths[last] + lengths[last - 1]
+            guard cost <= budget, let first = PackedText.unpacked(pieces[last - 1]), let second = PackedText.unpacked(pieces[last]),
+                  let together = PackedText.packed(first + second) else { break }
+            budget -= cost
+            pieces.replaceSubrange((last - 1)...last, with: [together])
+            lengths.replaceSubrange((last - 1)...last, with: [cost])
+        }
+    }
+
+    /// The text of pieces that were saved, and the pieces as they are kept on (nil if a piece cannot be read).
+    static func read(_ pieces: [Data]) -> (text: String, packed: PackedText)? {
+        var all = Data(), kept = PackedText()
+        for piece in pieces {
+            guard let part = unpacked(piece) else { return nil }
+            all.append(part)
+            kept.lengths.append(part.count)
+        }
+        kept.pieces = pieces
+        kept.tail = Array(all.suffix(256))
+        return (String(decoding: all, as: UTF8.self), kept)
+    }
+
+    /// Packs texts (as many as there were, or they are all packed anew), and gives the pieces of each.
+    static func pack(_ texts: [String], into packed: inout [PackedText], budget: Int) -> [[Data]] {
+        if packed.count != texts.count { packed = Array(repeating: PackedText(), count: texts.count) }
+        var left = budget
+        for index in texts.indices { packed[index].pack(texts[index], budget: &left) }
+        return packed.map { $0.pieces }
+    }
+
+    /// How many bytes of text may be compressed again in one saving, to put pieces together.
+    static let budget = 32 * 1024 * 1024
+}
+
 /// The trees of the samples of one tree of the model: for each run of the chain, the text of the
 /// file RevBayes wrote them to (mnFile), with the index of each node.
 struct SampledTrees: Codable, Equatable {
@@ -641,9 +723,8 @@ class HistorySet: Connectable {
         guard histories != self.histories || trees != self.trees else { return }
         self.histories = histories
         self.trees = trees
-        if histories.isEmpty { counted = GrowingTexts(); readTrees = [:]; packed = nil }
+        if histories.isEmpty { counted = GrowingTexts(); readTrees = [:]; packedTexts = [] }
         knownCount = nil
-        packedVersion = -1
         version += 1
         NotificationCenter.default.post(name: .didUpdateDocument, object: self)
         NotificationCenter.default.post(name: .historySetDidChange, object: self)
@@ -782,10 +863,25 @@ class HistorySet: Connectable {
         self.outlets = [Connector(type: .historySummary)]
     }
 
-    /// What is saved of the histories: the text RevBayes wrote, compressed.
+    /// What is saved of the histories: the text RevBayes wrote, compressed. (In documents of
+    /// before the texts were saved in pieces, all of it was saved as one piece, under "histories".)
     private struct Saved: Codable {
         var histories: [SampledHistories]
         var trees: [SampledTrees]
+
+        /// The texts, in one list: the maps and then the alignments of each variable, and then the trees.
+        var texts: [String] {
+            get { return histories.flatMap { $0.maps + $0.alignments } + trees.flatMap { $0.runs } }
+            set {
+                var next = newValue.makeIterator()
+                for index in histories.indices {
+                    histories[index].maps = histories[index].maps.map { _ in next.next() ?? "" }
+                    histories[index].alignments = histories[index].alignments.map { _ in next.next() ?? "" }
+                }
+                for index in trees.indices { trees[index].runs = trees[index].runs.map { _ in next.next() ?? "" } }
+            }
+        }
+        var textCount: Int { return histories.reduce(0) { $0 + $1.maps.count + $1.alignments.count } + trees.reduce(0) { $0 + $1.runs.count } }
     }
 
     required init?(coder aDecoder: NSCoder) {
@@ -794,43 +890,46 @@ class HistorySet: Connectable {
         if !outlets.contains(where: { $0.type == .historySummary }) { outlets.append(Connector(type: .historySummary)) }
         if aDecoder.containsValue(forKey: "burninFraction") { burninFraction = aDecoder.decodeDouble(forKey: "burninFraction") }
         if aDecoder.containsValue(forKey: "every") { every = max(aDecoder.decodeInteger(forKey: "every"), 1) }
-        if let stored = aDecoder.decodeObject(forKey: "histories") as? Data,
+        if let frame = aDecoder.decodeObject(forKey: "historiesFrame") as? Data, var saved = try? JSONDecoder().decode(Saved.self, from: frame),
+           let pieces = aDecoder.decodeObject(forKey: "historiesPieces") as? [[Data]], pieces.count == saved.textCount {
+            let read = pieces.map { PackedText.read($0) }
+            if !read.contains(where: { $0 == nil }) {
+                saved.texts = read.map { $0?.text ?? "" }
+                histories = saved.histories
+                trees = saved.trees
+                packedTexts = read.compactMap { $0?.packed }
+            }
+        } else if let stored = aDecoder.decodeObject(forKey: "histories") as? Data,
            let data = try? (stored as NSData).decompressed(using: .zlib) as Data,
            let saved = try? JSONDecoder().decode(Saved.self, from: data) {
             histories = saved.histories
             trees = saved.trees
-            packed = stored
-            packedVersion = version
         }
     }
 
-    /// While a chain runs, what is saved of the samples is not made anew more often than this,
-    /// in seconds: the samples change every few seconds then, a document that has changed is
-    /// saved by itself, and making what is saved of long samples holds up the window. (What a
-    /// document saved meanwhile lacks are the last samples of a run that is not done.)
-    static let leastBetweenPackings: TimeInterval = 60
-
-    /// What is saved of the histories, made when it is first asked for and kept until they change
-    /// (a document is saved more often than its histories change, and they can be long).
-    private var packed: Data?
-    private var packedVersion = -1
-    private var packedAt = Date.distantPast
-    var packedHistories: Data? {
+    /// The texts as they are saved, each in its pieces: what was added to them since they were
+    /// last saved is packed, and no more (see PackedText).
+    private var packedTexts: [PackedText] = []
+    private var savedPieces: (frame: Data, pieces: [[Data]])? {
         if histories.isEmpty { return nil }
-        let isFresh = packed != nil && (source?.isRunning ?? false) && Date().timeIntervalSince(packedAt) < HistorySet.leastBetweenPackings
-        if packed == nil || (packedVersion != version && !isFresh), let data = try? JSONEncoder().encode(Saved(histories: histories, trees: trees)) {
-            packed = try? (data as NSData).compressed(using: .zlib) as Data
-            packedVersion = version
-            packedAt = Date()
-        }
-        return packed
+        var saved = Saved(histories: histories, trees: trees)
+        let pieces = PackedText.pack(saved.texts, into: &packedTexts, budget: PackedText.budget)
+        saved.texts = []
+        guard let frame = try? JSONEncoder().encode(saved) else { return nil }
+        return (frame, pieces)
     }
+
+    /// How many bytes the histories take as they are saved.
+    var savedSize: Int { return savedPieces?.pieces.reduce(0) { $0 + $1.reduce(0) { $0 + $1.count } } ?? 0 }
 
     override func encode(with coder: NSCoder) {
         super.encode(with: coder)
         coder.encode(burninFraction, forKey: "burninFraction")
         coder.encode(every, forKey: "every")
-        if let packed = packedHistories { coder.encode(packed, forKey: "histories") }
+        if let saved = savedPieces {
+            coder.encode(saved.frame, forKey: "historiesFrame")
+            coder.encode(saved.pieces, forKey: "historiesPieces")
+        }
     }
 }
 
