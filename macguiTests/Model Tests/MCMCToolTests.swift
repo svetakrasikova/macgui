@@ -2896,6 +2896,9 @@ class MCMCToolTests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(0.5))
         XCTAssertEqual(window.summary.scope, .alignment(1), "nothing asked for earlier is shown after it")
 
+        // numbers are shown with four figures, and a large one is written out
+        XCTAssertEqual([0.5, 2, 12.3456, 1234.56, 9999.4, 12345.6, 1234567].map { MappingSummary.text($0) }, ["0.5", "2", "12.35", "1235", "9999", "12346", "1234567"])
+        XCTAssertEqual(MappingSummary.text(.nan), "–")
         let summarizer = MappingSummarizer(histories: set.histories, burninFraction: 0)
         let all = summarizer.summary(scope: .all)
         XCTAssertEqual(all.statistics.first { $0.name == MappingSummary.substitutions }?.mean, 7)

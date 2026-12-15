@@ -80,8 +80,10 @@ struct MappingSummary: Equatable {
     static let insertedLater = "inserted later"
 
     /// A number of the summary, as it is shown.
+    /// (Four figures; a number of 10,000 or more is written out, and not with an exponent.)
     static func text(_ value: Double) -> String {
-        return value.isNaN ? "–" : String(format: "%.4g", value)
+        if value.isNaN { return "–" }
+        return abs(value) >= 9999.5 ? String(format: "%.0f", value) : String(format: "%.4g", value)
     }
 
     static func percent(_ share: Double) -> String {
