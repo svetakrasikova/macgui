@@ -960,6 +960,43 @@ class DocumentTests: XCTestCase {
         XCTAssertTrue(HelpButton.anchorsInBook.contains("workspace-tutorials"))
     }
 
+    /// A tutorial that needs something the RevBayes in the program does not have is not listed.
+    /// A list in the folder (needs.tsv) says what a tutorial needs. The tutorials on the words
+    /// of Europe4 need dnPhyloTKF91.
+    func testATutorialIsListedOnlyIfRevBayesHasWhatItNeeds() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("tutorials-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        for name in ["a__one.revgui", "b__two.revgui", "b__three.revgui"] { try Data().write(to: folder.appendingPathComponent(name)) }
+        XCTAssertEqual(Tutorials.tutorials(in: folder, has: { _ in false }).map { $0.documentName }, ["a__one", "b__three", "b__two"], "no list: nothing is left out")
+        try "b__two.revgui\tdnSomething\nb__three.revgui\t dnOther \n".write(to: folder.appendingPathComponent("needs.tsv"), atomically: true, encoding: .utf8)
+        XCTAssertEqual(Tutorials.tutorials(in: folder, has: { _ in false }).map { $0.documentName }, ["a__one"])
+        XCTAssertEqual(Tutorials.tutorials(in: folder, has: { $0 == "dnSomething" }).map { $0.documentName }, ["a__one", "b__two"])
+        XCTAssertEqual(Tutorials.tutorials(in: folder, has: { _ in true }).map { $0.documentName }, ["a__one", "b__three", "b__two"])
+
+        // what RevBayes has is asked of the RevBayes in the program
+        XCTAssertTrue(Tutorials.coreHas("dnNormal"))
+        XCTAssertTrue(Tutorials.coreHas("mvScale"))
+        XCTAssertTrue(Tutorials.coreHas("mnModel"))
+        XCTAssertTrue(Tutorials.coreHas("fnGTR"))
+        XCTAssertFalse(Tutorials.coreHas("dnNoSuchDistribution"))
+
+        // the tutorials on the words of Europe4
+        let bundled = Tutorials.tutorials(in: Tutorials.folder)
+        try XCTSkipIf(bundled.isEmpty, "The tutorials are not in this build.")
+        XCTAssertEqual(bundled.contains { $0.topic == "tkf91" }, Tutorials.coreHas("dnPhyloTKF91"), "listed only with a RevBayes that has dnPhyloTKF91")
+        let all = Tutorials.tutorials(in: Tutorials.folder, has: { _ in true })
+        XCTAssertEqual(all.filter { $0.topic == "tkf91" }.map { $0.documentName }, ["tkf91__europe4_F81", "tkf91__europe4_GTR"], "both are in the application")
+        XCTAssertEqual(all.filter { $0.topic == "tkf91" }.map { $0.title }, ["Europe4 Words: F81 + Gamma", "Europe4 Words: GTR + Gamma"])
+        XCTAssertEqual(all.filter { $0.topic == "tkf91" }.map { $0.reads.isEmpty }, [false, false], "what they read is known")
+        // the tutorial with stochastic mappings under a substitution model needs the monitor that draws them
+        XCTAssertEqual(bundled.contains { $0.documentName == "ctmc__mcmc_GTR_Gamma_Inv_Mappings" }, Tutorials.coreHas("mnCTMCStochasticMap"), "listed only with a RevBayes that has mnCTMCStochasticMap")
+        XCTAssertEqual(all.first { $0.documentName == "ctmc__mcmc_GTR_Gamma_Inv_Mappings" }?.title, "GTR + Gamma + Invariant Sites, with Stochastic Mappings")
+        XCTAssertFalse(Tutorials.tutorials(in: Tutorials.folder, has: { $0 != "mnCTMCStochasticMap" }).contains { $0.documentName == "ctmc__mcmc_GTR_Gamma_Inv_Mappings" })
+        XCTAssertEqual(all.count - Tutorials.tutorials(in: Tutorials.folder, has: { _ in false }).count, 3, "no other tutorial needs anything")
+        XCTAssertEqual(Tutorials.title(ofTopic: "tkf91"), "Insertion and Deletion (TKF91)")
+    }
+
     /// The application has the tutorials in it, and Open Tutorial is in the File menu. A tutorial
     /// is opened as a new document without a file, called what the tutorial is called, and with
     /// nothing to save yet.

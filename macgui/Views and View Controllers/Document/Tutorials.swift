@@ -47,9 +47,19 @@ enum Tutorials {
         return Bundle.main.resourceURL?.appendingPathComponent("Tutorials", isDirectory: true)
     }
 
+    /// True if the RevBayes the program was built with has a distribution, function, move or
+    /// monitor of this name ("dnPhyloTKF91").
+    static func coreHas(_ name: String) -> Bool {
+        let catalog = RevBayesCatalog.shared
+        return (catalog.distributions + catalog.functions + catalog.moves + catalog.monitors).contains { $0.revName == name }
+    }
+
     /// The tutorials in a folder, in the order of their names. What each reads is taken from the
     /// list in the folder (index.tsv: on each line the name of a file, a tab, and the files it reads).
-    static func tutorials(in folder: URL?) -> [Tutorial] {
+    /// A tutorial that needs something this RevBayes does not have is left out: a third list in
+    /// the folder (needs.tsv: the name of a file, a tab, and the name of what it needs, such as
+    /// "dnPhyloTKF91") says what a tutorial needs, and `has` whether RevBayes has it.
+    static func tutorials(in folder: URL?, has: (String) -> Bool = Tutorials.coreHas) -> [Tutorial] {
         guard let folder = folder,
               let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) else { return [] }
         var reads: [String: String] = [:]
@@ -67,7 +77,14 @@ enum Tutorials {
                 if parts.count >= 2 { titles[parts[0]] = parts[1].trimmingCharacters(in: .whitespaces) }
             }
         }
-        return files.filter { $0.pathExtension.lowercased() == "revgui" }
+        var lacking: Set<String> = []
+        if let list = try? String(contentsOf: folder.appendingPathComponent("needs.tsv"), encoding: .utf8) {
+            for line in list.components(separatedBy: "\n") {
+                let parts = line.components(separatedBy: "\t")
+                if parts.count >= 2, !has(parts[1].trimmingCharacters(in: .whitespaces)) { lacking.insert(parts[0]) }
+            }
+        }
+        return files.filter { $0.pathExtension.lowercased() == "revgui" && !lacking.contains($0.lastPathComponent) }
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
             .map { file in
                 let whole = file.deletingPathExtension().lastPathComponent
@@ -136,6 +153,7 @@ enum Tutorials {
         ("timefig_dating", "TimeFIG Dating"),
         ("timefig_simple", "TimeFIG Biogeography (Simple)"),
         ("timefig_orig", "TimeFIG Biogeography (Original Version)"),
+        ("tkf91", "Insertion and Deletion (TKF91)"),
     ]
 
     /// A topic as it is shown: its heading. A topic that has none is shown by its name, with

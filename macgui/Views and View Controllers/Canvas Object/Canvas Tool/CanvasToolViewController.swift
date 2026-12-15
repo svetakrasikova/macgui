@@ -172,6 +172,28 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
         return _numberSetWindowController
     }
     
+    // MARK: - History Set Window
+
+    private var _historySetWindowController: HistorySetWindowController? = nil
+
+    var historySetWindowController: HistorySetWindowController? {
+        if _historySetWindowController == nil, let historySet = self.tool as? HistorySet {
+            _historySetWindowController = HistorySetWindowController(tool: historySet)
+        }
+        return _historySetWindowController
+    }
+
+    // MARK: - Alignment Set Window
+
+    private var _alignmentSetWindowController: AlignmentSetWindowController? = nil
+
+    var alignmentSetWindowController: AlignmentSetWindowController? {
+        if _alignmentSetWindowController == nil, let alignmentSet = self.tool as? AlignmentSet {
+            _alignmentSetWindowController = AlignmentSetWindowController(tool: alignmentSet)
+        }
+        return _alignmentSetWindowController
+    }
+
     // MARK: - Summary Tool Windows
     
     private var _numberSetSummaryWindowController: NumberSetSummaryWindowController? = nil
@@ -183,6 +205,15 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
         return _numberSetSummaryWindowController
     }
     
+    private var _historySetSummaryWindowController: HistorySetSummaryWindowController? = nil
+
+    var historySetSummaryWindowController: HistorySetSummaryWindowController? {
+        if _historySetSummaryWindowController == nil, let summary = self.tool as? HistorySetSummary {
+            _historySetSummaryWindowController = HistorySetSummaryWindowController(tool: summary)
+        }
+        return _historySetSummaryWindowController
+    }
+
     private var _diagnosisWindowController: DiagnosisWindowController? = nil
 
     /// The window that shows what a Diagnose tool finds.
@@ -564,6 +595,12 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
             return false    // its samples are looked at in the Tree Set and Numbers tools
         case let numbers as NumberSet:
             return !numbers.traces.isEmpty
+        case let histories as HistorySet:
+            return !histories.histories.isEmpty
+        case let alignments as AlignmentSet:
+            return !alignments.alignments.isEmpty
+        case let summary as HistorySetSummary:
+            return summary.hasMappings
         case let summary as NumberSetSummary:
             return !summary.traces.isEmpty
         case let summary as TreeSetSummary:
@@ -778,6 +815,12 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
                     mcmcWindowController?.showWindow(self)
                 case .numberset?:
                     (tool as? NumberSet)?.editSettings(in: view.window)
+                case .historyset?:
+                    (tool as? HistorySet)?.editSettings(in: view.window)
+                case .alignmentset?:
+                    (tool as? AlignmentSet)?.editSettings(in: view.window)
+                case .historysetsummary?:
+                    (tool as? HistorySetSummary)?.editSettings(in: view.window)
                 case .numbersetsummary?:
                     // the information button sets how the summary is made; the magnifying glass shows it
                     (tool as? NumberSetSummary)?.editSettings(in: view.window)
@@ -823,6 +866,18 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
         if self.tool is MCMC { return }
         if self.tool is NumberSet {
             numberSetWindowController?.showWindow(self)
+            return
+        }
+        if self.tool is HistorySet {
+            historySetWindowController?.showWindow(self)
+            return
+        }
+        if self.tool is AlignmentSet {
+            alignmentSetWindowController?.showWindow(self)
+            return
+        }
+        if self.tool is HistorySetSummary {
+            historySetSummaryWindowController?.showWindow(self)
             return
         }
         if self.tool is NumberSetSummary {

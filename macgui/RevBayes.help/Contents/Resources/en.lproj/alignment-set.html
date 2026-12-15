@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Alignment Set Tool</title>
+<meta name="robots" content="index, anchors">
+<meta name="description" content="The Alignment Set Tool stores the alignments that were sampled for the alignment variables of a model whose alignment is estimated.">
+<meta name="keywords" content="alignment set, sampled alignments, alignment, statistical alignment, TKF91, dnPhyloTKF91, mnAlignment, mvTKF91Alignment, cognate set">
+<link rel="stylesheet" href="help.css">
+</head>
+<body>
+<a name="alignment-set"></a>
+<div class="nav"><a href="index.html">RevBayes Help</a> &rsaquo; Alignment Set Tool</div>
+<h1 class="tool"><img class="tool" src="images/alignmentset.png" alt="">Alignment Set Tool</h1>
+<p class="lead">This tool stores the alignments that were sampled during an analysis in which the alignment is estimated.</p>
+<p>In most analyses the alignment is data and does not change. Under the TKF91 model of Thorne, Kishino, and Felsenstein (1991) the sequences are the data, and the alignment is a parameter that is sampled with the tree and the other parameters. An alignment is sampled for a variable of the model that has the distribution <code>dnPhyloTKF91</code> and a move that changes the alignment (<code>mvTKF91Alignment</code>). Over the samples of an analysis the alignments are draws from the posterior distribution of alignments.</p>
+<p>If the model has no variable with the distribution <code>dnPhyloTKF91</code>, the tool stays empty and the Check button says so.</p>
+<h2>Connecting the tool</h2>
+<p>Connect the blue square outlet of an MCMC Tool to the blue square inlet of this tool. When the MCMC Tool adds the tools that collect its samples, it adds an Alignment Set Tool if the model has an alignment with the distribution <code>dnPhyloTKF91</code>.</p>
+<p>When an Alignment Set Tool is connected, the MCMC Tool records the alignment of each such variable every so many generations. The monitor of RevBayes that writes the alignments is <code>mnAlignment</code>. The Monitors tab of the MCMC Tool has a row named Sampled alignments for it. The row is checked when an Alignment Set Tool is connected. Its number of generations is the setting "Record an alignment every" of this tool, and can be changed in either place.</p>
+<p>The tool receives the alignments while the chain runs. You can open its window before the chain has finished, and the alignments sampled so far are shown.</p>
+<h2>Settings</h2>
+<p>Press the information button of the tool to change its settings.</p>
+<dl>
+<dt>Record an alignment every</dt>
+<dd>The number of generations between one sampled alignment and the next. The default is 100.</dd>
+<dt>Burn-in</dt>
+<dd>The part of each run, from its start, that is burn-in. The default is 10 percent. The samples of the burn-in are kept, and are marked as burn-in in the window of the tool.</dd>
+</dl>
+<h2>Looking at the alignments</h2>
+<p>Press the magnifying glass to open the window of the tool. Choose a variable from the Alignment pop-up menu, which lists the alignment variables of the model that are sampled. Use the slider or the stepper to move from one sample to another.</p>
+<p>The window shows the alignment of the sample. The numbers of the sites are in the first line. Below it is one row for each taxon, with a dash where the taxon has a gap. A taxon that has no sequence is not in the alignment. The states are shown as RevBayes writes them. For data of the type NaturalNumbers these are the numbers of the states.</p>
+<p>The line above the alignment gives the number of taxa and the number of sites. It also says how many of the samples of the variable have exactly this alignment. The number of sites can differ from one sample to another.</p>
+<p>The window shows one alignment at a time. It does not summarize the sampled alignments.</p>
+<h2>The Alignment Set Tool and the Stochastic Mapping Tool</h2>
+<p>The <a href="history-set.html">Stochastic Mapping Tool</a> also shows the alignment of each of its samples, together with a history of insertions, deletions, and substitutions that gives that alignment. Use the Alignment Set Tool when you want the sampled alignments and not the histories. Recording an alignment takes much less time and space than drawing and recording a history. The two tools can be connected to the same MCMC Tool, and each has its own number of generations between samples.</p>
+<h2>What is saved</h2>
+<p>The alignments are saved with the document. They are removed when the analysis is run again and when you choose Clear Results. The files RevBayes wrote are also in the folder of the files of the run, with names that begin with <code>samples_alignment</code> and the extension <code>saln</code>. These are tab-delimited text files. The first line has the names of the taxa. Each line after it is one sample: the generation, and then the row of each taxon.</p>
+</body>
+</html>

@@ -83,6 +83,20 @@ struct ModelRevScript {
     /// The random variables that hold character data (alignments).
     var dataVariables: [String] = []
 
+    /// The distribution of an alignment that is sampled, of which histories can be sampled (mnTKF91StochasticMap).
+    static let historyDistribution = "dnPhyloTKF91"
+
+    /// The distributions of an alignment that is fixed, of which the substitutions at every site
+    /// can be sampled (mnCTMCStochasticMap).
+    static let fixedHistoryDistributions: Set<String> = ["dnPhyloCTMC"]
+
+    /// The alignments of which histories can be sampled: the Rev name of each, the Rev text of its
+    /// tree, the names of the alignments it is observed to be (one, or one for each pass of its
+    /// plate; empty if that is not known), the number of plates it is on, whether its alignment
+    /// is fixed (an ordinary substitution model) and not sampled (the TKF91 model), and the states
+    /// of its data in the order RevBayes has them (empty if they are not known).
+    var historyVariables: [(name: String, tree: String, labels: [String], plates: Int, fixed: Bool, states: [String])] = []
+
     /// The Rev name given to each variable of the graph.
     var nodeNames: [ObjectIdentifier: String] = [:]
 
@@ -179,6 +193,15 @@ class ModelRevGenerator {
             dataLines.append("\(ModelRevGenerator.taxaTableName) <- readTaxonData(\(ModelRevGenerator.quoted(url.path)))")
             usesTaxaTable = true
         }
+        // Tables of counts that one variable on a plate is observed to be, one after the other, are read
+        // with the same number of states, the greatest of theirs: the variable has one model for them all
+        // (the words of a language under dnPhyloTKF91, each of which has some of the segments only).
+        var statesOfCounts: [ObjectIdentifier: Int] = [:]
+        for node in ordered {
+            let tables = matricesOfThePasses(of: node).filter { $0.dataType == .NaturalNumbers && !$0.isAlleleCounts }
+            guard let greatest = tables.map({ $0.numberOfCountStates }).max() else { continue }
+            for table in tables { statesOfCounts[ObjectIdentifier(table)] = max(statesOfCounts[ObjectIdentifier(table)] ?? 0, greatest) }
+        }
         for node in ordered {
             for matrix in matrices(usedBy: node) where dataNames[ObjectIdentifier(matrix)] == nil {
                 let index = dataNames.count + 1
@@ -191,7 +214,7 @@ class ModelRevGenerator {
                     dataLines.append("\(dataName) <- readPoMoCountFile(\(ModelRevGenerator.quoted(url.path)), virtualPopulationSize=\(max(matrix.virtualPopulationSize, 2)))")
                 } else if matrix.dataType == .NaturalNumbers {
                     // counts, from a table
-                    dataLines.append("\(dataName) <- readCharacterDataDelimited(\(ModelRevGenerator.quoted(url.path)), stateLabels=\(matrix.numberOfCountStates), type=\"NaturalNumbers\", delimiter=\"\\t\", header=FALSE)")
+                    dataLines.append("\(dataName) <- readCharacterDataDelimited(\(ModelRevGenerator.quoted(url.path)), stateLabels=\(max(matrix.numberOfCountStates, statesOfCounts[ObjectIdentifier(matrix)] ?? 0)), type=\"NaturalNumbers\", delimiter=\"\\t\", header=FALSE)")
                 } else {
                     let reader = matrix.dataType == .Continuous ? "readContinuousCharacterData" : "readDiscreteCharacterData"
                     dataLines.append("\(dataName) <- \(reader)(\(ModelRevGenerator.quoted(url.path)))")
@@ -791,6 +814,13 @@ class ModelRevGenerator {
         return plates(of: node).compactMap { $0 as? Plate }.last { $0.rangeType == Plate.IteratorRange.numberMatrices.rawValue }
     }
 
+    /// The matrices a variable on a plate is observed to be, one for each pass of the plate; none for any other variable.
+    private func matricesOfThePasses(of node: ModelNode) -> [DataMatrix] {
+        if alignmentsPlate(of: node) != nil { return model.dataMatrices }
+        if let expression = node.observedDataExpression, expression.isEachPart { return observedMatrices(of: node) }
+        return []
+    }
+
     private func matrices(usedBy node: ModelNode) -> [DataMatrix] {
         var list: [DataMatrix] = []
         // (a variable on a plate over the alignments is observed to be each of them in turn)
@@ -854,6 +884,27 @@ class ModelRevGenerator {
     private func treeName(_ bundle: TypeBundle?, for node: ModelNode) -> String? {
         guard let number = bundle?.inputTreeNumber else { return nil }
         return treeNames[treeKey(number, for: node)]
+    }
+
+    /// The names of the alignments a variable is observed to be: one, or one for each pass of
+    /// its plate. Empty if it is observed to be something made of them, or to be nothing.
+    private func observedAlignmentNames(of node: ModelNode) -> [String] {
+        guard let observed = node.observedValue as? TypeBundle, observed.value is DataMatrix else { return [] }
+        if let expression = node.observedDataExpression {
+            return expression.isEachPart ? observedMatrices(of: node).map { $0.matrixName } : []
+        }
+        if alignmentsPlate(of: node) != nil { return model.dataMatrices.map { $0.matrixName } }
+        return (observed.value as? DataMatrix).map { [current($0).matrixName] } ?? []
+    }
+
+    /// The states of the data a variable is observed to be, in the order RevBayes has them
+    /// (A, C, G, T for nucleotides): the Stochastic Mapping Tool gives each its own color.
+    /// Empty if the variable has no data or the states are not known.
+    private func observedStates(of node: ModelNode) -> [String] {
+        guard let observed = node.observedValue as? TypeBundle, let clamped = observed.value as? DataMatrix else { return [] }
+        var matrices = node.observedDataExpression != nil ? observedMatrices(of: node) : []
+        if matrices.isEmpty { matrices = alignmentsPlate(of: node) != nil ? model.dataMatrices : [current(clamped)] }
+        return SampledHistories.states(of: matrices)
     }
 
     // MARK: - Statements
@@ -925,6 +976,11 @@ class ModelRevGenerator {
             if isRandom, ModelRevGenerator.isCharacterData(node) {
                 script.dataVariables.append(names[ObjectIdentifier(node)] ?? target)
             }
+            let isFixedHistory = ModelRevScript.fixedHistoryDistributions.contains(distribution.revName)
+            if isRandom, isFixedHistory || distribution.revName == ModelRevScript.historyDistribution {
+                let tree = arguments.first { $0.hasPrefix("tree=") }.map { String($0.dropFirst(5)) } ?? ""
+                script.historyVariables.append((names[ObjectIdentifier(node)] ?? target, tree, observedAlignmentNames(of: node), plates.count, isFixedHistory, observedStates(of: node)))
+            }
             if isRandom, !ignoreObservations, let expression = node.observedCharacters {
                 // the character the tree carries, observed at its tips
                 let used = characterMatrices(of: node)
@@ -994,10 +1050,11 @@ class ModelRevGenerator {
                     }
                     // A variable that is observed at the tips and has histories along the branches that are
                     // sampled (data augmentation) keeps the moves the script gave it for those histories.
-                    if includeMoves || includePreferredMoves, let kept = node.preferredMoves, plates.isEmpty {
+                    // (on a plate, each element has the moves: the alignment of each word, under dnPhyloTKF91)
+                    if includeMoves || includePreferredMoves, let kept = node.preferredMoves {
                         for move in kept {
                             let text = "moves.append( \(move.revName)(\(target), weight=\(ModelRevGenerator.number(move.weight))\(move.options.isEmpty ? "" : ", " + move.options)) )"
-                            if ModelRevGenerator.namesAVariable(move.options) { movesAfterModel.append(text) } else { statements.append(text) }
+                            if plates.isEmpty && ModelRevGenerator.namesAVariable(move.options) { movesAfterModel.append(text) } else { statements.append(text) }
                         }
                     }
                 } else {

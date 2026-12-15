@@ -37,6 +37,8 @@ extension ToolObject {
             return tool.settingsProblems()
         case let tool as NumberSetSummary:
             return tool.source == nil ? ["No Number Set tool is connected to its inlet."] : []
+        case let tool as HistorySetSummary:
+            return tool.source == nil ? ["No Stochastic Mapping Tool is connected to its inlet."] : []
         case let tool as TreeSetSummary:
             return tool.source == nil ? ["No Tree Set tool is connected to its inlet."] : []
         case let tool as Diagnose:
@@ -134,7 +136,7 @@ extension ToolObject {
             }
             // (a method that cannot align the sequences the tool has been given)
             return ((self as? Align)?.methodProblem).map { [$0] } ?? []
-        case is TreeSet, is NumberSet:
+        case is TreeSet, is NumberSet, is HistorySet, is AlignmentSet:
             return []       // these wait for values
         case let loop as Loop:
             var reasons: [String] = []
@@ -237,6 +239,10 @@ struct AnalysisCheck {
                 if !search.trees.isEmpty { list.append((search, count(search.trees.count, "tree", "trees"))) }
             case let numbers as NumberSet:
                 if !numbers.traces.isEmpty { list.append((numbers, "samples of " + count(numbers.traces.count, "parameter", "parameters"))) }
+            case let histories as HistorySet:
+                if !histories.histories.isEmpty { list.append((histories, histories.holds)) }
+            case let alignments as AlignmentSet:
+                if !alignments.alignments.isEmpty { list.append((alignments, alignments.holds)) }
             case let treeSet as TreeSet:
                 // the trees it would keep are those of the tools that hold their own
                 let kept = analysis.arrows.filter { $0.to === treeSet }.compactMap { $0.from as? DataTool }
@@ -261,6 +267,8 @@ struct AnalysisCheck {
             switch tool {
             case let mcmc as MCMC: mcmc.clearResults()
             case let numbers as NumberSet: numbers.traces = []
+            case let histories as HistorySet: histories.clear()
+            case let alignments as AlignmentSet: alignments.clear()
             case let search as Parsimony: search.clearResults()
             default: break
             }
@@ -292,6 +300,10 @@ struct AnalysisCheck {
                         add(treeSet, count(treeSet.trees.count, "tree", "trees"))
                     } else if let numbers = connection.to as? NumberSet, !numbers.traces.isEmpty {
                         add(numbers, "samples of " + count(numbers.traces.count, "parameter", "parameters"))
+                    } else if let histories = connection.to as? HistorySet, !histories.histories.isEmpty {
+                        add(histories, histories.holds)
+                    } else if let alignments = connection.to as? AlignmentSet, !alignments.alignments.isEmpty {
+                        add(alignments, alignments.holds)
                     }
                 }
             case let tool as Parsimony:
@@ -312,9 +324,15 @@ struct AnalysisCheck {
                 break
             }
         }
-        // every Number Set is emptied at the start of a run
+        // every Number Set is emptied at the start of a run, and so is every History Set
         for case let numbers as NumberSet in analysis.tools where !numbers.traces.isEmpty {
             add(numbers, "samples of " + count(numbers.traces.count, "parameter", "parameters"))
+        }
+        for case let histories as HistorySet in analysis.tools where !histories.histories.isEmpty {
+            add(histories, histories.holds)
+        }
+        for case let alignments as AlignmentSet in analysis.tools where !alignments.alignments.isEmpty {
+            add(alignments, alignments.holds)
         }
         return list
     }
@@ -533,6 +551,8 @@ class AnalysisRunner {
             switch tool {
             case let mcmc as MCMC: mcmc.clearResults()
             case let numbers as NumberSet: numbers.traces = []
+            case let histories as HistorySet: histories.clear()
+            case let alignments as AlignmentSet: alignments.clear()
             default: break
             }
         }

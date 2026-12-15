@@ -23,6 +23,13 @@
 #include "ConstructorFunction.h"
 #include "Procedure.h"
 #include "FunctionTable.h"
+#include <memory>
+
+// The function table of RevBayes holds its functions as plain pointers in version 1.4.2 and as
+// std::unique_ptr in later versions. functionOf gives the plain pointer for either, so that this
+// code can be compiled with both.
+inline RevLanguage::Function* functionOf(RevLanguage::Function* f) { return f; }
+inline RevLanguage::Function* functionOf(const std::unique_ptr<RevLanguage::Function>& f) { return f.get(); }
 #include "MethodTable.h"
 #include "RbHelpEntry.h"
 #include "RbHelpSystem.h"
@@ -213,9 +220,9 @@ namespace CoreIntrospection {
         json distributions = json::array();
         std::set<std::string> seen;
         std::set<std::string> distributionFunctionNames;
-        for (RevLanguage::FunctionTable::iterator it = functionTable.begin(); it != functionTable.end(); it++)
+        for (auto it = functionTable.begin(); it != functionTable.end(); it++)
             {
-            RevLanguage::ConstructorFunction* constructor = dynamic_cast<RevLanguage::ConstructorFunction*>(it->second);
+            RevLanguage::ConstructorFunction* constructor = dynamic_cast<RevLanguage::ConstructorFunction*>(functionOf(it->second));
             if (constructor == NULL)
                 continue;
             RevLanguage::Distribution* dist = dynamic_cast<RevLanguage::Distribution*>(constructor->getRevObject());
@@ -257,9 +264,9 @@ namespace CoreIntrospection {
         // functions
         json functions = json::array();
         seen.clear();
-        for (RevLanguage::FunctionTable::iterator it = functionTable.begin(); it != functionTable.end(); it++)
+        for (auto it = functionTable.begin(); it != functionTable.end(); it++)
             {
-            RevLanguage::Function* function = it->second;
+            RevLanguage::Function* function = functionOf(it->second);
 
             // procedures (readTrees, mcmc, constructors, ...) do not define model variables
             if (function == NULL || dynamic_cast<RevLanguage::Procedure*>(function) != NULL)
@@ -321,9 +328,9 @@ namespace CoreIntrospection {
         json moves = json::array();
         json monitors = json::array();
         seen.clear();
-        for (RevLanguage::FunctionTable::iterator it = functionTable.begin(); it != functionTable.end(); it++)
+        for (auto it = functionTable.begin(); it != functionTable.end(); it++)
             {
-            RevLanguage::ConstructorFunction* constructor = dynamic_cast<RevLanguage::ConstructorFunction*>(it->second);
+            RevLanguage::ConstructorFunction* constructor = dynamic_cast<RevLanguage::ConstructorFunction*>(functionOf(it->second));
             if (constructor == NULL)
                 continue;
             RevLanguage::RevObject* object = constructor->getRevObject();
@@ -362,9 +369,9 @@ namespace CoreIntrospection {
                 splitType(ownerType, ownerBase, ownerDimension);
                 if (ownerBase.empty() == true || ownerBase == "RevObject")
                     return;
-                for (RevLanguage::FunctionTable::const_iterator it = table.begin(); it != table.end(); it++)
+                for (auto it = table.begin(); it != table.end(); it++)
                     {
-                    const RevLanguage::Function* function = it->second;
+                    const RevLanguage::Function* function = functionOf(it->second);
                     if (function == NULL || it->first.empty() == true || isalpha((unsigned char)it->first[0]) == 0)
                         continue;
                     std::string domain;

@@ -76,6 +76,7 @@ cont_traits__mcmc_state_dependent_OU.revgui	State-Dependent Ornstein-Uhlenbeck
 cont_traits__mcmc_state_dependent_mvBM.revgui	State-Dependent Multivariate Brownian Motion
 ctmc__mcmc_GTR.revgui	GTR
 ctmc__mcmc_GTR_Gamma_Inv.revgui	GTR + Gamma + Invariant Sites
+ctmc__mcmc_GTR_Gamma_Inv_Mappings.revgui	GTR + Gamma + Invariant Sites, with Stochastic Mappings
 ctmc__mcmc_HKY.revgui	HKY
 ctmc__mcmc_JC.revgui	Jukes-Cantor
 dating__MCMC_dating_ex1.revgui	Exercise 1: Global Molecular Clock
@@ -189,3 +190,5 @@ timefig_dating__divtime_timefig.revgui	TimeFIG
 timefig_dating__divtime_uncalibrated.revgui	Uncalibrated
 timefig_orig__timefig.revgui	TimeFIG
 timefig_simple__timefig.revgui	TimeFIG
+tkf91__europe4_F81.revgui	Europe4 Words: F81 + Gamma
+tkf91__europe4_GTR.revgui	Europe4 Words: GTR + Gamma

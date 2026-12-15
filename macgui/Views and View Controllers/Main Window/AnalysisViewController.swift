@@ -16,7 +16,7 @@ class AnalysisViewController: NSViewController {
         ("Data", [[.readdata, .readtree, .readtaxa, .readnumbers], [.align, .concatenate, .datafilter, .partition]]),
         ("Model", [[.model], [.simulate]]),
         ("Inference", [[.mcmc, .bootstrap], [.parsimony, .loop]]),
-        ("Results", [[.treeset, .treesetsummary, .treesetdiagnose, .root, .mds], [.numberset, .numbersetsummary, .numbersetdiagnose, .treecompare]]),
+        ("Results", [[.treeset, .treesetsummary, .treesetdiagnose, .root, .mds, .treecompare], [.numberset, .numbersetsummary, .numbersetdiagnose, .historyset, .historysetsummary, .alignmentset]]),
     ]
 
     /// The tools of a group, in the order the strip is given them: it fills a column at a time,

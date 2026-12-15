@@ -12,3 +12,6 @@ rsync -a --delete --include='*.revgui' --exclude='*' "$SOURCE/runs/" "$DESTINATI
 awk -F' [|] ' '/^[|] \[.\] [|] `runs\//{ name = $2; gsub(/`/, "", name); sub(/^runs\//, "", name); print name "\t" $3 }' "$SOURCE/index.md" > "$DESTINATION/index.tsv"
 # the title of each document, as Open Tutorial lists it
 cp "$SOURCE/titles.tsv" "$DESTINATION/titles.tsv"
+# what a document needs of RevBayes, if it needs something not every RevBayes has: Open Tutorial
+# does not list a document when the RevBayes in the application lacks what it needs
+cp "$SOURCE/needs.tsv" "$DESTINATION/needs.tsv"

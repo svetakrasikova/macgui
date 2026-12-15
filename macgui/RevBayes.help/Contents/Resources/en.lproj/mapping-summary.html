@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Stochastic Mapping Summary Tool</title>
+<meta name="robots" content="index, anchors">
+<meta name="description" content="The Stochastic Mapping Summary Tool summarizes, in numbers, the stochastic mappings held by a Stochastic Mapping Tool.">
+<meta name="keywords" content="stochastic mapping summary, summarize mappings, number of substitutions, number of insertions, number of deletions, indel, TKF91, mapping, history, site">
+<link rel="stylesheet" href="help.css">
+</head>
+<body>
+<a name="mapping-summary"></a>
+<div class="nav"><a href="index.html">RevBayes Help</a> &rsaquo; Stochastic Mapping Summary Tool</div>
+<h1 class="tool"><img class="tool" src="images/historysetsummary.png" alt="">Stochastic Mapping Summary Tool</h1>
+<p class="lead">This tool summarizes the stochastic mappings held by a Stochastic Mapping Tool. The summary is in numbers. The tool does not draw a tree.</p>
+<p>A stochastic mapping is one history of insertions, deletions, and substitutions for an alignment. The <a href="history-set.html">Stochastic Mapping Tool</a> shows the mappings one at a time. This tool summarizes them over the samples of the analysis.</p>
+<h2>Connecting the tool</h2>
+<p>Connect the yellow square outlet of a Stochastic Mapping Tool to the yellow square inlet of this tool. When the MCMC Tool adds the tools that collect its samples, it adds this tool after the Stochastic Mapping Tool.</p>
+<p>The tool holds nothing itself. It reads the mappings from the Stochastic Mapping Tool each time, so the summary follows the mappings while a chain runs.</p>
+<p>The samples of the burn-in are left out of the summary. The burn-in is a setting of the Stochastic Mapping Tool. This tool has no settings of its own.</p>
+<h2>What can be summarized</h2>
+<p>Press the magnifying glass to open the window of the tool. Choose what is summarized from the Summarize pop-up menu.</p>
+<dl>
+<dt>All alignments</dt>
+<dd>The mappings of every alignment of the model together. For each sample, the events of its mapping of every alignment are added up. This item is in the menu when the model has more than one alignment.</dd>
+<dt>One alignment</dt>
+<dd>The mappings of one alignment, for example one gene or one cognate set.</dd>
+</dl>
+<p>The Sites pop-up menu chooses between all sites and one site. Whether one site can be chosen depends on the alignment.</p>
+<p>When the alignment is sampled, as it is under the TKF91 model with a move on the alignment, the alignment differs from one sample to another. Site 5 of one sample is then not the same site as site 5 of another sample, and a summary of site 5 over the samples has no meaning. The mappings are summarized over all sites of the alignment, and the item One site cannot be chosen. This is also so under the TKF91 model without such a move, if a mapping has a site more than the alignment (see <a href="history-set.html">Stochastic Mapping Tool</a>).</p>
+<p>When the alignment is the same in every mapping that is summarized, a site is the same site in every mapping. This is so under an ordinary substitution model (<code>dnPhyloCTMC</code>), where the alignment is the data. The item One site can then be chosen. Type the number of the site, or use the stepper. One site is summarized for one alignment, not for all alignments together.</p>
+<p>The line below the menus says which of these holds for the alignment that is chosen.</p>
+<h2>The numbers of events</h2>
+<p>The first table has a row for insertions, a row for deletions, a row for substitutions, and a row for all events together. Each row summarizes the number of such events in a mapping, over the mappings.</p>
+<dl>
+<dt>Mean, SD, Median</dt>
+<dd>The mean, the standard deviation, and the median of the number.</dd>
+<dt>95% interval</dt>
+<dd>The 2.5% and the 97.5% points of the number.</dd>
+<dt>Least, Most</dt>
+<dd>The smallest and the largest number in a mapping.</dd>
+</dl>
+<p>When all sites are summarized, the last row is the number of sites of the alignment. Under the TKF91 model this is the alignment of the mapping, in which every site is one residue and what became of it. When all alignments are summarized, it is the number of sites of all the alignments added up.</p>
+<h2>The changes</h2>
+<p>The second table lists each change that is in a mapping. A substitution is written with its two states, for example <code>a&rarr;c</code>. An insertion is written with a plus sign and the state that was inserted. A deletion is written with a minus sign and the state that was deleted. For each change the table gives the mean number of times it is in a mapping, and the percentage of the mappings that have it at least once. The changes are in order of the mean number, the largest first.</p>
+<h2>One site</h2>
+<p>When one site is summarized, the two tables count only the events at that site. Two lines above the second table give more about the site.</p>
+<dl>
+<dt>State of the site at the history origin</dt>
+<dd>The history origin is the node of the tree where the history starts. This line lists each state the site has there, with the percentage of the mappings that have it. Under the TKF91 model a site can be absent at the history origin and inserted later. This is listed as "inserted later".</dd>
+<dt>Number of substitutions at the site</dt>
+<dd>The percentage of the mappings with no substitution at the site, with one, with two, and so on.</dd>
+</dl>
+<h2>What is saved</h2>
+<p>The summary is not saved. It is made again from the mappings of the Stochastic Mapping Tool, which are saved with the document.</p>
+</body>
+</html>

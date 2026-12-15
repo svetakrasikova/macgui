@@ -350,8 +350,18 @@ class RevAnalysisSettings: NSObject, NSCoding {
     var checkpointEvery: Int?
     /// How often the parameters (mnModel), the tree (mnFile) and the progress line (mnScreen) are recorded.
     var parametersEvery: Int?
+    /// The variables the script leaves out of the file of the parameters (the "exclude" of mnModel).
+    var parametersExclude: [String] = []
+    /// How many threads the script has RevBayes calculate on (setOption("numThreads", n)).
+    var threads: Int?
     var treesEvery: Int?
     var screenEvery: Int?
+    /// How often the script records a stochastic mapping of an alignment (mnTKF91StochasticMap):
+    /// the mappings go to a Stochastic Mapping Tool.
+    var mappingsEvery: Int?
+    /// How often the script records the alignment of a variable whose alignment is sampled
+    /// (mnAlignment of a variable with dnPhyloTKF91): the alignments go to an Alignment Set tool.
+    var alignmentsEvery: Int?
     /// Other monitors of RevBayes' list, with their arguments.
     var customMonitors: [CustomMonitorSetting] = []
     /// Moves on several variables together.
@@ -367,8 +377,9 @@ class RevAnalysisSettings: NSObject, NSCoding {
 
     var isEmpty: Bool {
         return generations == nil && burnin == nil && runs == nil && parametersEvery == nil && treesEvery == nil
-            && screenEvery == nil && customMonitors.isEmpty && jointMoves.isEmpty && treeSummaries.isEmpty && marginal.isEmpty && predictiveThinning == nil
+            && screenEvery == nil && mappingsEvery == nil && alignmentsEvery == nil && customMonitors.isEmpty && jointMoves.isEmpty && treeSummaries.isEmpty && marginal.isEmpty && predictiveThinning == nil
             && (chains ?? 1) <= 1 && stopAtESS == nil && stopAtPSRF == nil && stopAfterMinutes == nil && ignoresData != true && checkpointEvery == nil
+            && parametersExclude.isEmpty && threads == nil
     }
 
     override init() {
@@ -382,9 +393,11 @@ class RevAnalysisSettings: NSObject, NSCoding {
     func encode(with coder: NSCoder) {
         for (key, value) in [("generations", generations), ("burnin", burnin), ("tuningInterval", tuningInterval), ("runs", runs),
                              ("chains", chains), ("swapEvery", swapEvery), ("checkEvery", checkEvery), ("checkpointEvery", checkpointEvery),
-                             ("parametersEvery", parametersEvery), ("treesEvery", treesEvery), ("screenEvery", screenEvery), ("predictiveThinning", predictiveThinning)] {
+                             ("parametersEvery", parametersEvery), ("treesEvery", treesEvery), ("screenEvery", screenEvery), ("mappingsEvery", mappingsEvery), ("alignmentsEvery", alignmentsEvery), ("predictiveThinning", predictiveThinning),
+                             ("threads", threads)] {
             coder.encode(value.map { NSNumber(value: $0) }, forKey: key)
         }
+        coder.encode(parametersExclude, forKey: "parametersExclude")
         coder.encode(heatStep.map { NSNumber(value: $0) }, forKey: "heatStep")
         coder.encode(ignoresData.map { NSNumber(value: $0) }, forKey: "ignoresData")
         for (key, value) in [("stopAtESS", stopAtESS), ("stopAtPSRF", stopAtPSRF), ("stopAfterMinutes", stopAfterMinutes)] {
@@ -411,8 +424,12 @@ class RevAnalysisSettings: NSObject, NSCoding {
         ignoresData = (coder.decodeObject(forKey: "ignoresData") as? NSNumber)?.boolValue
         checkpointEvery = RevAnalysisSettings.number(coder, "checkpointEvery")
         parametersEvery = RevAnalysisSettings.number(coder, "parametersEvery")
+        parametersExclude = coder.decodeObject(forKey: "parametersExclude") as? [String] ?? []
+        threads = RevAnalysisSettings.number(coder, "threads")
         treesEvery = RevAnalysisSettings.number(coder, "treesEvery")
         screenEvery = RevAnalysisSettings.number(coder, "screenEvery")
+        mappingsEvery = RevAnalysisSettings.number(coder, "mappingsEvery")
+        alignmentsEvery = RevAnalysisSettings.number(coder, "alignmentsEvery")
         predictiveThinning = RevAnalysisSettings.number(coder, "predictiveThinning")
         customMonitors = coder.decodeObject(forKey: "customMonitors") as? [CustomMonitorSetting] ?? []
         jointMoves = coder.decodeObject(forKey: "jointMoves") as? [JointMoveSetting] ?? []

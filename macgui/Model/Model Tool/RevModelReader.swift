@@ -2169,7 +2169,7 @@ class RevModelReader {
                 return .number(Double(rows.count), isInteger: true)
             case (.table(let rows), "ncolumns"), (.table(let rows), "ncols"):
                 return .number(Double(rows.first?.count ?? 0), isInteger: true)
-            case (.strings(let words), "size"):
+            case (.strings(let words), "size"), (.taxonList(let words), "size"):
                 return .number(Double(words.count), isInteger: true)
             case (.dataVector(let parts), "size") where !parts.isEmpty:
                 return .number(Double(parts.count), isInteger: true)
@@ -2259,6 +2259,13 @@ class RevModelReader {
             return nil
         }
         if !elements.isEmpty && groups.count == elements.count && !isSimplex { return .clades(groups) }
+        // several taxa made by name: v(taxon("A"), taxon("B"))
+        let taxa = elements.compactMap { element -> String? in
+            guard case .call(.name("taxon"), let given) = element, given.count == 1, given[0].label == nil || given[0].label == "taxonName",
+                  case .string(let name)? = evaluate(given[0].value) else { return nil }
+            return name
+        }
+        if !elements.isEmpty && taxa.count == elements.count && !isSimplex { return .taxonList(taxa) }
         var numbers: [Double] = []
         var integers = true
         for element in elements {
@@ -3218,9 +3225,33 @@ class RevModelReader {
     /// recorded, or a further monitor of RevBayes' list with its arguments.
     private func noteMonitor(_ monitor: String, _ arguments: [RevArgument]) {
         let every = count(arguments, named: ["printgen"]) ?? 1
+        // The alignment of a variable whose alignment is sampled (one with dnPhyloTKF91) goes to an
+        // Alignment Set tool, which has the MCMC Tool write this monitor: it is not kept as a further
+        // monitor. (Of any other variable the alignment never changes, and the monitor is kept as it is.)
+        if monitor == "mnAlignment", let first = arguments.first(where: { $0.label == nil || $0.label == "x" }) {
+            var variable: String?
+            if case .name(let name) = first.value { variable = name }
+            if case .index(.name(let name), _) = first.value { variable = name }
+            if let name = variable, nodes[name]?.distribution?.revName == ModelRevScript.historyDistribution {
+                result.analysis.alignmentsEvery = min(result.analysis.alignmentsEvery ?? max(every, 1), max(every, 1))
+                return
+            }
+        }
         switch monitor {
+        case "mnTKF91StochasticMap", "mnCTMCStochasticMap":
+            // the stochastic mappings of an alignment go to a Stochastic Mapping Tool, which has the
+            // MCMC Tool write this monitor for each alignment: it is not kept as a further monitor
+            result.analysis.mappingsEvery = min(result.analysis.mappingsEvery ?? max(every, 1), max(every, 1))
         case "mnModel":
             result.analysis.parametersEvery = max(every, 1)
+            // the variables that are left out of the file: exclude=["pi", "er"]
+            if let given = arguments.first(where: { $0.label == "exclude" })?.value {
+                switch evaluate(given) {
+                case .strings(let names)?: result.analysis.parametersExclude = names.map { ModelRevGenerator.identifier(from: $0) }
+                case .string(let name)?: result.analysis.parametersExclude = [ModelRevGenerator.identifier(from: name)]
+                default: break
+                }
+            }
         case "mnScreen":
             result.analysis.screenEvery = max(every, 1)
         case "mnFile":
@@ -3244,6 +3275,13 @@ class RevModelReader {
                 if case .string(let text)? = evaluate(argument.value) { return text }
                 if let text = literalText(argument.value) { return text }
                 if case .name(let name) = argument.value, nodes[name] != nil { return ModelRevGenerator.identifier(from: name) }
+                // The element of a variable on a plate, by the index of the loop the monitor is made in
+                // (mnAlignment(word[i], ...)): the monitor is kept for the variable, and is made for each
+                // of its elements when the analysis is written.
+                if case .index(.name(let name), .name(let index)) = argument.value, let node = nodes[name], frames.last?.index == index,
+                   (framesOfNode[ObjectIdentifier(node)] ?? []).last?.index == index {
+                    return ModelRevGenerator.identifier(from: name)
+                }
                 if let text = modelText(argument.value), !text.contains("@") { return text }
                 return nil
             }
@@ -3286,7 +3324,9 @@ class RevModelReader {
             // (a file with nothing recorded in it is no use)
             if monitor == "mnFile" && further.isEmpty { return }
             let setting = CustomMonitorSetting(revName: definition.revName, every: max(every, 1), arguments: written)
-            if setting.missingArguments.isEmpty { result.analysis.customMonitors.append(setting) }
+            // (a loop that is followed pass by pass makes the same monitor in each pass: it is kept once)
+            let isKept = result.analysis.customMonitors.contains { $0.revName == setting.revName && $0.every == setting.every && $0.arguments == setting.arguments }
+            if setting.missingArguments.isEmpty && !isKept { result.analysis.customMonitors.append(setting) }
         }
     }
 
@@ -3463,6 +3503,17 @@ class RevModelReader {
            case .taxa? = evaluate(arguments[0].value) {
             result.unitesTaxa = true
             return
+        }
+        // the number of threads RevBayes calculates on is kept for the MCMC Tool: setOption("numThreads", 8)
+        if case .call(.name("setOption"), let arguments) = expression, arguments.count >= 2,
+           case .string("numThreads")? = evaluate(arguments[0].value) {
+            switch evaluate(arguments[1].value) {
+            case .number(let number, _)? where number == number.rounded() && number >= 1 && number <= 100000:
+                result.analysis.threads = RevModelReader.index(number)
+            case .string(let word)?:
+                if let number = Int(word), number >= 1 { result.analysis.threads = number }
+            default: break
+            }
         }
         // the seed of the random number generator is kept with the model
         if case .call(.name("seed"), let arguments) = expression, arguments.count == 1,

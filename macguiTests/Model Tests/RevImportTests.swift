@@ -313,7 +313,15 @@ class RevImportTests: XCTestCase {
     """
 
     func testReadingTheJukesCantorTutorial() throws {
-        let imported = model.readRev(RevImportTests.jukesCantor)
+        // (with a monitor of the substitutions at every site, which the script of the tutorial does not have)
+        let withMappings = RevImportTests.jukesCantor.replacingOccurrences(of: "mymcmc = mcmc(mymodel, monitors, moves)",
+            with: "monitors.append( mnCTMCStochasticMap(seq, filename=\"output/primates_cytb_JC.map\", printgen=50) )\nmymcmc = mcmc(mymodel, monitors, moves)")
+        XCTAssertTrue(withMappings.contains("mnCTMCStochasticMap"))
+        let imported = model.readRev(withMappings)
+        // the mappings go to a Stochastic Mapping Tool, which has the MCMC Tool write the monitor: it is not kept as a further monitor
+        XCTAssertEqual(imported.analysis.mappingsEvery, 50)
+        XCTAssertFalse(imported.analysis.customMonitors.contains { $0.revName == "mnCTMCStochasticMap" })
+        XCTAssertNil(model.readRev(RevImportTests.jukesCantor).analysis.mappingsEvery)
         print(imported.summary)
         print(imported.notesText)
         XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
@@ -853,6 +861,201 @@ class RevImportTests: XCTestCase {
         try ("clear()\n" + script.text + "\nmymodel = model(\(script.anyVariable))\nprint(chromo_ctmc.lnProbability())\n").write(to: file, atomically: true, encoding: .utf8)
         _ = bridge.takeOutput()
         XCTAssertEqual(bridge.sourceFile(file.path), 0, (bridge.takeOutput() ?? "") + script.text)
+    }
+
+    func testAGapInATableOfCountsIsKeptApartFromACountThatIsNotKnown() throws {
+        // the segments of a word in three languages, as numbers: "-" where a language has no segment, "?" where it is not known
+        let text = "A\t0\t-\t3\nB\t0\t?\t3\nC\t-\t5\t3\n"
+        let table = directory.appendingPathComponent("word.tsv")
+        try text.write(to: table, atomically: true, encoding: .utf8)
+        let word = try XCTUnwrap(try ReadData(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis).readMatrixDataTask(table).first)
+        XCTAssertEqual(word.dataType, .NaturalNumbers)
+        XCTAssertEqual(word.numberOfCountStates, 6, "one more than the greatest count: neither a gap nor a missing count is a count")
+        let first = try XCTUnwrap(word.getTaxonData(name: "A") as? TaxonDataContinuous)
+        let second = try XCTUnwrap(word.getTaxonData(name: "B") as? TaxonDataContinuous)
+        XCTAssertTrue(TaxonDataContinuous.isGap(first.variables[1]))
+        XCTAssertTrue(second.variables[1].isNaN)
+        XCTAssertFalse(TaxonDataContinuous.isGap(second.variables[1]), "a missing count is not a gap")
+        XCTAssertFalse(TaxonDataContinuous.isGap(first.variables[0]), "a count is not a gap")
+        // shown as they were written
+        XCTAssertEqual(first.characterDataString(), "0 - 3")
+        XCTAssertEqual(second.characterDataString(), "0 ? 3")
+        // a copy of a row keeps its gaps
+        XCTAssertEqual((first.copy() as? TaxonDataContinuous)?.characterDataString(), "0 - 3")
+
+        // written for RevBayes as it was read
+        let written = directory.appendingPathComponent("written.tsv")
+        try word.writeDataFile(dataFileURL: written)
+        XCTAssertEqual(try String(contentsOf: written, encoding: .utf8), text)
+
+        // and a document that is saved and opened again has the gaps still
+        let saved = NSKeyedArchiver.archivedData(withRootObject: word)
+        let opened = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: saved) as? DataMatrix)
+        let again = directory.appendingPathComponent("again.tsv")
+        try opened.writeDataFile(dataFileURL: again)
+        XCTAssertEqual(try String(contentsOf: again, encoding: .utf8), text)
+
+        // RevBayes reads the table that was written
+        let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
+        let file = directory.appendingPathComponent("gaps.Rev")
+        try "clear()\nword <- readCharacterDataDelimited(\"\(written.path)\", stateLabels=6, type=\"NaturalNumbers\", delimiter=\"\\t\", header=FALSE)\nprint(word.ntaxa())\n"
+            .write(to: file, atomically: true, encoding: .utf8)
+        _ = bridge.takeOutput()
+        XCTAssertEqual(bridge.sourceFile(file.path), 0, bridge.takeOutput() ?? "")
+    }
+
+    func testTablesOfCountsOnOnePlateAreReadWithTheSameNumberOfStates() throws {
+        // two words: the first has the segments 0 to 3 only, the second 0 to 7; the model has 10 segments
+        let words = directory.appendingPathComponent("words")
+        try FileManager.default.createDirectory(at: words, withIntermediateDirectories: true)
+        try "A\t0\t1\t3\nB\t0\t-\t3\nC\t2\t1\t3\nD\t2\t1\t-\n".write(to: words.appendingPathComponent("word_1.tsv"), atomically: true, encoding: .utf8)
+        try "A\t7\t1\nB\t7\t5\nC\t6\t1\nD\t-\t1\n".write(to: words.appendingPathComponent("word_2.tsv"), atomically: true, encoding: .utf8)
+        let read = try ReadData(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis).readMatrixDataTask(words)
+        XCTAssertEqual(read.map { $0.matrixName }, ["word_1", "word_2"])
+        XCTAssertEqual(read.map { $0.numberOfCountStates }, [4, 8])
+        model.alignedDataMatrices = read
+        let imported = model.readRev("""
+        n_states <- 10
+        n_words <- 2
+        for (i in 1:n_words) {
+            data[i] = readCharacterDataDelimited("words/word_" + i + ".tsv", type="NaturalNumbers", stateLabels=n_states, header=FALSE)
+        }
+        taxa <- data[1].taxa()
+        psi ~ dnUniformTopologyBranchLength(taxa, branchLengthDistribution=dnExponential(10))
+        Q <- fnJC(n_states)
+        for (i in 1:n_words) {
+            word[i] ~ dnPhyloCTMC(tree=psi, Q=Q, type="NaturalNumbers")
+            word[i].clamp( data[i] )
+        }
+        """)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        // (the script's number of states reaches the tables one at a time, as they are read: here it is put on
+        // the second only, so that the first, which the tree takes its taxa from, has to be given it too)
+        read[0].stateLabels = ""
+        read[1].numberOfCountStates = 10
+        XCTAssertEqual(read.map { $0.numberOfCountStates }, [4, 10])
+
+        let script = try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate()
+        for name in ["data_1", "data_2"] {
+            XCTAssertTrue(script.text.contains("\(name) <- readCharacterDataDelimited(\"\(directory.path)/\(name).tsv\", stateLabels=10, type=\"NaturalNumbers\", delimiter=\"\\t\", header=FALSE)"), script.text)
+        }
+        for (matrix, url) in script.dataFiles { try matrix.writeDataFile(dataFileURL: url) }
+        XCTAssertEqual(try String(contentsOf: directory.appendingPathComponent("data_1.tsv"), encoding: .utf8), "A\t0\t1\t3\nB\t0\t-\t3\nC\t2\t1\t3\nD\t2\t1\t-\n")
+
+        // RevBayes builds the model on the two tables
+        let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
+        let file = directory.appendingPathComponent("words.Rev")
+        try ("clear()\n" + script.text + "\nmymodel = model(\(script.anyVariable))\n").write(to: file, atomically: true, encoding: .utf8)
+        _ = bridge.takeOutput()
+        XCTAssertEqual(bridge.sourceFile(file.path), 0, (bridge.takeOutput() ?? "") + script.text)
+    }
+
+    /// Two tables of counts in a folder of their own, read as the words of a model.
+    func readWords(_ first: String, _ second: String) throws -> [DataMatrix] {
+        let words = directory.appendingPathComponent("words")
+        try FileManager.default.createDirectory(at: words, withIntermediateDirectories: true)
+        try first.write(to: words.appendingPathComponent("word_1.tsv"), atomically: true, encoding: .utf8)
+        try second.write(to: words.appendingPathComponent("word_2.tsv"), atomically: true, encoding: .utf8)
+        let read = try ReadData(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis).readMatrixDataTask(words)
+        XCTAssertEqual(read.map { $0.matrixName }, ["word_1", "word_2"])
+        return read
+    }
+
+    func testTaxaWrittenOutByNameAndAMonitorOfEachElementAreKept() throws {
+        model.alignedDataMatrices = try readWords("A\t0\t1\t3\nB\t0\t-\t3\nC\t2\t1\t3\nD\t2\t1\t-\n", "A\t7\t1\nB\t7\t5\nC\t6\t1\nD\t-\t1\n")
+        let imported = model.readRev("""
+        moves = VectorMoves()
+        monitors = VectorMonitors()
+        n_states <- 10
+        n_words <- 2
+        taxa <- v(taxon("A"), taxon("B"), taxon("C"), taxon("D"))
+        n_branches <- 2 * taxa.size() - 3
+        psi ~ dnUniformTopologyBranchLength(taxa, branchLengthDistribution=dnExponential(10))
+        moves.append( mvBranchLengthScale(psi, weight=n_branches) )
+        Q <- fnJC(n_states)
+        for (i in 1:n_words) {
+            data[i] = readCharacterDataDelimited("words/word_" + i + ".tsv", type="NaturalNumbers", stateLabels=n_states, header=FALSE)
+            word[i] ~ dnPhyloCTMC(tree=psi, Q=Q, type="NaturalNumbers")
+            word[i].clamp( data[i] )
+            monitors.append( mnJointConditionalAncestralState(tree=psi, ctmc=word[i], type="NaturalNumbers", filename="output/states_" + i + ".txt", printgen=5) )
+        }
+        mymodel = model(psi)
+        monitors.append( mnModel(filename="output/words.log", printgen=5) )
+        monitors.append( mnFile(psi, filename="output/words.trees", printgen=5) )
+        mymcmc = mcmc(mymodel, monitors, moves)
+        mymcmc.run(generations=20)
+        """)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        // the taxa are kept as they are written, and their number is known to the script
+        let model = try ModelRevGenerator(model: self.model, dataDirectory: directory).generate().text
+        XCTAssertTrue(model.contains("psi ~ dnUniformTopologyBranchLength(taxa=v(taxon(\"A\"), taxon(\"B\"), taxon(\"C\"), taxon(\"D\")), "), model)
+        XCTAssertEqual(try node("psi").preferredMoves?.map { $0.weight }, [5])
+        // the monitor of each word is one monitor of the variable
+        let settings = try XCTUnwrap(self.model.scriptAnalysis)
+        XCTAssertEqual(settings.customMonitors.map { $0.revName }, ["mnJointConditionalAncestralState"])
+        XCTAssertEqual(settings.customMonitors.first?.arguments, ["tree": "psi", "ctmc": "word", "type": "NaturalNumbers"])
+        XCTAssertEqual(settings.customMonitors.first?.every, 5)
+
+        // it is made for each element when the analysis is written, with a file for each
+        let sampler = MCMC(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)
+        analysis.tools.append(sampler)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: sampler, from: self.model, type: .purple)))
+        let analysisScript = try sampler.script(outputDirectory: directory)
+        for (matrix, url) in analysisScript.dataFiles { try matrix.writeDataFile(dataFileURL: url) }
+        let written = analysisScript.text
+        let lines = written.components(separatedBy: "\n")
+        let loop = try XCTUnwrap(lines.firstIndex(of: "for (monitor_index in 1:2) {"), written)
+        XCTAssertTrue(lines[loop + 1].hasPrefix("    monitors.append( mnJointConditionalAncestralState(tree=psi, type=\"NaturalNumbers\", ctmc=word[monitor_index], filename="), written)
+        XCTAssertTrue(lines[loop + 1].hasSuffix("samples_mnJointConditionalAncestralState_1_element_\" + monitor_index + \".txt\", printgen=5) )"), written)
+        XCTAssertEqual(lines[loop + 2], "}")
+        // (a variable that is not on a plate is given as it is)
+        XCTAssertTrue(MCMC.takesOneVariable(Parameter(name: "ctmc", type: "AbstractHomologousDiscreteCharacterData", dimension: 0, description: "")))
+        XCTAssertFalse(MCMC.takesOneVariable(Parameter(name: "x", type: "Real", dimension: 1, description: "")))
+
+        // and RevBayes takes it
+        let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
+        let file = directory.appendingPathComponent("words.Rev")
+        try written.write(to: file, atomically: true, encoding: .utf8)
+        _ = bridge.takeOutput()
+        XCTAssertEqual(bridge.sourceFile(file.path), 0, (bridge.takeOutput() ?? "") + written)
+        for element in 1...2 {
+            let recorded = try String(contentsOf: directory.appendingPathComponent("samples_mnJointConditionalAncestralState_1_element_\(element).txt"), encoding: .utf8)
+            XCTAssertTrue(recorded.hasPrefix("Iteration\t") && recorded.contains("\tend_1\t"), String(recorded.prefix(100)))
+            XCTAssertEqual(recorded.components(separatedBy: "\n").filter { !$0.isEmpty }.count, 6, "the names, and the samples of generations 0 to 20")
+        }
+    }
+
+    func testTheMovesOfAnObservedVariableOnAPlateAreWrittenForEachElement() throws {
+        model.alignedDataMatrices = try readWords("A\t0\t1\t3\nB\t0\t1\t3\nC\t2\t1\t3\nD\t2\t1\t3\n", "A\t7\t1\t4\nB\t7\t5\t4\nC\t6\t1\t4\nD\t6\t1\t4\n")
+        let imported = model.readRev("""
+        moves = VectorMoves()
+        n_states <- 10
+        taxa <- v(taxon("A"), taxon("B"), taxon("C"), taxon("D"))
+        psi ~ dnUniformTopologyBranchLength(taxa, branchLengthDistribution=dnExponential(10))
+        Q <- fnJC(n_states)
+        for (i in 1:2) {
+            data[i] = readCharacterDataDelimited("words/word_" + i + ".tsv", type="NaturalNumbers", stateLabels=n_states, header=FALSE)
+            word[i] ~ dnPhyloCTMCDASiteIID(tree=psi, Q=Q, type="NaturalNumbers", nSites=3)
+            word[i].clamp( data[i] )
+            moves.append( mvCharacterHistory(ctmc=word[i], qmap_site=Q, graph="node", proposal="rejection", weight=2) )
+        }
+        """)
+        XCTAssertTrue(imported.problems.isEmpty, imported.notesText)
+        // the tips are observed; the histories along the branches of each word are still sampled, by the move of the script
+        XCTAssertEqual(try node("word").preferredMoves?.map { $0.revName }, ["mvCharacterHistory"])
+        let lines = try ModelRevGenerator(model: model, dataDirectory: directory).generate().lines
+        let text = lines.joined(separator: "\n")
+        let clamp = try XCTUnwrap(lines.firstIndex { $0.hasPrefix("    word[i].clamp(") }, text)
+        let move = try XCTUnwrap(lines.firstIndex { $0.hasPrefix("    moves.append( mvCharacterHistory(word[i], weight=2.0, ") }, text)
+        let end = try XCTUnwrap(lines[clamp...].firstIndex(of: "}"), text)
+        XCTAssertTrue(lines[move].contains("qmap_site=Q") && lines[move].contains("graph=\"node\""), text)
+        XCTAssertTrue(clamp < move && move < end, "the move of each element is in the loop of the plate, after the element is observed\n" + text)
+        XCTAssertEqual(lines.filter { $0.contains("mvCharacterHistory") }.count, 1, text)
+        // without the moves of the model, as the MCMC Tool asks for it with moves of its own, the move is still there
+        let generator = ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false)
+        generator.includePreferredMoves = true
+        let own = try generator.generate().lines
+        XCTAssertEqual(own.filter { $0.hasPrefix("    moves.append( mvCharacterHistory(word[i], ") }.count, 1, own.joined(separator: "\n"))
     }
 
     func testOneVectorIsFilledFromTwoLoopsByACounter() throws {
@@ -2278,6 +2481,51 @@ class RevImportTests: XCTestCase {
         XCTAssertTrue(recorded.hasPrefix("Iteration") && recorded.contains("size[1]\tsize[2]\tsize[3]"), String(recorded.prefix(200)))
     }
 
+    func testWhatAScriptLeavesOutOfItsParametersAndItsThreadsAreKeptForTheMCMCTool() throws {
+        let imported = model.readRev("""
+        setOption("numThreads", 2)
+        moves = VectorMoves()
+        monitors = VectorMonitors()
+        rate ~ dnExponential(10)
+        moves.append( mvScale(rate, weight=1) )
+        for (i in 1:3) {
+            size[i] ~ dnExponential(rate)
+            moves.append( mvScale(size[i], weight=1) )
+        }
+        mymodel = model(rate)
+        monitors.append( mnModel(filename="output/run.log", printgen=5, exclude=["size"]) )
+        mymcmc = mcmc(mymodel, monitors, moves)
+        mymcmc.run(generations=50)
+        """)
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        let settings = try XCTUnwrap(model.scriptAnalysis)
+        XCTAssertEqual(settings.parametersExclude, ["size"])
+        XCTAssertEqual(settings.threads, 2)
+        XCTAssertFalse(settings.isEmpty)
+        // kept with the document
+        let kept = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: try NSKeyedArchiver.archivedData(withRootObject: settings, requiringSecureCoding: false)) as? RevAnalysisSettings)
+        XCTAssertEqual(kept.parametersExclude, ["size"])
+        XCTAssertEqual(kept.threads, 2)
+
+        let sampler = MCMC(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)
+        analysis.tools.append(sampler)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: sampler, from: model, type: .purple)))
+        let written = try sampler.script(outputDirectory: directory).text
+        XCTAssertEqual(sampler.parametersExclude, ["size"])
+        XCTAssertEqual(sampler.threads, min(2, MCMC.mostThreads))
+        XCTAssertTrue(written.contains("samples.log\", printgen=5, exclude=[\"size\"]) )"), written)
+        XCTAssertEqual(written.contains("setOption(\"numThreads\", 2, save=FALSE)"), MCMC.coreHasThreads && MCMC.mostThreads > 1, written)
+        // and RevBayes takes it
+        let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
+        let file = directory.appendingPathComponent("leftout.Rev")
+        try written.write(to: file, atomically: true, encoding: .utf8)
+        _ = bridge.takeOutput()
+        XCTAssertEqual(bridge.sourceFile(file.path), 0, (bridge.takeOutput() ?? "") + written)
+        let names = (try String(contentsOf: directory.appendingPathComponent("samples.log"), encoding: .utf8).components(separatedBy: "\n").first ?? "").components(separatedBy: "\t")
+        XCTAssertTrue(names.contains("rate"), "\(names)")
+        XCTAssertFalse(names.contains { $0.hasPrefix("size") }, "\(names)")
+    }
+
     func testAPowerPosteriorAnalysisOfAScriptIsKeptForTheMCMCTool() throws {
         let script = """
         moves = VectorMoves()
@@ -2585,5 +2833,656 @@ class RevImportTests: XCTestCase {
         XCTAssertEqual(second.nodes.count, model.nodes.count)
         XCTAssertEqual(second.plates.count, model.plates.count)
         XCTAssertEqual(second.edges.count, model.edges.count)
+    }
+
+    // MARK: - The tutorial with stochastic mappings under a substitution model
+
+    static let mappingTutorialName = "ctmc__mcmc_GTR_Gamma_Inv_Mappings"
+    static let mappingTutorialData = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("TutorialDocuments/data/primates_and_galeopterus_cytb.nex")
+    static let mappingTutorialScript = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("TutorialDocuments/runs/\(mappingTutorialName).Rev")
+    static let mappingTutorialDocument = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("TutorialDocuments/runs/\(mappingTutorialName).revgui")
+
+    /// The tutorial document on stochastic mappings is what the alignment and the script make:
+    /// the GTR model with gamma-distributed rates and a proportion of invariable sites, the
+    /// chain of the script, and a Stochastic Mapping Tool that is given a mapping of the
+    /// alignment every 500 generations, with a tool that summarizes the mappings. A short chain
+    /// runs on the document, and each mapping gives the data at the tips of its tree. The
+    /// document is written again when asked to, by a file called "make-mapping-tutorial" in the
+    /// folder of temporary files. (The test needs a RevBayes that has mnCTMCStochasticMap.)
+    func testTheStochasticMappingTutorial() throws {
+        try XCTSkipUnless(Tutorials.coreHas("mnCTMCStochasticMap"), "The RevBayes this was built with has no mnCTMCStochasticMap.")
+        let frame = NSRect(x: 0, y: 0, width: 50, height: 50)
+        let analysis = Analysis(name: RevImportTests.mappingTutorialName)
+        RevImportTests.keptEurope4.append(analysis)
+        let data = ReadData(frameOnCanvas: frame, analysis: analysis)
+        data.alignedDataMatrices = try data.readMatrixDataTask(RevImportTests.mappingTutorialData)
+        let model = Model(frameOnCanvas: frame, analysis: analysis)
+        let mcmc = MCMC(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [data, model]
+        try model.connectAlignedData(from: data)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: data, type: .alignedData)))
+        let notes = model.readRev(try String(contentsOf: RevImportTests.mappingTutorialScript, encoding: .utf8))
+        XCTAssertTrue(notes.notes.isEmpty, notes.notesText)
+        analysis.tools.append(mcmc)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: mcmc, from: model, type: .purple)))
+
+        let matrix = try XCTUnwrap(data.alignedDataMatrices.first)
+        XCTAssertEqual(data.alignedDataMatrices.count, 1)
+        XCTAssertEqual(matrix.getTaxaNames().count, 23)
+        XCTAssertEqual(DataFilter.rows(of: matrix).siteCount, 1102)
+        XCTAssertTrue(model.isResolved)
+        XCTAssertTrue(model.unusedAlignments.isEmpty)
+        XCTAssertEqual(mcmc.generations, 20000, "from the script")
+        XCTAssertTrue(mcmc.modelHasFixedHistories)
+        XCTAssertFalse(mcmc.modelHasHistories, "the alignment is not sampled")
+        XCTAssertEqual(model.scriptAnalysis?.mappingsEvery, 500, "from the mnCTMCStochasticMap of the script")
+        XCTAssertFalse(mcmc.customMonitors.contains { $0.revName == "mnCTMCStochasticMap" }, "the Stochastic Mapping Tool has the monitor written: it is not kept a second time")
+        // the tools of the script's summary (mapTree), and those of a complete analysis: with the
+        // mappings of the script, a Stochastic Mapping Tool and a tool that summarizes them
+        if let settings = model.scriptAnalysis { mcmc.addTreeSummaryTools(for: settings) }
+        mcmc.addSummaryAndDiagnosisTools()
+        let mappings = try XCTUnwrap(analysis.tools.compactMap { $0 as? HistorySet }.first, "a Stochastic Mapping Tool for the mappings of the alignment")
+        XCTAssertEqual(mappings.every, 500, "as often as the script records them")
+        let mappingSummary = try XCTUnwrap(analysis.tools.compactMap { $0 as? HistorySetSummary }.first, "a tool that summarizes the mappings")
+        XCTAssertTrue(mappingSummary.source === mappings)
+        XCTAssertTrue(analysis.tools.compactMap { $0 as? AlignmentSet }.isEmpty, "the alignment is fixed: there are no sampled alignments to collect")
+        XCTAssertEqual(analysis.tools.compactMap { $0 as? TreeSet }.count, 1)
+        XCTAssertFalse(analysis.tools.compactMap { $0 as? TreeSetSummary }.isEmpty, "the MAP tree of the script")
+        XCTAssertTrue(mcmc.listsMappingsMonitor)
+        for (tool, frame) in analysis.tidyToolFrames() { tool.frameOnCanvas = frame }
+        let check = AnalysisCheck(analysis: analysis)
+        XCTAssertTrue(check.canRun, check.report)
+
+        // what the MCMC Tool writes for RevBayes
+        let place = directory.appendingPathComponent("script-mappings")
+        try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+        let written = try mcmc.script(outputDirectory: place).text
+        for wanted in ["fnGTR(", "fnDiscretizeGamma(", "pInv=p_inv", "mnCTMCStochasticMap(ctmc=seq, ", "samples_history_1.hmap\", printgen=500)", "mnAlignment(x=seq, ", "samples_history_tree_1.htrees"] {
+            XCTAssertTrue(written.contains(wanted), "no \(wanted) in the script")
+        }
+        XCTAssertEqual(written.components(separatedBy: "dnPhyloCTMC(").count - 1, 1, "the alignment has one distribution")
+        XCTAssertFalse(written.contains("mnTKF91StochasticMap"))
+
+        // the document that comes with the program holds the same analysis
+        let file = RevImportTests.mappingTutorialDocument
+        if FileManager.default.fileExists(atPath: FileManager.default.temporaryDirectory.appendingPathComponent("make-mapping-tutorial").path) {
+            let document = Document()
+            document.dataSource = DataSource(analyses: [analysis])
+            try document.data(ofType: AnalysisArchivingTests.documentType).write(to: file)
+            print("MAPPING TUTORIAL WRITTEN: \(file.lastPathComponent), \(analysis.tools.count) tools: \(analysis.tools.map { $0.name })")
+        }
+        let reopened = Document()
+        try reopened.read(from: try Data(contentsOf: file), ofType: AnalysisArchivingTests.documentType)
+        let kept = try XCTUnwrap(reopened.dataSource?.analyses.first)
+        RevImportTests.keptEurope4.append(kept)
+        XCTAssertEqual(kept.tools.map { $0.name }, analysis.tools.map { $0.name })
+        XCTAssertEqual(kept.tools.map { $0.frameOnCanvas }, analysis.tools.map { $0.frameOnCanvas })
+        XCTAssertTrue(AnalysisCheck.resultsToClear(in: kept).isEmpty, "the document holds no results")
+        XCTAssertTrue(AnalysisCheck(analysis: kept).canRun, AnalysisCheck(analysis: kept).report)
+        let sampler = try XCTUnwrap(kept.tools.compactMap { $0 as? MCMC }.first)
+        XCTAssertEqual(sampler.generations, 20000)
+        let set = try XCTUnwrap(kept.tools.compactMap { $0 as? HistorySet }.first)
+        XCTAssertEqual(set.every, 500)
+        XCTAssertNotNil(kept.tools.compactMap { $0 as? HistorySetSummary }.first)
+        let keptPlace = directory.appendingPathComponent("kept-mappings")
+        try FileManager.default.createDirectory(at: keptPlace, withIntermediateDirectories: true)
+        XCTAssertEqual(try sampler.script(outputDirectory: keptPlace).text.replacingOccurrences(of: keptPlace.path, with: place.path), written,
+                       "the document writes the script the analysis made from the files writes")
+
+        // it is listed with the tutorials on substitution models, unless RevBayes has no such monitor
+        // (in the application the documents are in one folder with the lists of their titles and of what they need)
+        let folder = directory.appendingPathComponent("tutorials-listed")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: file, to: folder.appendingPathComponent(file.lastPathComponent))
+        for list in ["titles.tsv", "needs.tsv"] {
+            try FileManager.default.copyItem(at: file.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent(list), to: folder.appendingPathComponent(list))
+        }
+        let listed = Tutorials.tutorials(in: folder, has: { _ in true }).first { $0.file.lastPathComponent == file.lastPathComponent }
+        XCTAssertEqual(listed?.topic, "ctmc")
+        XCTAssertEqual(listed?.title, "GTR + Gamma + Invariant Sites, with Stochastic Mappings")
+        XCTAssertFalse(Tutorials.tutorials(in: folder, has: { $0 != "mnCTMCStochasticMap" }).contains { $0.file.lastPathComponent == file.lastPathComponent })
+
+        // a short chain on the document's analysis: mappings at generations 0, 500 and 1000
+        sampler.generations = 1000
+        sampler.burnin = 0
+        let finished = expectation(description: "the analysis finishes")
+        var outcome: AnalysisRunner.Outcome?
+        let runner = AnalysisRunner(analysis: kept)
+        let started = Date()
+        runner.start { result in
+            outcome = result
+            finished.fulfill()
+        }
+        wait(for: [finished], timeout: 900)
+        XCTAssertEqual(outcome, .finished, sampler.log)
+        XCTAssertFalse(kept.tools.compactMap { $0 as? TreeSet }.allSatisfy { $0.trees.isEmpty }, "the chain's trees arrive at a Tree Set")
+        XCTAssertEqual(set.histories.map { $0.name }, ["seq"])
+        XCTAssertEqual(set.histories.first?.states, ["A", "C", "G", "T"], "each nucleotide has its own color")
+        XCTAssertEqual(set.sampleCount, 3, String(sampler.log.suffix(600)))
+        let histories = try XCTUnwrap(set.histories.first)
+        let samples = histories.samples()
+        XCTAssertEqual(samples.map { $0.iteration }, [0, 500, 1000])
+        var compared = 0, substitutions = 0, sitesWithoutSubstitutions = 0
+        for sample in samples {
+            let tree = try XCTUnwrap(set.tree(of: histories, run: sample.run, iteration: sample.iteration), "the tree of the mapping")
+            let sequences = try XCTUnwrap(sample.sequences(in: tree), "the mapping fits its tree")
+            XCTAssertEqual(sample.insertions, 0)
+            XCTAssertEqual(sample.deletions, 0)
+            XCTAssertEqual(sample.startSequence.count, 1102, "a state for each site at the root")
+            XCTAssertEqual(sample.taxa.count, 23)
+            // at each tip the mapping gives the nucleotide of the data (a site with a gap, a
+            // missing nucleotide or an ambiguity code has one of the nucleotides it allows)
+            for (taxon, row) in zip(sample.taxa, sample.rows) {
+                let node = try XCTUnwrap(tree.order.first { tree.tips[$0] == [taxon] && !tree.parents.values.contains($0) }, taxon)
+                let mapped = try XCTUnwrap(sequences[node]?.map { $0.state }, taxon)
+                XCTAssertEqual(mapped.count, row.count)
+                for (state, datum) in zip(mapped, row) where ["A", "C", "G", "T"].contains(datum) {
+                    if state != datum { XCTFail("generation \(sample.iteration), \(taxon): \(state) for \(datum)"); break }
+                    compared += 1
+                }
+            }
+            substitutions += sample.substitutions
+            let changed = Set(sample.events.filter { $0.kind == .substitution }.compactMap { $0.column })
+            sitesWithoutSubstitutions += 1102 - changed.count
+        }
+        XCTAssertGreaterThan(compared, 3 * 23 * 1000, "nearly every nucleotide of the data is known")
+        XCTAssertGreaterThan(substitutions, 3 * 500)
+        XCTAssertGreaterThan(sitesWithoutSubstitutions, 3 * 300, "many sites are constant")
+        print("MAPPING TUTORIAL: \(substitutions) substitutions in 3 mappings, \(sitesWithoutSubstitutions) sites without one, \(compared) nucleotides compared, the chain took \(String(format: "%.1f", Date().timeIntervalSince(started))) s")
+        // the summary of the mappings
+        let ofAll = MappingSummarizer(histories: set.histories, burninFraction: 0).summary(scope: .alignment(0))
+        XCTAssertEqual(ofAll.mappings, 3)
+        XCTAssertEqual(ofAll.fixedSites, 1102)
+        XCTAssertEqual(ofAll.statistics.first { $0.name == MappingSummary.substitutions }?.mean ?? -1, Double(substitutions) / 3, accuracy: 1e-9)
+    }
+
+    // MARK: - The tutorials on the words of Europe4 (TKF91)
+
+    /// The folder of the project, from the place of this file.
+    static let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    /// The words (a table of counts for each, in the folder "words": all 326; and in the folder
+    /// "words10": the first 10) and the starting tree.
+    static let europe4Data = repository.appendingPathComponent("TutorialDocuments/data/europe4")
+    /// The words of the tutorials. For now they are the first 10, because the analysis of all 326
+    /// takes very long; for all of them the folder is "words" and the number 326, as in the scripts.
+    static let europe4WordsFolder = "words10"
+    static let europe4Words = 10
+    /// The substitution models there is a tutorial for.
+    static let europe4Models = ["F81", "GTR"]
+    static func europe4Script(_ substitution: String) -> URL {
+        return repository.appendingPathComponent("TutorialDocuments/runs/tkf91__europe4_\(substitution).Rev")
+    }
+    static func europe4Document(_ substitution: String) -> URL {
+        return repository.appendingPathComponent("TutorialDocuments/runs/tkf91__europe4_\(substitution).revgui")
+    }
+    /// (The tools of an analysis are not written to be thrown away while others still stand.)
+    static var keptEurope4: [Analysis] = []
+
+    /// The analysis of a tutorial: a Read Data tool with the words, a Read Tree tool with
+    /// the starting tree, the model of the script, and an MCMC Tool with what the script says
+    /// of the chain.
+    func europe4Analysis(_ substitution: String) throws -> (analysis: Analysis, data: ReadData, model: Model, mcmc: MCMC) {
+        let frame = NSRect(x: 0, y: 0, width: 50, height: 50)
+        let analysis = Analysis(name: "tkf91__europe4_" + substitution)
+        RevImportTests.keptEurope4.append(analysis)
+        let data = ReadData(frameOnCanvas: frame, analysis: analysis)
+        data.alignedDataMatrices = try data.readMatrixDataTask(RevImportTests.europe4Data.appendingPathComponent(RevImportTests.europe4WordsFolder))
+        let tree = ReadTree(frameOnCanvas: frame, analysis: analysis)
+        try tree.read(RevImportTests.europe4Data.appendingPathComponent("tree.nwk"))
+        let model = Model(frameOnCanvas: frame, analysis: analysis)
+        let mcmc = MCMC(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [data, tree, model]
+        try model.connectAlignedData(from: data)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: data, type: .alignedData)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: tree, type: .treedata)))
+        let notes = model.readRev(try String(contentsOf: RevImportTests.europe4Script(substitution), encoding: .utf8))
+        XCTAssertTrue(notes.notes.isEmpty, notes.notesText)
+        analysis.tools.append(mcmc)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: mcmc, from: model, type: .purple)))
+        return (analysis, data, model, mcmc)
+    }
+
+    /// A small analysis under the TKF91 model: the first words of Europe4 with the script of the
+    /// tutorial, on a plate as there, or the first word alone as one variable.
+    func smallTKF91Analysis(words: Int, onPlate: Bool) throws -> (analysis: Analysis, model: Model, mcmc: MCMC) {
+        let folder = directory.appendingPathComponent("tkf91-\(words)-\(onPlate)")
+        let wordsFolder = RevImportTests.europe4WordsFolder
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent(wordsFolder), withIntermediateDirectories: true)
+        for word in 1...words {
+            try FileManager.default.copyItem(at: RevImportTests.europe4Data.appendingPathComponent("\(wordsFolder)/word_\(word).tsv"),
+                                             to: folder.appendingPathComponent("\(wordsFolder)/word_\(word).tsv"))
+        }
+        var script = try String(contentsOf: RevImportTests.europe4Script("F81"), encoding: .utf8)
+        script = script.replacingOccurrences(of: "n_words  <- \(RevImportTests.europe4Words)", with: "n_words  <- \(words)")
+        XCTAssertTrue(script.contains("n_words  <- \(words)"))
+        if !onPlate {
+            let start = try XCTUnwrap(script.range(of: "for (i in 1:n_words) {")), end = try XCTUnwrap(script.range(of: "\n}\n", range: start.upperBound..<script.endIndex))
+            script.replaceSubrange(start.lowerBound..<end.upperBound, with: """
+            data = readCharacterDataDelimited("\(wordsFolder)/word_1.tsv", type="NaturalNumbers", stateLabels=n_states, header=FALSE)
+            word ~ dnPhyloTKF91(tree=psi, Q=Q, insertionRate=insertion_rate, deletionRate=deletion_rate, siteRates=site_rates, type="NaturalNumbers")
+            word.clamp( data )
+            moves.append( mvTKF91Alignment(word, tune=FALSE, weight=5) )
+
+            """)
+        }
+        let frame = NSRect(x: 0, y: 0, width: 50, height: 50)
+        let analysis = Analysis(name: "tkf91 small")
+        RevImportTests.keptEurope4.append(analysis)
+        let data = ReadData(frameOnCanvas: frame, analysis: analysis)
+        data.alignedDataMatrices = try data.readMatrixDataTask(folder.appendingPathComponent(wordsFolder))
+        let tree = ReadTree(frameOnCanvas: frame, analysis: analysis)
+        try tree.read(RevImportTests.europe4Data.appendingPathComponent("tree.nwk"))
+        let model = Model(frameOnCanvas: frame, analysis: analysis)
+        let mcmc = MCMC(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [data, tree, model]
+        try model.connectAlignedData(from: data)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: data, type: .alignedData)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: tree, type: .treedata)))
+        let notes = model.readRev(script)
+        XCTAssertTrue(notes.notes.isEmpty, notes.notesText)
+        analysis.tools.append(mcmc)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: mcmc, from: model, type: .purple)))
+        return (analysis, model, mcmc)
+    }
+
+    /// The MCMC Tool gives the histories it samples to a History Set tool: for a model with an
+    /// alignment under dnPhyloTKF91 it records a history of each alignment, the alignment and
+    /// the tree, every so many generations, when such a tool is joined to it. Each history that
+    /// arrives gives, at the tips of its tree, the alignment of its sample. (The test needs a
+    /// RevBayes that has dnPhyloTKF91.)
+    func testTheHistoriesOfARunArriveAtAHistorySet() throws {
+        try XCTSkipUnless(Tutorials.coreHas("dnPhyloTKF91"), "The RevBayes this was built with has no dnPhyloTKF91.")
+        for onPlate in [true, false] {
+            let (analysis, model, mcmc) = try smallTKF91Analysis(words: onPlate ? 3 : 1, onPlate: onPlate)
+            XCTAssertTrue(model.isResolved, "on a plate: \(onPlate)")
+            XCTAssertEqual(mcmc.outlets.map { $0.type }, [.treedata, .parameterSamples, .histories, .sampledAlignments])
+            let place = directory.appendingPathComponent("histories-script-\(onPlate)")
+            try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+            XCTAssertNil(mcmc.historiesEvery)
+            XCTAssertNil(mcmc.alignmentsEvery)
+            XCTAssertFalse(try mcmc.script(outputDirectory: place).text.contains("mnAlignment"), "no alignments are recorded unless an Alignment Set is joined")
+            // (the mnAlignment of the script of the words on a plate is not kept as a further monitor: the Alignment Set Tool has it written)
+            XCTAssertFalse(mcmc.customMonitors.contains { $0.revName == "mnAlignment" })
+            XCTAssertFalse(try mcmc.script(outputDirectory: place).text.contains("mnTKF91StochasticMap"), "no histories are recorded unless a History Set is joined")
+
+            // the tools that collect the samples: a History Set among them, joined to the outlet for the histories
+            let added = mcmc.addSummaryAndDiagnosisTools()
+            let set = try XCTUnwrap(added.compactMap { $0 as? HistorySet }.first, "a History Set is added for a model with histories")
+            XCTAssertTrue(analysis.arrows.contains { $0.from === mcmc && $0.to === set && $0.type == .histories })
+            XCTAssertFalse(analysis.tools.filter { $0 !== set }.contains { $0.frameOnCanvas.intersects(set.frameOnCanvas) }, "it is clear of the other tools")
+            // the tool that summarizes the mappings, after the History Set
+            let mappingSummary = try XCTUnwrap(added.compactMap { $0 as? HistorySetSummary }.first, "and a tool that summarizes its mappings")
+            XCTAssertTrue(analysis.arrows.contains { $0.from === set && $0.to === mappingSummary && $0.type == .historySummary })
+            XCTAssertTrue(mappingSummary.source === set)
+            XCTAssertFalse(analysis.tools.filter { $0 !== mappingSummary }.contains { $0.frameOnCanvas.intersects(mappingSummary.frameOnCanvas) }, "it is clear of the other tools")
+            // an Alignment Set too, joined to the outlet for the sampled alignments
+            let alignmentSet = try XCTUnwrap(added.compactMap { $0 as? AlignmentSet }.first, "an Alignment Set is added for a model whose alignment is sampled")
+            XCTAssertTrue(analysis.arrows.contains { $0.from === mcmc && $0.to === alignmentSet && $0.type == .sampledAlignments })
+            XCTAssertFalse(analysis.tools.filter { $0 !== alignmentSet }.contains { $0.frameOnCanvas.intersects(alignmentSet.frameOnCanvas) }, "it is clear of the other tools")
+            XCTAssertTrue(mcmc.addSummaryAndDiagnosisTools().isEmpty, "and not a second time")
+            // (the script of the words on a plate has the monitors, every 10 generations; that of the one word has none)
+            XCTAssertEqual(mcmc.historiesEvery, onPlate ? 10 : 100)
+            XCTAssertEqual(mcmc.alignmentsEvery, onPlate ? 10 : 100)
+            set.every = 10
+            // (an alignment every 5 generations: the two tools do not have to record as often as each other)
+            alignmentSet.every = 5
+            mcmc.generations = 30
+            mcmc.burnin = 0
+            mcmc.runs = onPlate ? 2 : 1
+            let check = AnalysisCheck(analysis: analysis)
+            XCTAssertTrue(check.canRun, check.report)
+            XCTAssertFalse(check.report.contains("Stochastic Mapping"), check.report)
+            XCTAssertFalse(check.report.contains("Alignment Set"), check.report)
+            // the monitor has a row of its own in the Monitors tab of the MCMC Tool, the last: it is
+            // recorded as often as the Stochastic Mapping Tool asks
+            let settingsWindow = MCMCWindowController(tool: mcmc)
+            let monitorRows = settingsWindow.numberOfRows(in: NSTableView())
+            XCTAssertEqual(monitorRows, mcmc.monitors.count + mcmc.customMonitors.count + 2)
+            XCTAssertTrue(settingsWindow.isMappingsRow(monitorRows - 1))
+            XCTAssertFalse(settingsWindow.isMappingsRow(monitorRows - 2))
+            // (and the row before it is that of the sampled alignments)
+            XCTAssertTrue(settingsWindow.isAlignmentsRow(monitorRows - 2))
+            XCTAssertFalse(settingsWindow.isAlignmentsRow(monitorRows - 1))
+            XCTAssertTrue(MCMCWindowController.alignmentsMonitorText.contains("mnAlignment"))
+            XCTAssertTrue(MCMCWindowController.mappingsMonitorText.contains("mnTKF91StochasticMap"))
+            let script = try mcmc.script(outputDirectory: place)
+            let stem = place.appendingPathComponent("samples_history").path
+            if onPlate {
+                XCTAssertTrue(script.text.contains("""
+                for (monitor_index in 1:3) {
+                    monitors.append( mnTKF91StochasticMap(x=word[monitor_index], filename="\(stem)_1_" + monitor_index + ".hmap", printgen=10) )
+                    monitors.append( mnAlignment(x=word[monitor_index], filename="\(stem)_1_" + monitor_index + ".haln", printgen=10) )
+                }
+                """), script.text)
+                XCTAssertEqual(script.histories.map { $0.name }, ["word[1]", "word[2]", "word[3]"])
+                XCTAssertEqual(script.histories.map { $0.label }, ["word_1", "word_2", "word_3"])
+                XCTAssertEqual(script.histories.map { $0.stem }, ["samples_history_1_1", "samples_history_1_2", "samples_history_1_3"])
+            } else {
+                XCTAssertTrue(script.text.contains("monitors.append( mnTKF91StochasticMap(x=word, filename=\"\(stem)_1.hmap\", printgen=10) )"), script.text)
+                XCTAssertTrue(script.text.contains("monitors.append( mnAlignment(x=word, filename=\"\(stem)_1.haln\", printgen=10) )"))
+                // (with the 84 states of the model: too many for each to have its own color in the window of the tool)
+                XCTAssertEqual(script.histories, [HistoryRecord(name: "word", label: "word_1", tree: "psi", stem: "samples_history_1", states: (0..<84).map { String($0) })])
+            }
+            XCTAssertTrue(script.text.contains("monitors.append( mnFile(filename=\"\(stem)_tree_1.htrees\", printgen=10, psi) )"), "the tree of each sample is written once")
+            // the alignments for the Alignment Set, in files of their own
+            let alignmentStem = place.appendingPathComponent("samples_alignment").path
+            if onPlate {
+                XCTAssertTrue(script.text.contains("""
+                for (monitor_index in 1:3) {
+                    monitors.append( mnAlignment(x=word[monitor_index], filename="\(alignmentStem)_1_" + monitor_index + ".saln", printgen=5) )
+                }
+                """), script.text)
+                XCTAssertEqual(script.alignments.map { $0.name }, ["word[1]", "word[2]", "word[3]"])
+                XCTAssertEqual(script.alignments.map { $0.stem }, ["samples_alignment_1_1", "samples_alignment_1_2", "samples_alignment_1_3"])
+            } else {
+                XCTAssertTrue(script.text.contains("monitors.append( mnAlignment(x=word, filename=\"\(alignmentStem)_1.saln\", printgen=5) )"), script.text)
+                XCTAssertEqual(script.alignments, [HistoryRecord(name: "word", label: "word_1", tree: "", stem: "samples_alignment_1")])
+            }
+            XCTAssertEqual(script.historyTrees.map { $0.name }, ["psi"])
+
+            // the run
+            let finished = expectation(description: "the analysis finishes")
+            var outcome: AnalysisRunner.Outcome?
+            let runner = AnalysisRunner(analysis: analysis)
+            runner.start { result in
+                outcome = result
+                finished.fulfill()
+            }
+            wait(for: [finished], timeout: 600)
+            XCTAssertEqual(outcome, .finished, mcmc.log)
+            let runs = onPlate ? 2 : 1, words = onPlate ? 3 : 1
+            XCTAssertEqual(set.histories.count, words)
+            XCTAssertEqual(set.histories.map { $0.name }, onPlate ? ["word[1]", "word[2]", "word[3]"] : ["word"])
+            XCTAssertEqual(set.histories.first?.listedName, onPlate ? "word_1 (word[1])" : "word_1 (word)")
+            XCTAssertEqual(set.trees.map { $0.name }, ["psi"])
+            XCTAssertEqual(set.trees.first?.runs.count, runs)
+            // (generations 0, 10, 20 and 30 of each run)
+            XCTAssertEqual(set.sampleCount, 4 * runs, mcmc.log)
+            XCTAssertTrue(mcmc.log.contains("\(4 * runs) stochastic mappings were sampled for \(onPlate ? "each of 3 alignments" : "the alignment")."), String(mcmc.log.suffix(600)))
+            // the summary of the mappings: its means are the means of the numbers of events of the mappings
+            // (with the 10 percent of burn-in of the Stochastic Mapping Tool: none of 4 samples of a run)
+            let summarizer = MappingSummarizer(histories: set.histories, burninFraction: set.burninFraction)
+            var sums = (0.0, 0.0, 0.0)
+            for (index, histories) in set.histories.enumerated() {
+                let summary = summarizer.summary(scope: .alignment(index))
+                let means = try XCTUnwrap(set.means(of: histories))
+                XCTAssertEqual(summary.mappings, means.samples)
+                XCTAssertEqual(summary.mappings, 4 * runs)
+                XCTAssertEqual(summary.statistics.first { $0.name == MappingSummary.insertions }?.mean ?? -1, means.insertions, accuracy: 1e-9)
+                XCTAssertEqual(summary.statistics.first { $0.name == MappingSummary.deletions }?.mean ?? -1, means.deletions, accuracy: 1e-9)
+                XCTAssertEqual(summary.statistics.first { $0.name == MappingSummary.substitutions }?.mean ?? -1, means.substitutions, accuracy: 1e-9)
+                XCTAssertEqual(summary.changes.reduce(0) { $0 + $1.mean }, means.insertions + means.deletions + means.substitutions, accuracy: 1e-9, "every event is one change")
+                sums = (sums.0 + means.insertions, sums.1 + means.deletions, sums.2 + means.substitutions)
+                // (one site of the alignment, if the chain did not change the alignment in these few generations)
+                if let sites = summary.fixedSites {
+                    let ofSites = (1...sites).map { summarizer.summary(scope: .alignment(index), site: $0) }
+                    XCTAssertEqual(ofSites.compactMap { $0.site }, Array(1...sites))
+                    XCTAssertEqual(ofSites.reduce(0) { $0 + ($1.statistics.first { $0.name == MappingSummary.substitutions }?.mean ?? 0) }, means.substitutions, accuracy: 1e-9,
+                                   "every substitution is at a site")
+                    for ofSite in ofSites { XCTAssertEqual(ofSite.beginnings.reduce(0) { $0 + $1.share }, 1, accuracy: 1e-9) }
+                }
+            }
+            let ofAll = summarizer.summary(scope: .all)
+            XCTAssertEqual(ofAll.alignments, words)
+            XCTAssertEqual(ofAll.mappings, 4 * runs)
+            XCTAssertEqual(ofAll.statistics.first { $0.name == MappingSummary.insertions }?.mean ?? -1, sums.0, accuracy: 1e-9)
+            XCTAssertEqual(ofAll.statistics.first { $0.name == MappingSummary.deletions }?.mean ?? -1, sums.1, accuracy: 1e-9)
+            XCTAssertEqual(ofAll.statistics.first { $0.name == MappingSummary.substitutions }?.mean ?? -1, sums.2, accuracy: 1e-9)
+            if !onPlate {
+                print("MAPPING SUMMARY: fixed sites \(String(describing: summarizer.summary(scope: .alignment(0)).fixedSites)); "
+                      + ofAll.statistics.map { "\($0.name) mean \(MappingSummary.text($0.mean)) sd \(MappingSummary.text($0.sd)) \(MappingSummary.text($0.lower)) to \(MappingSummary.text($0.upper))" }.joined(separator: "; ")
+                      + "; changes " + ofAll.changes.prefix(6).map { "\($0.change) \(MappingSummary.text($0.mean))" }.joined(separator: ", "))
+            }
+            // the Alignment Set: the alignment of each word at generations 0, 5, ..., 30 of each run
+            XCTAssertEqual(alignmentSet.alignments.map { $0.name }, set.histories.map { $0.name })
+            XCTAssertEqual(alignmentSet.alignments.first?.listedName, onPlate ? "word_1 (word[1])" : "word_1 (word)")
+            XCTAssertEqual(alignmentSet.sampleCount, 7 * runs, mcmc.log)
+            XCTAssertEqual(alignmentSet.holds, "\(7 * runs) sampled alignments of \(onPlate ? "each of 3 variables" : "1 variable")")
+            XCTAssertTrue(mcmc.log.contains("\(7 * runs) alignments were sampled for \(onPlate ? "each of 3 alignment variables" : "the alignment variable")."), String(mcmc.log.suffix(600)))
+            var alignmentsCompared = 0
+            for (sampled, histories) in zip(alignmentSet.alignments, set.histories) {
+                XCTAssertEqual(sampled.runs.count, runs)
+                let samples = sampled.samples()
+                XCTAssertEqual(samples.map { $0.iteration }, Array(repeating: [0, 5, 10, 15, 20, 25, 30], count: runs).flatMap { $0 })
+                XCTAssertEqual(samples.map { $0.run }, (1...runs).flatMap { Array(repeating: $0, count: 7) })
+                // (the alignment of a generation is the one the mapping of that generation was drawn for)
+                for mapped in histories.samples() {
+                    let same = try XCTUnwrap(samples.first { $0.run == mapped.run && $0.iteration == mapped.iteration })
+                    XCTAssertEqual(same.taxa, mapped.taxa)
+                    XCTAssertEqual(same.rows, mapped.rows, "\(sampled.name), run \(mapped.run), generation \(mapped.iteration)")
+                    alignmentsCompared += 1
+                }
+                for sample in samples {
+                    XCTAssertFalse(sample.taxa.isEmpty)
+                    XCTAssertEqual(Set(sample.rows.map { $0.count }), [sample.siteCount], "every row has a cell for each site")
+                }
+            }
+            XCTAssertEqual(alignmentsCompared, 4 * runs * words)
+            let alignmentWindow = AlignmentSetWindowController(tool: alignmentSet)
+            XCTAssertEqual(alignmentWindow.alignmentNames, onPlate ? ["word_1 (word[1])", "word_2 (word[2])", "word_3 (word[3])"] : ["word_1 (word)"])
+            XCTAssertEqual(alignmentWindow.samples.count, 7 * runs)
+            XCTAssertEqual(alignmentWindow.slider.integerValue, 7 * runs, "the last sample is shown")
+            XCTAssertTrue(alignmentWindow.sampleLabel.stringValue.hasPrefix("\(7 * runs) of \(7 * runs): generation 30"), alignmentWindow.sampleLabel.stringValue)
+            XCTAssertTrue(alignmentWindow.textView.string.contains(try XCTUnwrap(alignmentWindow.samples.last?.taxa.first)), alignmentWindow.textView.string)
+            alignmentWindow.show(sample: 1)
+            XCTAssertTrue(alignmentWindow.sampleLabel.stringValue.contains("generation 0"), alignmentWindow.sampleLabel.stringValue)
+            XCTAssertTrue(alignmentWindow.sampleLabel.stringValue.hasSuffix("(burn-in)") == (HistorySet.burninCount(of: 7, fraction: alignmentSet.burninFraction) > 0))
+            if !onPlate { print("ALIGNMENT SET WINDOW TEXT:\n" + alignmentWindow.sizeLabel.stringValue + "\n" + alignmentWindow.textView.string) }
+            var tipsCompared = 0, events = 0, columnsOfTheirOwn = 0
+            for histories in set.histories {
+                XCTAssertEqual(histories.maps.count, runs)
+                XCTAssertEqual(histories.alignments.count, runs)
+                let samples = histories.samples()
+                XCTAssertEqual(samples.map { $0.iteration }, Array(repeating: [0, 10, 20, 30], count: runs).flatMap { $0 })
+                XCTAssertEqual(Set(samples.map { $0.run }), Set(1...runs))
+                for sample in samples {
+                    let tree = try XCTUnwrap(set.tree(of: histories, run: sample.run, iteration: sample.iteration), "the tree of the sample")
+                    let sequences = try XCTUnwrap(sample.sequences(in: tree), "the history fits its tree")
+                    XCTAssertEqual(sample.taxa.count, sample.rows.count)
+                    XCTAssertFalse(sample.rows.isEmpty, "the alignment of the sample")
+                    events += sample.insertions + sample.deletions + sample.substitutions
+                    // every column of the history is one link, and the columns are numbered from 1 without a gap
+                    let linksOfColumns = Dictionary(grouping: sample.events.filter { $0.column != nil && ($0.kind == .start || $0.kind == .insertion) }, by: { $0.column ?? 0 })
+                    XCTAssertTrue(linksOfColumns.values.allSatisfy { $0.count == 1 }, "\(histories.name), generation \(sample.iteration): a column with two links")
+                    if !linksOfColumns.isEmpty { XCTAssertEqual(Set(linksOfColumns.keys), Set((0..<sample.columnCount).map { $0 + 1 })) }
+                    // the alignment of the history has the residues of the alignment that was written, each in the column of its link
+                    let aligned = sample.withAlignmentOfHistory(on: tree)
+                    XCTAssertEqual(aligned.rows.map { $0.filter { $0 != "-" } }, sample.rows.map { $0.filter { $0 != "-" } })
+                    XCTAssertEqual(aligned.rows.map { $0.count }.max(), sample.columnCount, "\(histories.name), generation \(sample.iteration)")
+                    if !sample.alignmentHasTheColumnsOfTheHistory { columnsOfTheirOwn += sample.columnCount - (sample.rows.map { $0.count }.max() ?? 0) }
+                    // at each tip that has the word, the history gives the row of the alignment without its gaps
+                    for (taxon, row) in zip(sample.taxa, sample.rows) where !row.allSatisfy({ $0 == "?" }) {
+                        let node = try XCTUnwrap(tree.order.first { tree.tips[$0] == [taxon] && !tree.parents.values.contains($0) }, taxon)
+                        XCTAssertEqual(sequences[node]?.map { $0.state }, row.filter { $0 != "-" }, "\(histories.name), generation \(sample.iteration), \(taxon)")
+                        tipsCompared += 1
+                    }
+                }
+                XCTAssertNotNil(set.means(of: histories))
+            }
+            XCTAssertGreaterThan(tipsCompared, 4 * runs * words * 2)
+            XCTAssertGreaterThan(events, 0)
+            print("HISTORY SET: \(columnsOfTheirOwn) columns of links that stand in the place of a deleted link")
+
+            // the set is a result: it is saved with the document, shown, and emptied with the other results
+            XCTAssertTrue(AnalysisCheck.resultsToClear(in: analysis).contains { $0.tool === set && $0.holds == set.holds })
+            let kept = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: NSKeyedArchiver.archivedData(withRootObject: set)) as? HistorySet)
+            XCTAssertEqual(kept.histories, set.histories)
+            XCTAssertEqual(kept.trees, set.trees)
+            let window = HistorySetWindowController(tool: set)
+            XCTAssertEqual(window.alignmentNames, set.histories.map { $0.listedName }, "the menu lists the alignments")
+            XCTAssertEqual(window.alignmentNames.count, words)
+            // (the mapping is drawn on the tree of its sample: every site of the alignment has a residue with a state at a tip)
+            let lastSample = try XCTUnwrap(window.samples.last)
+            for site in 1...max(MappedTree.siteCount(of: lastSample), 1) {
+                window.choose(.site(site))
+                let mapped = try XCTUnwrap(window.treeView.mapped, "site \(site)")
+                XCTAssertFalse(mapped.states.isEmpty, "site \(site)")
+                for tip in mapped.branches where tip.isTip && tip.tipText != nil && tip.isInHistory {
+                    XCTAssertEqual(tip.endState ?? "-", tip.tipText, "site \(site), \(tip.name): the state the mapping ends with is the state of the alignment")
+                }
+            }
+            XCTAssertTrue(window.textView.string.contains("Alignment\n"), window.textView.string)
+            XCTAssertTrue(window.textView.string.contains("It starts at "), window.textView.string)
+            if !onPlate { print("HISTORY SET WINDOW TEXT:\n" + window.textView.string) }
+            AnalysisCheck.clearResults(in: analysis)
+            XCTAssertTrue(set.histories.isEmpty)
+            XCTAssertTrue(set.trees.isEmpty)
+            XCTAssertTrue(alignmentSet.alignments.isEmpty)
+
+        }
+    }
+
+    /// The tutorial documents on the words of Europe4 are what the words, the starting tree and
+    /// the scripts make: the words of nine languages under dnPhyloTKF91, a move and a monitor
+    /// of the alignment of each word, and the chain of the script. A short chain runs on each
+    /// document. The documents are written again when asked to, by a file called
+    /// "make-europe4-tutorials" in the folder of temporary files. (The test needs a RevBayes
+    /// that has dnPhyloTKF91.)
+    func testTheEurope4Tutorials() throws {
+        try XCTSkipUnless(Tutorials.coreHas("dnPhyloTKF91"), "The RevBayes this was built with has no dnPhyloTKF91.")
+        for substitution in RevImportTests.europe4Models {
+            let (analysis, data, model, mcmc) = try europe4Analysis(substitution)
+            XCTAssertEqual(data.alignedDataMatrices.count, RevImportTests.europe4Words, substitution)
+            XCTAssertEqual(data.alignedDataMatrices.map { $0.matrixName }.prefix(3), ["word_1", "word_2", "word_3"])
+            XCTAssertEqual(Set(data.alignedDataMatrices.flatMap { $0.taxonNames }),
+                           ["Latin", "Romanian", "Portuguese", "Spanish", "Catalan", "French", "Walloon", "Friulian", "Italian"])
+            XCTAssertEqual(data.alignedDataMatrices.map { $0.numberOfCountStates }.max(), 84)
+            XCTAssertEqual(model.dataMatrices.count, RevImportTests.europe4Words)
+            XCTAssertTrue(model.isResolved, substitution)
+            XCTAssertTrue(model.unusedAlignments.isEmpty, "\(model.unusedAlignments.count) words not used")
+            XCTAssertEqual(model.plates.count, 1, "a plate over the words")
+            XCTAssertEqual(mcmc.generations, 1000, "from the script")
+            XCTAssertEqual(mcmc.burnin, 100, "from the script")
+            XCTAssertEqual(mcmc.parametersExclude, substitution == "F81" ? ["pi"] : ["pi", "er"], "from the script")
+            XCTAssertEqual(mcmc.threads, 1)
+            XCTAssertFalse(mcmc.customMonitors.contains { $0.revName == "mnAlignment" }, "the Alignment Set Tool has the monitor written: it is not kept a second time")
+            mcmc.addSummaryAndDiagnosisTools()
+            // (a History Set among them: the histories of the words are recorded with the samples)
+            let histories = try XCTUnwrap(analysis.tools.compactMap { $0 as? HistorySet }.first, "a History Set for the histories of the words")
+            XCTAssertEqual(histories.every, 10, "from the mnTKF91StochasticMap of the script")
+            XCTAssertFalse(mcmc.customMonitors.contains { $0.revName == "mnTKF91StochasticMap" }, "the Stochastic Mapping Tool has the monitor written: it is not kept a second time")
+            // (as often as the script records the alignments: the chain of the tutorial is short)
+            let mappingSummary = try XCTUnwrap(analysis.tools.compactMap { $0 as? HistorySetSummary }.first, "a tool that summarizes the mappings")
+            XCTAssertTrue(mappingSummary.source === histories)
+            let alignmentSet = try XCTUnwrap(analysis.tools.compactMap { $0 as? AlignmentSet }.first, "an Alignment Set for the sampled alignments of the words")
+            XCTAssertEqual(alignmentSet.every, 10, "from the mnAlignment of the script")
+            if !model.plates.isEmpty { _ = model.applyTidyLayout(canvas: NSSize(width: 800, height: 800)) }
+            for (tool, frame) in analysis.tidyToolFrames() { tool.frameOnCanvas = frame }
+            let check = AnalysisCheck(analysis: analysis)
+            XCTAssertTrue(check.canRun, check.report)
+
+            // what the MCMC Tool writes for RevBayes
+            let place = directory.appendingPathComponent("script-" + substitution)
+            try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+            let written = try mcmc.script(outputDirectory: place).text
+            for wanted in ["dnPhyloTKF91(", "mvTKF91Alignment(", "mnAlignment(x=word[monitor_index]", "_\" + monitor_index + \".saln\", printgen=10)", "mnTKF91StochasticMap(x=word[monitor_index]", "_tree_1.htrees\", printgen=10, psi)", "mvNNI(", "mvSPR(", "mvUpDownScale(", "fnDiscretizeGamma(", "fn\(substitution)("] {
+                XCTAssertTrue(written.contains(wanted), "\(substitution): no \(wanted) in the script")
+            }
+            XCTAssertEqual(written.components(separatedBy: "stateLabels=84").count - 1, RevImportTests.europe4Words, "every word is read with the 84 states")
+            XCTAssertFalse(written.contains("numThreads"), "one thread unless the user asks for more")
+
+            // the document that comes with the program holds the same analysis
+            let file = RevImportTests.europe4Document(substitution)
+            if FileManager.default.fileExists(atPath: FileManager.default.temporaryDirectory.appendingPathComponent("make-europe4-tutorials").path) {
+                let document = Document()
+                document.dataSource = DataSource(analyses: [analysis])
+                try document.data(ofType: AnalysisArchivingTests.documentType).write(to: file)
+                print("EUROPE4 TUTORIAL WRITTEN: \(file.lastPathComponent), \(analysis.tools.count) tools")
+            }
+            let reopened = Document()
+            try reopened.read(from: try Data(contentsOf: file), ofType: AnalysisArchivingTests.documentType)
+            let kept = try XCTUnwrap(reopened.dataSource?.analyses.first)
+            RevImportTests.keptEurope4.append(kept)
+            XCTAssertEqual(kept.tools.map { $0.name }, analysis.tools.map { $0.name })
+            XCTAssertEqual(kept.tools.compactMap { $0 as? ReadData }.first?.alignedDataMatrices.count, RevImportTests.europe4Words)
+            XCTAssertEqual(kept.tools.compactMap { $0 as? Model }.first?.dataMatrices.count, RevImportTests.europe4Words)
+            XCTAssertTrue(AnalysisCheck.resultsToClear(in: kept).isEmpty, "the document holds no results")
+            XCTAssertTrue(AnalysisCheck(analysis: kept).canRun, AnalysisCheck(analysis: kept).report)
+            let sampler = try XCTUnwrap(kept.tools.compactMap { $0 as? MCMC }.first)
+            XCTAssertEqual(sampler.generations, 1000)
+            XCTAssertEqual(sampler.burnin, 100)
+            XCTAssertEqual(kept.tools.compactMap { $0 as? HistorySet }.first?.every, 10)
+            XCTAssertEqual(sampler.threads, 1)
+            XCTAssertEqual(sampler.parametersExclude, mcmc.parametersExclude)
+            let keptPlace = directory.appendingPathComponent("kept-" + substitution)
+            try FileManager.default.createDirectory(at: keptPlace, withIntermediateDirectories: true)
+            XCTAssertEqual(try sampler.script(outputDirectory: keptPlace).text.replacingOccurrences(of: keptPlace.path, with: place.path), written,
+                           "\(substitution): the document writes the script the analysis made from the files writes")
+
+            // a short chain on the document's analysis (with more threads, so that it takes less time)
+            // (the chain with the GTR model is much slower: its 3486 rates of exchange are moved too)
+            sampler.generations = substitution == "F81" ? 100 : 20
+            sampler.burnin = 0
+            sampler.threads = min(8, MCMC.mostThreads)
+            let finished = expectation(description: "the analysis finishes")
+            var outcome: AnalysisRunner.Outcome?
+            let runner = AnalysisRunner(analysis: kept)
+            // (the mappings are passed on while the chain runs: how many the tool held each time is noted)
+            sampler.deliversSamplesWhileRunning = true
+            MCMC.historyPeekInterval = 1
+            var heldWhileRunning: [Int] = []
+            let watched = kept.tools.compactMap { $0 as? HistorySet }.first
+            let observer = NotificationCenter.default.addObserver(forName: .historySetDidChange, object: watched, queue: nil) { _ in
+                if sampler.isRunning, let count = watched?.sampleCount, count > 0 { heldWhileRunning.append(count) }
+            }
+            var alignmentsWhileRunning: [Int] = []
+            let watchedAlignments = kept.tools.compactMap { $0 as? AlignmentSet }.first
+            let alignmentObserver = NotificationCenter.default.addObserver(forName: .alignmentSetDidChange, object: watchedAlignments, queue: nil) { _ in
+                if sampler.isRunning, let count = watchedAlignments?.sampleCount, count > 0 { alignmentsWhileRunning.append(count) }
+            }
+            defer { NotificationCenter.default.removeObserver(observer); NotificationCenter.default.removeObserver(alignmentObserver); MCMC.historyPeekInterval = 3 }
+            runner.start { result in
+                outcome = result
+                finished.fulfill()
+            }
+            let started = Date()
+            wait(for: [finished], timeout: 900)
+            XCTAssertEqual(outcome, .finished, sampler.log)
+            // (the 20 generations with GTR are 3 samples, too few to count on a look that finds one whole)
+            if substitution == "F81" {
+                XCTAssertFalse(heldWhileRunning.isEmpty, "the Stochastic Mapping Tool is given mappings while the chain runs")
+                XCTAssertLessThan(heldWhileRunning.first ?? Int.max, sampler.generations / 10 + 1)
+            }
+            XCTAssertEqual(heldWhileRunning, heldWhileRunning.sorted(), "and more each time")
+            if substitution == "F81" {
+                XCTAssertFalse(alignmentsWhileRunning.isEmpty, "the Alignment Set Tool is given alignments while the chain runs")
+            }
+            XCTAssertEqual(alignmentsWhileRunning, alignmentsWhileRunning.sorted())
+            print("ALIGNMENTS WHILE RUNNING \(substitution): \(alignmentsWhileRunning)")
+            print("MAPPINGS WHILE RUNNING \(substitution): \(heldWhileRunning)")
+            XCTAssertFalse(kept.tools.compactMap { $0 as? TreeSet }.allSatisfy { $0.trees.isEmpty }, "the chain's trees arrive at a Tree Set")
+            // a history of each word every 10 generations, from generation 0, with its alignment and its tree
+            let set = try XCTUnwrap(kept.tools.compactMap { $0 as? HistorySet }.first)
+            XCTAssertEqual(set.histories.count, RevImportTests.europe4Words)
+            XCTAssertEqual(set.sampleCount, sampler.generations / 10 + 1)
+            XCTAssertEqual(set.histories.map { $0.label }.prefix(2), ["word_1", "word_2"])
+            let sample = try XCTUnwrap(set.histories.last?.samples().first)
+            XCTAssertEqual(sample.taxa.count, sample.rows.count)
+            XCTAssertFalse(sample.taxa.isEmpty, "the taxa that have the word")
+            XCTAssertNotNil(sample.sequences(in: try XCTUnwrap(set.tree(of: set.histories[RevImportTests.europe4Words - 1], run: 1, iteration: 0))))
+            let packed = set.packedHistories?.count ?? 0
+            let text = set.histories.reduce(0) { $0 + $1.maps.reduce(0) { $0 + $1.utf8.count } + $1.alignments.reduce(0) { $0 + $1.utf8.count } }
+            print("EUROPE4 HISTORIES \(substitution): run \(String(format: "%.1f", Date().timeIntervalSince(started))) s, \(sampler.generations) generations, text of the histories \(text) bytes, \(packed) bytes as saved")
+            let files = (try? FileManager.default.contentsOfDirectory(atPath: try XCTUnwrap(sampler.outputDirectory).path)) ?? []
+            XCTAssertEqual(files.filter { $0.hasPrefix("samples_alignment_") && $0.hasSuffix(".saln") }.count, RevImportTests.europe4Words, "a file of sampled alignments for each word")
+            XCTAssertFalse(files.contains { $0.contains("_mnAlignment_") }, "and not a second one")
+            // the alignment of each word every 10 generations, in the Alignment Set
+            let sampledAlignments = try XCTUnwrap(kept.tools.compactMap { $0 as? AlignmentSet }.first)
+            XCTAssertEqual(sampledAlignments.alignments.count, RevImportTests.europe4Words)
+            // and the summary of the mappings of all the words, in the document's analysis
+            let keptSummary = try XCTUnwrap(kept.tools.compactMap { $0 as? HistorySetSummary }.first, "the document has the tool that summarizes the mappings")
+            XCTAssertTrue(keptSummary.source === set)
+            let ofAll = MappingSummarizer(histories: set.histories, burninFraction: set.burninFraction).summary(scope: .all)
+            XCTAssertEqual(ofAll.alignments, RevImportTests.europe4Words)
+            XCTAssertEqual(ofAll.mappings + ofAll.burnin, sampler.generations / 10 + 1)
+            XCTAssertEqual(ofAll.statistics.count, 5)
+            print("EUROPE4 MAPPING SUMMARY \(substitution): \(ofAll.mappings) mappings; " + ofAll.statistics.map { "\($0.name) \(MappingSummary.text($0.mean))" }.joined(separator: ", "))
+            XCTAssertEqual(sampledAlignments.sampleCount, sampler.generations / 10 + 1)
+            XCTAssertEqual(sampledAlignments.alignments.map { $0.label }.prefix(2), ["word_1", "word_2"])
+            XCTAssertEqual(sampledAlignments.alignments.last?.samples().last?.rows, set.histories.last?.samples().last?.rows, "the alignment the last mapping was drawn for")
+        }
     }
 }

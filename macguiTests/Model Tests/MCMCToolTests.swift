@@ -1368,7 +1368,7 @@ class MCMCToolTests: XCTestCase {
         let numbers = NumberSet(frameOnCanvas: frame, analysis: analysis)
         analysis.tools.append(numbers)
         analysis.arrows.append(try XCTUnwrap(Connection(to: numbers, from: mcmc, type: .parameterSamples)))
-        XCTAssertEqual(mcmc.outlets.map { $0.type }, [.treedata, .parameterSamples])
+        XCTAssertEqual(mcmc.outlets.map { $0.type }, [.treedata, .parameterSamples, .histories, .sampledAlignments])
         mcmc.generations = 40
         mcmc.burnin = 0
         mcmc.runs = 2
@@ -1595,6 +1595,44 @@ class MCMCToolTests: XCTestCase {
         XCTAssertEqual(warned.warnings.filter { $0.tool === mcmc }.map { $0.message }, mcmc.settingsWarnings())
         try XCTUnwrap(mcmc.moves.first { $0.variable == "alpha" }).isEnabled = true
         XCTAssertEqual(mcmc.settingsWarnings(), [])
+        // a History Set joined to the tool: the alignment of the model is fixed (dnPhyloCTMC), and the
+        // substitutions at every site are recorded for it (mnCTMCStochasticMap). No warning.
+        XCTAssertFalse(mcmc.modelHasHistories)
+        XCTAssertTrue(mcmc.modelHasFixedHistories)
+        XCTAssertFalse(mcmc.listsMappingsMonitor, "the list of the monitors has no line for the mappings until a tool is joined")
+        let histories = HistorySet(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools.append(histories)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: histories, from: mcmc, type: .histories)))
+        XCTAssertEqual(mcmc.historiesEvery, 100)
+        XCTAssertTrue(mcmc.listsMappingsMonitor)
+        XCTAssertEqual(mcmc.settingsWarnings(), [])
+        let withHistories = AnalysisCheck(analysis: analysis)
+        XCTAssertTrue(withHistories.canRun, withHistories.report)
+        XCTAssertFalse(withHistories.report.contains("Stochastic Mapping Tool stays empty"), withHistories.report)
+        let mapped = try mcmc.script(outputDirectory: directory)
+        let stem = directory.appendingPathComponent("samples_history").path
+        XCTAssertTrue(mapped.text.contains("monitors.append( mnCTMCStochasticMap(ctmc=seq, filename=\"\(stem)_1.hmap\", printgen=100) )"), mapped.text)
+        XCTAssertTrue(mapped.text.contains("monitors.append( mnAlignment(x=seq, filename=\"\(stem)_1.haln\", printgen=100) )"), mapped.text)
+        XCTAssertTrue(mapped.text.contains("monitors.append( mnFile(filename=\"\(stem)_tree_1.htrees\", printgen=100, psi) )"), mapped.text)
+        XCTAssertFalse(mapped.text.contains("mnTKF91StochasticMap"))
+        XCTAssertEqual(mapped.histories.map { $0.name }, ["seq"])
+        XCTAssertEqual(mapped.histories.map { $0.tree }, ["psi"])
+        XCTAssertEqual(mapped.histories.map { $0.stem }, ["samples_history_1"])
+        // (an Alignment Set joined to the tool: the alignment is not sampled, so nothing is recorded for it, and the tool says so)
+        let sampledAlignments = AlignmentSet(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools.append(sampledAlignments)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: sampledAlignments, from: mcmc, type: .sampledAlignments)))
+        XCTAssertEqual(mcmc.settingsWarnings(), ["An Alignment Set Tool is joined to the tool, but the model has no alignment that is sampled (a variable with the distribution dnPhyloTKF91). The Alignment Set Tool stays empty."])
+        XCTAssertFalse(try mcmc.script(outputDirectory: directory).text.contains("samples_alignment"), "nothing is written for it")
+        XCTAssertTrue(try mcmc.script(outputDirectory: directory).alignments.isEmpty)
+        analysis.arrows.removeLast()
+        analysis.tools.removeLast()
+        analysis.arrows.removeLast()
+        analysis.tools.removeLast()
+        XCTAssertNil(mcmc.historiesEvery)
+        XCTAssertFalse(mcmc.listsMappingsMonitor)
+        XCTAssertEqual(mcmc.settingsWarnings(), [])
+        XCTAssertFalse(try mcmc.script(outputDirectory: directory).text.contains("samples_history"), "nothing is written without the tool")
         // with every move off there is nothing to run
         let enabled = mcmc.moves.filter { $0.isEnabled }
         for move in enabled { move.isEnabled = false }
@@ -2322,7 +2360,7 @@ class MCMCToolTests: XCTestCase {
         XCTAssertEqual(keyView.rows.count, Connector.key.count + Connector.shapeKey.count)
         XCTAssertEqual(Array(keyView.rows.map { $0.name }.prefix(3)), ["Green triangle", "Blue triangle", "Green star"])
         XCTAssertEqual(Array(keyView.rows.map { $0.name }.suffix(4)), ["Square", "Circle", "Diamond", "Star"])
-        XCTAssertEqual(Set(Connector.key.map { Connector.mark(of: $0.type) }).count, 15, "each kind once")
+        XCTAssertEqual(Set(Connector.key.map { Connector.mark(of: $0.type) }).count, 18, "each kind once")
         XCTAssertEqual(Array(keyView.rows.map { $0.meaning }.prefix(2)), ["Alignment (character matrix)", "Unaligned sequences"])
         XCTAssertEqual(Array(keyView.rows.map { $0.meaning }.suffix(4)), ["Summarize", "Check convergence", "Distances", "Between PAUP* tools"])
         XCTAssertEqual(keyView.rows[3].mark.shape, .triangle)
@@ -2389,7 +2427,7 @@ class MCMCToolTests: XCTestCase {
         XCTAssertEqual(groups[0].rows, [[.readdata, .readtree, .readtaxa, .readnumbers], [.align, .concatenate, .datafilter, .partition]])
         XCTAssertEqual(groups[1].rows, [[.model], [.simulate]])
         XCTAssertEqual(groups[2].rows, [[.mcmc, .bootstrap], [.parsimony, .loop]])
-        XCTAssertEqual(groups[3].rows, [[.treeset, .treesetsummary, .treesetdiagnose, .root, .mds], [.numberset, .numbersetsummary, .numbersetdiagnose, .treecompare]])
+        XCTAssertEqual(groups[3].rows, [[.treeset, .treesetsummary, .treesetdiagnose, .root, .mds, .treecompare], [.numberset, .numbersetsummary, .numbersetdiagnose, .historyset, .historysetsummary, .alignmentset]])
         // every tool is in one group, once
         XCTAssertEqual(analysisView.tools.count, ToolType.allCases.count)
         XCTAssertEqual(Set(analysisView.tools), Set(ToolType.allCases))
@@ -2662,6 +2700,1127 @@ class MCMCToolTests: XCTestCase {
         mcmc.jointMoves = []
         XCTAssertEqual(mcmc.unresolvedReasons, [])
         XCTAssertEqual(mcmc.settingsWarnings(), ["No move is switched on for alpha, so it keeps its starting value throughout the run."])
+    }
+
+    func testVariablesCanBeLeftOutOfTheFileOfTheParameters() throws {
+        try buildGTRGamma()
+        mcmc.generations = 20
+        mcmc.burnin = 0
+        // every variable is saved unless one is named
+        XCTAssertTrue(try mcmc.script(outputDirectory: directory).text.contains("samples.log\", printgen=10) )"))
+        XCTAssertTrue(mcmc.hasDefaultSettings == false || mcmc.parametersExclude.isEmpty)
+
+        // the exchange rates are left out; a name that is not of the model is not written, and is spoken of
+        mcmc.parametersExclude = ["er", "gone"]
+        let text = try mcmc.script(outputDirectory: directory).text
+        XCTAssertTrue(text.contains("samples.log\", printgen=10, exclude=[\"er\"]) )"), text)
+        XCTAssertTrue(mcmc.settingsWarnings().contains("The monitor for the parameters is asked to leave out gone, which is not a variable of the model."), "\(mcmc.settingsWarnings())")
+        let finished = expectation(description: "the analysis finishes")
+        var outcome = MCMC.RunOutcome.stopped
+        mcmc.run { result in
+            outcome = result
+            finished.fulfill()
+        }
+        wait(for: [finished], timeout: 300)
+        XCTAssertEqual(outcome, .finished, mcmc.log)
+        let log = try String(contentsOf: try XCTUnwrap(mcmc.outputDirectory).appendingPathComponent("samples.log"), encoding: .utf8)
+        let names = (log.components(separatedBy: "\n").first ?? "").components(separatedBy: "\t")
+        XCTAssertTrue(names.contains("pi[1]") && names.contains("alpha"), "\(names)")
+        XCTAssertFalse(names.contains { $0.hasPrefix("er[") }, "\(names)")
+
+        // the names are typed in the window of the tool, under the list of monitors
+        let windowController = MCMCWindowController(tool: mcmc)
+        windowController.showWindow(nil)
+        defer { windowController.close() }
+        XCTAssertEqual(windowController.excludeField.stringValue, "er, gone")
+        windowController.excludeField.stringValue = "pi;er  er"
+        windowController.excludeEdited(nil)
+        XCTAssertEqual(mcmc.parametersExclude, ["pi", "er"])
+        XCTAssertEqual(windowController.excludeField.stringValue, "pi, er")
+        XCTAssertEqual(mcmc.settingsWarnings().filter { $0.contains("leave out") }, [])
+        XCTAssertTrue(try mcmc.script(outputDirectory: directory).text.contains("exclude=[\"pi\", \"er\"]) )"))
+
+        // kept with the document
+        let data = try NSKeyedArchiver.archivedData(withRootObject: analysis!, requiringSecureCoding: false)
+        let restored = try XCTUnwrap((NSKeyedUnarchiver.unarchiveObject(with: data) as? Analysis)?.tools.compactMap { $0 as? MCMC }.first)
+        XCTAssertEqual(restored.parametersExclude, ["pi", "er"])
+    }
+
+    /// A history is read from the files RevBayes writes: the lines of mnTKF91StochasticMap, the
+    /// alignment of mnAlignment and the tree of mnFile, of the same iteration. The sequence at
+    /// each node follows from the history, and at the tips it is the alignment.
+    /// While a chain runs, its mappings are read from the files as they are written. The last
+    /// sample of a file of mappings may still be being written (it takes many lines), so it is
+    /// left out until a later sample follows it.
+    func testTheMappingsAreReadWhileTheChainRuns() throws {
+        XCTAssertEqual(HistoryReader.withoutLastSample(""), "")
+        XCTAssertEqual(HistoryReader.withoutLastSample("Iteration\tNode\n"), "Iteration\tNode\n", "only the titles so far")
+        XCTAssertEqual(HistoryReader.withoutLastSample("Iteration\tNode\n0\t1\n0\t2\n"), "Iteration\tNode\n")
+        XCTAssertEqual(HistoryReader.withoutLastSample("Iteration\tNode\n0\t1\n0\t2\n10\t1\n"), "Iteration\tNode\n0\t1\n0\t2\n")
+
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("mappings-while-running-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let reader = HistoryReader(directory: folder, records: [HistoryRecord(name: "word", label: "word_1", tree: "psi", stem: "samples_history_1")],
+                                   trees: [(name: "psi", stem: "samples_history_tree_1")])
+        XCTAssertNil(reader.poll(), "no files yet")
+        let map = folder.appendingPathComponent("samples_history_1.hmap"), alignment = folder.appendingPathComponent("samples_history_1.haln")
+        let trees = folder.appendingPathComponent("samples_history_tree_1.htrees")
+        func line(_ iteration: Int, _ node: Int) -> String { return "\(iteration)\t\(node)\t0.5\tsubstitution\t1\tNA\t1\tA\tC\n" }
+        let titles = "Iteration\tNode\tTime\tEvent\tLink\tAfter\tColumn\tFrom\tTo\n"
+        func add(_ text: String, to file: URL) throws {
+            if !FileManager.default.fileExists(atPath: file.path) { try Data().write(to: file) }
+            let handle = try FileHandle(forWritingTo: file)
+            defer { try? handle.close() }
+            try handle.seekToEnd()
+            try handle.write(contentsOf: Data(text.utf8))
+        }
+        // generation 0 is written, and half a line of generation 10
+        try add(titles + line(0, 1) + line(0, 2) + "10\t1\t0.", to: map)
+        try add("Iteration\tA\tB\n0\tAC\tAC\n", to: alignment)
+        try add("Iteration\tpsi\n0\t(A[&index=1]:1,B[&index=2]:1)[&index=3]:0;\n", to: trees)
+        var found = try XCTUnwrap(reader.poll())
+        XCTAssertEqual(found.histories.map { $0.name }, ["word"])
+        XCTAssertEqual(found.histories.first?.sampleCount, 0, "generation 0 may not be whole yet")
+        XCTAssertEqual(found.trees.map { $0.name }, ["psi"])
+        XCTAssertNil(reader.poll(), "nothing was added")
+        // the rest of the line, and the start of generation 20: generations 0 and 10 are whole
+        try add("25\tsubstitution\t1\tNA\t1\tA\tC\n" + line(20, 1), to: map)
+        try add("10\tAC\tCC\n", to: alignment)
+        found = try XCTUnwrap(reader.poll())
+        XCTAssertEqual(found.histories.first?.sampleCount, 2)
+        let samples = try XCTUnwrap(found.histories.first?.samples())
+        XCTAssertEqual(samples.map { $0.iteration }, [0, 10])
+        XCTAssertEqual(samples.map { $0.events.count }, [2, 1])
+        XCTAssertEqual(samples.last?.rows.map { $0.joined() }, ["AC", "CC"], "with the alignment of the generation")
+        XCTAssertEqual(found.histories.first?.maps.first, titles + line(0, 1) + line(0, 2) + "10\t1\t0.25\tsubstitution\t1\tNA\t1\tA\tC\n")
+    }
+
+    /// The Alignment Set Tool: the alignments of the files of mnAlignment, read while they are
+    /// written (whole lines only), shown one at a time, and saved with the document.
+    func testTheAlignmentSetToolHoldsSampledAlignments() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("alignments-while-running-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let records = [HistoryRecord(name: "word[1]", label: "word_1", tree: "", stem: "samples_alignment_1_1"),
+                       HistoryRecord(name: "word[2]", label: "word_2", tree: "", stem: "samples_alignment_1_2")]
+        let reader = AlignmentReader(directory: folder, records: records)
+        XCTAssertNil(reader.poll(), "no files yet")
+        func add(_ text: String, to name: String) throws {
+            let file = folder.appendingPathComponent(name)
+            if !FileManager.default.fileExists(atPath: file.path) { try Data().write(to: file) }
+            let handle = try FileHandle(forWritingTo: file)
+            defer { try? handle.close() }
+            try handle.seekToEnd()
+            try handle.write(contentsOf: Data(text.utf8))
+        }
+        // letters for the first word; numbers of states (with spaces between them) for the second
+        try add("Iteration\tLatin\tSpanish\tFrench\n0\tAC-T\tACGT\tA--T\n10\tAC", to: "samples_alignment_1_1.saln")
+        try add("Iteration\tLatin\tFrench\n0\t12 7 -\t12 - 30\n", to: "samples_alignment_1_2.saln")
+        var found = try XCTUnwrap(reader.poll())
+        XCTAssertEqual(found.map { $0.name }, ["word[1]", "word[2]"])
+        XCTAssertEqual(found.map { $0.sampleCount }, [1, 1], "the half line of generation 10 is not read yet")
+        XCTAssertNil(reader.poll(), "nothing was added")
+        try add("T\tACT\tA-T\n20\tACT\tACT\tA-T\n", to: "samples_alignment_1_1.saln")
+        found = try XCTUnwrap(reader.poll())
+        XCTAssertEqual(found.map { $0.sampleCount }, [3, 1])
+        let samples = found[0].samples()
+        XCTAssertEqual(samples.map { $0.iteration }, [0, 10, 20])
+        XCTAssertEqual(samples.map { $0.siteCount }, [4, 3, 3])
+        XCTAssertEqual(samples[0].taxa, ["Latin", "Spanish", "French"])
+        XCTAssertEqual(samples[0].rows, [["A", "C", "-", "T"], ["A", "C", "G", "T"], ["A", "-", "-", "T"]])
+        XCTAssertEqual(samples[0].text, "          1 2 3 4\nLatin     A C - T\nSpanish   A C G T\nFrench    A - - T\n")
+        let numbers = try XCTUnwrap(found[1].samples().first)
+        XCTAssertEqual(numbers.rows, [["12", "7", "-"], ["12", "-", "30"]], "states of more than one character are cells of their own")
+        XCTAssertEqual(numbers.text, "          1  2  3\nLatin    12  7  -\nFrench   12  - 30\n")
+        XCTAssertEqual(found[0].listedName, "word_1 (word[1])")
+
+        // the tool
+        let analysis = Analysis(name: "alignments")
+        let frame = NSRect(x: 0, y: 0, width: 50, height: 50)
+        let mcmc = MCMC(frameOnCanvas: frame, analysis: analysis)
+        let tool = AlignmentSet(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [mcmc, tool]
+        XCTAssertEqual(tool.descriptiveName, "Alignment Set Tool")
+        XCTAssertEqual(tool.inlets.map { $0.type }, [.sampledAlignments])
+        XCTAssertTrue(tool.outlets.isEmpty)
+        XCTAssertNotNil(NSImage(named: ToolType.alignmentset.rawValue), "the tool has a picture")
+        XCTAssertNil(mcmc.alignmentsEvery, "no alignments are recorded with no Alignment Set joined")
+        analysis.arrows.append(try XCTUnwrap(Connection(to: tool, from: mcmc, type: .sampledAlignments)))
+        XCTAssertEqual(mcmc.alignmentsEvery, 100)
+        tool.every = 25
+        XCTAssertEqual(mcmc.alignmentsEvery, 25)
+        XCTAssertNil(mcmc.historiesEvery, "an Alignment Set does not have the mappings recorded")
+        var changes = 0
+        let observer = NotificationCenter.default.addObserver(forName: .alignmentSetDidChange, object: tool, queue: nil) { _ in changes += 1 }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        mcmc.sendAlignmentsToConnectedTools(found)
+        XCTAssertEqual(changes, 1)
+        mcmc.sendAlignmentsToConnectedTools(found)
+        XCTAssertEqual(changes, 1, "the same alignments are not a change")
+        XCTAssertEqual(tool.sampleCount, 3)
+        XCTAssertEqual(tool.holds, "3 sampled alignments of each of 2 variables")
+
+        // the window: a menu of the variables, and the last sample of the first
+        let window = AlignmentSetWindowController(tool: tool)
+        XCTAssertEqual(window.alignmentNames, ["word_1 (word[1])", "word_2 (word[2])"])
+        XCTAssertEqual(window.sampleLabel.stringValue, "3 of 3: generation 20")
+        XCTAssertEqual(window.sizeLabel.stringValue, "3 taxa, 3 sites. 2 of the 3 samples have this alignment.")
+        XCTAssertEqual(window.textView.string, samples[2].text)
+        window.show(sample: 1)
+        XCTAssertEqual(window.sampleLabel.stringValue, "1 of 3: generation 0", "10 percent of 3 samples is no sample of burn-in")
+        XCTAssertEqual(window.sizeLabel.stringValue, "3 taxa, 4 sites. No other sample has this alignment.")
+        tool.burninFraction = 0.5
+        XCTAssertEqual(window.sampleLabel.stringValue, "1 of 3: generation 0 (burn-in)")
+        // (more samples arrive: someone who looks at an earlier sample stays on it)
+        try add("30\tACT\tACT\tACT\n", to: "samples_alignment_1_1.saln")
+        mcmc.sendAlignmentsToConnectedTools(try XCTUnwrap(reader.poll()))
+        XCTAssertEqual(window.sampleLabel.stringValue, "1 of 4: generation 0 (burn-in)")
+        window.show(sample: 4)
+        try add("40\tACT\tACT\tACT\n", to: "samples_alignment_1_1.saln")
+        mcmc.sendAlignmentsToConnectedTools(try XCTUnwrap(reader.poll()))
+        XCTAssertEqual(window.sampleLabel.stringValue, "5 of 5: generation 40", "and someone who looks at the last sees the new last")
+        window.choose(alignment: 1)
+        XCTAssertEqual(window.sampleLabel.stringValue, "1 of 1: generation 0")
+        XCTAssertEqual(window.textView.string, numbers.text)
+        window.window?.layoutIfNeeded()
+        XCTAssertFalse(window.window?.contentView?.hasAmbiguousLayout ?? true)
+
+        // saved with the document, and read again
+        let data = try NSKeyedArchiver.archivedData(withRootObject: analysis, requiringSecureCoding: false)
+        let restored = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: data) as? Analysis)
+        let again = try XCTUnwrap(restored.tools.compactMap { $0 as? AlignmentSet }.first)
+        XCTAssertEqual(restored.tools.compactMap { $0 as? MCMC }.first?.alignmentSets.count, 1, "still joined to the MCMC Tool")
+        XCTAssertEqual(again.alignments, tool.alignments)
+        XCTAssertEqual(again.every, 25)
+        XCTAssertEqual(again.burninFraction, 0.5)
+
+        // the files of a run that has ended
+        XCTAssertEqual(mcmc.readSampledAlignments(records, in: folder), tool.alignments)
+        tool.clear()
+        XCTAssertTrue(tool.alignments.isEmpty)
+        XCTAssertEqual(window.alignmentNames, [])
+        XCTAssertEqual(window.textView.string, "")
+    }
+
+    /// The Stochastic Mapping Summary Tool: the numbers of events in a mapping and the changes,
+    /// over the mappings after the burn-in, of all alignments or of one. One site is summarized
+    /// only if the alignment is the same in every mapping.
+    func testStochasticMappingsAreSummarizedInNumbers() throws {
+        let titles = "Iteration\tNode\tTime\tEvent\tLink\tAfter\tColumn\tFrom\tTo\n"
+        func start(_ iteration: Int, _ link: Int, _ state: String) -> String { return "\(iteration)\t3\tNA\tstart\t\(link)\t\(link - 1)\t\(link)\tNA\t\(state)\n" }
+        func substitution(_ iteration: Int, _ link: Int, _ from: String, _ to: String) -> String { return "\(iteration)\t1\t0.5\tsubstitution\t\(link)\tNA\t\(link)\t\(from)\t\(to)\n" }
+        // the first alignment is the same in every sample; generation 0 is burn-in (a quarter of 4 samples)
+        var first = titles + start(0, 1, "a") + start(0, 2, "c") + String(repeating: substitution(0, 1, "a", "t") + substitution(0, 1, "t", "a"), count: 4)
+        first += start(10, 1, "a") + start(10, 2, "c") + substitution(10, 1, "a", "c")
+        first += start(20, 1, "c") + start(20, 2, "c") + substitution(20, 1, "c", "a")
+        // (site 1 is not there at the start of the third: it is inserted; and a residue in no site comes and goes)
+        first += start(30, 2, "c") + "30\t2\t0.1\tinsertion\t1\t0\t1\tNA\ta\n" + substitution(30, 1, "a", "c") + substitution(30, 2, "c", "g") + substitution(30, 2, "g", "c")
+        first += "30\t2\t0.2\tinsertion\t5\t2\tNA\tNA\tg\n30\t2\t0.4\tdeletion\t5\tNA\tNA\tg\tNA\n"
+        let firstAlignment = "Iteration\tA\tB\n0\tac\tcc\n10\tac\tcc\n20\tac\tcc\n30\tac\tcc\n"
+        // the second alignment has one more site in generation 20
+        var second = titles + start(0, 1, "a") + start(10, 1, "a")
+        second += start(20, 1, "a") + "20\t2\t0.3\tinsertion\t2\t1\t2\tNA\tg\n"
+        let secondWithoutLast = second
+        second += start(30, 1, "a") + substitution(30, 1, "a", "t") + substitution(30, 1, "t", "a")
+        let secondAlignment = "Iteration\tA\tB\n0\ta\ta\n10\ta\ta\n20\ta-\tag\n30\ta\ta\n"
+        let histories = [SampledHistories(name: "word[1]", label: "word_1", treeName: "", maps: [first], alignments: [firstAlignment]),
+                         SampledHistories(name: "word[2]", label: "word_2", treeName: "", maps: [second], alignments: [secondAlignment])]
+        let summarizer = MappingSummarizer(histories: histories, burninFraction: 0.25)
+
+        // one alignment, all sites
+        var summary = summarizer.summary(scope: .alignment(0))
+        XCTAssertEqual(summary.mappings, 3)
+        XCTAssertEqual(summary.burnin, 1)
+        XCTAssertEqual(summary.alignments, 1)
+        XCTAssertEqual(summary.fixedSites, 2, "the same alignment in every mapping")
+        XCTAssertNil(summary.site)
+        XCTAssertEqual(summary.statistics.map { $0.name }, ["Insertions", "Deletions", "Substitutions", "All events", "Sites of the alignment"])
+        func row(_ name: String) throws -> MappingSummary.Statistic { return try XCTUnwrap(summary.statistics.first { $0.name == name }, name) }
+        XCTAssertEqual(try row("Insertions").mean, 2.0 / 3.0, accuracy: 1e-12)
+        XCTAssertEqual(try row("Insertions").most, 2)
+        XCTAssertEqual(try row("Deletions").mean, 1.0 / 3.0, accuracy: 1e-12)
+        XCTAssertEqual(try row("Substitutions").mean, 5.0 / 3.0, accuracy: 1e-12)
+        XCTAssertEqual(try row("Substitutions").sd, (4.0 / 3.0).squareRoot(), accuracy: 1e-12)
+        XCTAssertEqual(try row("Substitutions").median, 1)
+        XCTAssertEqual(try row("Substitutions").lower, 1, accuracy: 1e-12)
+        XCTAssertEqual(try row("Substitutions").upper, 1 + 2 * 0.95, accuracy: 1e-12, "between the second and the third of 1, 1, 3")
+        XCTAssertEqual(try row("Substitutions").least, 1)
+        XCTAssertEqual(try row("Substitutions").most, 3)
+        XCTAssertEqual(try row("All events").mean, 8.0 / 3.0, accuracy: 1e-12)
+        XCTAssertEqual(try row("Sites of the alignment").mean, 2)
+        XCTAssertEqual(summary.changes.first, MappingSummary.Change(change: "a\u{2192}c", kind: .substitution, mean: 2.0 / 3.0, share: 2.0 / 3.0))
+        XCTAssertEqual(Set(summary.changes.map { $0.change }), ["a\u{2192}c", "c\u{2192}a", "c\u{2192}g", "g\u{2192}c", "+a", "+g", "\u{2212}g"])
+        XCTAssertFalse(summary.changes.contains { $0.change.contains("t") }, "the mapping of the burn-in is left out")
+        XCTAssertEqual(summary.changes.first { $0.change == "+g" }?.kind, .insertion)
+        XCTAssertEqual(summary.changes.first { $0.change == "\u{2212}g" }?.kind, .deletion)
+        XCTAssertTrue(summary.beginnings.isEmpty)
+
+        // one site of it
+        summary = summarizer.summary(scope: .alignment(0), site: 1)
+        XCTAssertEqual(summary.site, 1)
+        XCTAssertEqual(summary.statistics.map { $0.name }, ["Insertions", "Deletions", "Substitutions", "All events"])
+        XCTAssertEqual(try row("Substitutions").mean, 1)
+        XCTAssertEqual(try row("Substitutions").sd, 0)
+        XCTAssertEqual(try row("Insertions").mean, 1.0 / 3.0, accuracy: 1e-12)
+        XCTAssertEqual(try row("Deletions").most, 0, "the residue that is deleted is in no site")
+        XCTAssertEqual(summary.changes.map { $0.change }.prefix(1), ["a\u{2192}c"])
+        XCTAssertEqual(Set(summary.changes.map { $0.change }), ["a\u{2192}c", "c\u{2192}a", "+a"])
+        XCTAssertEqual(summary.beginnings, [MappingSummary.Share(name: "a", share: 1.0 / 3.0), MappingSummary.Share(name: "c", share: 1.0 / 3.0),
+                                            MappingSummary.Share(name: "inserted later", share: 1.0 / 3.0)])
+        XCTAssertEqual(summary.substitutionNumbers, [MappingSummary.Share(name: "1", share: 1)])
+        summary = summarizer.summary(scope: .alignment(0), site: 2)
+        XCTAssertEqual(summary.beginnings, [MappingSummary.Share(name: "c", share: 1)])
+        XCTAssertEqual(summary.substitutionNumbers, [MappingSummary.Share(name: "0", share: 2.0 / 3.0), MappingSummary.Share(name: "2", share: 1.0 / 3.0)])
+        XCTAssertEqual(Set(summary.changes.map { $0.change }), ["c\u{2192}g", "g\u{2192}c"])
+        XCTAssertEqual(summarizer.summary(scope: .alignment(0), site: 7).site, 2, "a site past the last is the last")
+
+        // an alignment that differs among the mappings: no site of it is summarized
+        summary = summarizer.summary(scope: .alignment(1), site: 1)
+        XCTAssertNil(summary.fixedSites)
+        XCTAssertNil(summary.site)
+        XCTAssertEqual(try row("Insertions").mean, 1.0 / 3.0, accuracy: 1e-12)
+        XCTAssertEqual(try row("Substitutions").most, 2)
+        XCTAssertEqual(try row("Sites of the alignment").most, 2)
+        XCTAssertEqual(try row("Sites of the alignment").least, 1)
+
+        // all alignments: the events of the mappings of a sample are added up
+        summary = summarizer.summary(scope: .all, site: 1)
+        XCTAssertEqual(summary.alignments, 2)
+        XCTAssertEqual(summary.mappings, 3)
+        XCTAssertNil(summary.fixedSites)
+        XCTAssertNil(summary.site, "a site is of one alignment")
+        XCTAssertEqual(try row("Insertions").mean, 1)
+        XCTAssertEqual(try row("Insertions").median, 1)
+        XCTAssertEqual(try row("Deletions").mean, 1.0 / 3.0, accuracy: 1e-12)
+        XCTAssertEqual(try row("Substitutions").mean, 7.0 / 3.0, accuracy: 1e-12)
+        XCTAssertEqual(try row("Substitutions").most, 5)
+        XCTAssertEqual(try row("All events").most, 8)
+        XCTAssertEqual(try row("Sites of the alignment").mean, 10.0 / 3.0, accuracy: 1e-12)
+        XCTAssertEqual(summary.changes.first { $0.change == "+g" }?.mean ?? 0, 2.0 / 3.0, accuracy: 1e-12, "in both alignments")
+        // (while a chain runs, an alignment may lack the last sample: a sample that not every alignment has is left out)
+        let behind = MappingSummarizer(histories: [histories[0], SampledHistories(name: "word[2]", label: "word_2", treeName: "", maps: [secondWithoutLast], alignments: [secondAlignment])],
+                                       burninFraction: 0.25)
+        XCTAssertEqual(behind.summary(scope: .all).mappings, 2)
+        XCTAssertEqual(behind.summary(scope: .alignment(0)).mappings, 3)
+        XCTAssertEqual(MappingSummarizer(histories: [], burninFraction: 0.1).summary(scope: .all).mappings, 0)
+
+        // the tools
+        let analysis = Analysis(name: "summary")
+        let frame = NSRect(x: 0, y: 0, width: 50, height: 50)
+        let set = HistorySet(frameOnCanvas: frame, analysis: analysis)
+        let tool = HistorySetSummary(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [set, tool]
+        XCTAssertEqual(tool.descriptiveName, "Stochastic Mapping Summary Tool")
+        XCTAssertEqual(tool.inlets.map { $0.type }, [.historySummary])
+        XCTAssertEqual(set.outlets.map { $0.type }, [.historySummary])
+        XCTAssertNotNil(NSImage(named: ToolType.historysetsummary.rawValue), "the tool has a picture")
+        XCTAssertNil(tool.source)
+        XCTAssertFalse(tool.hasMappings)
+        HistorySetSummaryWindowController.summarizesInBackground = false
+        defer { HistorySetSummaryWindowController.summarizesInBackground = true }
+        let window = HistorySetSummaryWindowController(tool: tool)
+        XCTAssertEqual(window.noteLabel.stringValue, "No Stochastic Mapping Tool is connected to the tool.")
+        XCTAssertEqual(window.numberOfRows(in: window.statisticsTable), 0)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: tool, from: set, type: .historySummary)))
+        XCTAssertTrue(tool.source === set)
+        set.burninFraction = 0.25
+        XCTAssertEqual(window.noteLabel.stringValue, "The Stochastic Mapping Tool holds no mappings. Run the analysis to sample them.")
+        set.take(histories: histories, trees: [])
+        XCTAssertTrue(tool.hasMappings)
+
+        // the window: all alignments first
+        XCTAssertEqual(window.scopeNames, ["All 2 alignments", "word_1 (word[1])", "word_2 (word[2])"])
+        XCTAssertEqual(window.summary.scope, .all)
+        XCTAssertEqual(window.numberOfRows(in: window.statisticsTable), 5)
+        XCTAssertEqual(window.text(in: window.statisticsTable, column: "name", row: 2), "Substitutions")
+        XCTAssertEqual(window.text(in: window.statisticsTable, column: "mean", row: 2), "2.333")
+        XCTAssertEqual(window.text(in: window.statisticsTable, column: "interval", row: 2), "1 to 4.8")
+        XCTAssertEqual(window.text(in: window.statisticsTable, column: "most", row: 2), "5")
+        XCTAssertTrue(window.noteLabel.stringValue.hasPrefix("The numbers are of the mappings of all 2 alignments together"), window.noteLabel.stringValue)
+        XCTAssertEqual(window.sitesPopup.item(at: 1)?.isEnabled, false, "one site is of one alignment")
+        XCTAssertEqual(window.statusLabel.stringValue, "3 mappings summarized; 1 left out as burn-in. Burn-in: 25% of each run, set in the Stochastic Mapping Tool.")
+        // one alignment that is the same in every mapping: one site can be chosen
+        window.choose(.alignment(0))
+        XCTAssertEqual(window.scopePopup.indexOfSelectedItem, 1)
+        XCTAssertEqual(window.summary.scope, .alignment(0))
+        XCTAssertEqual(window.sitesPopup.item(at: 1)?.isEnabled, true)
+        XCTAssertEqual(window.noteLabel.stringValue, "The alignment is the same in all 3 mappings (2 sites), so the mappings of one site can be summarized too.")
+        XCTAssertTrue(window.siteField.isHidden)
+        XCTAssertEqual(window.siteLabel.stringValue, "")
+        XCTAssertEqual(window.text(in: window.changesTable, column: "change", row: 0), "a\u{2192}c")
+        XCTAssertEqual(window.text(in: window.changesTable, column: "kind", row: 0), "substitution")
+        XCTAssertEqual(window.text(in: window.changesTable, column: "mean", row: 0), "0.6667")
+        XCTAssertEqual(window.text(in: window.changesTable, column: "share", row: 0), "66.7%")
+        window.choose(site: 2)
+        XCTAssertEqual(window.summary.site, 2)
+        XCTAssertFalse(window.siteField.isHidden)
+        XCTAssertEqual(window.siteField.stringValue, "2")
+        XCTAssertEqual(window.siteCountLabel.stringValue, "of 2 sites")
+        XCTAssertEqual(window.statisticsTable.tableColumns.first?.title, "At site 2, in a mapping")
+        XCTAssertEqual(window.numberOfRows(in: window.statisticsTable), 4)
+        XCTAssertEqual(window.siteLabel.stringValue, "State of site 2 at the history origin: c (100.0%).\nNumber of substitutions at the site: 0 (66.7%), 2 (33.3%).")
+        window.choose(site: 1)
+        XCTAssertEqual(window.siteLabel.stringValue, "State of site 1 at the history origin: a (33.3%), c (33.3%), inserted later (33.3%).\nNumber of substitutions at the site: 1 (100.0%).")
+        // (with less burn-in the mapping of generation 0 is summarized too)
+        set.burninFraction = 0
+        XCTAssertEqual(window.summary.mappings, 4)
+        XCTAssertEqual(window.summary.site, 1, "the site stays chosen")
+        XCTAssertTrue(window.summary.changes.contains { $0.change == "a\u{2192}t" })
+        set.burninFraction = 0.25
+        // an alignment that differs among the mappings: all sites only
+        window.choose(.alignment(1))
+        XCTAssertNil(window.summary.site)
+        XCTAssertFalse(window.wantsOneSite)
+        XCTAssertEqual(window.sitesPopup.item(at: 1)?.isEnabled, false)
+        XCTAssertTrue(window.siteField.isHidden)
+        XCTAssertEqual(window.statisticsTable.tableColumns.first?.title, "In a mapping")
+        XCTAssertEqual(window.noteLabel.stringValue, "The alignment differs among the mappings, so a site of one mapping is not the same site of another. The mappings are summarized over all sites.")
+        window.window?.layoutIfNeeded()
+        XCTAssertFalse(window.window?.contentView?.hasAmbiguousLayout ?? true)
+        // the mappings change: the alignment that was chosen stays chosen
+        set.take(histories: histories.reversed(), trees: [])
+        XCTAssertEqual(window.scopeNames, ["All 2 alignments", "word_2 (word[2])", "word_1 (word[1])"])
+        XCTAssertEqual(window.summary.scope, .alignment(0))
+        XCTAssertNil(window.summary.fixedSites)
+        // one alignment only: the menu has no item for all
+        set.take(histories: [histories[0]], trees: [])
+        XCTAssertEqual(window.scopeNames, ["word_1 (word[1])"])
+        XCTAssertEqual(window.summary.scope, .alignment(0))
+        XCTAssertEqual(window.summary.fixedSites, 2)
+        set.clear()
+        XCTAssertEqual(window.scopeNames, [])
+        XCTAssertEqual(window.numberOfRows(in: window.statisticsTable), 0)
+        XCTAssertEqual(window.statusLabel.stringValue, "")
+
+        // saved with the document: the tool and its arrow
+        let data = try NSKeyedArchiver.archivedData(withRootObject: analysis, requiringSecureCoding: false)
+        let restored = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: data) as? Analysis)
+        let again = try XCTUnwrap(restored.tools.compactMap { $0 as? HistorySetSummary }.first)
+        XCTAssertTrue(again.source === restored.tools.compactMap { $0 as? HistorySet }.first)
+    }
+
+    /// Under an ordinary substitution model (dnPhyloCTMC) the alignment is fixed, and the MCMC Tool
+    /// records the substitutions at every site (mnCTMCStochasticMap) when a Stochastic Mapping Tool
+    /// is joined to it. The tool is not added for such a model unless the script asked for the
+    /// mappings. Each mapping that arrives gives, at the tips of its tree, the alignment. The tree
+    /// of the model has no root: the node the history starts at has three branches below it, and
+    /// all three have their part of the mapping. A site is the same site in every mapping, so the
+    /// mappings of one site can be summarized. (The test needs a RevBayes that has mnCTMCStochasticMap.)
+    func testMappingsOfAFixedAlignmentArriveAtAStochasticMappingTool() throws {
+        try XCTSkipUnless(Tutorials.coreHas("mnCTMCStochasticMap"), "The RevBayes this was built with has no mnCTMCStochasticMap.")
+        try buildGTRGamma()
+        // the tools that collect the samples: no Stochastic Mapping Tool among them
+        let added = mcmc.addSummaryAndDiagnosisTools()
+        XCTAssertFalse(added.contains { $0 is HistorySet || $0 is HistorySetSummary || $0 is AlignmentSet }, "\(added.map { $0.name })")
+        var settingsWindow = MCMCWindowController(tool: mcmc)
+        XCTAssertEqual(settingsWindow.numberOfRows(in: NSTableView()), mcmc.monitors.count + mcmc.customMonitors.count)
+        XCTAssertFalse(try mcmc.script(outputDirectory: directory).text.contains("StochasticMap"))
+
+        // the tool is joined by hand, with the tool that summarizes its mappings
+        let set = HistorySet(frameOnCanvas: frame, analysis: analysis)
+        let summaryTool = HistorySetSummary(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools += [set, summaryTool]
+        analysis.arrows.append(try XCTUnwrap(Connection(to: set, from: mcmc, type: .histories)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: summaryTool, from: set, type: .historySummary)))
+        set.every = 10
+        mcmc.generations = 60
+        mcmc.burnin = 0
+        mcmc.sampleEvery = 10
+        XCTAssertEqual(mcmc.settingsWarnings(), [])
+        // the list of the monitors has a line for the mappings now, the last: no line for sampled alignments
+        settingsWindow = MCMCWindowController(tool: mcmc)
+        let monitorRows = settingsWindow.numberOfRows(in: NSTableView())
+        XCTAssertEqual(monitorRows, mcmc.monitors.count + mcmc.customMonitors.count + 1)
+        XCTAssertTrue(settingsWindow.isMappingsRow(monitorRows - 1))
+        XCTAssertFalse(settingsWindow.isAlignmentsRow(monitorRows - 1))
+        XCTAssertFalse(settingsWindow.isAlignmentsRow(monitorRows - 2))
+        XCTAssertTrue(MCMCWindowController.mappingsMonitorText(sampled: false, fixed: true).contains("(mnCTMCStochasticMap)"))
+        XCTAssertTrue(MCMCWindowController.mappingsMonitorText(sampled: true, fixed: false).contains("(mnTKF91StochasticMap)"))
+        XCTAssertTrue(MCMCWindowController.mappingsMonitorText(sampled: true, fixed: true).contains("mnTKF91StochasticMap, mnCTMCStochasticMap"))
+        let check = AnalysisCheck(analysis: analysis)
+        XCTAssertTrue(check.canRun, check.report)
+
+        // the run
+        let finished = expectation(description: "the analysis finishes")
+        var outcome: AnalysisRunner.Outcome?
+        let runner = AnalysisRunner(analysis: analysis)
+        runner.start { result in
+            outcome = result
+            finished.fulfill()
+        }
+        wait(for: [finished], timeout: 300)
+        XCTAssertEqual(outcome, .finished, mcmc.log)
+        XCTAssertEqual(set.histories.map { $0.name }, ["seq"])
+        XCTAssertEqual(set.histories.first?.states, ["A", "C", "G", "T"], "the states of the model, for the colors of the states")
+        XCTAssertEqual(set.trees.map { $0.name }, ["psi"])
+        // (generations 0, 10, ..., 60)
+        XCTAssertEqual(set.sampleCount, 7, mcmc.log)
+        XCTAssertTrue(mcmc.log.contains("7 stochastic mappings were sampled for the alignment."), String(mcmc.log.suffix(600)))
+        let histories = try XCTUnwrap(set.histories.first)
+        let samples = histories.samples()
+        XCTAssertEqual(samples.map { $0.iteration }, [0, 10, 20, 30, 40, 50, 60])
+        // the alignment as it was read
+        var data: [String: [String]] = [:]
+        for line in MCMCToolTests.alignment.split(separator: "\n") {
+            let words = line.split(separator: " ")
+            if words.count == 2, words[1].count == 40 { data[String(words[0])] = words[1].map { String($0) } }
+        }
+        XCTAssertEqual(data.count, 5)
+        var tipsCompared = 0, substitutions = 0
+        var branchesWithSubstitutions: Set<Int> = []
+        for sample in samples {
+            let tree = try XCTUnwrap(set.tree(of: histories, run: sample.run, iteration: sample.iteration), "the tree of the sample")
+            let sequences = try XCTUnwrap(sample.sequences(in: tree), "the history fits its tree")
+            XCTAssertEqual(sample.insertions, 0)
+            XCTAssertEqual(sample.deletions, 0)
+            XCTAssertEqual(sample.startSequence.count, 40, "a state for each site at the start")
+            XCTAssertEqual(sample.rows.map { $0.count }, Array(repeating: 40, count: 5))
+            XCTAssertEqual(MappedTree.siteCount(of: sample), 40)
+            // the history starts at the root of the tree as RevBayes holds it, which has three branches below it
+            let start = try XCTUnwrap(sample.startNode)
+            XCTAssertNil(tree.parents[start])
+            XCTAssertEqual(tree.order.filter { tree.parents[$0] == start }.count, 3)
+            for event in sample.events where event.kind == .substitution {
+                XCTAssertEqual(event.column, event.link, "a link is a site")
+                XCTAssertLessThanOrEqual(event.time ?? -1, (tree.lengths[event.node] ?? 0) + 1e-6, "the substitution is on its branch")
+                XCTAssertGreaterThanOrEqual(event.time ?? -1, 0)
+                branchesWithSubstitutions.insert(event.node)
+            }
+            // at each tip the history gives the row of the alignment, which is the data
+            for (taxon, row) in zip(sample.taxa, sample.rows) {
+                let node = try XCTUnwrap(tree.order.first { tree.tips[$0] == [taxon] && !tree.parents.values.contains($0) }, taxon)
+                XCTAssertEqual(sequences[node]?.map { $0.state }, row, "generation \(sample.iteration), \(taxon)")
+                XCTAssertEqual(row, data[taxon], taxon)
+                tipsCompared += 1
+            }
+            substitutions += sample.substitutions
+        }
+        XCTAssertEqual(tipsCompared, 35)
+        XCTAssertGreaterThan(substitutions, 0)
+        print("FIXED ALIGNMENT MAPPINGS: \(substitutions) substitutions in 7 mappings, on \(branchesWithSubstitutions.count) of 7 branches")
+
+        // the summary: no insertions and deletions, and one site can be summarized
+        let summarizer = MappingSummarizer(histories: set.histories, burninFraction: 0)
+        let ofAll = summarizer.summary(scope: .alignment(0))
+        XCTAssertEqual(ofAll.mappings, 7)
+        XCTAssertEqual(ofAll.fixedSites, 40)
+        XCTAssertEqual(ofAll.statistics.first { $0.name == MappingSummary.insertions }?.mean, 0)
+        XCTAssertEqual(ofAll.statistics.first { $0.name == MappingSummary.deletions }?.mean, 0)
+        XCTAssertEqual(ofAll.statistics.first { $0.name == MappingSummary.substitutions }?.mean ?? -1, Double(substitutions) / 7, accuracy: 1e-9)
+        let ofSites = (1...40).map { summarizer.summary(scope: .alignment(0), site: $0) }
+        XCTAssertEqual(ofSites.compactMap { $0.site }, Array(1...40))
+        XCTAssertEqual(ofSites.reduce(0) { $0 + ($1.statistics.first { $0.name == MappingSummary.substitutions }?.mean ?? 0) }, Double(substitutions) / 7, accuracy: 1e-9,
+                       "every substitution is at a site")
+        for ofSite in ofSites { XCTAssertEqual(ofSite.beginnings.reduce(0) { $0 + $1.share }, 1, accuracy: 1e-9) }
+        // (a site at which the taxa differ has a substitution in every mapping)
+        let differing = try XCTUnwrap((1...40).first { site in Set(data.values.map { $0[site - 1] }).count > 1 })
+        XCTAssertGreaterThanOrEqual(ofSites[differing - 1].statistics.first { $0.name == MappingSummary.substitutions }?.least ?? 0, 1, "site \(differing)")
+        HistorySetSummaryWindowController.summarizesInBackground = false
+        defer { HistorySetSummaryWindowController.summarizesInBackground = true }
+        let summaryWindow = HistorySetSummaryWindowController(tool: summaryTool)
+        XCTAssertEqual(summaryWindow.sitesPopup.item(at: 1)?.isEnabled, true, "One site can be chosen")
+        XCTAssertTrue(summaryWindow.noteLabel.stringValue.contains("The alignment is the same in all"), summaryWindow.noteLabel.stringValue)
+
+        // the window of the tool: each site ends at each tip with the state of the alignment, and
+        // there are no hidden histories to choose
+        let window = HistorySetWindowController(tool: set)
+        XCTAssertEqual(window.showPopup.item(at: 2)?.isEnabled, false)
+        XCTAssertEqual(window.showPopup.item(at: 0)?.isEnabled, true)
+        XCTAssertEqual(window.showPopup.item(at: 1)?.isEnabled, true)
+        for site in [1, differing, 40] {
+            window.choose(.site(site))
+            let mapped = try XCTUnwrap(window.treeView.mapped, "site \(site)")
+            XCTAssertEqual(mapped.branches.filter { $0.isTip }.count, 5)
+            for tip in mapped.branches where tip.isTip {
+                XCTAssertTrue(tip.isInHistory, tip.name)
+                XCTAssertEqual(tip.endState, tip.tipText, "site \(site), \(tip.name): the state the mapping ends with is the state of the alignment")
+            }
+        }
+        window.choose(.all)
+        let allSites = try XCTUnwrap(window.treeView.mapped)
+        for tip in allSites.branches where tip.isTip { XCTAssertEqual(tip.tipText, data[tip.name]?.joined(), tip.name) }
+        XCTAssertEqual(allSites.branches.reduce(0) { $0 + $1.marks.count }, samples.last?.substitutions)
+        XCTAssertTrue(window.textView.string.contains("History: 0 insertions, 0 deletions, "), String(window.textView.string.prefix(900)))
+
+        // a script that records the mappings of a fixed alignment: the settings read from it have the
+        // Stochastic Mapping Tool added, with how often the script records them
+        analysis.arrows.removeAll { $0.from === mcmc && $0.to === set }
+        analysis.arrows.removeAll { $0.from === set && $0.to === summaryTool }
+        analysis.tools.removeAll { $0 === set || $0 === summaryTool }
+        XCTAssertTrue(mcmc.addSummaryAndDiagnosisTools().isEmpty)
+        let settings = RevAnalysisSettings()
+        settings.mappingsEvery = 25
+        mcmc.adopt(settings)
+        let forScript = mcmc.addSummaryAndDiagnosisTools()
+        XCTAssertEqual(forScript.compactMap { $0 as? HistorySet }.map { $0.every }, [25])
+        XCTAssertEqual(forScript.filter { $0 is HistorySetSummary }.count, 1)
+        XCTAssertFalse(forScript.contains { $0 is AlignmentSet }, "no Alignment Set: the alignment is not sampled")
+        XCTAssertEqual(mcmc.historiesEvery, 25)
+    }
+
+    /// When all sites of a mapping are drawn on the tree, the row of the alignment is written at
+    /// each tip. Of a long alignment only the first sites of the row are written, so that the tree
+    /// keeps its room.
+    func testTheRowOfALongAlignmentIsCutAtTheTips() throws {
+        let sites = 100
+        var map = "Iteration\tNode\tTime\tEvent\tLink\tAfter\tColumn\tFrom\tTo\n"
+        for site in 1...sites { map += "10\t3\tNA\tstart\t\(site)\t\(site - 1)\t\(site)\tNA\tA\n" }
+        map += "10\t1\t0.5\tsubstitution\t70\tNA\t70\tA\tC\n"
+        let rowOfA = String(repeating: "A", count: 69) + "C" + String(repeating: "A", count: 30)
+        let rowOfB = String(repeating: "A", count: sites)
+        let alignments = "Iteration\tA\tB\n10\t\(rowOfA)\t\(rowOfB)\n"
+        let trees = "Iteration\tpsi\n10\t(A[&index=1]:1,B[&index=2]:1)[&index=3]:0;\n"
+        let histories = SampledHistories(name: "seq", label: "", treeName: "psi", maps: [map], alignments: [alignments])
+        let sample = try XCTUnwrap(histories.samples().first)
+        let tree = try XCTUnwrap(IndexedTree(newick: try XCTUnwrap(IndexedTree.trees(in: trees)[10])))
+        XCTAssertEqual(MappedTree.siteCount(of: sample), sites)
+        XCTAssertEqual(MappedTree.mostSitesAtATip, 60)
+        let all = MappedTree(sample: sample, tree: tree, selection: .all)
+        for tip in all.branches where tip.isTip {
+            XCTAssertEqual(tip.tipText, String(repeating: "A", count: 60) + " \u{2026}", tip.name)
+        }
+        XCTAssertEqual(all.branches.first { $0.node == 1 }?.marks.count, 1, "the events are all drawn")
+        // (one site, beyond those that are written: its state is at the tip as before)
+        let one = MappedTree(sample: sample, tree: tree, selection: .site(70))
+        XCTAssertEqual(one.branches.first { $0.node == 1 }?.tipText, "C")
+        XCTAssertEqual(one.branches.first { $0.node == 1 }?.endState, "C")
+        XCTAssertEqual(one.branches.first { $0.node == 2 }?.endState, "A")
+        // an alignment that is not long is written whole
+        let short = SampledHistories(name: "seq", label: "", treeName: "psi", maps: ["Iteration\tNode\tTime\tEvent\tLink\tAfter\tColumn\tFrom\tTo\n10\t3\tNA\tstart\t1\t0\t1\tNA\tA\n"],
+                                     alignments: ["Iteration\tA\tB\n10\tA\tA\n"])
+        XCTAssertEqual(MappedTree(sample: try XCTUnwrap(short.samples().first), tree: tree, selection: .all).branches.first { $0.node == 1 }?.tipText, "A")
+    }
+
+    /// The tree of a mapping is drawn in one order, so that the tree of one sample looks as much
+    /// like the tree of the next as it can: of the branches below a node the one with fewer tips
+    /// is first (the larger group is always the lower one), and of two with as many tips the one
+    /// that has the taxon that is earlier in the alignment. How the tree was written does not
+    /// matter. Each state of a model with fewer than 25 states has its own color, at every site.
+    func testTheTreeOfAMappingIsDrawnInOneOrderWithAColorForEachState() throws {
+        func tips(_ newick: String, taxa: [String]) throws -> [String] {
+            let tree = try XCTUnwrap(IndexedTree(newick: newick), newick)
+            let above = Set(tree.parents.values)
+            return MappedTree.drawingOrder(of: tree, taxa: taxa).filter { !above.contains($0) }.compactMap { tree.tips[$0]?.first }
+        }
+        let taxa = ["A", "B", "C", "D", "E", "F"]
+        // a root with three branches: the two single taxa first, E before F; then the group of four, (A, B) before (C, D)
+        let written = "(((A[&index=1]:1,B[&index=2]:1)[&index=7]:1,(C[&index=3]:1,D[&index=4]:1)[&index=8]:1)[&index=9]:1,E[&index=5]:1,F[&index=6]:1)[&index=10]:0;"
+        XCTAssertEqual(try tips(written, taxa: taxa), ["E", "F", "A", "B", "C", "D"])
+        // the same tree written in another order is drawn the same
+        let otherwise = "(F[&index=6]:1,((D[&index=4]:1,C[&index=3]:1)[&index=8]:1,(B[&index=2]:1,A[&index=1]:1)[&index=7]:1)[&index=9]:1,E[&index=5]:1)[&index=10]:0;"
+        XCTAssertEqual(try tips(otherwise, taxa: taxa), ["E", "F", "A", "B", "C", "D"])
+        // the order of two groups of the same size is that of the alignment
+        XCTAssertEqual(try tips(written, taxa: taxa.reversed()), ["F", "E", "D", "C", "B", "A"])
+        // the group with fewer tips is first at every node
+        let ladder = "((A[&index=1]:1,(B[&index=2]:1,(C[&index=3]:1,D[&index=4]:1)[&index=6]:1)[&index=7]:1)[&index=8]:1,E[&index=5]:1)[&index=9]:0;"
+        XCTAssertEqual(try tips(ladder, taxa: taxa), ["E", "A", "B", "C", "D"])
+        XCTAssertEqual(try tips(ladder, taxa: ["D", "C", "B", "A", "E"]), ["E", "A", "B", "D", "C"])
+        // a taxon that is not in the alignment comes after those that are
+        XCTAssertEqual(try tips("(A[&index=1]:1,Z[&index=3]:1,B[&index=2]:1)[&index=4]:0;", taxa: ["B", "A"]), ["B", "A", "Z"])
+        XCTAssertEqual(try tips("(A[&index=1]:1,Z[&index=3]:1,B[&index=2]:1)[&index=4]:0;", taxa: []), ["A", "B", "Z"], "no alignment: by name")
+
+        // the colors: one for each state of the model, whatever states the site has
+        let colors = MappingTreeView.stateColors
+        XCTAssertEqual(colors.count, 24)
+        XCTAssertEqual(Set(MappingTreeView.stateColorValues).count, 24, "no color twice")
+        let nucleotides = ["A", "C", "G", "T"]
+        XCTAssertEqual(MappingTreeView.color(ofState: "G", among: ["G", "T"], of: nucleotides), colors[2])
+        XCTAssertEqual(MappingTreeView.color(ofState: "G", among: ["T", "A", "G"], of: nucleotides), colors[2])
+        XCTAssertEqual(MappingTreeView.color(ofState: "T", among: ["T"], of: nucleotides), colors[3])
+        XCTAssertEqual(MappingTreeView.color(ofState: "A", among: ["T", "A"], of: nucleotides), colors[0])
+        let twentyFour = (0..<24).map { String($0) }
+        XCTAssertEqual(twentyFour.map { MappingTreeView.color(ofState: $0, among: ["23", "0"], of: twentyFour) }, colors)
+        // with 25 states or more, or states that are not known: by the place among the states of the site
+        let twentyFive = (0..<25).map { String($0) }
+        XCTAssertFalse(MappedTree.haveOwnColors(twentyFive))
+        XCTAssertTrue(MappedTree.haveOwnColors(twentyFour))
+        XCTAssertFalse(MappedTree.haveOwnColors([]))
+        XCTAssertEqual(MappingTreeView.color(ofState: "7", among: ["9", "7"], of: twentyFive), colors[1])
+        XCTAssertEqual(MappingTreeView.color(ofState: "7", among: ["9", "7"]), colors[1])
+        // the states of the kinds of data
+        XCTAssertEqual(SampledHistories.aminoAcids.count, 20)
+        XCTAssertEqual(Set(SampledHistories.aminoAcids).count, 20)
+
+        // a mapping: the states of a site are listed in the order of the model, and the states the
+        // histories have say what the model is when it was not recorded with them
+        let map = "Iteration\tNode\tTime\tEvent\tLink\tAfter\tColumn\tFrom\tTo\n"
+            + "10\t5\tNA\tstart\t1\t0\t1\tNA\tT\n10\t5\tNA\tstart\t2\t1\t2\tNA\tG\n"
+            + "10\t4\t0.5\tsubstitution\t1\tNA\t1\tT\tA\n"
+        let alignments = "Iteration\tA\tB\tC\n10\tAG\tAG\tTG\n"
+        let trees = "Iteration\tpsi\n10\t((A[&index=1]:1,B[&index=2]:1)[&index=4]:1,C[&index=3]:2)[&index=5]:0;\n"
+        var histories = SampledHistories(name: "seq", label: "", treeName: "psi", maps: [map], alignments: [alignments])
+        XCTAssertNil(histories.states)
+        let sample = try XCTUnwrap(histories.samples().first)
+        XCTAssertEqual(SampledHistories.statesSeen(in: [sample]), nucleotides)
+        let tree = try XCTUnwrap(IndexedTree(newick: try XCTUnwrap(IndexedTree.trees(in: trees)[10])))
+        XCTAssertEqual(MappedTree(sample: sample, tree: tree, selection: .site(1)).states, ["T", "A"], "in the order they are met")
+        let mapped = MappedTree(sample: sample, tree: tree, selection: .site(1), modelStates: nucleotides)
+        XCTAssertEqual(mapped.states, ["A", "T"], "in the order of the model")
+        XCTAssertTrue(mapped.statesHaveOwnColors)
+        // (C, the single taxon, is drawn first)
+        XCTAssertEqual(mapped.branches.filter { $0.isTip }.map { $0.name }, ["C", "A", "B"])
+        XCTAssertEqual(mapped.branches.filter { $0.isTip }.map { $0.row }, [0, 1, 2])
+        // the window gives the tree view the states: those recorded with the histories, or those the histories have
+        let analysis = Analysis(name: "colors of states")
+        let tool = HistorySet(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)
+        tool.take(histories: [histories], trees: [SampledTrees(name: "psi", runs: [trees])])
+        var window = HistorySetWindowController(tool: tool)
+        XCTAssertEqual(window.modelStates, nucleotides)
+        window.choose(.site(1))
+        XCTAssertEqual(window.treeView.mapped, mapped)
+        histories.states = ["T", "G", "C", "A"]
+        tool.take(histories: [histories], trees: [SampledTrees(name: "psi", runs: [trees])])
+        window = HistorySetWindowController(tool: tool)
+        XCTAssertEqual(window.modelStates, ["T", "G", "C", "A"], "as they were recorded")
+        // (and they are kept with the document)
+        let kept = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: NSKeyedArchiver.archivedData(withRootObject: tool)) as? HistorySet)
+        XCTAssertEqual(kept.histories.first?.states, ["T", "G", "C", "A"])
+        // numbers: from 0 to the greatest
+        let counts = SampledHistories(name: "word", label: "", treeName: "psi", maps: ["Iteration\tNode\tTime\tEvent\tLink\tAfter\tColumn\tFrom\tTo\n10\t5\tNA\tstart\t1\t0\t1\tNA\t3\n10\t4\t0.5\tsubstitution\t1\tNA\t1\t3\t5\n"], alignments: [])
+        XCTAssertEqual(SampledHistories.statesSeen(in: counts.samples()), ["0", "1", "2", "3", "4", "5"])
+        // the states of the data of a model
+        let dna = DataMatrix()
+        dna.dataType = .DNA
+        XCTAssertEqual(SampledHistories.states(of: [dna]), nucleotides)
+        let protein = DataMatrix()
+        protein.dataType = .Protein
+        XCTAssertEqual(SampledHistories.states(of: [protein]), SampledHistories.aminoAcids)
+        XCTAssertEqual(SampledHistories.states(of: []), [])
+    }
+
+    /// A column of the alignment of a history is one link. Where a link is deleted on a branch
+    /// and a link inserted to its right on that branch is there at the lower end, RevBayes
+    /// writes the two in one column of the alignment (mnAlignment), though they are not
+    /// homologous; in the history the inserted link has a column of its own. The tool shows the
+    /// alignment of the history: the inserted link is the next site, and the taxa that have it
+    /// have a gap in the site of the deleted link.
+    func testAColumnOfTheAlignmentOfAHistoryIsOneLink() throws {
+        // link 1 (state 3) is at the start; on the branch to C link 2 (state 8) is inserted after it, and link 1 is deleted;
+        // link 3 (state R, an ambiguity code in the data) is in the next column at every taxon
+        let map = "Iteration\tNode\tTime\tEvent\tLink\tAfter\tColumn\tFrom\tTo\n"
+            + "10\t5\tNA\tstart\t1\t0\t1\tNA\t3\n10\t5\tNA\tstart\t3\t1\t3\tNA\tA\n"
+            + "10\t3\t0.5\tinsertion\t2\t1\t2\tNA\t8\n10\t3\t0.75\tdeletion\t1\tNA\t1\t3\tNA\n"
+        // (as mnAlignment writes it: C has its 8 in the column of the 3s)
+        let alignments = "Iteration\tA\tB\tC\n10\t3 R\t3 A\t8 A\n"
+        let trees = "Iteration\tpsi\n10\t((A[&index=1]:1,B[&index=2]:1)[&index=4]:1,C[&index=3]:2)[&index=5]:0;\n"
+        let histories = SampledHistories(name: "word", label: "", treeName: "psi", maps: [map], alignments: [alignments])
+        let sample = try XCTUnwrap(histories.samples().first)
+        let tree = try XCTUnwrap(IndexedTree(newick: try XCTUnwrap(IndexedTree.trees(in: trees)[10])))
+        XCTAssertEqual(sample.rows, [["3", "R"], ["3", "A"], ["8", "A"]], "as it was written")
+        XCTAssertEqual(sample.columnCount, 3)
+        XCTAssertFalse(sample.alignmentHasTheColumnsOfTheHistory)
+        let aligned = sample.withAlignmentOfHistory(on: tree)
+        XCTAssertEqual(aligned.taxa, ["A", "B", "C"])
+        XCTAssertEqual(aligned.rows, [["3", "-", "R"], ["3", "-", "A"], ["-", "8", "A"]], "the characters are those of the data, each in the column of its link")
+        XCTAssertTrue(aligned.alignmentHasTheColumnsOfTheHistory)
+        XCTAssertEqual(aligned.withAlignmentOfHistory(on: tree), aligned)
+        XCTAssertEqual(aligned.events, sample.events)
+        XCTAssertEqual(MappedTree.siteCount(of: sample), 3)
+        // the sites
+        func branch(_ mapped: MappedTree, _ node: Int) throws -> MappedTree.Branch { return try XCTUnwrap(mapped.branches.first { $0.node == node }) }
+        typealias Stretch = MappedTree.Stretch
+        let first = MappedTree(sample: aligned, tree: tree, selection: .site(1))
+        XCTAssertEqual(first.states, ["3"])
+        XCTAssertEqual(try branch(first, 3).marks.map { $0.change }, ["\u{2212}3"], "the insertion of the other link is not an event of this site")
+        XCTAssertEqual(try branch(first, 3).stretches, [Stretch(from: 0, to: 0.75, state: "3"), Stretch(from: 0.75, to: 2, state: nil)])
+        XCTAssertNil(try branch(first, 3).endState)
+        XCTAssertEqual(try branch(first, 3).tipText, "-")
+        XCTAssertEqual(try [branch(first, 1).tipText, branch(first, 2).tipText], ["3", "3"])
+        let second = MappedTree(sample: aligned, tree: tree, selection: .site(2))
+        XCTAssertEqual(second.states, ["8"])
+        XCTAssertNil(second.startState)
+        XCTAssertEqual(try branch(second, 3).marks.map { $0.change }, ["+8"])
+        XCTAssertEqual(try branch(second, 3).stretches, [Stretch(from: 0, to: 0.5, state: nil), Stretch(from: 0.5, to: 2, state: "8")])
+        XCTAssertEqual(try [branch(second, 1).tipText, branch(second, 2).tipText, branch(second, 3).tipText], ["-", "-", "8"])
+        let third = MappedTree(sample: aligned, tree: tree, selection: .site(3))
+        XCTAssertEqual(try [branch(third, 1).tipText, branch(third, 2).tipText, branch(third, 3).tipText], ["R", "A", "A"])
+        // the window shows the alignment of the history
+        let analysis = Analysis(name: "columns of a history")
+        let tool = HistorySet(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)
+        tool.take(histories: [histories], trees: [SampledTrees(name: "psi", runs: [trees])])
+        let window = HistorySetWindowController(tool: tool)
+        window.choose(.site(2))
+        XCTAssertEqual(window.treeView.mapped, MappedTree(sample: aligned, tree: tree, selection: .site(2), modelStates: window.modelStates))
+        XCTAssertTrue(window.textView.string.contains("    A   3 - R\n"), window.textView.string)
+        XCTAssertTrue(window.textView.string.contains("    C   - 8 A\n"), window.textView.string)
+        // a sample whose alignment has the columns of its history is left as it is: here no link stands in the place of another
+        let plain = SampledHistories(name: "word", label: "", treeName: "psi",
+                                     maps: ["Iteration\tNode\tTime\tEvent\tLink\tAfter\tColumn\tFrom\tTo\n10\t5\tNA\tstart\t1\t0\t1\tNA\t3\n10\t3\t0.5\tsubstitution\t1\tNA\t1\t3\t8\n"],
+                                     alignments: ["Iteration\tA\tB\tC\n10\t3\t3\t8\n"])
+        let plainSample = try XCTUnwrap(plain.samples().first)
+        XCTAssertTrue(plainSample.alignmentHasTheColumnsOfTheHistory)
+        XCTAssertEqual(plainSample.withAlignmentOfHistory(on: tree), plainSample)
+        // the summary: the sites of a mapping are the columns of its history, and a site is not
+        // the same site in every mapping if a mapping has a column more
+        let summary = MappingSummarizer(histories: [histories], burninFraction: 0)
+        XCTAssertNil(summary.fixedSites(of: 0))
+        XCTAssertEqual(MappingSummarizer(histories: [plain], burninFraction: 0).fixedSites(of: 0), 1)
+    }
+
+    /// In a file of histories of before each link had its own column, one site of an alignment
+    /// can have two residues: where one is deleted and another is inserted on the same branch,
+    /// and the alignment has both in the one site. The site is drawn with both: a tip has the
+    /// state of the residue it has.
+    func testASiteWithTwoResiduesIsDrawnWithBoth() throws {
+        let map = "Iteration\tNode\tTime\tEvent\tLink\tAfter\tColumn\tFrom\tTo\n"
+            + "10\t5\tNA\tstart\t1\t0\t1\tNA\t3\n"
+            + "10\t3\t0.5\tinsertion\t2\t1\t1\tNA\t8\n10\t3\t0.75\tdeletion\t1\tNA\t1\t3\tNA\n"
+        let alignments = "Iteration\tA\tB\tC\n10\t3\t3\t8\n"
+        let trees = "Iteration\tpsi\n10\t((A[&index=1]:1,B[&index=2]:1)[&index=4]:1,C[&index=3]:2)[&index=5]:0;\n"
+        let histories = SampledHistories(name: "word", label: "", treeName: "psi", maps: [map], alignments: [alignments])
+        let sample = try XCTUnwrap(histories.samples().first)
+        let tree = try XCTUnwrap(IndexedTree(newick: try XCTUnwrap(IndexedTree.trees(in: trees)[10])))
+        XCTAssertEqual(sample.sequences(in: tree)?[3]?.map { $0.state }, ["8"])
+        let mapped = MappedTree(sample: sample, tree: tree, selection: .site(1))
+        func branch(_ node: Int) throws -> MappedTree.Branch { return try XCTUnwrap(mapped.branches.first { $0.node == node }) }
+        typealias Stretch = MappedTree.Stretch
+        XCTAssertEqual(mapped.startState, "3")
+        XCTAssertEqual(mapped.states, ["3", "8"])
+        XCTAssertEqual(try branch(3).marks.map { $0.change }, ["+8", "\u{2212}3"])
+        XCTAssertEqual(try branch(3).stretches, [Stretch(from: 0, to: 0.5, state: "3"), Stretch(from: 0.5, to: 0.75, state: "8"), Stretch(from: 0.75, to: 2, state: "8")])
+        XCTAssertEqual(try branch(3).endState, "8")
+        XCTAssertEqual(try branch(3).tipText, "8")
+        XCTAssertEqual(try branch(1).endState, "3")
+        XCTAssertEqual(try branch(2).endState, "3")
+        XCTAssertEqual(try branch(4).stretches, [Stretch(from: 0, to: 1, state: "3")])
+    }
+
+    /// A mapping is drawn on the tree of its sample: for one site the branches have the states of
+    /// the site, with the events of the site on them; for all sites every event is marked.
+    func testAMappingIsLaidOutOnItsTree() throws {
+        let map = "Iteration\tNode\tTime\tEvent\tLink\tAfter\tColumn\tFrom\tTo\n"
+            + "10\t5\tNA\tstart\t1\t0\t1\tNA\ta\n10\t5\tNA\tstart\t2\t1\t2\tNA\tb\n"
+            + "10\t4\t0.5\tsubstitution\t1\tNA\t1\ta\tc\n10\t1\t0.25\tdeletion\t2\tNA\t2\tb\tNA\n"
+            + "10\t3\t1\tinsertion\t3\t2\t3\tNA\td\n10\t3\t1.2\tinsertion\t4\t3\tNA\tNA\te\n10\t3\t1.5\tdeletion\t4\tNA\tNA\te\tNA\n"
+        let alignments = "Iteration\tA\tB\tC\n10\tc--\tcb-\tabd\n"
+        let trees = "Iteration\tpsi\n10\t((A[&index=1]:1,B[&index=2]:1)[&index=4]:1,C[&index=3]:2)[&index=5]:0;\n"
+        let histories = SampledHistories(name: "word", label: "word_1", treeName: "psi", maps: [map], alignments: [alignments])
+        let sample = try XCTUnwrap(histories.samples().first)
+        let tree = try XCTUnwrap(IndexedTree(newick: try XCTUnwrap(IndexedTree.trees(in: trees)[10])))
+        XCTAssertEqual(MappedTree.siteCount(of: sample), 3)
+        typealias Stretch = MappedTree.Stretch
+
+        // site 1: a at the start, c from the middle of the branch to the ancestor of A and B
+        var mapped = MappedTree(sample: sample, tree: tree, selection: .site(1))
+        func branch(_ node: Int) throws -> MappedTree.Branch { return try XCTUnwrap(mapped.branches.first { $0.node == node }) }
+        // (C, the branch with one tip, is drawn before the branch to A and B)
+        XCTAssertEqual(mapped.branches.map { $0.node }, [5, 3, 4, 1, 2])
+        XCTAssertEqual(mapped.tipCount, 3)
+        XCTAssertEqual(mapped.depth, 2)
+        XCTAssertEqual(mapped.startNode, 5)
+        XCTAssertEqual(mapped.startState, "a")
+        XCTAssertEqual(mapped.states, ["a", "c"])
+        XCTAssertEqual(try branch(4).stretches, [Stretch(from: 0, to: 0.5, state: "a"), Stretch(from: 0.5, to: 1, state: "c")])
+        XCTAssertEqual(try branch(4).marks.map { $0.change }, ["a\u{2192}c"])
+        XCTAssertEqual(try branch(1).stretches, [Stretch(from: 0, to: 1, state: "c")])
+        XCTAssertEqual(try branch(3).stretches, [Stretch(from: 0, to: 2, state: "a")])
+        XCTAssertEqual(try branch(1).tipText, "c")
+        XCTAssertEqual(try branch(3).tipText, "a")
+        XCTAssertEqual(try [branch(1).row, branch(2).row, branch(3).row, branch(4).row, branch(5).row], [1, 2, 0, 1.5, 0.75])
+        XCTAssertEqual(try [branch(1).top, branch(3).top, branch(4).top], [1, 0, 0])
+        XCTAssertFalse(try branch(5).isInHistory, "the node the history starts at has no branch with events")
+        XCTAssertTrue(try branch(2).isInHistory)
+
+        // site 2: deleted on the way to A
+        mapped = MappedTree(sample: sample, tree: tree, selection: .site(2))
+        XCTAssertEqual(try branch(1).stretches, [Stretch(from: 0, to: 0.25, state: "b"), Stretch(from: 0.25, to: 1, state: nil)])
+        XCTAssertNil(try branch(1).endState)
+        XCTAssertEqual(try branch(1).marks.map { $0.change }, ["\u{2212}b"])
+        XCTAssertEqual(try branch(1).tipText, "-")
+        XCTAssertEqual(try branch(2).endState, "b")
+
+        // site 3: inserted on the way to C, so there is no residue anywhere else
+        mapped = MappedTree(sample: sample, tree: tree, selection: .site(3))
+        XCTAssertNil(mapped.startState)
+        XCTAssertEqual(mapped.states, ["d"])
+        XCTAssertEqual(try branch(4).stretches, [Stretch(from: 0, to: 1, state: nil)])
+        XCTAssertEqual(try branch(3).stretches, [Stretch(from: 0, to: 1, state: nil), Stretch(from: 1, to: 2, state: "d")])
+        XCTAssertEqual(try branch(3).marks.map { $0.change }, ["+d"])
+
+        // all sites: every event, and no states along the branches
+        mapped = MappedTree(sample: sample, tree: tree, selection: .all)
+        XCTAssertEqual(mapped.branches.flatMap { $0.marks }.count, 5)
+        XCTAssertEqual(try branch(3).marks.map { $0.kind }, [.insertion, .insertion, .deletion])
+        XCTAssertEqual(try branch(3).marks.map { $0.column }, [3, nil, nil])
+        XCTAssertTrue(mapped.branches.allSatisfy { $0.stretches.isEmpty })
+        XCTAssertEqual(try branch(3).tipText, "abd")
+        // the residues that are in no site of the alignment
+        mapped = MappedTree(sample: sample, tree: tree, selection: .unaligned)
+        XCTAssertEqual(mapped.branches.filter { !$0.marks.isEmpty }.map { $0.node }, [3])
+        XCTAssertEqual(try branch(3).marks.map { $0.change }, ["+e", "\u{2212}e"])
+
+        // the window shows the tree of the sample, of all sites at first
+        let analysis = Analysis(name: "mapping on a tree")
+        let tool = HistorySet(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)
+        tool.take(histories: [histories], trees: [SampledTrees(name: "psi", runs: [trees])])
+        let window = HistorySetWindowController(tool: tool)
+        XCTAssertEqual(window.viewChoice.selectedSegment, 0)
+        XCTAssertEqual(window.treeView.mapped?.selection, .all)
+        XCTAssertEqual(window.siteStepper.maxValue, 3)
+        XCTAssertFalse(window.siteField.isEnabled)
+        window.choose(.site(2))
+        // (the states of the model were not recorded with these histories: they are those the histories have)
+        XCTAssertEqual(window.modelStates, ["a", "b", "c", "d", "e"])
+        XCTAssertEqual(window.treeView.mapped, MappedTree(sample: sample, tree: tree, selection: .site(2), modelStates: ["a", "b", "c", "d", "e"]))
+        XCTAssertTrue(window.siteField.isEnabled)
+        window.choose(.site(7))
+        XCTAssertEqual(window.site, 3, "a site the sample does not have becomes its last")
+        // the tree takes the room between the controls and the line of status, and follows the size of the window
+        let content = try XCTUnwrap(window.window?.contentView)
+        window.window?.setContentSize(NSSize(width: 900, height: 640))
+        content.layoutSubtreeIfNeeded()
+        XCTAssertEqual(window.treeScroll.frame.width, 900 - 28, accuracy: 0.5)
+        XCTAssertGreaterThan(window.treeScroll.frame.height, 500)
+        XCTAssertEqual(window.treeView.frame.width, window.treeScroll.contentView.bounds.width, accuracy: 0.5)
+        window.window?.setContentSize(NSSize(width: 1300, height: 800))
+        content.layoutSubtreeIfNeeded()
+        XCTAssertEqual(window.treeScroll.frame.width, 1300 - 28, accuracy: 0.5)
+        XCTAssertGreaterThan(window.treeScroll.frame.height, 660)
+        XCTAssertEqual(window.treeView.frame.width, window.treeScroll.contentView.bounds.width, accuracy: 0.5)
+        XCTAssertFalse(content.hasAmbiguousLayout)
+        // two alignments with one name are both in the menu
+        tool.take(histories: [histories, histories], trees: [SampledTrees(name: "psi", runs: [trees])])
+        XCTAssertEqual(window.alignmentNames, ["word_1 (word)", "word_1 (word)"])
+        window.choose(alignment: 1)
+        XCTAssertEqual(window.alignmentPopup.indexOfSelectedItem, 1)
+        XCTAssertEqual(window.samples.count, 1)
+        XCTAssertEqual(window.treeView.mapped?.selection, .site(3))
+        XCTAssertGreaterThan(window.treeView.neededHeight, 0)
+        // a sample whose tree was not recorded is not drawn
+        tool.take(histories: [histories], trees: [])
+        XCTAssertNil(window.treeView.mapped)
+        XCTAssertTrue(window.treeView.message.contains("was not recorded"))
+    }
+
+    func testAHistoryIsReadFromTheFilesOfRevBayes() throws {
+        let map = """
+        Iteration\tNode\tTime\tEvent\tLink\tAfter\tColumn\tFrom\tTo
+        10\t5\tNA\tstart\t1\t0\t1\tNA\tA
+        10\t5\tNA\tstart\t2\t1\t3\tNA\tC
+        10\t1\t0.04\tinsertion\t3\t1\t2\tNA\tG
+        10\t2\t0.1\tsubstitution\t1\tNA\t1\tA\tT
+        10\t3\t0.05\tinsertion\t4\t2\tNA\tNA\tT
+        10\t3\t0.2\tdeletion\t4\tNA\tNA\tT\tNA
+        20\t5\tNA\tstart\t1\t0\t1\tNA\tA
+        20\t5\tNA\tstart\t2\t1\t2\tNA\tC
+        30\tNA\tNA\tnone\tNA\tNA\tNA\tNA\tNA
+
+        """
+        let alignments = "Iteration\tA\tB\tC\n10\tAGC\tT-C\tA-C\n20\tAC\tAC\tAC\n30\t\t\t\n"
+        let trees = "Iteration\tPosterior\tLikelihood\tPrior\tpsi\n"
+            + "10\t-1\t-1\t-1\t((A[&index=1]:0.1,B[&index=2]:0.2)[&index=4]:0.05,C[&index=3]:0.3)[&index=5]:0;\n"
+            + "20\t-1\t-1\t-1\t((A[&index=1]:0.1,C[&index=3]:0.2)[&index=4]:0.05,B[&index=2]:0.3)[&index=5]:0;\n"
+        let histories = SampledHistories(name: "seq", label: "genes", treeName: "psi", maps: [map], alignments: [alignments])
+        XCTAssertEqual(histories.listedName, "genes (seq)")
+        XCTAssertEqual(SampledHistories(name: "seq", label: "", maps: [], alignments: []).listedName, "seq")
+        XCTAssertEqual(histories.sampleCount, 3)
+        let samples = histories.samples()
+        XCTAssertEqual(samples.map { $0.iteration }, [10, 20, 30])
+        XCTAssertEqual(samples.map { $0.run }, [1, 1, 1])
+        let first = samples[0]
+        XCTAssertEqual([first.insertions, first.deletions, first.substitutions], [2, 1, 1])
+        XCTAssertEqual(first.startNode, 5)
+        XCTAssertEqual(first.startSequence, ["A", "C"])
+        XCTAssertEqual(first.taxa, ["A", "B", "C"])
+        XCTAssertEqual(first.rows, [["A", "G", "C"], ["T", "-", "C"], ["A", "-", "C"]])
+        XCTAssertEqual(first.events[2], SampledHistories.Event(kind: .insertion, node: 1, time: 0.04, link: 3, after: 1, column: 2, from: "", to: "G"))
+        XCTAssertNil(first.events[4].column, "a link that is at no tip is in no column")
+        XCTAssertEqual(samples[2].events, [], "a sample without a link or an event")
+        XCTAssertEqual(samples[2].rows, [[], [], []])
+
+        // the tree of a sample, and what its branches are called
+        let tree = try XCTUnwrap(IndexedTree(newick: try XCTUnwrap(IndexedTree.trees(in: trees)[10])))
+        XCTAssertEqual(tree.order, [5, 4, 1, 2, 3])
+        XCTAssertEqual(tree.root, 5)
+        XCTAssertEqual(tree.parents, [4: 5, 3: 5, 1: 4, 2: 4])
+        XCTAssertEqual(tree.lengths[2], 0.2)
+        XCTAssertEqual(tree.branchName(of: 1), "A")
+        XCTAssertEqual(tree.branchName(of: 4), "the ancestor of A and B")
+        XCTAssertEqual(tree.branchName(of: 5), "the ancestor of all 3 taxa")
+        XCTAssertNil(IndexedTree(newick: "((A,B)"))
+
+        // the sequences at the nodes: at the tips they are the rows of the alignment without the gaps
+        let sequences = try XCTUnwrap(first.sequences(in: tree))
+        XCTAssertEqual(sequences[5]?.map { $0.state }, ["A", "C"])
+        XCTAssertEqual(sequences[4]?.map { $0.state }, ["A", "C"])
+        XCTAssertEqual(sequences[1]?.map { $0.state }, ["A", "G", "C"])
+        XCTAssertEqual(sequences[2]?.map { $0.state }, ["T", "C"])
+        XCTAssertEqual(sequences[3]?.map { $0.state }, ["A", "C"])
+        let text = first.text(tree: tree)
+        for wanted in ["History: 2 insertions, 1 deletion, 1 substitution", "It starts at the ancestor of all 3 taxa with 2 residues: A C",
+                       "On the branch to A (length 0.100000)", "insertion    column 2   G", "substitution column 1   A to T",
+                       "deletion     no column  T", "The sequence at its end: A G C"] {
+            XCTAssertTrue(text.contains(wanted), "no \"\(wanted)\" in:\n\(text)")
+        }
+        XCTAssertTrue(first.text(tree: nil).contains("On the branch to node 1"), "without the tree a branch is named by its node")
+
+        // states that are numbers are written with spaces between them
+        XCTAssertEqual(SampledHistories.cells(of: "12 - 7", wide: true), ["12", "-", "7"])
+        XCTAssertEqual(SampledHistories.cells(of: "12", wide: true), ["12"])
+        XCTAssertEqual(SampledHistories.cells(of: "AC-", wide: false), ["A", "C", "-"])
+
+        // the tool: what it holds, the means after the burn-in, and what a document keeps
+        let tool = HistorySet(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)
+        XCTAssertEqual(tool.inlets.map { $0.type }, [.histories])
+        XCTAssertEqual(tool.descriptiveName, "Stochastic Mapping Tool")
+        XCTAssertEqual(tool.every, 100)
+        XCTAssertEqual(tool.sampleCount, 0)
+        tool.take(histories: [histories], trees: [SampledTrees(name: "psi", runs: [trees])])
+        XCTAssertEqual(tool.holds, "3 mappings of 1 alignment")
+        XCTAssertEqual(tool.tree(of: histories, run: 1, iteration: 20)?.branchName(of: 4), "the ancestor of A and C")
+        XCTAssertNil(tool.tree(of: histories, run: 1, iteration: 30))
+        tool.burninFraction = 0.0
+        var means = try XCTUnwrap(tool.means(of: histories))
+        XCTAssertEqual(means.samples, 3)
+        XCTAssertEqual(means.insertions, 2.0 / 3.0, accuracy: 1e-12)
+        tool.burninFraction = 0.4
+        means = try XCTUnwrap(tool.means(of: histories))
+        XCTAssertEqual(means.samples, 2, "the first of three samples is burn-in")
+        XCTAssertEqual(means.insertions, 0)
+        tool.every = 25
+        let kept = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: NSKeyedArchiver.archivedData(withRootObject: tool)) as? HistorySet)
+        XCTAssertEqual(kept.histories, [histories])
+        XCTAssertEqual(kept.trees, [SampledTrees(name: "psi", runs: [trees])])
+        XCTAssertEqual(kept.every, 25)
+        XCTAssertEqual(kept.burninFraction, 0.4)
+
+        // its window: the alignments with their means, and a sample as text
+        let window = HistorySetWindowController(tool: tool)
+        XCTAssertEqual(window.alignmentNames, ["genes (seq)"])
+        XCTAssertEqual(window.samples.count, 3)
+        XCTAssertEqual(window.slider.maxValue, 3)
+        XCTAssertTrue(window.sampleLabel.stringValue.hasPrefix("3 of 3: generation 30"), window.sampleLabel.stringValue)
+        window.show(sample: 1)
+        XCTAssertEqual(window.sampleLabel.stringValue, "1 of 3: generation 10 (burn-in)")
+        XCTAssertTrue(window.textView.string.hasPrefix("genes (seq), generation 10\n\nAlignment\n"), window.textView.string)
+        XCTAssertTrue(window.textView.string.contains("On the branch to B (length 0.200000)"))
+        tool.clear()
+        XCTAssertEqual(window.alignmentNames, [])
+        XCTAssertEqual(window.textView.string, "")
+        XCTAssertNotNil(HelpTopics.ofWindowControllers["HistorySetWindowController"])
+        XCTAssertEqual(HelpTopics.anchor(of: tool), "history-set")
+    }
+
+    /// The log in the MCMC window. What is added to the log is added to the text that is shown:
+    /// the text is not set again. (It used to be set again twice a second while a chain ran,
+    /// also when RevBayes had written nothing. With a long log, such as one that begins with the
+    /// script of a large model, the part of the text in view was then not laid out for a moment
+    /// each time, and the text was seen to go blank.) Someone who has scrolled back to read is
+    /// left where they are.
+    func testTheLogInTheWindowIsAddedToAndKeepsItsPlace() throws {
+        let windowController = MCMCWindowController(tool: mcmc)
+        windowController.showWindow(nil)
+        defer { windowController.close() }
+        let logView = windowController.logView
+        let clip = try XCTUnwrap(logView.enclosingScrollView?.contentView)
+        func wait(_ seconds: TimeInterval = 0.2) { RunLoop.current.run(until: Date().addingTimeInterval(seconds)) }
+        /// The pieces of text in the part of the view that is seen that are laid out now (nil if the view does not say).
+        func laidOutInView() -> Int? {
+            guard let manager = logView.textLayoutManager else { return nil }
+            let visible = logView.visibleRect
+            var ready = 0
+            manager.enumerateTextLayoutFragments(from: manager.documentRange.location, options: []) { fragment in
+                let frame = fragment.layoutFragmentFrame
+                if frame.maxY < visible.minY { return true }
+                if frame.minY > visible.maxY { return false }
+                if fragment.state == .layoutAvailable { ready += 1 }
+                return true
+            }
+            return ready
+        }
+        var text = (1...1000).map { "data_\($0) <- readCharacterDataDelimited(\"/a/long/path/to/the/files/of/the/run/data_\($0).tsv\", type=\"NaturalNumbers\", stateLabels=84)\n" }.joined()
+        text += "er_alpha <- [" + Array(repeating: "1.0", count: 3000).joined(separator: ", ") + "]\n"
+        mcmc.log = text
+        wait()
+        XCTAssertEqual(logView.string, text)
+        XCTAssertTrue(windowController.logEndIsInView, "a new log is shown from its end")
+        if let ready = laidOutInView() { XCTAssertGreaterThan(ready, 0) }
+
+        // the log grows: the end stays in view, and the text in view is there at once
+        for generation in [10, 20, 30] {
+            let line = "\(generation)\t-37133.67\t0.412\t0.498\n"
+            mcmc.log += line
+            text += line
+            if let ready = laidOutInView() { XCTAssertGreaterThan(ready, 0, "the text in view is laid out when the log has grown") }
+            wait(0.05)
+            XCTAssertEqual(logView.string, text)
+            XCTAssertTrue(windowController.logEndIsInView, "the end stays in view as the log grows")
+        }
+        // the same log again changes nothing
+        let length = logView.frame.height
+        windowController.showLog(text)
+        if let ready = laidOutInView() { XCTAssertGreaterThan(ready, 0) }
+        XCTAssertEqual(logView.frame.height, length)
+
+        // scrolled back to read: the place is kept when the log grows
+        logView.scroll(NSPoint(x: 0, y: 2000))
+        wait()
+        XCTAssertFalse(windowController.logEndIsInView)
+        let place = clip.bounds.origin.y
+        mcmc.log += "40\t-37120.02\t0.409\t0.501\n"
+        wait()
+        XCTAssertEqual(clip.bounds.origin.y, place, accuracy: 1, "the reader is left where they are")
+        XCTAssertTrue(logView.string.hasSuffix("40\t-37120.02\t0.409\t0.501\n"))
+
+        // another text (a new run) is shown whole, from its end
+        mcmc.log = "The script of another run\n"
+        wait()
+        XCTAssertEqual(logView.string, "The script of another run\n")
+        XCTAssertTrue(windowController.logEndIsInView)
+        mcmc.log = ""
+        XCTAssertEqual(logView.string, "")
+        mcmc.log += "more\n"
+        XCTAssertEqual(logView.string, "more\n")
+    }
+
+    func testTheNumberOfThreadsIsWrittenForACoreThatHasThreads() throws {
+        try buildGTRGamma()
+        mcmc.generations = 20
+        mcmc.burnin = 0
+        // one thread unless more are asked for: the script says nothing of threads
+        XCTAssertEqual(mcmc.threads, 1)
+        XCTAssertFalse(try mcmc.script(outputDirectory: directory).text.contains("numThreads"))
+
+        mcmc.threads = 2
+        XCTAssertFalse(mcmc.hasDefaultSettings)
+        let text = try mcmc.script(outputDirectory: directory).text
+        // (RevBayes 1.4.2 has no threads: nothing is written for it, and the field of the window cannot be changed)
+        let written = MCMC.coreHasThreads && MCMC.mostThreads > 1
+        XCTAssertEqual(text.contains("setOption(\"numThreads\", 2, save=FALSE)\n"), written, text)
+        if written {
+            let lines = text.components(separatedBy: "\n")
+            XCTAssertLessThan(try XCTUnwrap(lines.firstIndex(of: "setOption(\"numThreads\", 2, save=FALSE)")), try XCTUnwrap(lines.firstIndex(of: "# The model")))
+        }
+        // RevBayes runs the analysis either way
+        let finished = expectation(description: "the analysis finishes")
+        var outcome = MCMC.RunOutcome.stopped
+        mcmc.run { result in
+            outcome = result
+            finished.fulfill()
+        }
+        wait(for: [finished], timeout: 300)
+        XCTAssertEqual(outcome, .finished, mcmc.log)
+
+        // the field of the window
+        let windowController = MCMCWindowController(tool: mcmc)
+        windowController.showWindow(nil)
+        defer { windowController.close() }
+        func fields(in view: NSView) -> [NSTextField] {
+            return view.subviews.flatMap { ($0 as? NSTextField).map { [$0] } ?? fields(in: $0) }
+        }
+        let field = try XCTUnwrap(fields(in: try XCTUnwrap(windowController.window?.contentView)).first { $0.toolTip?.contains("thread") == true && $0.isEditable })
+        XCTAssertEqual(field.isEnabled, MCMC.coreHasThreads)
+        XCTAssertEqual(field.integerValue, MCMC.coreHasThreads ? 2 : 1)
+
+        // kept with the document, and never more than the processors of the computer
+        let data = try NSKeyedArchiver.archivedData(withRootObject: analysis!, requiringSecureCoding: false)
+        let restored = try XCTUnwrap((NSKeyedUnarchiver.unarchiveObject(with: data) as? Analysis)?.tools.compactMap { $0 as? MCMC }.first)
+        XCTAssertEqual(restored.threads, min(2, MCMC.mostThreads))
+        mcmc.threads = 100000
+        if written {
+            XCTAssertTrue(try mcmc.script(outputDirectory: directory).text.contains("setOption(\"numThreads\", \(MCMC.mostThreads), save=FALSE)"))
+        }
     }
 
     func testAMonitorThatNeedsArgumentsAsksForThem() throws {

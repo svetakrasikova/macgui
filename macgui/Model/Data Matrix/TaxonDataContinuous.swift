@@ -11,12 +11,25 @@ import Foundation
 class TaxonDataContinuous: TaxonData {
     
     internal var variables : [Double]
-    
+
+    /// A gap in a row of counts ("-" in a table): the taxon has no character here. It is not a
+    /// number, as a missing value ("?", Double.nan) is not, so everything that passes over missing
+    /// values passes over gaps too; isGap tells the two apart. RevBayes treats a gap and a missing
+    /// value alike under most models, but not under a model of insertion and deletion
+    /// (dnPhyloTKF91), where "?" is a residue whose state is not known.
+    static let gap = Double(nan: 0x67, signaling: false)
+
+    /// Whether a value is a gap (and not a missing value or a number).
+    static func isGap(_ value: Double) -> Bool {
+        return value.isNaN && value.bitPattern == gap.bitPattern
+    }
+
     // MARK: -
     
     private enum CodingKeys: String, CodingKey {
         
         case variables
+        case gaps
     }
     
     // MARK: - Initializers
@@ -51,10 +64,16 @@ class TaxonDataContinuous: TaxonData {
     override func encode(with coder: NSCoder) {
         super.encode(with: coder)
         coder.encode(variables, forKey: CodingKeys.variables.rawValue)
+        // (the places of the gaps are saved by themselves: an archive need not keep which value that is not a number it was)
+        let gaps = variables.indices.filter { TaxonDataContinuous.isGap(variables[$0]) }
+        if !gaps.isEmpty { coder.encode(gaps, forKey: CodingKeys.gaps.rawValue) }
     }
     
     required init?(coder: NSCoder) {
         variables = coder.decodeObject(forKey: CodingKeys.variables.rawValue) as! [Double]
+        for place in (coder.decodeObject(forKey: CodingKeys.gaps.rawValue) as? [Int]) ?? [] where variables.indices.contains(place) {
+            variables[place] = TaxonDataContinuous.gap
+        }
         super.init(coder: coder)
     }
     
@@ -82,11 +101,11 @@ class TaxonDataContinuous: TaxonData {
           }
       }
     
-    /// The values of the characters, with spaces between them; "?" for one that is missing.
+    /// The values of the characters, with spaces between them; "?" for one that is missing and "-" for a gap.
     override func characterDataString() -> String {
         // counts are whole numbers
-        if dataType == .NaturalNumbers { return variables.map { $0.isNaN ? "?" : String(Int($0)) }.joined(separator: " ") }
-        return variables.map { $0.isNaN ? "?" : "\($0)" }.joined(separator: " ")
+        if dataType == .NaturalNumbers { return variables.map { TaxonDataContinuous.isGap($0) ? "-" : ($0.isNaN ? "?" : String(Int($0))) }.joined(separator: " ") }
+        return variables.map { TaxonDataContinuous.isGap($0) ? "-" : ($0.isNaN ? "?" : "\($0)") }.joined(separator: " ")
     }
 
     // MARK: - Operators

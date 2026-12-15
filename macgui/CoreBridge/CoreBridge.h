@@ -18,6 +18,11 @@
 /// anything that takes time.
 - (int)sourceFile:(NSString*)path;
 
+/// Whether the RevBayes core the program was built with can calculate on several threads
+/// (its option numThreads, which version 1.4.2 does not have). A script that is run with
+/// sourceFile starts with one thread, and asks for more with setOption("numThreads", n).
++ (BOOL)coreHasThreads;
+
 /// What RevBayes has printed (results, warnings, error messages) since this
 /// was last called.
 - (NSString*)takeOutput;

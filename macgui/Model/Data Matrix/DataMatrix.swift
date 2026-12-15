@@ -658,8 +658,9 @@ class DataMatrix : NSObject,Codable, NSCoding {
     }
 
     /// A matrix of counts from a table: a taxon on each line, then its counts, with tabs, spaces or
-    /// commas between them. A first line that holds no numbers is taken to be a heading. "?" and "-"
-    /// stand for a count that is not known. Nil if the file is not such a table.
+    /// commas between them. A first line that holds no numbers is taken to be a heading. "?" stands
+    /// for a count that is not known and "-" for a gap (see TaxonDataContinuous.gap). Nil if the file
+    /// is not such a table.
     class func countsTable(at url: URL) -> DataMatrix? {
         guard let text = (try? String(contentsOf: url, encoding: .utf8)) ?? (try? String(contentsOf: url, encoding: .isoLatin1)) else { return nil }
         let lines = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
@@ -677,7 +678,8 @@ class DataMatrix : NSObject,Codable, NSCoding {
             guard fields.count >= 2, !fields[0].isEmpty else { return nil }
             var counts: [Double] = []
             for field in fields.dropFirst() {
-                if field == "?" || field == "-" { counts.append(Double.nan); continue }
+                if field == "?" { counts.append(Double.nan); continue }
+                if field == "-" { counts.append(TaxonDataContinuous.gap); continue }
                 guard let count = Int(field), count >= 0 else { counts = []; break }
                 counts.append(Double(count))
             }
@@ -698,13 +700,13 @@ class DataMatrix : NSObject,Codable, NSCoding {
         return matrix
     }
 
-    /// The matrix as a table of counts, a taxon on each line.
+    /// The matrix as a table of counts, a taxon on each line: "?" for a count that is not known, "-" for a gap.
     func writeCountsTable(dataFileURL: URL) throws {
         var text = ""
         for name in taxonNames {
             guard let data = getTaxonData(name: name) as? TaxonDataContinuous else { throw DataMatrixError.writeError }
             text += name.replacingOccurrences(of: " ", with: "_") + "\t"
-                + data.variables.map { $0.isNaN ? "?" : String(Int($0)) }.joined(separator: "\t") + "\n"
+                + data.variables.map { TaxonDataContinuous.isGap($0) ? "-" : ($0.isNaN ? "?" : String(Int($0))) }.joined(separator: "\t") + "\n"
         }
         do { try text.write(to: dataFileURL, atomically: true, encoding: .utf8) } catch { throw DataMatrixError.writeError }
     }

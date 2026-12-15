@@ -67,6 +67,9 @@ class Connector: NSObject, NSCoding {
         case .paupCriterion: return ("the criterion and its settings", "pink", .star)
         case .purple: return ("the model", "pink", .triangle)
         case .magenta: return ("sampled parameters", "sky blue", .triangle)
+        case .histories: return ("stochastic mappings of alignments", "green", .square)
+        case .sampledAlignments: return ("sampled alignments", "blue", .square)
+        case .historySummary: return ("stochastic mappings, to sum up", "yellow", .square)
         case .orange: return ("sampled trees, to sum up", "vermilion", .square)
         case .readnumbers: return ("tables of numbers", "yellow", .triangle)
         case .numberSummary: return ("sampled parameters, to sum up", "sky blue", .square)
@@ -94,6 +97,9 @@ class Connector: NSObject, NSCoding {
         (.magenta, "Set of parameter values"),
         (.numberSummary, "Set of parameter values to be summarized"),
         (.diagnosis, "Set of parameter values to be checked for convergence"),
+        (.histories, "Stochastic mappings of alignments (insertions, deletions, substitutions)"),
+        (.historySummary, "Stochastic mappings to be summarized"),
+        (.sampledAlignments, "Sampled alignments"),
         (.readnumbers, "Tables of numbers read by the Read Numbers Tool"),
         (.taxa, "Taxa and their ages"),
     ]
@@ -209,6 +215,12 @@ enum ConnectorType: String {
     case paupDistances = "distances"
     /// From a Compare Trees tool to an MDS Tool: the distances between the trees.
     case treeDistances
+    /// From an MCMC Tool to a History Set tool: the histories sampled for the alignments of the model.
+    case histories
+    /// From an MCMC Tool to an Alignment Set tool: the alignments sampled for the alignment variables of the model.
+    case sampledAlignments
+    /// From a History Set tool (the Stochastic Mapping Tool) to the tool that summarizes its mappings.
+    case historySummary
     case generic = "clear"
 }
 

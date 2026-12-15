@@ -16,7 +16,10 @@
 #include <optional>
 #include <string>
 #include <vector>
+#include <type_traits>
+#include <utility>
 #include "ConstructorFunction.h"
+#include "RbSettings.h"
 #include "RevLanguageMain.h"
 #include "RlCommandLineOutputStream.h"
 #include "RlUserInterfaceOutputStream.h"
@@ -234,9 +237,9 @@ static NSRecursiveLock* coreLock(void) {
         
     // construct the list of distributions
     RevLanguage::FunctionTable& funcList = myWorkspace.getFunctionTable();
-    for (RevLanguage::FunctionTable::iterator it = funcList.begin(); it != funcList.end(); it++)
+    for (auto it = funcList.begin(); it != funcList.end(); it++)
         {
-        RevLanguage::ConstructorFunction* conFunc = dynamic_cast<RevLanguage::ConstructorFunction*>(it->second);
+        RevLanguage::ConstructorFunction* conFunc = dynamic_cast<RevLanguage::ConstructorFunction*>(functionOf(it->second));
         std::cout << it->first << std::endl;
         if (conFunc != NULL)
             {
@@ -288,9 +291,9 @@ static NSRecursiveLock* coreLock(void) {
 
 
     // construct the list of functions
-    for (RevLanguage::FunctionTable::iterator it = funcList.begin(); it != funcList.end(); it++)
+    for (auto it = funcList.begin(); it != funcList.end(); it++)
         {
-        std::vector<Function*> funcs = funcList.findFunctions(it->first);
+        auto funcs = funcList.findFunctions(it->first);
         //std::cout << it->first << " " << funcs.size() << std::endl;
         }
 
@@ -348,6 +351,24 @@ static NSRecursiveLock* coreLock(void) {
     
 }
 
+// The settings of RevBayes have a number of threads in the versions after 1.4.2. HasThreads tells
+// whether the version this is compiled with has it, and useOneThread sets it to 1 if so.
+template <class Settings, class = void>
+struct HasThreads : std::false_type {};
+template <class Settings>
+struct HasThreads<Settings, std::void_t<decltype(std::declval<Settings&>().setNumThreads(1))>> : std::true_type {};
+
+template <class Settings>
+static void useOneThread(Settings& settings) {
+    if constexpr (HasThreads<Settings>::value)
+        settings.setNumThreads(1);
+}
+
++ (BOOL)coreHasThreads {
+
+    return HasThreads<RbSettings>::value ? YES : NO;
+}
+
 - (int)sourceFile:(NSString*)path {
 
     // The lines are given to the parser in turn, as when a script is typed
@@ -364,6 +385,8 @@ static NSRecursiveLock* coreLock(void) {
     // As RevBayes does for a script file: a statement that is not yet
     // complete (an open loop, say) is extended with the following lines.
     [coreLock() lock];
+    // (the number of threads is that of the script, not that of the script that was run before it)
+    useOneThread(RbSettings::userSettings());
     int result = 0;
     NSString* command = @"";
     for (NSString* line in [contents componentsSeparatedByString:@"\n"])

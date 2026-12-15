@@ -163,6 +163,9 @@ enum HelpTopics {
         "TreePrintWindowController": ("print-tree", .strip),
         "ModelPrintWindowController": ("print-model", .strip),
         "NumberSetWindowController": ("number-set", .strip),
+        "HistorySetWindowController": ("history-set", .strip),
+        "AlignmentSetWindowController": ("alignment-set", .strip),
+        "HistorySetSummaryWindowController": ("mapping-summary", .strip),
         "NumberSetSummaryWindowController": ("number-set-summary", .strip),
         "DiagnosisWindowController": ("diagnose", .strip),
         "CompareTreesWindowController": ("compare-trees", .strip),
@@ -209,7 +212,7 @@ enum HelpTopics {
         .align: "align", .concatenate: "concatenate", .datafilter: "data-filter", .partition: "partition", .bootstrap: "bootstrap", .model: "model-tool",
         .simulate: "simulate", .treeset: "tree-set", .parsimony: "parsimony", .loop: "loop", .mcmc: "mcmc-tool",
         .numberset: "number-set", .numbersetsummary: "number-set-summary", .treesetsummary: "tree-set-summary",
-        .numbersetdiagnose: "diagnose", .treesetdiagnose: "diagnose", .treecompare: "compare-trees", .mds: "mds", .root: "root-tool",
+        .numbersetdiagnose: "diagnose", .treesetdiagnose: "diagnose", .treecompare: "compare-trees", .mds: "mds", .root: "root-tool", .historyset: "history-set", .alignmentset: "alignment-set", .historysetsummary: "mapping-summary",
     ]
 
     static func anchor(of tool: ToolObject?) -> String? {

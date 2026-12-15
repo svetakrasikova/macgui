@@ -98,6 +98,31 @@ class MCMC: DataTool {
         didSet { settingsDidChange() }
     }
 
+    // MARK: Threads
+
+    /// How many threads RevBayes may calculate on at the same time (its option numThreads). Only
+    /// the calculations of RevBayes that are written for several threads are faster with more
+    /// (those of dnPhyloTKF91); the results do not depend on the number.
+    dynamic var threads: Int = 1 {
+        didSet { settingsDidChange() }
+    }
+
+    /// Whether the RevBayes the program was built with has the option numThreads.
+    static let coreHasThreads: Bool = CoreBridge.coreHasThreads()
+
+    /// The most threads that can be asked for: the processors of this computer.
+    static var mostThreads: Int { return max(ProcessInfo.processInfo.activeProcessorCount, 1) }
+
+    /// The variables that are left out of the file of the parameters.
+    var parametersExclude: [String] {
+        get { return monitor(.parameters).exclude }
+        set {
+            guard monitor(.parameters).exclude != newValue else { return }
+            monitor(.parameters).exclude = newValue
+            settingsDidChange()
+        }
+    }
+
     // MARK: Checkpoints
 
     /// Every how many generations the state of the chain is written to a file, from which the run
@@ -470,7 +495,7 @@ class MCMC: DataTool {
 
     /// Whether the settings are still those a new MCMC Tool has: nothing the user chose would be lost by replacing them.
     var hasDefaultSettings: Bool {
-        return generations == 10000 && burnin == 1000 && runs == 1 && chains == 1 && !hasStoppingRules && !ignoresData && checkpointEvery == 0 && tuningInterval == 0 && jointMoves.isEmpty && customMonitors.isEmpty && !marginal.isEnabled && !simulatesFromPosterior
+        return generations == 10000 && burnin == 1000 && runs == 1 && chains == 1 && !hasStoppingRules && !ignoresData && checkpointEvery == 0 && threads == 1 && parametersExclude.isEmpty && tuningInterval == 0 && jointMoves.isEmpty && customMonitors.isEmpty && !marginal.isEnabled && !simulatesFromPosterior
     }
 
     /// Take up what a script says of the analysis: the length of the chain and its burn-in, the
@@ -491,8 +516,18 @@ class MCMC: DataTool {
         if let value = settings.ignoresData { ignoresData = value }
         if let value = settings.checkpointEvery, value >= 1 { checkpointEvery = value }
         if let value = settings.parametersEvery, value >= 1 { monitor(.parameters).every = value }
+        if !settings.parametersExclude.isEmpty { monitor(.parameters).exclude = settings.parametersExclude }
+        if let value = settings.threads, value >= 1 { threads = min(value, MCMC.mostThreads) }
         if let value = settings.treesEvery, value >= 1 { monitor(.trees).every = value }
         if let value = settings.screenEvery, value >= 1 { monitor(.screen).every = value }
+        if let value = settings.alignmentsEvery, value >= 1 {
+            scriptAlignmentsEvery = value
+            for set in alignmentSets { set.every = value }
+        }
+        if let value = settings.mappingsEvery, value >= 1 {
+            scriptMappingsEvery = value
+            for set in historySets { set.every = value }
+        }
         if !settings.customMonitors.isEmpty {
             customMonitors = settings.customMonitors.map { CustomMonitorSetting(revName: $0.revName, every: $0.every, arguments: $0.arguments, isEnabled: $0.isEnabled) }
         }
@@ -559,7 +594,7 @@ class MCMC: DataTool {
     init(frameOnCanvas: NSRect, analysis: Analysis) {
         super.init(name: ToolType.mcmc.rawValue, frameOnCanvas: frameOnCanvas, analysis: analysis)
         self.inlets = [Connector(type: .purple)]
-        self.outlets = [Connector(type: .treedata), Connector(type: .parameterSamples)]
+        self.outlets = [Connector(type: .treedata), Connector(type: .parameterSamples), Connector(type: .histories), Connector(type: .sampledAlignments)]
     }
 
     required init?(coder aDecoder: NSCoder) {
@@ -582,6 +617,7 @@ class MCMC: DataTool {
             }
             ignoresData = aDecoder.decodeBool(forKey: "ignoresData")
             checkpointEvery = max(aDecoder.decodeInteger(forKey: "checkpointEvery"), 0)
+            threads = min(max(aDecoder.decodeInteger(forKey: "threads"), 1), MCMC.mostThreads)
             if let monitors = aDecoder.decodeObject(forKey: Key.monitors.rawValue) as? [MonitorSetting], !monitors.isEmpty {
                 self.monitors = monitors
             } else {
@@ -615,6 +651,15 @@ class MCMC: DataTool {
         if !outlets.contains(where: { $0.type == .parameterSamples }) {
             outlets.append(Connector(type: .parameterSamples))
         }
+        // and one saved before histories were sent on has no outlet for them
+        if !outlets.contains(where: { $0.type == .sampledAlignments }) {
+            // (after the outlet for the mappings, which a document of before that outlet gets first)
+            if !outlets.contains(where: { $0.type == .histories }) { outlets.append(Connector(type: .histories)) }
+            outlets.append(Connector(type: .sampledAlignments))
+        }
+        if !outlets.contains(where: { $0.type == .histories }) {
+            outlets.append(Connector(type: .histories))
+        }
     }
 
     override func encode(with coder: NSCoder) {
@@ -632,6 +677,7 @@ class MCMC: DataTool {
         coder.encode(checkEvery, forKey: "checkEvery")
         coder.encode(ignoresData, forKey: "ignoresData")
         coder.encode(checkpointEvery, forKey: "checkpointEvery")
+        coder.encode(threads, forKey: "threads")
         coder.encode(sampleEvery, forKey: Key.sampleEvery.rawValue)
         coder.encode(monitors, forKey: Key.monitors.rawValue)
         coder.encode(moves, forKey: Key.moves.rawValue)
@@ -733,6 +779,71 @@ class MCMC: DataTool {
         var variablesWithoutMoves: [String]
         var startingTreeNotes: [String] = []
         var hasTree: Bool
+        /// The alignments whose histories the run records for a History Set tool, with their files;
+        /// and the trees whose samples are written with them (the Rev name of each, and its file without the extension).
+        var histories: [HistoryRecord] = []
+        var historyTrees: [(name: String, stem: String)] = []
+        /// The alignment variables whose alignments the run records for an Alignment Set tool, with their files.
+        var alignments: [HistoryRecord] = []
+    }
+
+    /// The files of the histories a run records: their names start with this, and these are their
+    /// extensions (of the histories, the alignments and the trees). They are not read as samples of
+    /// parameters or of trees.
+    static let historyPrefix = "samples_history"
+    static let historyMapExtension = "hmap"
+    static let historyAlignmentExtension = "haln"
+    static let historyTreesExtension = "htrees"
+    /// The files of the alignments recorded for an Alignment Set tool.
+    static let alignmentSetPrefix = "samples_alignment"
+    static let alignmentSetExtension = "saln"
+
+    /// Every how many generations a history is recorded: the least of what the History Set tools
+    /// joined to the tool ask for. Nil if none is joined.
+    var historiesEvery: Int? {
+        return historySets.map { $0.every }.min().map { max($0, 1) }
+    }
+
+    /// How often the script the settings were read from records a stochastic mapping: for the
+    /// Stochastic Mapping Tool that is added for it.
+    private var scriptMappingsEvery: Int?
+
+    /// How often the script the settings were read from records the alignments, for the Alignment
+    /// Set tool that is added for it.
+    private var scriptAlignmentsEvery: Int?
+
+    /// The Alignment Set tools joined to the tool.
+    var alignmentSets: [AlignmentSet] {
+        return analysis.arrows.filter { $0.from === self }.compactMap { $0.to as? AlignmentSet }
+    }
+
+    /// Every how many generations the alignments are recorded: the least of what the Alignment Set
+    /// tools joined to the outlet ask for. Nil if none is joined: no alignments are recorded then.
+    var alignmentsEvery: Int? {
+        return alignmentSets.map { $0.every }.min().map { max($0, 1) }
+    }
+
+    /// The Stochastic Mapping Tools (History Sets) joined to the tool.
+    var historySets: [HistorySet] {
+        return analysis.arrows.filter { $0.from === self }.compactMap { $0.to as? HistorySet }
+    }
+
+    /// Whether the model has an alignment that is sampled (the TKF91 model), of which histories can be sampled.
+    var modelHasHistories: Bool {
+        return model?.nodes.contains { $0.distribution?.revName == ModelRevScript.historyDistribution } ?? false
+    }
+
+    /// Whether the model has an alignment that is fixed (an ordinary substitution model), of which
+    /// the substitutions at every site can be sampled.
+    var modelHasFixedHistories: Bool {
+        return model?.nodes.contains { ModelRevScript.fixedHistoryDistributions.contains($0.distribution?.revName ?? "") } ?? false
+    }
+
+    /// Whether the list of the monitors has a line for the stochastic mappings: always for a model
+    /// with an alignment that is sampled, and for a model with a fixed alignment once a Stochastic
+    /// Mapping Tool is joined (most analyses with a fixed alignment do not record mappings).
+    var listsMappingsMonitor: Bool {
+        return modelHasHistories || (modelHasFixedHistories && !historySets.isEmpty)
     }
 
     /// The parts of a list written with commas, not counting the commas inside brackets.
@@ -770,6 +881,20 @@ class MCMC: DataTool {
         return (first, second)
     }
     /// The monitors that record states for the nodes of a tree, and the file the tree is written to for summing them up.
+    /// The index of the loop that makes a monitor for each element of a variable on a plate.
+    static let monitorIndex = "monitor_index"
+
+    /// The start of the name of the file of each element, for a monitor of a variable on a plate: the
+    /// number of the element and ".txt" come after it (samples_mnAlignment_2_element_17.txt).
+    static func elementMonitorStem(_ revName: String, _ number: Int) -> String {
+        return "\(MCMC.outputPrefix)_\(revName)_\(number)_element_"
+    }
+
+    /// Whether a monitor takes one variable for a parameter, not a vector of them.
+    static func takesOneVariable(_ parameter: Parameter) -> Bool {
+        return !parameter.isEllipsis && parameter.dimension == 0 && !parameter.acceptedTypes.contains { $0.hasSuffix("[]") }
+    }
+
     static let stateMonitors: Set<String> = ["mnJointConditionalAncestralState", "mnStochasticCharacterMap"]
     static let stateTreeFileName = "samples_state_tree.txt"
 
@@ -798,6 +923,10 @@ class MCMC: DataTool {
         // (the seed of this tool, or else the one the script the model was read from asked for)
         if let seed = seed ?? modelScript.seed {
             lines.append("seed(\(seed))")
+        }
+        // (a script starts with one thread; the option is not saved in the settings file of RevBayes)
+        if MCMC.coreHasThreads, threads > 1, MCMC.mostThreads > 1 {
+            lines.append("setOption(\"numThreads\", \(min(threads, MCMC.mostThreads)), save=FALSE)")
         }
         lines.append("")
         lines.append("# The model")
@@ -849,7 +978,11 @@ class MCMC: DataTool {
         lines.append("monitors = VectorMonitors()")
         let parameters = monitor(.parameters), trees = monitor(.trees), screen = monitor(.screen)
         if parameters.isEnabled {
-            lines.append("monitors.append( mnModel(filename=\(file("log")), printgen=\(max(parameters.every, 1))) )")
+            // (a variable that has left the model is not named: RevBayes would have nothing to leave out)
+            let known = Set(modelScript.variables.map { $0.name })
+            let excluded = parameters.exclude.filter { known.contains($0) }
+            let exclude = excluded.isEmpty ? "" : ", exclude=[\(excluded.map { ModelRevGenerator.quoted($0) }.joined(separator: ", "))]"
+            lines.append("monitors.append( mnModel(filename=\(file("log")), printgen=\(max(parameters.every, 1))\(exclude)) )")
         }
         if trees.isEnabled, let tree = modelScript.treeVariable {
             lines.append("monitors.append( mnFile(filename=\(file("trees")), printgen=\(max(trees.every, 1)), \(tree)) )")
@@ -866,6 +999,69 @@ class MCMC: DataTool {
         if screen.isEnabled {
             lines.append("monitors.append( mnScreen(printgen=\(max(screen.every, 1))) )")
         }
+        // for a History Set tool: a history of each alignment that has them, with the alignment and the tree of the sample
+        var historyRecords: [HistoryRecord] = []
+        var historyTrees: [(name: String, stem: String)] = []
+        if samplesChain, let every = historiesEvery {
+            func path(_ stem: String) -> String { return outputDirectory.appendingPathComponent(stem).path }
+            // (a variable on more than one plate is not one alignment for each pass of one loop: it is left out)
+            for (number, variable) in modelScript.historyVariables.enumerated() where variable.plates <= 1 {
+                // the trees of the samples, once for each tree (a tree that is an element of a vector is not written)
+                var tree = ""
+                if variable.tree.range(of: #"^[A-Za-z_][A-Za-z0-9_.]*$"#, options: .regularExpression) != nil {
+                    tree = variable.tree
+                    if !historyTrees.contains(where: { $0.name == tree }) {
+                        let stem = "\(MCMC.historyPrefix)_tree_\(historyTrees.count + 1)"
+                        historyTrees.append((tree, stem))
+                        lines.append("monitors.append( mnFile(filename=\(ModelRevGenerator.quoted(path(stem) + "." + MCMC.historyTreesExtension)), printgen=\(every), \(tree)) )")
+                    }
+                }
+                let stem = "\(MCMC.historyPrefix)_\(number + 1)"
+                // (a sampled alignment has insertions and deletions too; of a fixed one, the substitutions at every site)
+                let map = variable.fixed ? "mnCTMCStochasticMap(ctmc=" : "mnTKF91StochasticMap(x="
+                let monitors = [(map, MCMC.historyMapExtension), ("mnAlignment(x=", MCMC.historyAlignmentExtension)]
+                if let range = modelScript.elementRanges[variable.name], variable.plates == 1 {
+                    lines.append("for (\(MCMC.monitorIndex) in \(range.first):\(range.last)) {")
+                    for (monitor, ext) in monitors {
+                        lines.append("    monitors.append( \(monitor)\(variable.name)[\(MCMC.monitorIndex)], filename=\(ModelRevGenerator.quoted(path(stem) + "_")) + \(MCMC.monitorIndex) + \".\(ext)\", printgen=\(every)) )")
+                    }
+                    lines.append("}")
+                    let count = range.last - range.first + 1
+                    for element in stride(from: range.first, through: range.last, by: 1) {
+                        let label = variable.labels.count == count ? variable.labels[element - range.first] : ""
+                        historyRecords.append(HistoryRecord(name: "\(variable.name)[\(element)]", label: label, tree: tree, stem: "\(stem)_\(element)", states: variable.states))
+                    }
+                } else if variable.plates == 0 {
+                    for (monitor, ext) in monitors {
+                        lines.append("monitors.append( \(monitor)\(variable.name), filename=\(ModelRevGenerator.quoted(path(stem) + "." + ext)), printgen=\(every)) )")
+                    }
+                    historyRecords.append(HistoryRecord(name: variable.name, label: variable.labels.count == 1 ? variable.labels[0] : "", tree: tree, stem: stem, states: variable.states))
+                }
+            }
+        }
+        // for an Alignment Set tool: the alignment of each variable whose alignment is sampled
+        var alignmentRecords: [HistoryRecord] = []
+        if samplesChain, let every = alignmentsEvery {
+            func path(_ stem: String) -> String { return outputDirectory.appendingPathComponent(stem).path }
+            let ext = MCMC.alignmentSetExtension
+            // (an alignment that is fixed is the same in every sample: it is not recorded)
+            for (number, variable) in modelScript.historyVariables.filter({ !$0.fixed }).enumerated() where variable.plates <= 1 {
+                let stem = "\(MCMC.alignmentSetPrefix)_\(number + 1)"
+                if let range = modelScript.elementRanges[variable.name], variable.plates == 1 {
+                    lines.append("for (\(MCMC.monitorIndex) in \(range.first):\(range.last)) {")
+                    lines.append("    monitors.append( mnAlignment(x=\(variable.name)[\(MCMC.monitorIndex)], filename=\(ModelRevGenerator.quoted(path(stem) + "_")) + \(MCMC.monitorIndex) + \".\(ext)\", printgen=\(every)) )")
+                    lines.append("}")
+                    let count = range.last - range.first + 1
+                    for element in stride(from: range.first, through: range.last, by: 1) {
+                        let label = variable.labels.count == count ? variable.labels[element - range.first] : ""
+                        alignmentRecords.append(HistoryRecord(name: "\(variable.name)[\(element)]", label: label, tree: "", stem: "\(stem)_\(element)"))
+                    }
+                } else if variable.plates == 0 {
+                    lines.append("monitors.append( mnAlignment(x=\(variable.name), filename=\(ModelRevGenerator.quoted(path(stem) + "." + ext)), printgen=\(every)) )")
+                    alignmentRecords.append(HistoryRecord(name: variable.name, label: variable.labels.count == 1 ? variable.labels[0] : "", tree: "", stem: stem))
+                }
+            }
+        }
         // every random variable of each sample, for simulating data from the posterior afterward
         let simulates = simulatesFromPosterior && !(marginal.isEnabled && marginal.insteadOfChain)
         let variablesFile = outputDirectory.appendingPathComponent(MCMC.stochasticVariablesFileName)
@@ -875,6 +1071,9 @@ class MCMC: DataTool {
         }
         for (index, custom) in customMonitors.enumerated() where custom.isEnabled && custom.missingArguments.isEmpty {
             var arguments: [String] = []
+            // A variable on a plate, given where the monitor takes one variable (the alignment of a word,
+            // for mnAlignment): the monitor is made for each element of the variable, with a file for each.
+            var elements: (first: Int, last: Int)?
             for parameter in custom.editableParameters {
                 guard let value = custom.arguments[parameter.name], !value.isEmpty else { continue }
                 // (further variables to record, which RevBayes takes without a name; one that is
@@ -892,13 +1091,25 @@ class MCMC: DataTool {
                         }
                     }
                     arguments.append(names.joined(separator: ", "))
+                } else if parameter.type != "String", MCMC.takesOneVariable(parameter), let range = modelScript.elementRanges[value],
+                          elements == nil || (elements!.first == range.first && elements!.last == range.last) {
+                    elements = (range.first, range.last)
+                    arguments.append("\(parameter.name)=\(value)[\(MCMC.monitorIndex)]")
                 } else {
                     arguments.append("\(parameter.name)=\(parameter.type == "String" ? ModelRevGenerator.quoted(value) : value)")
                 }
             }
-            let name = "\(MCMC.outputPrefix)_\(custom.revName)_\(index + 1).txt"   // not .log: those are read as parameter samples
-            arguments.append("filename=\(ModelRevGenerator.quoted(outputDirectory.appendingPathComponent(name).path))")
             arguments.append("printgen=\(max(custom.every, 1))")
+            if let elements = elements {
+                let stem = outputDirectory.appendingPathComponent(MCMC.elementMonitorStem(custom.revName, index + 1)).path
+                arguments.insert("filename=\(ModelRevGenerator.quoted(stem)) + \(MCMC.monitorIndex) + \".txt\"", at: arguments.count - 1)
+                lines.append("for (\(MCMC.monitorIndex) in \(elements.first):\(elements.last)) {")
+                lines.append("    monitors.append( \(custom.revName)(\(arguments.joined(separator: ", "))) )")
+                lines.append("}")
+                continue
+            }
+            let name = "\(MCMC.outputPrefix)_\(custom.revName)_\(index + 1).txt"   // not .log: those are read as parameter samples
+            arguments.insert("filename=\(ModelRevGenerator.quoted(outputDirectory.appendingPathComponent(name).path))", at: arguments.count - 1)
             lines.append("monitors.append( \(custom.revName)(\(arguments.joined(separator: ", "))) )")
         }
         lines.append("")
@@ -1006,7 +1217,10 @@ class MCMC: DataTool {
                       dataFiles: modelScript.dataFiles,
                       variablesWithoutMoves: modelScript.variablesWithoutMoves,
                       startingTreeNotes: modelScript.startingTreeNotes,
-                      hasTree: modelScript.treeVariable != nil)
+                      hasTree: modelScript.treeVariable != nil,
+                      histories: historyRecords,
+                      historyTrees: historyTrees,
+                      alignments: alignmentRecords)
     }
 
     // MARK: - Running
@@ -1125,6 +1339,10 @@ class MCMC: DataTool {
                 treeSet.traces = []
             } else if let numbers = connection.to as? NumberSet {
                 numbers.traces = []
+            } else if let histories = connection.to as? HistorySet {
+                histories.clear()
+            } else if let alignments = connection.to as? AlignmentSet {
+                alignments.clear()
             }
         }
     }
@@ -1190,7 +1408,9 @@ class MCMC: DataTool {
         delegate?.showProgress(0.0, burnin: isBurningIn)
         progressTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             guard let self = self else { return }
-            self.log += self.revbayesBridge.takeOutput() ?? ""
+            // (the log is changed only when RevBayes has written something: a window that shows
+            // the log shows it again each time it changes)
+            if let output = self.revbayesBridge.takeOutput(), !output.isEmpty { self.log += output }
         }
 
         // (a run that is taken up again has its burn-in behind it)
@@ -1221,6 +1441,9 @@ class MCMC: DataTool {
             // what is sampled is read as it is written, for the tools that show it while the chain runs
             let reader = SampleReader(directory: self.outputDirectory, prefix: MCMC.outputPrefix)
             self.setCurrentReader(reader)
+            // (and the histories, for a Stochastic Mapping Tool)
+            self.setHistoryReader(script.histories.isEmpty ? nil : self.outputDirectory.map { HistoryReader(directory: $0, records: script.histories, trees: script.historyTrees) },
+                                  alignments: script.alignments.isEmpty ? nil : self.outputDirectory.map { AlignmentReader(directory: $0, records: script.alignments) })
             // the length of a segment is adjusted to take about a third of a second
             var segment = 20
             var lastResults = Date.distantPast
@@ -1371,10 +1594,13 @@ class MCMC: DataTool {
             let output = setupOutput + (self.revbayesBridge.takeOutput() ?? "")
             // (nothing more is taken from the reader: what follows is the whole of what was sampled)
             self.setCurrentReader(nil)
+            self.setHistoryReader(nil)
             let treeRuns = self.readSampledTreesByRun()
             let trees = treeRuns.flatMap { $0 }
             let traces = self.readSampledParameters()
             let elementTraces = self.readSampledTreeTraces()
+            let histories = self.readSampledHistories(script.histories, trees: script.historyTrees)
+            let alignments = self.readSampledAlignments(script.alignments)
             DispatchQueue.main.async {
                 self.progressTimer?.invalidate()
                 self.progressTimer = nil
@@ -1420,6 +1646,16 @@ class MCMC: DataTool {
                     // the samples of a failed run are not passed on
                 } else {
                     self.deliver(treeRuns: treeRuns, traces: traces, elementTraces: elementTraces)
+                    self.sendHistoriesToConnectedTools(histories.histories, trees: histories.trees)
+                    self.sendAlignmentsToConnectedTools(alignments)
+                    if !alignments.isEmpty {
+                        let samples = alignments[0].sampleCount
+                        self.log += "\(samples) \(samples == 1 ? "alignment was" : "alignments were") sampled for \(alignments.count == 1 ? "the alignment variable" : "each of \(alignments.count) alignment variables").\n"
+                    }
+                    if !histories.histories.isEmpty {
+                        let samples = histories.histories[0].sampleCount
+                        self.log += "\(samples) stochastic \(samples == 1 ? "mapping was" : "mappings were") sampled for \(histories.histories.count == 1 ? "the alignment" : "each of \(histories.histories.count) alignments").\n"
+                    }
                     NotificationCenter.default.post(name: .didUpdateDocument, object: self)
                 }
                 completion?(outcome)
@@ -1468,6 +1704,27 @@ class MCMC: DataTool {
     /// Nil to pass them on only while a window that may show them is open.
     var deliversSamplesWhileRunning: Bool?
 
+    /// The reader of the histories of the run, and when it last looked. The histories are passed on
+    /// as the others are: a first time when there is a whole sample, so that the tool can be
+    /// opened, and after that while a window that may show them is open (not more often than every
+    /// few seconds: the files of a model with many alignments are long).
+    private var historyReader: HistoryReader?
+    private var alignmentReader: AlignmentReader?
+    private var hasShownHistoriesOfThisRun = false
+    private var lastHistoryPeek = Date.distantPast
+    private var lastHistoryPeekTook: TimeInterval = 0
+    static var historyPeekInterval: TimeInterval = 3
+
+    private func setHistoryReader(_ reader: HistoryReader?, alignments: AlignmentReader? = nil) {
+        readerLock.lock()
+        historyReader = reader
+        alignmentReader = alignments
+        hasShownHistoriesOfThisRun = false
+        lastHistoryPeek = Date.distantPast
+        lastHistoryPeekTook = 0
+        readerLock.unlock()
+    }
+
     private func setCurrentReader(_ reader: SampleReader?) {
         readerLock.lock()
         currentReader = reader
@@ -1496,19 +1753,42 @@ class MCMC: DataTool {
         readerLock.lock()
         let busy = peekInProgress
         let parse = samplesAreWatched || !hasShownSamplesOfThisRun
+        var histories: HistoryReader?
+        var sampledAlignments: AlignmentReader?
+        if !busy, historyReader != nil || alignmentReader != nil, samplesAreWatched || !hasShownHistoriesOfThisRun,
+           Date().timeIntervalSince(lastHistoryPeek) >= (hasShownHistoriesOfThisRun ? max(MCMC.historyPeekInterval, 10 * lastHistoryPeekTook) : 1) {
+            // (long files take long to read: they are then looked at less often)
+            histories = historyReader
+            sampledAlignments = alignmentReader
+            lastHistoryPeek = Date()
+        }
         if !busy { peekInProgress = true }
         readerLock.unlock()
         guard !busy else { return }
         readerQueue.async { [weak self] in
             let found = reader.poll(parsing: parse)
+            let historiesBegan = Date()
+            let foundHistories = histories?.poll()
+            let foundAlignments = sampledAlignments?.poll()
+            let historiesTook = histories == nil && sampledAlignments == nil ? nil : Date().timeIntervalSince(historiesBegan)
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.readerLock.lock()
+                if let took = historiesTook { self.lastHistoryPeekTook = took }
                 let current = self.currentReader === reader
                 self.peekInProgress = false
+                if current, let sampled = foundHistories, (sampled.histories.first?.sampleCount ?? 0) > 0 { self.hasShownHistoriesOfThisRun = true }
+                // (with no mappings to wait for, the first alignments are the first batch)
+                if current, histories == nil, let sampled = foundAlignments, (sampled.first?.sampleCount ?? 0) > 0 { self.hasShownHistoriesOfThisRun = true }
                 if current, found.samples != nil, found.treeCount + found.parameterSampleCount > 0 { self.hasShownSamplesOfThisRun = true }
                 self.readerLock.unlock()
                 guard current, self.isRunning else { return }
+                if let sampled = foundHistories, (sampled.histories.first?.sampleCount ?? 0) > 0 {
+                    self.sendHistoriesToConnectedTools(sampled.histories, trees: sampled.trees)
+                }
+                if let sampled = foundAlignments, (sampled.first?.sampleCount ?? 0) > 0 {
+                    self.sendAlignmentsToConnectedTools(sampled)
+                }
                 if let samples = found.samples {
                     self.deliver(treeRuns: samples.treeRuns, traces: samples.traces, elementTraces: samples.elementTraces)
                 } else {
@@ -1672,6 +1952,30 @@ class MCMC: DataTool {
             added += [numbers, summary, diagnosis]
         }
 
+        // the sampled alignments, for a model with an alignment that is sampled
+        if modelHasHistories, alignmentSets.isEmpty {
+            let down = freeRow(rightOf: frameOnCanvas, columns: [1], down: [-4 * row, -3 * row] + further, mine: movable)
+            let alignments = AlignmentSet(frameOnCanvas: frameOnCanvas.offsetBy(dx: column, dy: down), analysis: analysis)
+            if let every = scriptAlignmentsEvery { alignments.every = every }
+            analysis.tools.append(alignments)
+            connect(self, alignments, .sampledAlignments)
+            added.append(alignments)
+        }
+
+        // the sampled histories, for a model with an alignment that is sampled; for a model with a
+        // fixed alignment only if the script the settings were read from records them
+        if modelHasHistories || (modelHasFixedHistories && scriptMappingsEvery != nil), !analysis.arrows.contains(where: { $0.from === self && $0.to is HistorySet }) {
+            let down = freeRow(rightOf: frameOnCanvas, columns: [1, 2], down: [-3 * row] + further, mine: movable)
+            let histories = HistorySet(frameOnCanvas: frameOnCanvas.offsetBy(dx: column, dy: down), analysis: analysis)
+            if let every = scriptMappingsEvery { histories.every = every }
+            // (and the tool that summarizes the mappings, after it)
+            let summary = HistorySetSummary(frameOnCanvas: frameOnCanvas.offsetBy(dx: 2 * column, dy: down), analysis: analysis)
+            analysis.tools.append(contentsOf: [histories, summary])
+            connect(self, histories, .histories)
+            connect(histories, summary, .historySummary)
+            added += [histories, summary]
+        }
+
         // the sampled trees
         if treeSet == nil {
             guard samplesTree else { return added }
@@ -1815,7 +2119,26 @@ class MCMC: DataTool {
         let without = variablesWithoutMoves(among: variables)
         // (a starting tree that is given branch lengths, because it has none of its own)
         let treeNotes = (try? ModelRevGenerator(model: model, dataDirectory: FileManager.default.temporaryDirectory, includeMoves: false).generate())?.startingTreeNotes ?? []
-        let jointNotes = jointMoveWarnings(among: variables)
+        // (a variable that is to be left out of the file of the parameters, and is not in the model)
+        let known = Set(modelVariables().map { $0.name })
+        let strangers = monitor(.parameters).isEnabled ? parametersExclude.filter { !known.contains($0) } : []
+        let excludeNotes = strangers.isEmpty ? [] : ["The monitor for the parameters is asked to leave out \(strangers.joined(separator: ", ")), which \(strangers.count == 1 ? "is not a variable" : "are not variables") of the model."]
+        // (a History Set that is joined to the tool, and a model with no history to record)
+        var historyNotes: [String] = []
+        if samplesChain, historiesEvery != nil || alignmentsEvery != nil {
+            let found = (try? ModelRevGenerator(model: model, dataDirectory: FileManager.default.temporaryDirectory, includeMoves: false).generate())?.historyVariables ?? []
+            if found.isEmpty, historiesEvery != nil {
+                let distributions = ([ModelRevScript.historyDistribution] + ModelRevScript.fixedHistoryDistributions.sorted()).joined(separator: " or ")
+                historyNotes = ["A Stochastic Mapping Tool is joined to the tool, but the model has no alignment with a mapping to record (a variable with the distribution \(distributions)). The Stochastic Mapping Tool stays empty."]
+            }
+            if !found.contains(where: { !$0.fixed }), alignmentsEvery != nil {
+                historyNotes.append("An Alignment Set Tool is joined to the tool, but the model has no alignment that is sampled (a variable with the distribution \(ModelRevScript.historyDistribution)). The Alignment Set Tool stays empty.")
+            }
+            if found.contains(where: { $0.plates > 1 }) {
+                historyNotes.append("The stochastic mappings and the sampled alignments of an alignment on more than one plate are not recorded.")
+            }
+        }
+        let jointNotes = jointMoveWarnings(among: variables) + excludeNotes + historyNotes
         guard without.count < variables.count else { return jointNotes + treeNotes }
         return jointNotes + without.map { "No move is switched on for \($0), so it keeps its starting value throughout the run." } + treeNotes
     }
@@ -1864,6 +2187,61 @@ class MCMC: DataTool {
             guard let numbers = connection.to as? NumberSet else { continue }
             numbers.traces = isInLoopWithThisTool(numbers) ? passTraces : deliveredTraces
         }
+    }
+
+    /// Give the sampled alignments to the Alignment Set tools connected to the outlet.
+    func sendAlignmentsToConnectedTools(_ alignments: [SampledAlignments]) {
+        for connection in analysis.arrows where connection.type == .sampledAlignments && connection.from === self {
+            (connection.to as? AlignmentSet)?.take(alignments: alignments)
+        }
+    }
+
+    /// The alignments the last run recorded for an Alignment Set tool, read from its files.
+    func readSampledAlignments(_ records: [HistoryRecord], in folder: URL? = nil) -> [SampledAlignments] {
+        guard let directory = folder ?? outputDirectory else { return [] }
+        return records.compactMap { record in
+            let runs = MCMC.runFiles(stem: record.stem, extension: MCMC.alignmentSetExtension, in: directory).map { (try? String(contentsOf: $0, encoding: .utf8)) ?? "" }
+            return runs.isEmpty ? nil : SampledAlignments(name: record.name, label: record.label, runs: runs)
+        }
+    }
+
+    /// Give the sampled histories to the History Set tools connected to the outlet.
+    func sendHistoriesToConnectedTools(_ histories: [SampledHistories], trees: [SampledTrees]) {
+        for connection in analysis.arrows where connection.type == .histories && connection.from === self {
+            (connection.to as? HistorySet)?.take(histories: histories, trees: trees)
+        }
+    }
+
+    /// The files of one monitor of the last run, of each run of the chain in turn: the file
+    /// itself, or with several runs the files RevBayes names after them (stem_run_2.ext).
+    static func runFiles(stem: String, extension ext: String, in folder: URL) -> [URL] {
+        let single = folder.appendingPathComponent("\(stem).\(ext)")
+        if FileManager.default.fileExists(atPath: single.path) { return [single] }
+        let start = stem + "_run_"
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        return files.compactMap { file -> (Int, URL)? in
+            let name = file.deletingPathExtension().lastPathComponent
+            guard file.pathExtension == ext, name.hasPrefix(start), let run = Int(name.dropFirst(start.count)) else { return nil }
+            return (run, file)
+        }.sorted { $0.0 < $1.0 }.map { $0.1 }
+    }
+
+    /// The histories the last run recorded, as RevBayes wrote them, with the trees of the samples.
+    func readSampledHistories(_ records: [HistoryRecord], trees: [(name: String, stem: String)], in folder: URL? = nil) -> (histories: [SampledHistories], trees: [SampledTrees]) {
+        guard let directory = folder ?? outputDirectory, !records.isEmpty else { return ([], []) }
+        func texts(_ stem: String, _ ext: String) -> [String] {
+            return MCMC.runFiles(stem: stem, extension: ext, in: directory).map { (try? String(contentsOf: $0, encoding: .utf8)) ?? "" }
+        }
+        var found: [SampledHistories] = []
+        for record in records {
+            let maps = texts(record.stem, MCMC.historyMapExtension)
+            guard !maps.isEmpty else { continue }
+            found.append(SampledHistories(name: record.name, label: record.label, treeName: record.tree, maps: maps,
+                                          alignments: texts(record.stem, MCMC.historyAlignmentExtension),
+                                          states: record.states.isEmpty ? nil : record.states))
+        }
+        let sampledTrees = trees.map { SampledTrees(name: $0.name, runs: texts($0.stem, MCMC.historyTreesExtension)) }.filter { !$0.runs.isEmpty }
+        return (found, found.isEmpty ? [] : sampledTrees)
     }
 
     // MARK: - Results

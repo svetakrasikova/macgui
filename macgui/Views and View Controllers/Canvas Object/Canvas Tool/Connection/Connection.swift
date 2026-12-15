@@ -58,8 +58,8 @@ class Connection: NSObject, NSCoding {
             // (a PAUP* Tool reads the trees it is given when it is run)
             guard let to = to as? TreeSet, let from = from as? DataTool else { return }
             to.connectTreeData(from: from)
-        case .parameterSamples:
-            break   // the Number Set is filled when the chain is run
+        case .parameterSamples, .histories, .sampledAlignments:
+            break   // the Number Set, the History Set and the Alignment Set are filled when the chain is run
         case .paupSession, .paupCriterion, .paupDistances:
             break   // the tools are run as one session of PAUP* when the analysis is run
         case .purple:
@@ -72,7 +72,7 @@ class Connection: NSObject, NSCoding {
             if let simulate = to as? Simulate {
                 DispatchQueue.main.async { [weak simulate] in simulate?.showPlaceholderIfNeeded() }
             }
-        case .numberSummary, .treeSummary, .taxa, .diagnosis, .treeDiagnosis, .treeDistances:
+        case .numberSummary, .treeSummary, .historySummary, .taxa, .diagnosis, .treeDiagnosis, .treeDistances:
             break   // the tool at the end reads from the tool at the start when it needs to
         case .modelParameter:
             break   // an arrow of a model's graph: the variable holds its parameter itself

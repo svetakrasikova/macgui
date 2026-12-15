@@ -32,6 +32,9 @@ enum ToolType: String, CaseIterable {
     case numberset
     case numbersetsummary
     case numbersetdiagnose
+    case historyset
+    case alignmentset
+    case historysetsummary
     case parsimony
     case bootstrap
     case loop
@@ -74,6 +77,12 @@ extension CanvasViewController {
             return MCMC(frameOnCanvas: frame, analysis: analysis)
         case .numberset:
             return NumberSet(frameOnCanvas: frame, analysis: analysis)
+        case .historyset:
+            return HistorySet(frameOnCanvas: frame, analysis: analysis)
+        case .alignmentset:
+            return AlignmentSet(frameOnCanvas: frame, analysis: analysis)
+        case .historysetsummary:
+            return HistorySetSummary(frameOnCanvas: frame, analysis: analysis)
         case .numbersetsummary:
             return NumberSetSummary(frameOnCanvas: frame, analysis: analysis)
         case .treesetsummary:
@@ -130,6 +139,12 @@ extension ToolType {
             return "MCMC Tool"
         case .numberset:
             return "Number Set Tool"
+        case .historyset:
+            return "Stochastic Mapping Tool"
+        case .alignmentset:
+            return "Alignment Set Tool"
+        case .historysetsummary:
+            return "Stochastic Mapping Summary Tool"
         case .numbersetsummary:
             return "Number Set Summary Tool"
         case .treesetsummary:

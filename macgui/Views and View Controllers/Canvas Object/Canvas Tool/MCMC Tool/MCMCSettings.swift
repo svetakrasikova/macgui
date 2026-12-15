@@ -259,6 +259,18 @@ class MonitorSetting: NSObject, NSCoding {
     var isEnabled: Bool
     /// A sample is recorded every this many generations.
     var every: Int
+    /// The variables of the model that are left out of the file of the parameters (the "exclude" of
+    /// mnModel): a vector of very many numbers, say. Of the monitor of the parameters only.
+    var exclude: [String] = []
+
+    /// The names typed in a list, with commas or spaces between them.
+    static func names(typed text: String) -> [String] {
+        var names: [String] = []
+        for name in text.components(separatedBy: CharacterSet(charactersIn: ",; \t\n")) where !name.isEmpty && !names.contains(name) {
+            names.append(name)
+        }
+        return names
+    }
 
     init(kind: Kind, isEnabled: Bool = true, every: Int) {
         self.kind = kind
@@ -270,6 +282,7 @@ class MonitorSetting: NSObject, NSCoding {
         coder.encode(kind.rawValue, forKey: "kind")
         coder.encode(isEnabled, forKey: "isEnabled")
         coder.encode(every, forKey: "every")
+        if !exclude.isEmpty { coder.encode(exclude, forKey: "exclude") }
     }
 
     required init?(coder: NSCoder) {
@@ -277,6 +290,7 @@ class MonitorSetting: NSObject, NSCoding {
         self.kind = kind
         isEnabled = coder.decodeBool(forKey: "isEnabled")
         every = max(coder.decodeInteger(forKey: "every"), 1)
+        exclude = coder.decodeObject(forKey: "exclude") as? [String] ?? []
     }
 }
 

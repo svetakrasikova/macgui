@@ -238,6 +238,10 @@
 		C0FFEE000000000000000A1A /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreeViewOptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A19 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreeViewOptions.swift */; };
 		C0FFEE000000000000000A1C /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/ReadTaxa.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A1B /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/ReadTaxa.swift */; };
 		C0FFEE000000000000000A2C /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/RootTool.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A2B /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/RootTool.swift */; };
+		C0FFEE000000000000000A2E /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/HistorySet.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A2D /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/HistorySet.swift */; };
+		C0FFEE000000000000000A34 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/HistorySetSummary.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A33 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/HistorySetSummary.swift */; };
+		C0FFEE000000000000000A32 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/AlignmentSet.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A31 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/AlignmentSet.swift */; };
+		C0FFEE000000000000000A30 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/MappingTreeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000A2F /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/MappingTreeView.swift */; };
 		C0FFEE000000000000000B02 /* ParameterDistribution.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000B01 /* ParameterDistribution.swift */; };
 		C0FFEE000000000000000B04 /* ParameterPlots.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000B03 /* ParameterPlots.swift */; };
 /* End PBXBuildFile section */
@@ -493,6 +497,10 @@
 		C0FFEE000000000000000A19 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreeViewOptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tree Inspector/TreeViewOptions.swift"; sourceTree = SOURCE_ROOT; };
 		C0FFEE000000000000000A1B /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/ReadTaxa.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/ReadTaxa.swift"; sourceTree = SOURCE_ROOT; };
 		C0FFEE000000000000000A2B /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/RootTool.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/RootTool.swift"; sourceTree = SOURCE_ROOT; };
+		C0FFEE000000000000000A2D /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/HistorySet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/HistorySet.swift"; sourceTree = SOURCE_ROOT; };
+		C0FFEE000000000000000A33 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/HistorySetSummary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/HistorySetSummary.swift"; sourceTree = SOURCE_ROOT; };
+		C0FFEE000000000000000A31 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/AlignmentSet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/AlignmentSet.swift"; sourceTree = SOURCE_ROOT; };
+		C0FFEE000000000000000A2F /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/MappingTreeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/MappingTreeView.swift"; sourceTree = SOURCE_ROOT; };
 		C0FFEE000000000000000B01 /* ParameterDistribution.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ParameterDistribution.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/MCMC Tool/ParameterDistribution.swift"; sourceTree = SOURCE_ROOT; };
 		C0FFEE000000000000000B03 /* ParameterPlots.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ParameterPlots.swift; path = "macgui/Views and View Controllers/Canvas Object/Canvas Tool/MCMC Tool/ParameterPlots.swift"; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
@@ -546,6 +554,10 @@
 				A11CE0152EC0000100A11CE0 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Model Tool/ModelPrint.swift */,
 				C0FFEE000000000000000A1B /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/ReadTaxa.swift */,
 				C0FFEE000000000000000A2B /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/RootTool.swift */,
+				C0FFEE000000000000000A2D /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/HistorySet.swift */,
+				C0FFEE000000000000000A33 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/HistorySetSummary.swift */,
+				C0FFEE000000000000000A31 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/AlignmentSet.swift */,
+				C0FFEE000000000000000A2F /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/MappingTreeView.swift */,
 				C0FFEE000000000000000A0D /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/MCMC Tool/OutgroupChooser.swift */,
 				C0FFEE000000000000000A0B /* macgui/Model/Tree/TreeRooting.swift */,
 				C0FFEE000000000000000A09 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/ToolProgressViews.swift */,
@@ -1373,6 +1385,10 @@
 				A11CE0162EC0000100A11CE0 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Model Tool/ModelPrint.swift in Sources */,
 				C0FFEE000000000000000A1C /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/ReadTaxa.swift in Sources */,
 				C0FFEE000000000000000A2C /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/RootTool.swift in Sources */,
+				C0FFEE000000000000000A2E /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/HistorySet.swift in Sources */,
+				C0FFEE000000000000000A34 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/HistorySetSummary.swift in Sources */,
+				C0FFEE000000000000000A32 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/AlignmentSet.swift in Sources */,
+				C0FFEE000000000000000A30 /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/Tool Objects/Connectable Tools/MappingTreeView.swift in Sources */,
 				C0FFEE000000000000000A0E /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/MCMC Tool/OutgroupChooser.swift in Sources */,
 				C0FFEE000000000000000A0C /* macgui/Model/Tree/TreeRooting.swift in Sources */,
 				C0FFEE000000000000000A0A /* macgui/Views and View Controllers/Canvas Object/Canvas Tool/ToolProgressViews.swift in Sources */,

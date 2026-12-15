@@ -21,6 +21,9 @@ class MCMCWindowController: NSWindowController {
     private let swapEveryField = NSTextField()
     private let stopESSField = NSTextField()
     private let checkpointField = NSTextField()
+    private let threadsField = NSTextField()
+    /// The variables that are left out of the file of the parameters, with commas between them.
+    let excludeField = NSTextField()
     private let resumeCheckbox = NSButton(checkboxWithTitle: "Continue the last run from its checkpoint", target: nil, action: nil)
     private let ignoreDataCheckbox = NSButton(checkboxWithTitle: "Sample the priors alone (leave the data out)", target: nil, action: nil)
     private let stopPSRFField = NSTextField()
@@ -53,7 +56,7 @@ class MCMCWindowController: NSWindowController {
     private let folderLabel = NSTextField(labelWithString: "")
     private let progressIndicator = NSProgressIndicator()
     private let statusLabel = NSTextField(labelWithString: "")
-    private let logView = NSTextView()
+    let logView = NSTextView()
     private var observers: [NSKeyValueObservation] = []
 
     override func showWindow(_ sender: Any?) {
@@ -96,10 +99,13 @@ class MCMCWindowController: NSWindowController {
         formatter.allowsFloats = false
         checkpointField.placeholderString = "never"
         checkpointField.toolTip = "Every how many generations the state of the chain is written to a file among the files of the run. A run that was stopped, or was cut short when the application quit, can then be taken up again from where its state was last written. Leave it empty to write none."
+        threadsField.toolTip = MCMC.coreHasThreads
+            ? "The number of threads RevBayes calculates on at the same time, from 1 to \(MCMC.mostThreads), the number of processors of this computer (RevBayes' option numThreads). Only the calculations of RevBayes that are written for several threads are faster with more: those of the TKF91 model (dnPhyloTKF91). The results do not depend on the number."
+            : "The version of RevBayes this program was built with calculates on one thread."
         resumeCheckbox.target = self
         resumeCheckbox.action = #selector(resumeClicked(_:))
         resumeCheckbox.toolTip = "The next time the analysis is run, the chain goes on from where its state was last written, adding to what the last run sampled, and without a new burn-in. It can be chosen when the last run wrote its state and has generations left to run."
-        for field in [generationsField, burninField, runsField, chainsField, swapEveryField, checkpointField] {
+        for field in [generationsField, burninField, runsField, chainsField, swapEveryField, checkpointField, threadsField] {
             field.formatter = formatter
             field.alignment = .right
             field.target = self
@@ -184,6 +190,7 @@ class MCMCWindowController: NSWindowController {
             [label("Tune the moves every:"), tuningField],
             [label("Number of runs:"), runsField],
             [label("Write a checkpoint every:"), checkpointField],
+            [label("Threads:"), threadsField],
         ], below: { () -> NSView in
             let boxes = NSStackView(views: [ignoreDataCheckbox, resumeCheckbox])
             boxes.orientation = .vertical
@@ -437,6 +444,8 @@ class MCMCWindowController: NSWindowController {
         for field in [generationsField, burninField, runsField, tuningField, chainsField, stopESSField, stopPSRFField, stopMinutesField, checkpointField] {
             field.isEnabled = free && sampled
         }
+        threadsField.isEnabled = free && MCMC.coreHasThreads
+        excludeField.isEnabled = free && sampled
         heatStepField.isEnabled = free && sampled && tool.isCoupled
         swapEveryField.isEnabled = free && sampled && tool.isCoupled
         checkEveryField.isEnabled = free && sampled && tool.hasConvergenceRules
@@ -565,13 +574,24 @@ class MCMCWindowController: NSWindowController {
         let addMonitor = NSButton(title: "Add Monitor\u{2026}", target: self, action: #selector(addMonitorClicked(_:)))
         addMonitor.toolTip = "Add one of RevBayes' other monitors."
         let removeMonitor = NSButton(title: "Remove", target: self, action: #selector(removeMonitorClicked(_:)))
-        removeMonitor.toolTip = "Remove the selected monitor. The first three can be switched off but not removed."
+        removeMonitor.toolTip = "Remove the selected monitor. The first three can be switched off but not removed. The stochastic mappings are recorded for a Stochastic Mapping Tool: disconnect that tool to leave them out."
         let buttons = NSStackView(views: [addMonitor, removeMonitor, NSView()])
         buttons.orientation = .horizontal
         buttons.translatesAutoresizingMaskIntoConstraints = false
+        // the variables that are left out of the file of the parameters
+        excludeField.placeholderString = "none"
+        excludeField.toolTip = "The variables of the model that the monitor for the parameters does not save, with commas between the names (the argument \"exclude\" of mnModel). Use this for a variable that is a vector of very many numbers, such as the exchange rates of a model with many states. You can save such a variable to a file of its own with Add Monitor and mnFile."
+        excludeField.target = self
+        excludeField.action = #selector(excludeEdited(_:))
+        let excludeLabel = NSTextField(labelWithString: "Leave out of the parameters:")
+        let excludeRow = NSStackView(views: [excludeLabel, excludeField])
+        excludeRow.orientation = .horizontal
+        excludeRow.translatesAutoresizingMaskIntoConstraints = false
+        excludeLabel.setContentHuggingPriority(.required, for: .horizontal)
         monitorsNote.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
         monitorsNote.isHidden = true
-        let view = tab([explanation, monitorsNote, scrollView, buttons], stretching: scrollView)
+        let view = tab([explanation, monitorsNote, scrollView, excludeRow, buttons], stretching: scrollView)
+        excludeRow.widthAnchor.constraint(equalTo: scrollView.widthAnchor).isActive = true
         monitorsNote.widthAnchor.constraint(equalTo: scrollView.widthAnchor).isActive = true
         explanation.widthAnchor.constraint(equalTo: scrollView.widthAnchor).isActive = true
         buttons.widthAnchor.constraint(equalTo: scrollView.widthAnchor).isActive = true
@@ -614,6 +634,11 @@ class MCMCWindowController: NSWindowController {
             self.monitorsTable.reloadData()
             return true
         }
+    }
+
+    /// Take the variables that are left out of the file of the parameters as they are typed.
+    @objc func excludeEdited(_ sender: Any?) {
+        commitSettings()
     }
 
     @objc private func removeMonitorClicked(_ sender: Any?) {
@@ -793,6 +818,16 @@ class MCMCWindowController: NSWindowController {
             case .weight: setting.weight = MCMCWindowController.weight(typed: sender.stringValue, keeping: setting.weight)
             default: break
             }
+        } else if table === monitorsTable, isAlignmentsRow(row) {
+            if id == .every, let every = tool.alignmentsEvery {
+                let typed = MCMCWindowController.every(typed: sender.stringValue, keeping: every)
+                for set in tool.alignmentSets { set.every = typed }
+            }
+        } else if table === monitorsTable, isMappingsRow(row) {
+            if id == .every, let every = tool.historiesEvery {
+                let typed = MCMCWindowController.every(typed: sender.stringValue, keeping: every)
+                for set in tool.historySets { set.every = typed }
+            }
         } else if table === monitorsTable, row >= tool.monitors.count, row - tool.monitors.count < tool.customMonitors.count {
             let setting = tool.customMonitors[row - tool.monitors.count]
             switch id {
@@ -865,6 +900,8 @@ class MCMCWindowController: NSWindowController {
         ignoreDataCheckbox.state = tool.ignoresData ? .on : .off
         ignoreDataCheckbox.isEnabled = !tool.isRunning
         checkpointField.stringValue = tool.checkpointEvery > 0 ? String(tool.checkpointEvery) : ""
+        threadsField.integerValue = MCMC.coreHasThreads ? tool.threads : 1
+        excludeField.stringValue = tool.parametersExclude.joined(separator: ", ")
         showResume()
         func amount(_ value: Double) -> String { return value > 0 ? ModelRevGenerator.number(value) : "" }
         stopESSField.stringValue = amount(tool.stopAtESS)
@@ -930,6 +967,12 @@ class MCMCWindowController: NSWindowController {
         let typedCheckpoint = (checkpointField.currentEditor()?.string ?? checkpointField.stringValue).trimmingCharacters(in: .whitespaces)
         let checkpoint = typedCheckpoint.isEmpty ? 0 : max(Int(typedCheckpoint) ?? checkpointField.integerValue, 0)
         if tool.checkpointEvery != checkpoint { tool.checkpointEvery = checkpoint }
+        let excluded = MonitorSetting.names(typed: excludeField.currentEditor()?.string ?? excludeField.stringValue)
+        if tool.parametersExclude != excluded { tool.parametersExclude = excluded }
+        if MCMC.coreHasThreads {
+            let threads = min(max(threadsField.integerValue, 1), MCMC.mostThreads)
+            if tool.threads != threads { tool.threads = threads }
+        }
         let tuning = tuningField.stringValue.trimmingCharacters(in: .whitespaces).isEmpty ? 0 : max(tuningField.integerValue, 0)
         if tool.tuningInterval != tuning { tool.tuningInterval = tuning }
     }
@@ -974,12 +1017,53 @@ class MCMCWindowController: NSWindowController {
 
     // MARK: - Following the run
 
+    /// Shows the log of the tool. When the log is the text that is shown with more after it,
+    /// only what was added is added to the text: the text is not set again, which made a long
+    /// log (the script of a large model is in it) go blank for a moment each time. The whole
+    /// text is set only when the log is another text (a new run). The view is moved to the end
+    /// only if the end was in view: someone who has scrolled back to read is left there.
+    func showLog(_ log: String) {
+        guard let storage = logView.textStorage else { return }
+        let new = log as NSString
+        if new.isEqual(to: storage.string) { return }
+        if storage.length > 0, new.length > storage.length, new.hasPrefix(storage.string) {
+            let atEnd = logEndIsInView
+            let attributes = storage.attributes(at: storage.length - 1, effectiveRange: nil)
+            storage.append(NSAttributedString(string: new.substring(from: storage.length), attributes: attributes))
+            if atEnd { showEndOfLog() } else { layOutLogInView() }
+        } else {
+            logView.string = log
+            showEndOfLog()
+        }
+    }
+
+    /// Moves the view to the end of the log, with the text there laid out. (The length of a long
+    /// text is a guess until its end is laid out, so the end is looked for once more after that.)
+    private func showEndOfLog() {
+        for _ in 0..<2 {
+            let length = logView.frame.height
+            logView.scrollToEndOfDocument(nil)
+            layOutLogInView()
+            if logView.frame.height == length { break }
+        }
+    }
+
+    /// Lays out the text of the log that is in view now, so that it is not drawn as an empty
+    /// view until the text system gets to it.
+    private func layOutLogInView() {
+        logView.textLayoutManager?.textViewportLayoutController.layoutViewport()
+    }
+
+    /// True if the end of the log is in view (or the view is not in a scroll view yet).
+    var logEndIsInView: Bool {
+        guard let clip = logView.enclosingScrollView?.contentView else { return true }
+        return clip.bounds.maxY >= logView.frame.maxY - 30
+    }
+
     private func observeTool() {
         observers = [
             tool.observe(\MCMC.log, options: [.initial, .new]) { [weak self] tool, _ in
-                guard let self = self else { return }
-                self.logView.string = tool.log
-                self.logView.scrollToEndOfDocument(nil)
+                self?.showLog(tool.log)
             },
             tool.observe(\MCMC.progress, options: [.initial, .new]) { [weak self] tool, _ in
                 self?.progressIndicator.doubleValue = tool.progress
@@ -1001,6 +1085,8 @@ class MCMCWindowController: NSWindowController {
                 self.checkEveryField.isEnabled = tool.hasConvergenceRules && !tool.isRunning
                 self.ignoreDataCheckbox.isEnabled = !tool.isRunning
                 self.checkpointField.isEnabled = !tool.isRunning
+                self.threadsField.isEnabled = !tool.isRunning && MCMC.coreHasThreads
+                self.excludeField.isEnabled = !tool.isRunning && tool.samplesChain
                 self.showResume()
                 self.heatStepField.isEnabled = tool.isCoupled && !tool.isRunning
                 self.swapEveryField.isEnabled = tool.isCoupled && !tool.isRunning
@@ -1015,7 +1101,7 @@ class MCMCWindowController: NSWindowController {
 extension MCMCWindowController: NSTextFieldDelegate {
 
     func controlTextDidChange(_ notification: Notification) {
-        guard let field = notification.object as? NSTextField, ([generationsField, burninField, runsField, tuningField, chainsField, heatStepField, swapEveryField, checkpointField] + stopFields).contains(field) else { return }
+        guard let field = notification.object as? NSTextField, ([generationsField, burninField, runsField, tuningField, chainsField, heatStepField, swapEveryField, checkpointField, threadsField] + stopFields).contains(field) else { return }
         // (an empty field is being typed in: it is not yet a number to take)
         let typed = (field.currentEditor()?.string ?? field.stringValue).trimmingCharacters(in: .whitespaces)
         if typed.isEmpty && field !== tuningField && ![stopESSField, stopPSRFField, stopMinutesField, checkpointField].contains(field) { return }
@@ -1023,6 +1109,7 @@ extension MCMCWindowController: NSTextFieldDelegate {
         // the runs and the chains in a run are from 1 to the most there may be: a number outside that is put right as it is typed
         if field === runsField, Int(typed) != tool.runs { show(tool.runs, in: field) }
         if field === chainsField, Int(typed) != tool.chains { show(tool.chains, in: field) }
+        if field === threadsField, MCMC.coreHasThreads, Int(typed) != tool.threads { show(tool.threads, in: field) }
     }
 
     /// Put a number in a field, also while the field is being edited.
@@ -1044,8 +1131,34 @@ extension MCMCWindowController: NSTableViewDataSource, NSTableViewDelegate, NSTa
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int {
-        return tableView === movesTable ? tool.moves.count + tool.jointMoves.count : tool.monitors.count + tool.customMonitors.count
+        return tableView === movesTable ? tool.moves.count + tool.jointMoves.count : tool.monitors.count + tool.customMonitors.count + (tool.modelHasHistories ? 1 : 0) + (tool.listsMappingsMonitor ? 1 : 0)
     }
+
+    /// The row of the monitors that stands for the stochastic mappings (mnTKF91StochasticMap, or
+    /// mnCTMCStochasticMap for a fixed alignment): the last, for a model with an alignment that is
+    /// sampled, and for a model with a fixed alignment once a Stochastic Mapping Tool is connected.
+    /// The monitor is written for a Stochastic Mapping Tool that is connected, and is recorded as
+    /// often as that tool asks.
+    func isMappingsRow(_ row: Int) -> Bool {
+        return tool.listsMappingsMonitor && row == tool.monitors.count + tool.customMonitors.count + (tool.modelHasHistories ? 1 : 0)
+    }
+
+    /// The row that stands for the sampled alignments (mnAlignment), before that of the mappings:
+    /// the monitor is written for an Alignment Set Tool that is connected.
+    func isAlignmentsRow(_ row: Int) -> Bool {
+        return tool.modelHasHistories && row == tool.monitors.count + tool.customMonitors.count
+    }
+    static let alignmentsMonitorText = "Sampled alignments: The alignment of each alignment variable that is sampled, for the Alignment Set Tool (mnAlignment)."
+    static let alignmentsMonitorNeedsTool = " It is recorded when an Alignment Set Tool is connected to the blue square outlet of the MCMC Tool."
+    static let mappingsMonitorText = "Stochastic mappings: The insertions, deletions and substitutions of each alignment, for the Stochastic Mapping Tool (mnTKF91StochasticMap)."
+    static let fixedMappingsMonitorText = "Stochastic mappings: The substitutions at each site of each alignment, for the Stochastic Mapping Tool (mnCTMCStochasticMap)."
+    static let bothMappingsMonitorText = "Stochastic mappings: The insertions, deletions and substitutions of each alignment that is sampled, and the substitutions at each site of each other alignment, for the Stochastic Mapping Tool (mnTKF91StochasticMap, mnCTMCStochasticMap)."
+    /// The text of the row of the mappings, for the kinds of alignment the model has.
+    static func mappingsMonitorText(sampled: Bool, fixed: Bool) -> String {
+        if sampled && fixed { return bothMappingsMonitorText }
+        return fixed ? fixedMappingsMonitorText : mappingsMonitorText
+    }
+    static let mappingsMonitorNeedsTool = " It is recorded when a Stochastic Mapping Tool is connected to the green square outlet of the MCMC Tool."
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard let tableColumn = tableColumn, let id = Column(rawValue: tableColumn.identifier.rawValue) else { return nil }
@@ -1077,6 +1190,33 @@ extension MCMCWindowController: NSTableViewDataSource, NSTableViewDelegate, NSTa
             case .variable: return plainField(joint.summary)
             case .move: return plainField(joint.revName, toolTip: JointMoveSetting.kinds.first { $0.revName == joint.revName }?.explanation)
             case .weight: return editableField(ModelRevGenerator.number(joint.weight))
+            default: return nil
+            }
+        }
+        if !isMoves, isAlignmentsRow(row) {
+            let joined = !tool.alignmentSets.isEmpty
+            switch id {
+            case .enabled:
+                let box = checkbox(joined)
+                box.isEnabled = false
+                box.toolTip = joined ? "An Alignment Set Tool is connected: the alignments are recorded." : "No Alignment Set Tool is connected: the alignments are not recorded."
+                return box
+            case .monitor: return plainField(MCMCWindowController.alignmentsMonitorText + (joined ? "" : MCMCWindowController.alignmentsMonitorNeedsTool))
+            case .every: return joined ? editableField(String(tool.alignmentsEvery ?? 1)) : plainField("")
+            default: return nil
+            }
+        }
+        if !isMoves, isMappingsRow(row) {
+            let joined = !tool.historySets.isEmpty
+            let text = MCMCWindowController.mappingsMonitorText(sampled: tool.modelHasHistories, fixed: tool.modelHasFixedHistories) + (joined ? "" : MCMCWindowController.mappingsMonitorNeedsTool)
+            switch id {
+            case .enabled:
+                let box = checkbox(joined)
+                box.isEnabled = false
+                box.toolTip = joined ? "A Stochastic Mapping Tool is connected: the mappings are recorded." : "No Stochastic Mapping Tool is connected: the mappings are not recorded."
+                return box
+            case .monitor: return plainField(text)
+            case .every: return joined ? editableField(String(tool.historiesEvery ?? 1)) : plainField("")
             default: return nil
             }
         }
