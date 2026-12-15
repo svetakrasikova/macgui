@@ -179,6 +179,16 @@ extension Model {
         return unused.count < dataMatrices.count ? unused : []
     }
 
+    /// What the user should know of taxa the model names that no alignment has, though it can run:
+    /// such a taxon is in the tree without data (a taxon deleted with the Data Filter Tool, say).
+    func taxaWithoutDataWarnings() -> [String] {
+        guard isResolved, !dataMatrices.isEmpty,
+              let names = (try? ModelRevGenerator(model: self, dataDirectory: FileManager.default.temporaryDirectory, includeMoves: false).generate())?.namedTaxaWithoutData,
+              !names.isEmpty else { return [] }
+        let one = names.count == 1
+        return ["The model names \(ModelRevGenerator.listed(names)), which no alignment has. \(one ? "The taxon is" : "The taxa are") in the tree without data. To leave \(one ? "it" : "them") out of the analysis, take \(one ? "it" : "them") out of the taxa of the model."]
+    }
+
     /// What the user should know of the alignments the model does not use, though it can run.
     func unusedAlignmentWarnings() -> [String] {
         let unused = unusedAlignments
@@ -367,6 +377,10 @@ struct AnalysisCheck {
             }
             // (alignments a model is given and does not use: their sites are not in the analysis)
             for warning in (tool as? Model)?.unusedAlignmentWarnings() ?? [] {
+                issues.append(AnalysisIssue(tool: tool, message: warning, isError: false))
+            }
+            // (taxa the model names that no alignment has)
+            for warning in (tool as? Model)?.taxaWithoutDataWarnings() ?? [] {
                 issues.append(AnalysisIssue(tool: tool, message: warning, isError: false))
             }
         }

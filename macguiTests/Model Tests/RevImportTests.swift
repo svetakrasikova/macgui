@@ -3610,6 +3610,23 @@ class RevImportTests: XCTestCase {
         XCTAssertTrue(filter.filterProblems.isEmpty)
         XCTAssertTrue(filter.summary.contains("word_3: 8 of 9 taxa"), filter.summary)
 
+        // a model that names the taxon is told that no alignment has it
+        let document = Document()
+        try document.read(from: try Data(contentsOf: RevImportTests.europe4Document("F81")), ofType: AnalysisArchivingTests.documentType)
+        let tutorial = try XCTUnwrap(document.dataSource?.analyses.first)
+        RevImportTests.keptEurope4.append(tutorial)
+        let model = try XCTUnwrap(tutorial.tools.compactMap { $0 as? Model }.first)
+        XCTAssertTrue(model.taxaWithoutDataWarnings().isEmpty)
+        let given = model.alignedDataMatrices
+        XCTAssertEqual(given.count, filter.dataMatrices.count)
+        model.alignedDataMatrices = filter.dataMatrices
+        XCTAssertEqual(model.taxaWithoutDataWarnings(), ["The model names Romanian, which no alignment has. The taxon is in the tree without data. To leave it out of the analysis, take it out of the taxa of the model."])
+        let checked = AnalysisCheck(analysis: tutorial)
+        XCTAssertTrue(checked.canRun)
+        XCTAssertEqual(checked.issues.filter { $0.message.hasPrefix("The model names Romanian") && $0.tool === model && !$0.isError }.count, 1, "\(checked.issues.map { $0.message })")
+        model.alignedDataMatrices = given
+        XCTAssertTrue(AnalysisCheck(analysis: tutorial).issues.isEmpty)
+
         // the window: all the alignments together first, with the taxa of all of them
         let sheet = DataFilterSheet(sources: words, settings: DataFilter.Settings())
         XCTAssertTrue(sheet.showsAll)

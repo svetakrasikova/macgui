@@ -57,6 +57,10 @@ struct ModelRevScript {
     /// starts from each without them (see `Tree.pruned(to:)`). The user is asked before a run.
     var prunedStartingTrees: [(variable: String, removed: [String])] = []
 
+    /// The taxa the model names one by one (taxa <- v(taxon("A"), ...)) that no alignment given
+    /// to the model has: taxa of the tree that have no data. Empty if the model has no alignments.
+    var namedTaxaWithoutData: [String] = []
+
     /// The alignments the script reads, with the file each has to be written to.
     var dataFiles: [(matrix: DataMatrix, url: URL)] = []
 
@@ -189,6 +193,12 @@ class ModelRevGenerator {
         problems = []
         assignNames()
         let ordered = nodesInDependencyOrder()
+        if !model.dataMatrices.isEmpty {
+            let withData = Set(model.dataMatrices.flatMap { $0.taxonNames }.map(TreeFileReader.plainName))
+            var seen = Set<String>()
+            script.namedTaxaWithoutData = ordered.flatMap { namedTaxa(of: $0) ?? [] }
+                .filter { !withData.contains(TreeFileReader.plainName($0)) && seen.insert($0).inserted }
+        }
 
         // data first, so that taxa and observed values can refer to it
         var dataLines: [String] = []
@@ -877,6 +887,24 @@ class ModelRevGenerator {
     /// table, or the alignments are brought to the taxa of a tree.
     private func statedTaxa(of node: ModelNode) -> [String]? {
         guard let distribution = node.distribution, model.matchesTaxaToTree < 1, !usesTaxaTable, !model.usesOwnTaxa else { return nil }
+        if let named = namedTaxa(of: node) { return named }
+        for (index, parameter) in distribution.parameters.enumerated() where ModelRevGenerator.isTaxa(parameter) && !parameter.isOptional {
+            let value: Any? = index < node.distributionParameters.count ? node.distributionParameters[index] : nil
+            if value is RevLiteral || value is ModelNode || value is String { return nil }
+            let matrices = model.dataMatrices
+            if model.unitesTaxa, matrices.count > 1 {
+                var seen = Set<String>()
+                return matrices.flatMap { $0.taxonNames }.filter { seen.insert($0).inserted }
+            }
+            if let pair = value as? MatrixTaxaPair { return model.matrix(named: pair.matrixName)?.taxonNames }
+            return onlyMatrix?.taxonNames
+        }
+        return nil
+    }
+
+    /// The taxa of a variable, if they are written out by name, for the variable or for a constant it takes them from.
+    private func namedTaxa(of node: ModelNode) -> [String]? {
+        guard let distribution = node.distribution else { return nil }
         for (index, parameter) in distribution.parameters.enumerated() where ModelRevGenerator.isTaxa(parameter) && !parameter.isOptional {
             let value: Any? = index < node.distributionParameters.count ? node.distributionParameters[index] : nil
             var text: String? = (value as? RevLiteral)?.text
@@ -885,14 +913,6 @@ class ModelRevGenerator {
                 let names = ModelRevGenerator.taxaNamed(in: text)
                 return names.isEmpty ? nil : names
             }
-            if value is ModelNode || value is String { return nil }
-            let matrices = model.dataMatrices
-            if model.unitesTaxa, matrices.count > 1 {
-                var seen = Set<String>()
-                return matrices.flatMap { $0.taxonNames }.filter { seen.insert($0).inserted }
-            }
-            if let pair = value as? MatrixTaxaPair { return model.matrix(named: pair.matrixName)?.taxonNames }
-            return onlyMatrix?.taxonNames
         }
         return nil
     }
