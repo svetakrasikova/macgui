@@ -1,0 +1,122 @@
+################################################################################
+#
+# TKF91 analysis of the Europe4 words: words in Latin and eight Romance
+# languages, written with 84 segments. The alignment of each word is sampled
+# together with the tree, the insertion rate and the deletion rate.
+#
+# This is the analysis of the first 10 words (the folder words10), which takes
+# much less time than that of all 326. For all of them, set n_words to 326 and
+# read the words from the folder words.
+#
+# The chain is short, so that the tutorial does not take long: 1000 generations
+# after a burn-in of 100, with the alignments and a stochastic mapping of each
+# recorded every 10 generations. (The converter writes 10000, 1000 and 100.)
+#
+# Substitution model: the natural-class model, with gamma-distributed rates
+# (four categories). The 84 segments are in 10 classes (long vowels, stops and
+# so on: the file class_names.tsv). The rate of change between two segments
+# depends only on their classes, so there are 55 rates and not the 3486 of the
+# GTR model. The file state_classes.tsv has the class of each segment.
+# (The converter writes two loops over the segments that look the classes up;
+# here the rate of each pair is read from a file, which the Model Tool can draw.)
+#
+# Written by tt2rev.py (TongueTwister2/RevBayes in the Linguistomics repository)
+# from Experiments/Europe4/Tree1/Custom/Run2/config.json, with
+#   --model custom --gamma 4 --topology free
+# The files it reads are in TutorialDocuments/data/europe4: run it from there.
+# It needs a RevBayes that has dnPhyloTKF91.
+#
+# The model, the priors and the starting tree are those of TongueTwister2.
+#
+################################################################################
+
+n_states <- 84
+n_words  <- 10
+
+moves    = VectorMoves()
+monitors = VectorMonitors()
+
+# The tree: every topology has the same probability, the branch lengths are
+# exponential. The chain starts at the tree of the data file.
+taxa <- v(taxon("Latin"), taxon("Romanian"), taxon("Portuguese"), taxon("Spanish"), taxon("Catalan"), taxon("French"), taxon("Walloon"), taxon("Friulian"), taxon("Italian"))
+n_branches <- 2 * taxa.size() - 3
+psi ~ dnUniformTopologyBranchLength(taxa, branchLengthDistribution=dnExponential(10))
+psi.setValue( readBranchLengthTrees("tree.nwk")[1] )
+moves.append( mvBranchLengthScale(psi, weight=n_branches) )
+moves.append( mvNNI(psi, weight=taxa.size()) )
+moves.append( mvSPR(psi, weight=taxa.size()/2.0) )
+
+# The insertion rate and the deletion rate. The insertion rate has to be the
+# smaller one; the probability of the data is 0 otherwise.
+insertion_rate ~ dnExponential(2.0)
+deletion_rate  ~ dnExponential(2.0)
+insertion_rate.setValue(0.4)
+deletion_rate.setValue(0.5)
+moves.append( mvScale(insertion_rate, lambda=0.1, weight=5) )
+moves.append( mvScale(deletion_rate, lambda=0.1, weight=5) )
+
+# The two rates are strongly correlated, so they are also changed together.
+indel_move = mvUpDownScale(lambda=0.1, weight=5)
+indel_move.addVariable(insertion_rate, up=TRUE)
+indel_move.addVariable(deletion_rate, up=TRUE)
+moves.append( indel_move )
+
+# The substitution model
+# The segments are in classes. Two pairs of segments have the same
+# exchangeability when their classes are the same: class_rates has one rate
+# for each pair of classes (and one for two segments of the same class).
+pi ~ dnDirichlet( rep(1.0, n_states) )
+moves.append( mvBetaSimplex(pi, weight=8) )
+#
+# The file rate_of_pair.tsv says, for each of the 3486 pairs of segments (in
+# the order of the rates of the GTR model: 1-2, 1-3, ..., 83-84), which of the
+# class rates the pair has. It was worked out from state_classes.tsv, with the
+# pairs of classes numbered 1-1, 1-2, ..., 1-10, 2-2, ..., 10-10.
+n_classes <- 10
+n_class_rates <- n_classes * (n_classes + 1) / 2
+class_rates ~ dnDirichlet( rep(1.0, n_class_rates) )
+moves.append( mvBetaSimplex(class_rates, weight=8) )
+n_pairs <- n_states * (n_states - 1) / 2
+rate_of_pair <- readDelimitedDataFile("rate_of_pair.tsv")
+for (k in 1:n_pairs) {
+    rate_index[k] <- rate_of_pair[k][1]
+}
+for (k in 1:n_pairs) {
+    er_all[k] := class_rates[ rate_index[k] ]
+}
+er := simplex(er_all)
+Q := fnGTR(er, pi)
+
+# Substitution rates that differ among the columns of an alignment
+alpha ~ dnExponential(1.0, offset=0.05)
+moves.append( mvScale(alpha, weight=2) )
+site_rates := fnDiscretizeGamma(alpha, alpha, 4)
+
+# The words. A taxon that is not in the file of a word does not have the word.
+# All words are given the same Q, so that they share their matrices of
+# transition probabilities. Two monitors record each word: mnAlignment its
+# alignment, and mnTKF91StochasticMap a stochastic mapping, which is a history
+# of insertions, deletions and substitutions on the tree that gives the alignment.
+for (i in 1:n_words) {
+    data[i] = readCharacterDataDelimited("words10/word_" + i + ".tsv", type="NaturalNumbers", stateLabels=n_states, header=FALSE)
+    word[i] ~ dnPhyloTKF91(tree=psi, Q=Q, insertionRate=insertion_rate, deletionRate=deletion_rate, siteRates=site_rates, type="NaturalNumbers")
+    word[i].clamp( data[i] )
+    moves.append( mvTKF91Alignment(word[i], tune=FALSE, weight=5) )
+    monitors.append( mnAlignment(word[i], filename="output/alignments/word_" + i + ".aln", printgen=10) )
+    monitors.append( mnTKF91StochasticMap(word[i], filename="output/mappings/word_" + i + ".map", printgen=10) )
+}
+
+mymodel = model(psi)
+
+monitors.append( mnModel(filename="output/analysis.log", printgen=10, exclude=["pi", "er", "er_all"]) )
+monitors.append( mnFile(psi, filename="output/analysis.trees", printgen=10) )
+monitors.append( mnFile(pi, filename="output/frequencies.log", printgen=10) )
+monitors.append( mnFile(class_rates, filename="output/class_rates.log", printgen=10) )
+monitors.append( mnScreen(insertion_rate, deletion_rate, printgen=10) )
+
+mymcmc = mcmc(mymodel, monitors, moves)
+mymcmc.burnin(generations=100, tuningInterval=20)
+mymcmc.run(generations=1000, checkpointFile="output/analysis.state", checkpointInterval=100)
+mymcmc.operatorSummary()
+
+q()

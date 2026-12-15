@@ -33,6 +33,18 @@ class DocumentTests: XCTestCase {
         try? FileManager.default.removeItem(at: directory)
     }
 
+    /// The documents these tests leave are told of no further changes. (A document that is left
+    /// takes what a chain of a later test does to be a change to itself, and the system saves it
+    /// on the main thread: the chains of the tests after these took four times as long, and the
+    /// tools were given no samples while they ran.)
+    override class func tearDown() {
+        for document in Document.all.allObjects {
+            NotificationCenter.default.removeObserver(document, name: .didUpdateDocument, object: nil)
+            document.updateChangeCount(.changeCleared)
+        }
+        super.tearDown()
+    }
+
     /// A sheet has its help button among its own buttons, opening a page that is in the book.
     func testTheMenusHaveNoTabItemsAndTheFormatMenuIsForTheNotebook() throws {
         // windows are not put together as tabs, so the system adds no tab items to the menus
@@ -986,14 +998,14 @@ class DocumentTests: XCTestCase {
         try XCTSkipIf(bundled.isEmpty, "The tutorials are not in this build.")
         XCTAssertEqual(bundled.contains { $0.topic == "tkf91" }, Tutorials.coreHas("dnPhyloTKF91"), "listed only with a RevBayes that has dnPhyloTKF91")
         let all = Tutorials.tutorials(in: Tutorials.folder, has: { _ in true })
-        XCTAssertEqual(all.filter { $0.topic == "tkf91" }.map { $0.documentName }, ["tkf91__europe4_F81", "tkf91__europe4_GTR"], "both are in the application")
-        XCTAssertEqual(all.filter { $0.topic == "tkf91" }.map { $0.title }, ["Europe4 Words: F81 + Gamma", "Europe4 Words: GTR + Gamma"])
-        XCTAssertEqual(all.filter { $0.topic == "tkf91" }.map { $0.reads.isEmpty }, [false, false], "what they read is known")
+        XCTAssertEqual(all.filter { $0.topic == "tkf91" }.map { $0.documentName }, ["tkf91__europe4_F81", "tkf91__europe4_GTR", "tkf91__europe4_NaturalClass"], "all are in the application")
+        XCTAssertEqual(all.filter { $0.topic == "tkf91" }.map { $0.title }, ["Europe4 Words: F81 + Gamma", "Europe4 Words: GTR + Gamma", "Europe4 Words: Natural Classes + Gamma"])
+        XCTAssertEqual(all.filter { $0.topic == "tkf91" }.map { $0.reads.isEmpty }, [false, false, false], "what they read is known")
         // the tutorial with stochastic mappings under a substitution model needs the monitor that draws them
         XCTAssertEqual(bundled.contains { $0.documentName == "ctmc__mcmc_GTR_Gamma_Inv_Mappings" }, Tutorials.coreHas("mnCTMCStochasticMap"), "listed only with a RevBayes that has mnCTMCStochasticMap")
         XCTAssertEqual(all.first { $0.documentName == "ctmc__mcmc_GTR_Gamma_Inv_Mappings" }?.title, "GTR + Gamma + Invariant Sites, with Stochastic Mappings")
         XCTAssertFalse(Tutorials.tutorials(in: Tutorials.folder, has: { $0 != "mnCTMCStochasticMap" }).contains { $0.documentName == "ctmc__mcmc_GTR_Gamma_Inv_Mappings" })
-        XCTAssertEqual(all.count - Tutorials.tutorials(in: Tutorials.folder, has: { _ in false }).count, 3, "no other tutorial needs anything")
+        XCTAssertEqual(all.count - Tutorials.tutorials(in: Tutorials.folder, has: { _ in false }).count, 4, "no other tutorial needs anything")
         XCTAssertEqual(Tutorials.title(ofTopic: "tkf91"), "Insertion and Deletion (TKF91)")
     }
 

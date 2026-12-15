@@ -3011,7 +3011,7 @@ class RevImportTests: XCTestCase {
     static let europe4WordsFolder = "words10"
     static let europe4Words = 10
     /// The substitution models there is a tutorial for.
-    static let europe4Models = ["F81", "GTR"]
+    static let europe4Models = ["F81", "GTR", "NaturalClass"]
     static func europe4Script(_ substitution: String) -> URL {
         return repository.appendingPathComponent("TutorialDocuments/runs/tkf91__europe4_\(substitution).Rev")
     }
@@ -3038,6 +3038,13 @@ class RevImportTests: XCTestCase {
         try model.connectAlignedData(from: data)
         analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: data, type: .alignedData)))
         analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: tree, type: .treedata)))
+        if substitution == "NaturalClass" {
+            // (the table that says which class rate each pair of segments has)
+            let numbers = ReadNumbers(frameOnCanvas: frame, analysis: analysis)
+            numbers.numberData.append(data: try numbers.readNumberDataTask(RevImportTests.europe4Data.appendingPathComponent("rate_of_pair.tsv")))
+            analysis.tools.append(numbers)
+            analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: numbers, type: .readnumbers)))
+        }
         let notes = model.readRev(try String(contentsOf: RevImportTests.europe4Script(substitution), encoding: .utf8))
         XCTAssertTrue(notes.notes.isEmpty, notes.notesText)
         analysis.tools.append(mcmc)
@@ -3404,10 +3411,11 @@ class RevImportTests: XCTestCase {
             XCTAssertEqual(model.dataMatrices.count, RevImportTests.europe4Words)
             XCTAssertTrue(model.isResolved, substitution)
             XCTAssertTrue(model.unusedAlignments.isEmpty, "\(model.unusedAlignments.count) words not used")
-            XCTAssertEqual(model.plates.count, 1, "a plate over the words")
+            // (under the natural-class model there is a second plate, over the 3486 pairs of segments)
+            XCTAssertEqual(model.plates.count, substitution == "NaturalClass" ? 2 : 1, "a plate over the words")
             XCTAssertEqual(mcmc.generations, 1000, "from the script")
             XCTAssertEqual(mcmc.burnin, 100, "from the script")
-            XCTAssertEqual(mcmc.parametersExclude, substitution == "F81" ? ["pi"] : ["pi", "er"], "from the script")
+            XCTAssertEqual(mcmc.parametersExclude, ["F81": ["pi"], "GTR": ["pi", "er"], "NaturalClass": ["pi", "er", "er_all"]][substitution], "from the script")
             XCTAssertEqual(mcmc.threads, 1)
             XCTAssertFalse(mcmc.customMonitors.contains { $0.revName == "mnAlignment" }, "the Alignment Set Tool has the monitor written: it is not kept a second time")
             mcmc.addSummaryAndDiagnosisTools()
@@ -3429,10 +3437,16 @@ class RevImportTests: XCTestCase {
             let place = directory.appendingPathComponent("script-" + substitution)
             try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
             let written = try mcmc.script(outputDirectory: place).text
-            for wanted in ["dnPhyloTKF91(", "mvTKF91Alignment(", "mnAlignment(x=word[monitor_index]", "_\" + monitor_index + \".saln\", printgen=10)", "mnTKF91StochasticMap(x=word[monitor_index]", "_tree_1.htrees\", printgen=10, psi)", "mvNNI(", "mvSPR(", "mvUpDownScale(", "fnDiscretizeGamma(", "fn\(substitution)("] {
+            for wanted in ["dnPhyloTKF91(", "mvTKF91Alignment(", "mnAlignment(x=word[monitor_index]", "_\" + monitor_index + \".saln\", printgen=10)", "mnTKF91StochasticMap(x=word[monitor_index]", "_tree_1.htrees\", printgen=10, psi)", "mvNNI(", "mvSPR(", "mvUpDownScale(", "fnDiscretizeGamma(", "fn\(substitution == "NaturalClass" ? "GTR" : substitution)("] {
                 XCTAssertTrue(written.contains(wanted), "\(substitution): no \(wanted) in the script")
             }
             XCTAssertEqual(written.components(separatedBy: "stateLabels=84").count - 1, RevImportTests.europe4Words, "every word is read with the 84 states")
+            if substitution == "NaturalClass" {
+                // the rate of each pair of segments is one of the 55 rates of the classes, looked up in the table
+                for wanted in ["class_rates ~ dnDirichlet(", "mvBetaSimplex(class_rates", "class_rates[", "simplex(er_all)", "rate_index <- ["] {
+                    XCTAssertTrue(written.contains(wanted), "no \(wanted) in the script")
+                }
+            }
             XCTAssertFalse(written.contains("numThreads"), "one thread unless the user asks for more")
 
             // the document that comes with the program holds the same analysis
