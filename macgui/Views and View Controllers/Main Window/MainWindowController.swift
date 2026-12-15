@@ -107,10 +107,14 @@ class MainWindowController: NSWindowController, NSWindowDelegate, NSUserInterfac
     /// The question that is being asked before a run that would replace results, if one is.
     private(set) var overwriteAlert: NSAlert?
     
-    /// Check the analysis and run it, tool by tool. If tools hold results the
-    /// run would replace, the user is asked first, before any tool is run.
+    /// The question that is being asked before a run that would start from a tree without some of its taxa, if one is.
+    private(set) var pruneAlert: NSAlert?
+
+    /// Check the analysis and run it, tool by tool. If a tree a chain starts from has taxa the
+    /// model does not have, the user is asked whether to start from the tree without them; and
+    /// if tools hold results the run would replace, the user is asked that, before any tool is run.
     @IBAction func runAnalysis(_ sender: Any?) {
-        guard runner?.isRunning != true, overwriteAlert == nil else { return }
+        guard runner?.isRunning != true, overwriteAlert == nil, pruneAlert == nil else { return }
         let analysis = activeAnalysis
         // one analysis at a time: say so before anything else is asked or done
         if let other = AnalysisRunner.runningAnalysis, other !== analysis {
@@ -120,6 +124,33 @@ class MainWindowController: NSWindowController, NSWindowDelegate, NSUserInterfac
             return
         }
         let check = AnalysisCheck(analysis: analysis)
+        let pruned = check.canRun ? AnalysisCheck.prunedStartingTrees(in: analysis) : []
+        guard !pruned.isEmpty, let window = self.window else {
+            askAboutResults(of: check)
+            return
+        }
+        let removed = pruned.flatMap { $0.removed }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = removed.count == 1 ? "The starting tree has a taxon the model does not have." : "The starting tree has taxa the model does not have."
+        let lines = pruned.map { "\u{2022} \($0.variable): \(ModelRevGenerator.listed($0.removed))" }.joined(separator: "\n")
+        alert.informativeText = "The tree a chain starts from must have the taxa of the model, and no others. \(removed.count == 1 ? "This taxon is" : "These taxa are") in the tree and not in the model:\n\n\(lines)\n\nThe analysis can start from the tree without \(removed.count == 1 ? "it" : "them"): the other taxa keep their places and the distances between them. The tree that was read is not changed."
+        alert.addButton(withTitle: removed.count == 1 ? "Run Without It" : "Run Without Them")
+        alert.addButton(withTitle: "Cancel")
+        pruneAlert = alert
+        alert.beginSheetModal(for: window) { [weak self] response in
+            self?.pruneAlert = nil
+            if response == .alertFirstButtonReturn {
+                // (after the sheet is gone: the next question is a sheet of the same window)
+                DispatchQueue.main.async { self?.askAboutResults(of: check) }
+            }
+        }
+    }
+
+    /// Runs an analysis that was checked, after asking if the run would replace results.
+    private func askAboutResults(of check: AnalysisCheck) {
+        guard runner?.isRunning != true, overwriteAlert == nil else { return }
+        let analysis = check.analysis
         let replaced = check.canRun ? check.resultsToBeReplaced : []
         guard !replaced.isEmpty, let window = self.window else {
             startRun(of: analysis)

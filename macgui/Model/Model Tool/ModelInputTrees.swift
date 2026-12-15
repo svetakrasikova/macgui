@@ -52,6 +52,45 @@ extension Tree {
         return (text(root) + ";", branches.count - usable.count, length)
     }
 
+    /// The tree without the tips that are not among the taxa named (names as `TreeFileReader.plainName`
+    /// gives them): the tree the taxa that are kept have within this one. A node left with one
+    /// branch is taken out, and the lengths of the two branches it joined are added, so the
+    /// distances between the taxa that are kept stay as they were. A tree without a root (three
+    /// or more branches at its base) stays without one. Nil if no tip is kept.
+    func pruned(to kept: Set<String>) -> Tree? {
+        func copy(_ node: Node) -> Node? {
+            if node.isLeaf {
+                guard kept.contains(TreeFileReader.plainName(node.name)) else { return nil }
+                let leaf = Node()
+                leaf.name = node.name
+                leaf.branchLength = node.branchLength
+                return leaf
+            }
+            let below = node.descendants.compactMap(copy)
+            if below.isEmpty { return nil }
+            if below.count == 1 {
+                below[0].branchLength += node.branchLength
+                return below[0]
+            }
+            let inner = Node()
+            inner.name = node.name
+            inner.branchLength = node.branchLength
+            inner.descendants = below
+            below.forEach { $0.ancestor = inner }
+            return inner
+        }
+        guard let top = copy(root) else { return nil }
+        top.ancestor = nil
+        top.branchLength = 0
+        if root.descendants.count >= 3, top.descendants.count == 2, let inner = top.descendants.first(where: { !$0.isLeaf }),
+           let other = top.descendants.first(where: { $0 !== inner }) {
+            other.branchLength += inner.branchLength
+            top.descendants = top.descendants.flatMap { $0 === inner ? inner.descendants : [$0] }
+            top.descendants.forEach { $0.ancestor = top }
+        }
+        return Tree(root: top)
+    }
+
     /// The length given to every branch of a starting tree that has no lengths.
     static let startingBranchLength = 0.1
 

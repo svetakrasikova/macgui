@@ -53,6 +53,10 @@ struct ModelRevScript {
     /// lengths for the branches that had none.
     var startingTreeNotes: [String] = []
 
+    /// The starting trees that have taxa the model does not have, with those taxa: the chain
+    /// starts from each without them (see `Tree.pruned(to:)`). The user is asked before a run.
+    var prunedStartingTrees: [(variable: String, removed: [String])] = []
+
     /// The alignments the script reads, with the file each has to be written to.
     var dataFiles: [(matrix: DataMatrix, url: URL)] = []
 
@@ -868,6 +872,48 @@ class ModelRevGenerator {
 
     // MARK: - Trees that are read
 
+    /// The taxa of a tree variable, if the model says which they are before a tree is read: taxa
+    /// written out by name, or those of the alignments. Nil if they are taken from a tree or a
+    /// table, or the alignments are brought to the taxa of a tree.
+    private func statedTaxa(of node: ModelNode) -> [String]? {
+        guard let distribution = node.distribution, model.matchesTaxaToTree < 1, !usesTaxaTable, !model.usesOwnTaxa else { return nil }
+        for (index, parameter) in distribution.parameters.enumerated() where ModelRevGenerator.isTaxa(parameter) && !parameter.isOptional {
+            let value: Any? = index < node.distributionParameters.count ? node.distributionParameters[index] : nil
+            var text: String? = (value as? RevLiteral)?.text
+            if let parent = value as? ModelNode, let bundle = parent.constantValue as? TypeBundle { text = bundle.valueString }
+            if let text = text {
+                let names = ModelRevGenerator.taxaNamed(in: text)
+                return names.isEmpty ? nil : names
+            }
+            if value is ModelNode || value is String { return nil }
+            let matrices = model.dataMatrices
+            if model.unitesTaxa, matrices.count > 1 {
+                var seen = Set<String>()
+                return matrices.flatMap { $0.taxonNames }.filter { seen.insert($0).inserted }
+            }
+            if let pair = value as? MatrixTaxaPair { return model.matrix(named: pair.matrixName)?.taxonNames }
+            return onlyMatrix?.taxonNames
+        }
+        return nil
+    }
+
+    /// The names of taxa that a text makes one by one: v(taxon("A"), taxon("B")). Empty if the text is not only that.
+    static func taxaNamed(in text: String) -> [String] {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        guard trimmed.hasPrefix("v("), trimmed.hasSuffix(")"), let made = try? NSRegularExpression(pattern: "taxon\\(\\s*(?:taxonName\\s*=\\s*)?\"([^\"]*)\"\\s*\\)") else { return [] }
+        let whole = NSRange(trimmed.startIndex..., in: trimmed)
+        let found = made.matches(in: trimmed, range: whole)
+        // (nothing besides the taxa, the commas between them and the v( ) around them)
+        let rest = made.stringByReplacingMatches(in: trimmed, range: whole, withTemplate: "").dropFirst(2).dropLast()
+        guard rest.allSatisfy({ $0 == "," || $0.isWhitespace }) else { return [] }
+        return found.compactMap { Range($0.range(at: 1), in: trimmed).map { String(trimmed[$0]) } }
+    }
+
+    /// Names in a sentence: A, B and C.
+    static func listed(_ names: [String]) -> String {
+        return names.count <= 1 ? names.joined() : names.dropLast().joined(separator: ", ") + " and " + names[names.count - 1]
+    }
+
     /// How RevBayes is to read a tree for a variable: with a clock, for a
     /// tree whose branches are measured in time, or without.
     private func treeKind(for node: ModelNode) -> String {
@@ -1075,25 +1121,48 @@ class ModelRevGenerator {
                             }
                         } else if start.inputTreeNumber != nil {
                             if let treeName = treeName(start, for: node) {
+                                // The tree the chain starts from has the taxa of the model. A tree with all of them
+                                // and others besides is taken without the others; a tree that lacks one cannot be used.
+                                var startTree: Tree? = nil
+                                if let number = start.inputTreeNumber, number >= 1, number <= model.inputTrees.count { startTree = model.inputTrees[number - 1] }
+                                var isPruned = false
+                                if let tree = startTree, plates.isEmpty, let stated = statedTaxa(of: node) {
+                                    let inTree = Set(tree.taxonNames.map(TreeFileReader.plainName)), inModel = Set(stated.map(TreeFileReader.plainName))
+                                    let lacking = stated.filter { !inTree.contains(TreeFileReader.plainName($0)) }
+                                    let extra = tree.taxonNames.filter { !inModel.contains(TreeFileReader.plainName($0)) }
+                                    if !lacking.isEmpty {
+                                        problems.append("\(node.descriptiveName): the tree it starts from lacks \(ModelRevGenerator.listed(lacking)), which the model has. A starting tree must have every taxon of the model.")
+                                    } else if !extra.isEmpty, let pruned = tree.pruned(to: inModel) {
+                                        startTree = pruned
+                                        isPruned = true
+                                        script.prunedStartingTrees.append((target, extra))
+                                        script.startingTreeNotes.append("The tree that \(target) starts from has \(extra.count == 1 ? "a taxon" : "\(extra.count) taxa") the model does not have: \(ModelRevGenerator.listed(extra)). The chain starts from the tree without \(extra.count == 1 ? "it" : "them").")
+                                    }
+                                }
                                 // A tree that the model takes as rooted is not started from a tree without a root.
-                                if let number = start.inputTreeNumber, number >= 1, number <= model.inputTrees.count, !model.inputTrees[number - 1].isRooted,
+                                if let tree = startTree, !tree.isRooted,
                                    node.node.type == "TimeTree" || (node.distribution.map { isRooted(node, $0) } ?? false) {
                                     script.startingTreeNotes.append("The model takes \(target) as a rooted tree, and the tree it starts from has no root. Put a Root Tool before the Statistical Model Tool to root the tree.")
                                 }
                                 // A tree with branch lengths cannot start from a tree that has none, or has a
                                 // branch of length zero or less: such a tree is given lengths first.
                                 if treeKind(for: node) == "non-clock", node.distribution?.revName != "dnUniformTopology", plates.isEmpty,
-                                   let number = start.inputTreeNumber, number >= 1, number <= model.inputTrees.count,
-                                   let mended = model.inputTrees[number - 1].newickWithStartingLengths {
+                                   let tree = startTree, let mended = tree.newickWithStartingLengths {
                                     let startName = "start_\(target)"
                                     let url = dataDirectory.appendingPathComponent("\(startName).tre")
                                     script.treeFiles.append((mended.newick, url))
                                     statements.append("\(startName) <- readBranchLengthTrees(\(ModelRevGenerator.quoted(url.path)))[1]")
                                     statements.append("\(target).setValue(\(startName))")
-                                    let all = mended.mended == model.inputTrees[number - 1].tSequence.filter({ $0.ancestor != nil }).count
+                                    let all = mended.mended == tree.tSequence.filter({ $0.ancestor != nil }).count
                                     script.startingTreeNotes.append(all
                                         ? "The tree that \(target) starts from has no branch lengths. Every branch is given a length of \(ModelRevGenerator.number(mended.length)) to start from."
                                         : "The tree that \(target) starts from has \(mended.mended == 1 ? "a branch" : "\(mended.mended) branches") with no length, or a length of zero or less. \(mended.mended == 1 ? "It is" : "They are") given a length of \(ModelRevGenerator.number(mended.length)) to start from.")
+                                } else if isPruned, let tree = startTree {
+                                    let startName = "start_\(target)"
+                                    let url = dataDirectory.appendingPathComponent("\(startName).tre")
+                                    script.treeFiles.append((tree.newick, url))
+                                    statements.append("\(startName) <- \(treeKind(for: node) == "clock" ? "readTrees" : "readBranchLengthTrees")(\(ModelRevGenerator.quoted(url.path)))[1]")
+                                    statements.append("\(target).setValue(\(startName))")
                                 } else {
                                     statements.append("\(target).setValue(\(treeName))")
                                 }

@@ -3393,6 +3393,170 @@ class RevImportTests: XCTestCase {
         }
     }
 
+    /// The tree a chain starts from has the taxa of the model. A tree with all of them and others
+    /// besides is used without the others, and the user is told; a tree that lacks a taxon of the
+    /// model is not used at all.
+    func testAStartingTreeWithTaxaTheModelDoesNotHaveIsPruned() throws {
+        // the tree itself: the tips are taken out, and the distances between the others stay
+        func tree(_ text: String) throws -> Tree { return try XCTUnwrap(TreeFileReader.trees(in: text).first) }
+        func distances(_ tree: Tree) -> [String: Double] {
+            // (between every two tips, by the paths to the root)
+            var paths: [String: [(ObjectIdentifier, Double)]] = [:]
+            for tip in tree.tSequence where tip.isLeaf {
+                var path: [(ObjectIdentifier, Double)] = [], node: Node? = tip, sum = 0.0
+                while let here = node { path.append((ObjectIdentifier(here), sum)); sum += here.branchLength; node = here.ancestor }
+                paths[tip.name] = path
+            }
+            var found: [String: Double] = [:]
+            for (a, pathA) in paths { for (b, pathB) in paths where a < b {
+                for (node, up) in pathA { if let other = pathB.first(where: { $0.0 == node }) { found["\(a)-\(b)"] = up + other.1; break } }
+            } }
+            return found
+        }
+        let whole = try tree("((A:1,B:2):3,C:4,(D:5,(E:6,F:7):8):9);")
+        let before = distances(whole)
+        for kept in [["A", "B", "C", "D", "E"], ["A", "B", "D", "F"], ["C", "D", "E", "F"], ["A", "B", "C"], ["A", "E", "F"], ["A", "B", "E", "F"]] {
+            let pruned = try XCTUnwrap(whole.pruned(to: Set(kept)))
+            XCTAssertEqual(Set(pruned.taxonNames), Set(kept))
+            XCTAssertFalse(pruned.isRooted, "a tree without a root stays without one: \(pruned.newick)")
+            XCTAssertFalse(pruned.tSequence.contains { !$0.isLeaf && $0.descendants.count < 2 }, pruned.newick)
+            let after = distances(pruned)
+            XCTAssertEqual(after.count, kept.count * (kept.count - 1) / 2)
+            for (pair, distance) in after { XCTAssertEqual(distance, try XCTUnwrap(before[pair]), accuracy: 1e-9, "\(pair) in \(pruned.newick)") }
+            XCTAssertEqual(try tree(pruned.newick).taxonNames.sorted(), kept.sorted(), "it is read again as it is written")
+        }
+        XCTAssertEqual(whole.taxonNames.count, 6, "the tree that is pruned is not changed")
+        let rooted = try XCTUnwrap(try tree("((A:1,B:1):1,(C:1,(D:0.5,E:0.5):0.5):1);").pruned(to: ["A", "B", "D", "E"]))
+        XCTAssertTrue(rooted.isRooted, rooted.newick)
+        XCTAssertEqual(distances(rooted)["A-D"] ?? 0, 4, accuracy: 1e-9)
+        XCTAssertNil(whole.pruned(to: ["X"]))
+        XCTAssertEqual(try XCTUnwrap(try tree("(A_b:1,C:1,D:1,E:1);").pruned(to: ["A_b", "C", "D"])).taxonNames.count, 3)
+        XCTAssertEqual(ModelRevGenerator.taxaNamed(in: "v(taxon(\"A\"), taxon(\"B c\"))"), ["A", "B c"])
+        XCTAssertEqual(ModelRevGenerator.taxaNamed(in: "v(taxon(\"A\"), other)"), [])
+        XCTAssertEqual(ModelRevGenerator.taxaNamed(in: "taxa_1"), [])
+
+        // the model of the Europe4 words: nine taxa by name, and a tree of the nine to start from
+        let document = Document()
+        try document.read(from: try Data(contentsOf: RevImportTests.europe4Document("F81")), ofType: AnalysisArchivingTests.documentType)
+        let analysis = try XCTUnwrap(document.dataSource?.analyses.first)
+        RevImportTests.keptEurope4.append(analysis)
+        let model = try XCTUnwrap(analysis.tools.compactMap { $0 as? Model }.first)
+        let mcmc = try XCTUnwrap(analysis.tools.compactMap { $0 as? MCMC }.first)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("macgui-pruned-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let asItIs = try ModelRevGenerator(model: model, dataDirectory: directory).generate()
+        XCTAssertTrue(asItIs.prunedStartingTrees.isEmpty)
+        XCTAssertTrue(asItIs.startingTreeNotes.isEmpty, "\(asItIs.startingTreeNotes)")
+        XCTAssertTrue(asItIs.text.contains("psi.setValue(tree_1)"), asItIs.text)
+        XCTAssertTrue(AnalysisCheck(analysis: analysis).issues.isEmpty)
+
+        // two more taxa in the tree: beside a tip, and at the base
+        let given = try XCTUnwrap(model.inputTrees.first)
+        let root = given.root, children = root.descendants
+        let latin = try XCTUnwrap(given.tSequence.first { $0.name == "Latin" }), above = try XCTUnwrap(latin.ancestor)
+        let fork = Node(), gothic = Node(), basque = Node()
+        gothic.name = "Gothic"; gothic.branchLength = 0.3
+        basque.name = "Basque"; basque.branchLength = 0.4
+        fork.branchLength = latin.branchLength / 2
+        let latinLength = latin.branchLength
+        latin.branchLength = latinLength / 2
+        fork.descendants = [latin, gothic]; fork.ancestor = above
+        above.descendants = above.descendants.map { $0 === latin ? fork : $0 }
+        latin.ancestor = fork; gothic.ancestor = fork
+        root.descendants.append(basque); basque.ancestor = root
+        XCTAssertEqual(given.taxonNames.count, 11)
+        let more = try ModelRevGenerator(model: model, dataDirectory: directory).generate()
+        XCTAssertEqual(more.prunedStartingTrees.count, 1)
+        XCTAssertEqual(more.prunedStartingTrees.first?.variable, "psi")
+        XCTAssertEqual(Set(more.prunedStartingTrees.first?.removed ?? []), ["Gothic", "Basque"])
+        XCTAssertEqual(more.startingTreeNotes.count, 1)
+        XCTAssertTrue(more.startingTreeNotes[0].hasPrefix("The tree that psi starts from has 2 taxa the model does not have: "), more.startingTreeNotes[0])
+        XCTAssertTrue(more.startingTreeNotes[0].hasSuffix(". The chain starts from the tree without them."), more.startingTreeNotes[0])
+        XCTAssertTrue(more.text.contains("start_psi <- readBranchLengthTrees("), more.text)
+        XCTAssertTrue(more.text.contains("psi.setValue(start_psi)"), more.text)
+        XCTAssertFalse(more.text.contains("psi.setValue(tree_1)"), more.text)
+        let written = try XCTUnwrap(more.treeFiles.first { $0.url.lastPathComponent == "start_psi.tre" })
+        let start = try tree(written.newick)
+        XCTAssertEqual(Set(start.taxonNames), ["Latin", "Romanian", "Portuguese", "Spanish", "Catalan", "French", "Walloon", "Friulian", "Italian"])
+        XCTAssertEqual(try XCTUnwrap(start.tSequence.first { $0.name == "Latin" }).branchLength, latinLength, accuracy: 1e-9, "the two parts of its branch are one again")
+        // the check says so, and lets the analysis run
+        let check = AnalysisCheck(analysis: analysis)
+        XCTAssertTrue(check.canRun, "\(check.issues.map { $0.message })")
+        XCTAssertEqual(check.issues.filter { !$0.isError && $0.message.contains("the model does not have") }.count, 1, "\(check.issues.map { $0.message })")
+        XCTAssertEqual(AnalysisCheck.prunedStartingTrees(in: analysis).map { $0.variable }, ["psi"])
+        _ = mcmc
+
+        // a tree that lacks a taxon of the model: not used
+        above.descendants = above.descendants.map { $0 === fork ? latin : $0 }
+        latin.ancestor = above; latin.branchLength = latinLength
+        root.descendants = children
+        XCTAssertEqual(given.taxonNames.count, 9)
+        let romanian = try XCTUnwrap(given.tSequence.first { $0.name == "Romanian" })
+        romanian.name = "Dalmatian"
+        XCTAssertThrowsError(try ModelRevGenerator(model: model, dataDirectory: directory).generate()) { error in
+            XCTAssertTrue("\(error.localizedDescription)".contains("the tree it starts from lacks Romanian, which the model has. A starting tree must have every taxon of the model."), error.localizedDescription)
+        }
+        let refused = AnalysisCheck(analysis: analysis)
+        XCTAssertFalse(refused.canRun)
+        XCTAssertTrue(refused.errors.contains { $0.message.contains("the tree it starts from lacks Romanian") }, "\(refused.issues.map { $0.message })")
+        XCTAssertTrue(AnalysisCheck.prunedStartingTrees(in: analysis).isEmpty)
+        romanian.name = "Romanian"
+        XCTAssertTrue(AnalysisCheck(analysis: analysis).issues.isEmpty)
+    }
+
+    /// Run asks before it starts from a tree without some of its taxa, and runs if the user says so.
+    func testRunAsksBeforeStartingFromATreeWithoutSomeOfItsTaxa() throws {
+        let document = Document()
+        try document.read(from: try Data(contentsOf: RevImportTests.europe4Document("F81")), ofType: AnalysisArchivingTests.documentType)
+        let analysis = try XCTUnwrap(document.dataSource?.analyses.first)
+        RevImportTests.keptEurope4.append(analysis)
+        let model = try XCTUnwrap(analysis.tools.compactMap { $0 as? Model }.first)
+        let mcmc = try XCTUnwrap(analysis.tools.compactMap { $0 as? MCMC }.first)
+        mcmc.generations = 10
+        mcmc.burnin = 0
+        let given = try XCTUnwrap(model.inputTrees.first)
+        let basque = Node()
+        basque.name = "Basque"; basque.branchLength = 0.4
+        given.root.descendants.append(basque); basque.ancestor = given.root
+
+        let windowController = try XCTUnwrap(NSStoryboard(name: "Main", bundle: nil).instantiateController(withIdentifier: "Document Window Controller") as? MainWindowController)
+        windowController.showWindow(nil)
+        defer { windowController.close() }
+        let split = try XCTUnwrap(windowController.contentViewController as? MainSplitViewController)
+        _ = split.detailViewController.view
+        split.detailViewController.addAnalysisToCanvas(analysis: analysis)
+        let window = try XCTUnwrap(windowController.window)
+        XCTAssertTrue(AnalysisCheck.resultsToClear(in: analysis).isEmpty, "the tutorial holds no results")
+
+        // Cancel: nothing is run
+        windowController.runAnalysis(nil)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        let question = try XCTUnwrap(windowController.pruneAlert)
+        XCTAssertEqual(question.messageText, "The starting tree has a taxon the model does not have.")
+        XCTAssertTrue(question.informativeText.contains("\u{2022} psi: Basque"), question.informativeText)
+        XCTAssertEqual(question.buttons.map { $0.title }, ["Run Without It", "Cancel"])
+        XCTAssertNil(windowController.runner, "nothing has started")
+        question.buttons[1].performClick(nil)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        XCTAssertNil(windowController.pruneAlert)
+        XCTAssertNil(windowController.runner)
+
+        // Run Without It: the chain runs, on the nine taxa
+        windowController.runAnalysis(nil)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        try XCTUnwrap(windowController.pruneAlert).buttons[0].performClick(nil)
+        let deadline = Date().addingTimeInterval(240)
+        repeat {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        } while (windowController.runner == nil || windowController.runner?.isRunning == true) && Date() < deadline
+        XCTAssertEqual(windowController.runner?.isRunning, false)
+        if let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .cancel) }
+        let trees = try XCTUnwrap(analysis.tools.compactMap { $0 as? TreeSet }.first)
+        XCTAssertFalse(trees.trees.isEmpty, "trees were sampled")
+        XCTAssertEqual(trees.trees.last?.taxonNames.count, 9, "of the taxa of the model")
+        XCTAssertEqual(given.taxonNames.count, 10, "the tree that was read is as it was")
+    }
+
     /// The tutorial documents on the words of Europe4 are what the words, the starting tree and
     /// the scripts make: the words of nine languages under dnPhyloTKF91, a move and a monitor
     /// of the alignment of each word, and the chain of the script. A short chain runs on each

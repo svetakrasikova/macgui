@@ -15,5 +15,8 @@
 <p class="lead">This tool reads one or more trees from a file.</p>
 <p>Press the <b>i</b> button on the tool to choose the file. The trees can be in Newick format or in a Nexus file. The trees are passed on through the vermilion triangle outlet. Press the magnifying glass to look at the trees that were read.</p>
 <p>You will usually connect this tool to a Statistical Model Tool. In the model, the tree can then be used in one of three ways. It can be the starting tree for the MCMC analysis. It can be a fixed tree, which means that the tree is not changed during the analysis (for example, when you want to estimate other parameters on a tree you already trust). Or, it can be the observed value of a tree variable.</p>
+<h2>A starting tree and the taxa of the model</h2>
+<p>A starting tree must have every taxon of the model. If the tree lacks a taxon that the model has, the check of the analysis reports an error that names the taxon, and the analysis does not run.</p>
+<p>The tree can have more taxa than the model. This happens, for example, when you delete a taxon with the Data Filter Tool and take it out of the taxa of the model, but the tree file still has it. When you run the analysis, you are told which taxa are in the tree and not in the model, and you are asked whether to run without them. If you agree, the chain starts from the tree with those taxa taken out. The other taxa keep their places, and the distances between them along the branches stay the same. The tree in the Read Tree Tool and the file it was read from are not changed.</p>
 </body>
 </html>

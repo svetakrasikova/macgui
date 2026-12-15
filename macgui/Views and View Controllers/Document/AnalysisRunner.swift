@@ -223,6 +223,14 @@ struct AnalysisCheck {
 
     var errors: [AnalysisIssue] { return issues.filter { $0.isError } }
 
+    /// The starting trees of the models of an analysis that have taxa their model does not have,
+    /// with those taxa: a run starts from each without them, and the user is asked before it does.
+    static func prunedStartingTrees(in analysis: Analysis) -> [(variable: String, removed: [String])] {
+        return analysis.tools.compactMap { $0 as? Model }.filter { $0.isResolved }.flatMap { model in
+            (try? ModelRevGenerator(model: model, dataDirectory: FileManager.default.temporaryDirectory, includeMoves: false).generate())?.prunedStartingTrees ?? []
+        }
+    }
+
     // MARK: - Clearing the results
 
     /// The tools that hold results of a run of the MCMC and Parsimony tools, with what each
