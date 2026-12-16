@@ -5,7 +5,7 @@
 <title>Stochastic Mapping Summary Tool</title>
 <meta name="robots" content="index, anchors">
 <meta name="description" content="The Stochastic Mapping Summary Tool summarizes, in numbers, the stochastic mappings held by a Stochastic Mapping Tool.">
-<meta name="keywords" content="stochastic mapping summary, summarize mappings, number of substitutions, number of insertions, number of deletions, indel, TKF91, mapping, history, site">
+<meta name="keywords" content="stochastic mapping summary, summarize mappings, number of substitutions, number of insertions, number of deletions, indel, TKF91, Poisson Indel Process, PIP, mapping, history, site">
 <link rel="stylesheet" href="help.css">
 </head>
 <body>
@@ -27,7 +27,7 @@
 <dd>The mappings of one alignment, for example one gene or one cognate set.</dd>
 </dl>
 <p>The Sites pop-up menu chooses between all sites and one site. Whether one site can be chosen depends on the alignment.</p>
-<p>When the alignment is sampled, as it is under the TKF91 model with a move on the alignment, the alignment differs from one sample to another. Site 5 of one sample is then not the same site as site 5 of another sample, and a summary of site 5 over the samples has no meaning. The mappings are summarized over all sites of the alignment, and the item One site cannot be chosen. This is also so under the TKF91 model without such a move, if a mapping has a site more than the alignment (see <a href="history-set.html">Stochastic Mapping Tool</a>).</p>
+<p>When the alignment is sampled, as it is under the TKF91 model or the Poisson Indel Process with a move on the alignment, the alignment differs from one sample to another. Site 5 of one sample is then not the same site as site 5 of another sample, and a summary of site 5 over the samples has no meaning. The mappings are summarized over all sites of the alignment, and the item One site cannot be chosen. This is also so under the TKF91 model without such a move, if a mapping has a site more than the alignment (see <a href="history-set.html">Stochastic Mapping Tool</a>).</p>
 <p>When the alignment is the same in every mapping that is summarized, a site is the same site in every mapping. This is so under an ordinary substitution model (<code>dnPhyloCTMC</code>), where the alignment is the data. The item One site can then be chosen. Type the number of the site, or use the stepper. One site is summarized for one alignment, not for all alignments together.</p>
 <p>The line below the menus says which of these holds for the alignment that is chosen.</p>
 <h2>The numbers of events</h2>
@@ -40,14 +40,14 @@
 <dt>Least, Most</dt>
 <dd>The smallest and the largest number in a mapping.</dd>
 </dl>
-<p>When all sites are summarized, the last row is the number of sites of the alignment. Under the TKF91 model this is the alignment of the mapping, in which every site is one residue and what became of it. When all alignments are summarized, it is the number of sites of all the alignments added up.</p>
+<p>When all sites are summarized, the last row is the number of sites of the alignment. Under the TKF91 model and the Poisson Indel Process this is the alignment of the mapping, in which every site is one residue and what became of it. When all alignments are summarized, it is the number of sites of all the alignments added up.</p>
 <h2>The changes</h2>
 <p>The second table lists each change that is in a mapping. A substitution is written with its two states, for example <code>a&rarr;c</code>. An insertion is written with a plus sign and the state that was inserted. A deletion is written with a minus sign and the state that was deleted. For each change the table gives the mean number of times it is in a mapping, and the percentage of the mappings that have it at least once. The changes are in order of the mean number, the largest first.</p>
 <h2>One site</h2>
 <p>When one site is summarized, the two tables count only the events at that site. Two lines above the second table give more about the site.</p>
 <dl>
 <dt>State of the site at the history origin</dt>
-<dd>The history origin is the node of the tree where the history starts. This line lists each state the site has there, with the percentage of the mappings that have it. Under the TKF91 model a site can be absent at the history origin and inserted later. This is listed as "inserted later".</dd>
+<dd>The history origin is the node of the tree where the history starts. This line lists each state the site has there, with the percentage of the mappings that have it. Under the TKF91 model and the Poisson Indel Process a site can be absent at the history origin and inserted later. This is listed as "inserted later".</dd>
 <dt>Number of substitutions at the site</dt>
 <dd>The percentage of the mappings with no substitution at the site, with one, with two, and so on.</dd>
 </dl>

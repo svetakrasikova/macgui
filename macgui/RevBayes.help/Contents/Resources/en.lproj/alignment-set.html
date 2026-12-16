@@ -5,7 +5,7 @@
 <title>Alignment Set Tool</title>
 <meta name="robots" content="index, anchors">
 <meta name="description" content="The Alignment Set Tool stores the alignments that were sampled for the alignment variables of a model whose alignment is estimated.">
-<meta name="keywords" content="alignment set, sampled alignments, alignment, statistical alignment, TKF91, dnPhyloTKF91, mnAlignment, mvTKF91Alignment, cognate set">
+<meta name="keywords" content="alignment set, sampled alignments, alignment, statistical alignment, TKF91, dnPhyloTKF91, Poisson Indel Process, PIP, dnPhyloPIP, mnAlignment, mvTKF91Alignment, cognate set">
 <link rel="stylesheet" href="help.css">
 </head>
 <body>
@@ -13,10 +13,10 @@
 <div class="nav"><a href="index.html">RevBayes Help</a> &rsaquo; Alignment Set Tool</div>
 <h1 class="tool"><img class="tool" src="images/alignmentset.png" alt="">Alignment Set Tool</h1>
 <p class="lead">This tool stores the alignments that were sampled during an analysis in which the alignment is estimated.</p>
-<p>In most analyses the alignment is data and does not change. Under the TKF91 model of Thorne, Kishino, and Felsenstein (1991) the sequences are the data, and the alignment is a parameter that is sampled with the tree and the other parameters. An alignment is sampled for a variable of the model that has the distribution <code>dnPhyloTKF91</code> and a move that changes the alignment (<code>mvTKF91Alignment</code>). Over the samples of an analysis the alignments are draws from the posterior distribution of alignments.</p>
-<p>If the model has no variable with the distribution <code>dnPhyloTKF91</code>, the tool stays empty and the Check button says so.</p>
+<p>In most analyses the alignment is data and does not change. Under a model of insertion and deletion the sequences are the data, and the alignment is a parameter that is sampled with the tree and the other parameters. RevBayes has two such models: the TKF91 model of Thorne, Kishino, and Felsenstein (1991) and the Poisson Indel Process of Bouchard-C&ocirc;t&eacute; and Jordan (2013). An alignment is sampled for a variable of the model that has the distribution <code>dnPhyloTKF91</code> or <code>dnPhyloPIP</code> and a move that changes the alignment (<code>mvTKF91Alignment</code>). Over the samples of an analysis the alignments are draws from the posterior distribution of alignments.</p>
+<p>If the model has no variable with the distribution <code>dnPhyloTKF91</code> or <code>dnPhyloPIP</code>, the tool stays empty and the Check button says so.</p>
 <h2>Connecting the tool</h2>
-<p>Connect the blue square outlet of an MCMC Tool to the blue square inlet of this tool. When the MCMC Tool adds the tools that collect its samples, it adds an Alignment Set Tool if the model has an alignment with the distribution <code>dnPhyloTKF91</code>.</p>
+<p>Connect the blue square outlet of an MCMC Tool to the blue square inlet of this tool. When the MCMC Tool adds the tools that collect its samples, it adds an Alignment Set Tool if the model has an alignment with the distribution <code>dnPhyloTKF91</code> or <code>dnPhyloPIP</code>.</p>
 <p>When an Alignment Set Tool is connected, the MCMC Tool records the alignment of each such variable every so many generations. The monitor of RevBayes that writes the alignments is <code>mnAlignment</code>. The Monitors tab of the MCMC Tool has a row named Sampled alignments for it. The row is checked when an Alignment Set Tool is connected. Its number of generations is the setting "Record an alignment every" of this tool, and can be changed in either place.</p>
 <p>The tool receives the alignments while the chain runs. You can open its window before the chain has finished, and the alignments sampled so far are shown.</p>
 <h2>Settings</h2>
