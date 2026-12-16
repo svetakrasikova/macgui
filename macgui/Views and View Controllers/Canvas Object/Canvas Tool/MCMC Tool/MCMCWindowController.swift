@@ -100,7 +100,7 @@ class MCMCWindowController: NSWindowController {
         checkpointField.placeholderString = "never"
         checkpointField.toolTip = "Every how many generations the state of the chain is written to a file among the files of the run. A run that was stopped, or was cut short when the application quit, can then be taken up again from where its state was last written. Leave it empty to write none."
         threadsField.toolTip = MCMC.coreHasThreads
-            ? "The number of threads RevBayes calculates on at the same time, from 1 to \(MCMC.mostThreads), the number of processors of this computer (RevBayes' option numThreads). Only the calculations of RevBayes that are written for several threads are faster with more: those of the TKF91 model (dnPhyloTKF91). The results do not depend on the number."
+            ? "The number of threads RevBayes calculates on at the same time, from 1 to \(MCMC.mostThreads), the number of processors of this computer (RevBayes' option numThreads). Only the calculations of RevBayes that are written for several threads are faster with more: those of the TKF91 model (dnPhyloTKF91) and of the Poisson Indel Process (dnPhyloPIP). The results do not depend on the number."
             : "The version of RevBayes this program was built with calculates on one thread."
         resumeCheckbox.target = self
         resumeCheckbox.action = #selector(resumeClicked(_:))

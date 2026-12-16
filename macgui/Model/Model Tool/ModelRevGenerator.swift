@@ -93,8 +93,9 @@ struct ModelRevScript {
     /// The random variables that hold character data (alignments).
     var dataVariables: [String] = []
 
-    /// The distribution of an alignment that is sampled, of which histories can be sampled (mnTKF91StochasticMap).
-    static let historyDistribution = "dnPhyloTKF91"
+    /// The distributions of an alignment that is sampled, of which histories can be sampled
+    /// (mnTKF91StochasticMap): the TKF91 model and the Poisson Indel Process.
+    static let historyDistributions: Set<String> = ["dnPhyloTKF91", "dnPhyloPIP"]
 
     /// The distributions of an alignment that is fixed, of which the substitutions at every site
     /// can be sampled (mnCTMCStochasticMap).
@@ -103,7 +104,8 @@ struct ModelRevScript {
     /// The alignments of which histories can be sampled: the Rev name of each, the Rev text of its
     /// tree, the names of the alignments it is observed to be (one, or one for each pass of its
     /// plate; empty if that is not known), the number of plates it is on, whether its alignment
-    /// is fixed (an ordinary substitution model) and not sampled (the TKF91 model), and the states
+    /// is fixed (an ordinary substitution model) and not sampled (the TKF91 model or the Poisson
+    /// Indel Process), and the states
     /// of its data in the order RevBayes has them (empty if they are not known).
     var historyVariables: [(name: String, tree: String, labels: [String], plates: Int, fixed: Bool, states: [String])] = []
 
@@ -1051,7 +1053,7 @@ class ModelRevGenerator {
                 script.dataVariables.append(names[ObjectIdentifier(node)] ?? target)
             }
             let isFixedHistory = ModelRevScript.fixedHistoryDistributions.contains(distribution.revName)
-            if isRandom, isFixedHistory || distribution.revName == ModelRevScript.historyDistribution {
+            if isRandom, isFixedHistory || ModelRevScript.historyDistributions.contains(distribution.revName) {
                 let tree = arguments.first { $0.hasPrefix("tree=") }.map { String($0.dropFirst(5)) } ?? ""
                 script.historyVariables.append((names[ObjectIdentifier(node)] ?? target, tree, observedAlignmentNames(of: node), plates.count, isFixedHistory, observedStates(of: node)))
             }

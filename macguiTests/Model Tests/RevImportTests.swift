@@ -3393,6 +3393,151 @@ class RevImportTests: XCTestCase {
         }
     }
 
+    /// The Poisson Indel Process (dnPhyloPIP) is handled as the TKF91 model is: the alignment is
+    /// sampled, so the tools for the mappings and the sampled alignments are added, and the
+    /// histories of a run arrive at the Stochastic Mapping Tool. In a history under this model
+    /// the residues of a sequence have no order (RevBayes writes NA for the link to the left),
+    /// and every column of the alignment is one link.
+    func testTheHistoriesOfARunUnderThePoissonIndelProcess() throws {
+        try XCTSkipUnless(Tutorials.coreHas("dnPhyloPIP"), "The RevBayes this was built with has no dnPhyloPIP.")
+        for onPlate in [true, false] {
+            let words = onPlate ? 3 : 1
+            let (analysis, model, mcmc) = try smallTKF91Analysis(words: words, onPlate: onPlate) { script in
+                script.replacingOccurrences(of: "dnPhyloTKF91(", with: "dnPhyloPIP(")
+                      .replacingOccurrences(of: "insertion_rate.setValue(0.4)", with: "insertion_rate.setValue(2.0)")
+            }
+            XCTAssertTrue(model.isResolved, "on a plate: \(onPlate)")
+            XCTAssertTrue(model.nodes.contains { $0.distribution?.revName == "dnPhyloPIP" })
+            XCTAssertTrue(mcmc.modelHasHistories)
+            XCTAssertEqual(mcmc.outlets.map { $0.type }, [.treedata, .parameterSamples, .histories, .sampledAlignments])
+            let added = mcmc.addSummaryAndDiagnosisTools()
+            let set = try XCTUnwrap(added.compactMap { $0 as? HistorySet }.first, "a Stochastic Mapping Tool is added")
+            XCTAssertNotNil(added.compactMap { $0 as? HistorySetSummary }.first, "and a tool that summarizes its mappings")
+            let alignmentSet = try XCTUnwrap(added.compactMap { $0 as? AlignmentSet }.first, "an Alignment Set is added")
+            set.every = 10
+            alignmentSet.every = 5
+            mcmc.generations = 30
+            mcmc.burnin = 0
+            let check = AnalysisCheck(analysis: analysis)
+            XCTAssertTrue(check.canRun, check.report)
+            XCTAssertFalse(check.report.contains("Stochastic Mapping"), check.report)
+            XCTAssertFalse(check.report.contains("Alignment Set"), check.report)
+            let place = directory.appendingPathComponent("pip-script-\(onPlate)")
+            try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+            let written = try mcmc.script(outputDirectory: place).text
+            for wanted in ["dnPhyloPIP(", "mvTKF91Alignment(", "mnTKF91StochasticMap(x=word", "mnAlignment(x=word"] {
+                XCTAssertTrue(written.contains(wanted), "no \(wanted) in the script")
+            }
+            XCTAssertFalse(written.contains("dnPhyloTKF91"))
+
+            let finished = expectation(description: "the analysis finishes")
+            var outcome: AnalysisRunner.Outcome?
+            let runner = AnalysisRunner(analysis: analysis)
+            runner.start { result in
+                outcome = result
+                finished.fulfill()
+            }
+            wait(for: [finished], timeout: 600)
+            XCTAssertEqual(outcome, .finished, mcmc.log)
+            XCTAssertEqual(set.histories.count, words)
+            XCTAssertEqual(set.sampleCount, 4, mcmc.log)
+            XCTAssertEqual(alignmentSet.sampleCount, 7, mcmc.log)
+            let summarizer = MappingSummarizer(histories: set.histories, burninFraction: set.burninFraction)
+            XCTAssertEqual(summarizer.summary(scope: .all).mappings, 4)
+            var tipsCompared = 0, events = 0, withoutColumn = 0
+            for histories in set.histories {
+                let samples = histories.samples()
+                XCTAssertEqual(samples.map { $0.iteration }, [0, 10, 20, 30])
+                for sample in samples {
+                    let tree = try XCTUnwrap(set.tree(of: histories, run: sample.run, iteration: sample.iteration), "the tree of the sample")
+                    let sequences = try XCTUnwrap(sample.sequences(in: tree), "the history fits its tree")
+                    let placed = sample.events.filter { $0.kind == .start || $0.kind == .insertion }
+                    XCTAssertTrue(placed.allSatisfy { $0.after == nil }, "no link has a link to its left")
+                    events += sample.insertions + sample.deletions + sample.substitutions
+                    withoutColumn += placed.filter { $0.column == nil }.count
+                    // every column of the alignment is one link of the history
+                    XCTAssertTrue(sample.alignmentHasTheColumnsOfTheHistory, "\(histories.name), generation \(sample.iteration)")
+                    XCTAssertEqual(sample.withAlignmentOfHistory(on: tree), sample)
+                    let linksOfColumns = Dictionary(grouping: placed.filter { $0.column != nil }, by: { $0.column ?? 0 })
+                    XCTAssertTrue(linksOfColumns.values.allSatisfy { $0.count == 1 })
+                    XCTAssertEqual(Set(linksOfColumns.keys), Set((0..<sample.columnCount).map { $0 + 1 }))
+                    // at each tip that has the word, the history gives the row of the alignment without its gaps
+                    for (taxon, row) in zip(sample.taxa, sample.rows) where !row.allSatisfy({ $0 == "?" }) {
+                        let node = try XCTUnwrap(tree.order.first { tree.tips[$0] == [taxon] && !tree.parents.values.contains($0) }, taxon)
+                        XCTAssertEqual(sequences[node]?.map { $0.state }, row.filter { $0 != "-" }, "\(histories.name), generation \(sample.iteration), \(taxon)")
+                        tipsCompared += 1
+                    }
+                    XCTAssertFalse(sample.text(tree: tree).isEmpty)
+                }
+                XCTAssertNotNil(set.means(of: histories))
+                // (a site is the same site in every mapping if the chain did not change the alignment)
+                let summary = summarizer.summary(scope: .alignment(set.histories.firstIndex { $0.name == histories.name } ?? 0))
+                if let sites = summary.fixedSites { XCTAssertEqual(sites, samples.first?.columnCount) }
+            }
+            XCTAssertGreaterThan(tipsCompared, 4 * words * 2)
+            XCTAssertGreaterThan(events, 0)
+            print("PIP HISTORIES (on a plate: \(onPlate)): \(events) events, \(withoutColumn) links that are at no tip")
+        }
+    }
+
+    /// Writes the document of an analysis under the Poisson Indel Process from its script, for
+    /// trying the model out in the program: a Read Data tool with the words, a Read Tree tool
+    /// with the starting tree, the model of the script, an MCMC Tool, and the tools that collect
+    /// and summarize the samples. It is made only when asked for: with a file called
+    /// "make-pip-document" in the folder of temporary files, which holds the path of the script
+    /// (the words are in the folder "words" beside it, the tree in "tree.nwk"). The document
+    /// is written beside the script, with its name.
+    func testWriteTheDocumentOfAPIPScript() throws {
+        let asked = FileManager.default.temporaryDirectory.appendingPathComponent("make-pip-document")
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: asked.path), "Not asked for.")
+        try XCTSkipUnless(Tutorials.coreHas("dnPhyloPIP"), "The RevBayes this was built with has no dnPhyloPIP.")
+        let scriptFile = URL(fileURLWithPath: try String(contentsOf: asked, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines))
+        let folder = scriptFile.deletingLastPathComponent()
+        let name = scriptFile.deletingPathExtension().lastPathComponent
+        let frame = NSRect(x: 0, y: 0, width: 50, height: 50)
+        let analysis = Analysis(name: name)
+        RevImportTests.keptEurope4.append(analysis)
+        let data = ReadData(frameOnCanvas: frame, analysis: analysis)
+        data.alignedDataMatrices = try data.readMatrixDataTask(folder.appendingPathComponent("words"))
+        let tree = ReadTree(frameOnCanvas: frame, analysis: analysis)
+        try tree.read(folder.appendingPathComponent("tree.nwk"))
+        let model = Model(frameOnCanvas: frame, analysis: analysis)
+        let mcmc = MCMC(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [data, tree, model]
+        try model.connectAlignedData(from: data)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: data, type: .alignedData)))
+        analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: tree, type: .treedata)))
+        let notes = model.readRev(try String(contentsOf: scriptFile, encoding: .utf8))
+        XCTAssertTrue(notes.notes.isEmpty, notes.notesText)
+        analysis.tools.append(mcmc)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: mcmc, from: model, type: .purple)))
+        XCTAssertTrue(model.isResolved)
+        XCTAssertTrue(model.unusedAlignments.isEmpty, "\(model.unusedAlignments.count) words not used")
+        XCTAssertTrue(model.nodes.contains { $0.distribution?.revName == "dnPhyloPIP" })
+        mcmc.addSummaryAndDiagnosisTools()
+        XCTAssertNotNil(analysis.tools.compactMap { $0 as? HistorySet }.first)
+        XCTAssertNotNil(analysis.tools.compactMap { $0 as? AlignmentSet }.first)
+        if !model.plates.isEmpty { _ = model.applyTidyLayout(canvas: NSSize(width: 800, height: 800)) }
+        for (tool, frame) in analysis.tidyToolFrames() { tool.frameOnCanvas = frame }
+        let check = AnalysisCheck(analysis: analysis)
+        XCTAssertTrue(check.canRun, check.report)
+        let document = Document()
+        document.dataSource = DataSource(analyses: [analysis])
+        let file = folder.appendingPathComponent(name + ".revgui")
+        try document.data(ofType: AnalysisArchivingTests.documentType).write(to: file)
+        // the saved document holds the same analysis, and writes a script for RevBayes
+        let reopened = Document()
+        try reopened.read(from: try Data(contentsOf: file), ofType: AnalysisArchivingTests.documentType)
+        let kept = try XCTUnwrap(reopened.dataSource?.analyses.first)
+        RevImportTests.keptEurope4.append(kept)
+        XCTAssertEqual(kept.tools.map { $0.name }, analysis.tools.map { $0.name })
+        let sampler = try XCTUnwrap(kept.tools.compactMap { $0 as? MCMC }.first)
+        let place = directory.appendingPathComponent("pip-document")
+        try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+        XCTAssertTrue(try sampler.script(outputDirectory: place).text.contains("dnPhyloPIP("))
+        print("PIP DOCUMENT WRITTEN: \(file.path), \(data.alignedDataMatrices.count) words, \(analysis.tools.count) tools, generations \(mcmc.generations), burn-in \(mcmc.burnin); check: \(check.report)")
+    }
+
     /// The tree a chain starts from has the taxa of the alignments. A tree with all of them and
     /// others besides is used without the others, and the user is told; a tree that lacks a taxon
     /// of the alignments is not used at all.

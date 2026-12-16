@@ -3225,14 +3225,14 @@ class RevModelReader {
     /// recorded, or a further monitor of RevBayes' list with its arguments.
     private func noteMonitor(_ monitor: String, _ arguments: [RevArgument]) {
         let every = count(arguments, named: ["printgen"]) ?? 1
-        // The alignment of a variable whose alignment is sampled (one with dnPhyloTKF91) goes to an
+        // The alignment of a variable whose alignment is sampled (one with dnPhyloTKF91 or dnPhyloPIP) goes to an
         // Alignment Set tool, which has the MCMC Tool write this monitor: it is not kept as a further
         // monitor. (Of any other variable the alignment never changes, and the monitor is kept as it is.)
         if monitor == "mnAlignment", let first = arguments.first(where: { $0.label == nil || $0.label == "x" }) {
             var variable: String?
             if case .name(let name) = first.value { variable = name }
             if case .index(.name(let name), _) = first.value { variable = name }
-            if let name = variable, nodes[name]?.distribution?.revName == ModelRevScript.historyDistribution {
+            if let name = variable, let distribution = nodes[name]?.distribution?.revName, ModelRevScript.historyDistributions.contains(distribution) {
                 result.analysis.alignmentsEvery = min(result.analysis.alignmentsEvery ?? max(every, 1), max(every, 1))
                 return
             }

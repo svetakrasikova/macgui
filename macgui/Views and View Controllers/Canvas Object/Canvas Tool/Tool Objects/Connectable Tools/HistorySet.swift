@@ -84,7 +84,8 @@ struct SampledHistories: Codable, Equatable {
         /// The distance from the upper end of the branch.
         var time: Double?
         var link: Int
-        /// The link directly to the left (0 for the first), for a start or an insertion.
+        /// The link directly to the left (0 for the first), for a start or an insertion. Nil under
+        /// the Poisson Indel Process, in which the links of a sequence have no order.
         var after: Int?
         /// The column of the link in the alignment of the history, if it is at a tip. Every link
         /// has a column of its own: the residues of a column are the same link, so they are
@@ -553,9 +554,21 @@ extension SampledHistories.Sample {
     /// the node: its links in their order, with the state of each. It is made by going down the
     /// tree from the start and applying the events of each branch in turn. Nil if the history
     /// does not fit the tree (an event for a link that is not there).
+    ///
+    /// Under the Poisson Indel Process the links of a sequence have no order (RevBayes writes
+    /// no link to the left of a link). They are then in the order of their columns in the
+    /// alignment, with the links that are at no tip after them.
     func sequences(in tree: IndexedTree) -> [Int: [(link: Int, state: String)]]? {
         guard let start = startNode else { return nil }
-        var found: [Int: [(link: Int, state: String)]] = [start: events.filter { $0.kind == .start }.map { ($0.link, $0.to) }]
+        let placed = events.filter { $0.kind == .start || $0.kind == .insertion }
+        let unordered = !placed.isEmpty && !placed.contains { $0.after != nil }
+        var columnOf: [Int: Int] = [:]
+        if unordered { for event in placed { if let column = event.column { columnOf[event.link] = column } } }
+        func inOrder(_ sequence: [(link: Int, state: String)]) -> [(link: Int, state: String)] {
+            guard unordered else { return sequence }
+            return sequence.sorted { (columnOf[$0.link] ?? Int.max, $0.link) < (columnOf[$1.link] ?? Int.max, $1.link) }
+        }
+        var found: [Int: [(link: Int, state: String)]] = [start: inOrder(events.filter { $0.kind == .start }.map { ($0.link, $0.to) })]
         var byNode: [Int: [SampledHistories.Event]] = [:]
         for event in events where event.kind != .start { byNode[event.node, default: []].append(event) }
         for node in tree.order where node != start {
@@ -579,7 +592,7 @@ extension SampledHistories.Sample {
                     break
                 }
             }
-            found[node] = sequence
+            found[node] = inOrder(sequence)
         }
         return found
     }
@@ -1154,7 +1167,7 @@ final class HistorySetWindowController: NSWindowController {
         alignmentPopup.isEnabled = !tool.histories.isEmpty
         if !tool.histories.isEmpty { alignmentPopup.selectItem(at: min(chosen, tool.histories.count - 1)) }
         statusLabel.stringValue = tool.histories.isEmpty
-            ? "No mappings have been sampled. Connect the tool to an MCMC Tool whose model has an alignment with the distribution dnPhyloCTMC or dnPhyloTKF91, and run the analysis."
+            ? "No mappings have been sampled. Connect the tool to an MCMC Tool whose model has an alignment with the distribution dnPhyloCTMC, dnPhyloTKF91 or dnPhyloPIP, and run the analysis."
             : "The set holds \(tool.holds)."
         showAlignment()
     }

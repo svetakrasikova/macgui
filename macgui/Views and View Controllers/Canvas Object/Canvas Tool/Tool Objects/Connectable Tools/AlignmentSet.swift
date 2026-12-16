@@ -4,7 +4,7 @@
 //
 //  The Alignment Set Tool: collects the alignments an MCMC Tool samples for the alignment
 //  variables of a model whose alignment changes during the chain (a variable with the
-//  distribution dnPhyloTKF91, with a move such as mvTKF91Alignment), and shows them.
+//  distribution dnPhyloTKF91 or dnPhyloPIP, with a move such as mvTKF91Alignment), and shows them.
 //
 
 import Cocoa
@@ -239,7 +239,7 @@ class AlignmentSet: Connectable {
         let alert = NSAlert()
         HelpButton.addHelp(to: alert, anchor: HelpTopics.anchor(of: self))
         alert.messageText = "Alignment Set Tool"
-        alert.informativeText = "The MCMC Tool this tool is connected to records the alignment of each alignment variable of the model whose alignment is sampled (a variable with the distribution dnPhyloTKF91), every so many generations. The first part of each run is burn-in: its samples are marked as burn-in in the window of the tool. The samples themselves are kept."
+        alert.informativeText = "The MCMC Tool this tool is connected to records the alignment of each alignment variable of the model whose alignment is sampled (a variable with the distribution dnPhyloTKF91 or dnPhyloPIP), every so many generations. The first part of each run is burn-in: its samples are marked as burn-in in the window of the tool. The samples themselves are kept."
         if !alignments.isEmpty { alert.informativeText += "\n\nThe set holds \(holds)." }
         let everyLabel = NSTextField(labelWithString: "Record an alignment every:")
         everyLabel.frame = NSRect(x: 0, y: 35, width: 175, height: 17)
@@ -486,7 +486,7 @@ final class AlignmentSetWindowController: NSWindowController {
         alignmentPopup.isEnabled = !tool.alignments.isEmpty
         if !tool.alignments.isEmpty { alignmentPopup.selectItem(at: min(chosen, tool.alignments.count - 1)) }
         statusLabel.stringValue = tool.alignments.isEmpty
-            ? "No alignments have been sampled. Connect the tool to an MCMC Tool whose model has an alignment with the distribution dnPhyloTKF91, and run the analysis."
+            ? "No alignments have been sampled. Connect the tool to an MCMC Tool whose model has an alignment with the distribution dnPhyloTKF91 or dnPhyloPIP, and run the analysis."
             : "The set holds \(tool.holds)."
         showAlignment()
     }

@@ -1716,7 +1716,7 @@ class MCMCToolTests: XCTestCase {
         let sampledAlignments = AlignmentSet(frameOnCanvas: frame, analysis: analysis)
         analysis.tools.append(sampledAlignments)
         analysis.arrows.append(try XCTUnwrap(Connection(to: sampledAlignments, from: mcmc, type: .sampledAlignments)))
-        XCTAssertEqual(mcmc.settingsWarnings(), ["An Alignment Set Tool is joined to the tool, but the model has no alignment that is sampled (a variable with the distribution dnPhyloTKF91). The Alignment Set Tool stays empty."])
+        XCTAssertEqual(mcmc.settingsWarnings(), ["An Alignment Set Tool is joined to the tool, but the model has no alignment that is sampled (a variable with the distribution dnPhyloTKF91 or dnPhyloPIP). The Alignment Set Tool stays empty."])
         XCTAssertFalse(try mcmc.script(outputDirectory: directory).text.contains("samples_alignment"), "nothing is written for it")
         XCTAssertTrue(try mcmc.script(outputDirectory: directory).alignments.isEmpty)
         analysis.arrows.removeLast()

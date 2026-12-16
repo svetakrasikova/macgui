@@ -123,7 +123,7 @@ class MCMC: DataTool {
 
     /// How many threads RevBayes may calculate on at the same time (its option numThreads). Only
     /// the calculations of RevBayes that are written for several threads are faster with more
-    /// (those of dnPhyloTKF91); the results do not depend on the number.
+    /// (those of dnPhyloTKF91 and dnPhyloPIP); the results do not depend on the number.
     dynamic var threads: Int = 1 {
         didSet { settingsDidChange() }
     }
@@ -855,9 +855,9 @@ class MCMC: DataTool {
         return analysis.arrows.filter { $0.from === self }.compactMap { $0.to as? HistorySet }
     }
 
-    /// Whether the model has an alignment that is sampled (the TKF91 model), of which histories can be sampled.
+    /// Whether the model has an alignment that is sampled (the TKF91 model or the Poisson Indel Process), of which histories can be sampled.
     var modelHasHistories: Bool {
-        return model?.nodes.contains { $0.distribution?.revName == ModelRevScript.historyDistribution } ?? false
+        return model?.nodes.contains { ModelRevScript.historyDistributions.contains($0.distribution?.revName ?? "") } ?? false
     }
 
     /// Whether the model has an alignment that is fixed (an ordinary substitution model), of which
@@ -2231,11 +2231,11 @@ class MCMC: DataTool {
         if samplesChain, historiesEvery != nil || alignmentsEvery != nil {
             let found = (try? ModelRevGenerator(model: model, dataDirectory: FileManager.default.temporaryDirectory, includeMoves: false).generate())?.historyVariables ?? []
             if found.isEmpty, historiesEvery != nil {
-                let distributions = ([ModelRevScript.historyDistribution] + ModelRevScript.fixedHistoryDistributions.sorted()).joined(separator: " or ")
+                let distributions = (Array(ModelRevScript.historyDistributions.sorted().reversed()) + ModelRevScript.fixedHistoryDistributions.sorted()).joined(separator: " or ")
                 historyNotes = ["A Stochastic Mapping Tool is joined to the tool, but the model has no alignment with a mapping to record (a variable with the distribution \(distributions)). The Stochastic Mapping Tool stays empty."]
             }
             if !found.contains(where: { !$0.fixed }), alignmentsEvery != nil {
-                historyNotes.append("An Alignment Set Tool is joined to the tool, but the model has no alignment that is sampled (a variable with the distribution \(ModelRevScript.historyDistribution)). The Alignment Set Tool stays empty.")
+                historyNotes.append("An Alignment Set Tool is joined to the tool, but the model has no alignment that is sampled (a variable with the distribution \(ModelRevScript.historyDistributions.sorted().reversed().joined(separator: " or "))). The Alignment Set Tool stays empty.")
             }
             if found.contains(where: { $0.plates > 1 }) {
                 historyNotes.append("The stochastic mappings and the sampled alignments of an alignment on more than one plate are not recorded.")
