@@ -648,7 +648,8 @@ struct ParameterDistribution {
     /// The distribution in a line or two of words, under the picture.
     var caption: String {
         guard count > 0 else { return "No samples yet." }
-        var text = "\(count) samples\(runCount > 1 ? " of \(runCount) runs" : "") (\(kind.title))."
+        // (in the parentheses, the name of the parameter; its kind only if it has no name)
+        var text = "\(count) samples\(runCount > 1 ? " of \(runCount) runs" : "") (\(name.isEmpty ? kind.title : name))."
         if isConstant { return text + " Every sample is \(ParameterDistribution.format(mean)): the parameter did not change." }
         if kind == .indicator {
             let one = bars.last?.probability ?? 0
@@ -733,7 +734,7 @@ final class ParameterDistributionView: NSView {
         if !traceRect.isEmpty, onBurninChange != nil { addCursorRect(traceRect, cursor: .resizeLeftRight) }
     }
 
-    /// The share of a run that a place across the samples below the picture stands for: at most nine tenths.
+    /// The share of a run that a place across the samples below the plot stands for: at most nine tenths.
     func burninFraction(at point: NSPoint) -> Double {
         guard traceRect.width > 0 else { return 0 }
         return min(max(Double((point.x - traceRect.minX) / traceRect.width), 0), 0.9)
@@ -1265,7 +1266,7 @@ final class ParameterDistributionWindowController: NSWindowController {
     private func show(_ distribution: ParameterDistribution) {
         picture.distribution = distribution
         captionLabel.stringValue = distribution.caption
-            + (picture.onBurninChange != nil && distribution.count > 0 ? " Drag across the samples below the picture to set the burn-in." : "")
+            + (picture.onBurninChange != nil && distribution.count > 0 ? " Drag across the samples below the plot to set the burn-in." : "")
         // (the logarithm is of a positive number that is drawn as a density)
         logBox.isEnabled = !distribution.kind.isWhole && (distribution.isLog || distribution.low >= 0)
     }

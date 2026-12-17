@@ -3832,7 +3832,7 @@ class RevImportTests: XCTestCase {
         let place = try XCTUnwrap(sheet.taxaPane.includedPlaces.firstIndex(of: try XCTUnwrap(sheet.taxaPane.titles.firstIndex(of: "Romanian"))))
         sheet.taxaPane.exclude(rows: IndexSet(integer: place))
         XCTAssertEqual(sheet.settings.deletedTaxa, ["Romanian"])
-        XCTAssertEqual(sheet.summaryLabel.stringValue, "1 taxon is deleted from every alignment that has it: \(withRomanian) of \(words.count) alignments are changed.")
+        XCTAssertEqual(sheet.summaryLabel.stringValue, "One taxon is deleted from every alignment that has it: \(withRomanian) of \(words.count) alignments are changed.")
         // one alignment: its taxa can be moved too, and its sites cannot
         sheet.matrixPopUp.selectItem(at: 3)
         sheet.matrixChosen(sheet.matrixPopUp)

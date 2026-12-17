@@ -145,10 +145,9 @@ struct JointDistribution {
 
     var caption: String {
         guard count >= 2 else { return "No samples yet." }
-        var text = "\(count) samples of \(xName) (across) and \(yName) (up)."
+        var text = "\(count) samples of \(xName) (x-axis) and \(yName) (y-axis)."
         if correlation.isFinite {
-            let strength = abs(correlation) >= 0.7 ? "strongly" : (abs(correlation) >= 0.3 ? "moderately" : "weakly")
-            text += String(format: " Correlation %.3f: the two go %@ %@.", correlation, strength, correlation >= 0 ? "together" : "against each other")
+            text += String(format: " Correlation %.3f.", correlation)
         } else {
             text += " One of them does not change, so there is no correlation to speak of."
         }
@@ -281,9 +280,27 @@ struct ParameterComparison {
         return result
     }
 
-    var caption: String {
+    var caption: String { return caption(densities: false) }
+
+    /// What the plot shows: the intervals of each parameter, or (`densities`) their densities.
+    func caption(densities: Bool) -> String {
         guard !rows.isEmpty else { return "No samples yet." }
-        return "\(rows.count) parameters on one axis. Thin bar: \(intervalName). Thick bar: the middle half of the samples. Dot: median. Tick: mean."
+        let number = ParameterComparison.written(rows.count)
+        let parameters = rows.count == 1 ? "parameter" : "parameters"
+        guard densities else {
+            return "\(number.prefix(1).uppercased() + number.dropFirst()) \(parameters) on one axis. Thin bar: \(intervalName). Thick bar: the middle half of the samples. Dot: median. Tick: mean."
+        }
+        let drawn = rows.filter { $0.curve.count > 1 }.count
+        if drawn == 0 { return "None of the \(number) \(parameters) has a density to draw." }
+        let missing = rows.count - drawn
+        return "The density of the samples for \(number) \(parameters), indicated by the key in the upper-right corner, plotted on one axis."
+            + (missing > 0 ? " \(ParameterComparison.written(missing).prefix(1).uppercased() + ParameterComparison.written(missing).dropFirst()) of them \(missing == 1 ? "has" : "have") no density to draw." : "")
+    }
+
+    /// A count as it is written in a sentence: in words up to ten, in figures from 11.
+    static func written(_ count: Int) -> String {
+        let words = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"]
+        return count >= 0 && count < words.count ? words[count] : String(count)
     }
 }
 
@@ -310,6 +327,12 @@ final class ComparisonView: NSView {
 
     static let rowHeight: CGFloat = 24
     private let font = NSFont.systemFont(ofSize: 11)
+
+    /// The plot is drawn again for the size it is given.
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        needsDisplay = true
+    }
     private let small = NSFont.systemFont(ofSize: 10)
 
     /// As tall as its lines need, when it shows a line for each parameter.
@@ -350,8 +373,10 @@ final class ComparisonView: NSView {
         }
         NSColor.separatorColor.setStroke()
         NSBezierPath.strokeLine(from: NSPoint(x: plot.minX, y: plot.minY), to: NSPoint(x: plot.maxX, y: plot.minY))
+        // (the lines share the height there is: in a window made taller they are farther apart)
+        let rowHeight = max(plot.height / CGFloat(c.rows.count), ComparisonView.rowHeight)
         for (index, row) in c.rows.enumerated() {
-            let y = plot.maxY - (CGFloat(index) + 0.5) * ComparisonView.rowHeight
+            let y = plot.maxY - (CGFloat(index) + 0.5) * rowHeight
             draw(row.name, at: NSPoint(x: left - 10, y: y - 7), align: .right, color: .labelColor, font: font)
             NSColor.systemBlue.setStroke()
             let outer = NSBezierPath()
@@ -460,8 +485,16 @@ class SamplePlotWindowController: NSWindowController {
             scrollView.drawsBackground = false
             scrollView.documentView = plotView
             plotView.translatesAutoresizingMaskIntoConstraints = false
+            // (the plot is as wide as the window shows, and at least as tall: it follows the window
+            // when the window is made larger or smaller, and scrolls only when its lines need more)
             plotView.widthAnchor.constraint(equalTo: scrollView.contentView.widthAnchor).isActive = true
             plotView.heightAnchor.constraint(greaterThanOrEqualTo: scrollView.contentView.heightAnchor).isActive = true
+            plotView.leadingAnchor.constraint(equalTo: scrollView.contentView.leadingAnchor).isActive = true
+            plotView.topAnchor.constraint(equalTo: scrollView.contentView.topAnchor).isActive = true
+            let fill = plotView.heightAnchor.constraint(equalTo: scrollView.contentView.heightAnchor)
+            fill.priority = .defaultLow
+            fill.isActive = true
+            plotView.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .vertical)
             picture = scrollView
         } else {
             picture = plotView
@@ -617,7 +650,13 @@ final class ComparisonWindowController: SamplePlotWindowController {
         set {
             picture.mode = newValue
             modeControl.selectedSegment = newValue.rawValue
+            showCaption()
         }
+    }
+
+    /// The caption says what the plot that is showing is made of.
+    private func showCaption() {
+        captionLabel.stringValue = picture.comparison.caption(densities: picture.mode == .densities)
     }
 
     init(tool: NumberSetSummary, parameters: [String]) {
@@ -635,6 +674,7 @@ final class ComparisonWindowController: SamplePlotWindowController {
 
     @objc func modeChosen(_ sender: Any?) {
         picture.mode = ComparisonView.Mode(rawValue: modeControl.selectedSegment) ?? .intervals
+        showCaption()
     }
 
     override func makeJob() -> (() -> (() -> Void))? {
@@ -646,7 +686,7 @@ final class ComparisonWindowController: SamplePlotWindowController {
             let made = ParameterComparison.make(of: traces, burninFraction: burnin, intervalKind: kind, intervalLevel: level)
             return { [weak self] in
                 self?.picture.comparison = made
-                self?.captionLabel.stringValue = made.caption
+                self?.showCaption()
             }
         }
     }

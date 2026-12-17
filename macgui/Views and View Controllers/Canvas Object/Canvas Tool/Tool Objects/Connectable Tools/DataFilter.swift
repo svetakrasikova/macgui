@@ -322,7 +322,9 @@ class DataFilter: DataTool {
     static func line(ofAll outcomes: [Outcome], deleting taxa: Set<String>) -> String {
         let changed = outcomes.filter { $0.isChanged }.count, emptied = outcomes.filter { $0.matrix == nil }.count
         if taxa.isEmpty && changed == 0 { return "\(outcomes.count) alignments, passed on as they came. A taxon that is excluded here is deleted from every alignment that has it." }
-        var text = "\(count(taxa.count, "taxon is", "taxa are")) deleted from every alignment that has \(taxa.count == 1 ? "it" : "them"): \(changed) of \(outcomes.count) alignments are changed."
+        // (how many are deleted is written in words up to ten, and it begins the sentence)
+        let number = ParameterComparison.written(taxa.count)
+        var text = "\(number.prefix(1).uppercased() + number.dropFirst()) \(taxa.count == 1 ? "taxon is" : "taxa are") deleted from every alignment that has \(taxa.count == 1 ? "it" : "them"): \(changed) of \(outcomes.count) alignments are changed."
         if emptied > 0 { text += " Nothing is left of \(emptied) of them." }
         return text
     }

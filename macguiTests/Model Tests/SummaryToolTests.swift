@@ -955,7 +955,11 @@ class SummaryToolTests: XCTestCase {
         XCTAssertEqual(d.runCurves.count, 2)
         XCTAssertEqual(d.traces.count, 2)
         XCTAssertLessThanOrEqual(d.traces[0].count, 1200, "the samples are thinned for drawing")
-        XCTAssertTrue(d.caption.contains("6000 samples of 2 runs (real number)"), d.caption)
+        XCTAssertTrue(d.caption.hasPrefix("6000 samples of 2 runs (mu). Mean "), d.caption)
+        // (a parameter without a name is said by its kind)
+        var unnamed = d
+        unnamed.name = ""
+        XCTAssertTrue(unnamed.caption.hasPrefix("6000 samples of 2 runs (real number)."), unnamed.caption)
         try picture(of: d, named: "real")
         // one run of it
         d = ParameterDistribution.make(of: real, burninFraction: 0.25, run: 2)
@@ -1606,7 +1610,9 @@ class SummaryToolTests: XCTestCase {
             XCTAssertEqual(held, level.share, accuracy: 0.03)
         }
         XCTAssertFalse(joint.outline(atHeight: joint.levels[0].height).isEmpty)
-        XCTAssertTrue(joint.caption.contains("go strongly together"), joint.caption)
+        XCTAssertTrue(joint.caption.contains("samples of a (x-axis) and b (y-axis). Correlation 0."), joint.caption)
+        XCTAssertTrue(joint.caption.hasSuffix(". The lines enclose the densest half (solid) and the densest 95% (dashed) of the samples."), joint.caption)
+        XCTAssertFalse(joint.caption.contains("the two go"), joint.caption)
         let view = JointPlotView(frame: NSRect(x: 0, y: 0, width: 560, height: 480))
         view.joint = joint
         try picture(of: view, named: "joint")
@@ -1680,8 +1686,31 @@ class SummaryToolTests: XCTestCase {
         window.showComparisonOfSelection(nil)
         let compared = try XCTUnwrap(window.plotWindows.last as? ComparisonWindowController)
         XCTAssertEqual(compared.picture.comparison.rows.map { $0.name }, ["a", "b", "c"])
+        // the caption says what the plot that is showing is made of
+        XCTAssertTrue(compared.captionLabel.stringValue.hasPrefix("Three parameters on one axis. Thin bar: "), compared.captionLabel.stringValue)
         compared.mode = .densities
         XCTAssertEqual(compared.picture.mode, .densities)
+        XCTAssertEqual(compared.captionLabel.stringValue, "The density of the samples for three parameters, indicated by the key in the upper-right corner, plotted on one axis.")
+        XCTAssertEqual((0...12).map { ParameterComparison.written($0) }, ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "11", "12"])
+        XCTAssertFalse(compared.captionLabel.stringValue.contains("Thin bar"))
+        compared.modeControl.selectedSegment = 0
+        compared.modeChosen(nil)
+        XCTAssertTrue(compared.captionLabel.stringValue.contains("Thin bar"))
+        // the plot of intervals is as large as the window lets it be
+        if let plotWindow = compared.window {
+            plotWindow.setContentSize(NSSize(width: 640, height: 400))
+            plotWindow.contentView?.layoutSubtreeIfNeeded()
+            let before = compared.picture.frame.size
+            plotWindow.setContentSize(NSSize(width: 900, height: 700))
+            plotWindow.contentView?.layoutSubtreeIfNeeded()
+            let after = compared.picture.frame.size
+            XCTAssertEqual(after.width - before.width, 260, accuracy: 2)
+            // (and a little more where the caption, in the wider window, needs a line less)
+            XCTAssertGreaterThanOrEqual(after.height - before.height, 298)
+            XCTAssertLessThanOrEqual(after.height - before.height, 330)
+            XCTAssertGreaterThan(before.height, 3 * ComparisonView.rowHeight + 56, "three lines do not need the whole window: they are spread over it")
+        }
+        compared.mode = .densities
         window.showDistributionsOfSelection(nil)
         XCTAssertEqual(window.distributionWindows.count, 3)
 
