@@ -313,7 +313,10 @@ class AlignmentSet: Connectable {
         if alignments.isEmpty { return nil }
         let pieces = PackedText.pack(alignments.flatMap { $0.runs }, into: &packedTexts, budget: PackedText.budget)
         let empty = alignments.map { SampledAlignments(name: $0.name, label: $0.label, runs: $0.runs.map { _ in "" }) }
-        guard let frame = try? JSONEncoder().encode(empty) else { return nil }
+        // (the keys in one order every time, so that a document that did not change is saved the same)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        guard let frame = try? encoder.encode(empty) else { return nil }
         return (frame, pieces)
     }
 

@@ -928,7 +928,10 @@ class HistorySet: Connectable {
         var saved = Saved(histories: histories, trees: trees)
         let pieces = PackedText.pack(saved.texts, into: &packedTexts, budget: PackedText.budget)
         saved.texts = []
-        guard let frame = try? JSONEncoder().encode(saved) else { return nil }
+        // (the keys in one order every time, so that a document that did not change is saved the same)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        guard let frame = try? encoder.encode(saved) else { return nil }
         return (frame, pieces)
     }
 
