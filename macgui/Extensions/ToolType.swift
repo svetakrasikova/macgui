@@ -35,6 +35,7 @@ enum ToolType: String, CaseIterable {
     case historyset
     case alignmentset
     case historysetsummary
+    case alignmentsetsummary
     case parsimony
     case bootstrap
     case loop
@@ -83,6 +84,8 @@ extension CanvasViewController {
             return AlignmentSet(frameOnCanvas: frame, analysis: analysis)
         case .historysetsummary:
             return HistorySetSummary(frameOnCanvas: frame, analysis: analysis)
+        case .alignmentsetsummary:
+            return AlignmentSetSummary(frameOnCanvas: frame, analysis: analysis)
         case .numbersetsummary:
             return NumberSetSummary(frameOnCanvas: frame, analysis: analysis)
         case .treesetsummary:
@@ -145,6 +148,8 @@ extension ToolType {
             return "Alignment Set Tool"
         case .historysetsummary:
             return "Stochastic Mapping Summary Tool"
+        case .alignmentsetsummary:
+            return "Alignment Summary Tool"
         case .numbersetsummary:
             return "Number Set Summary Tool"
         case .treesetsummary:

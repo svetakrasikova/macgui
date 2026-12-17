@@ -79,7 +79,7 @@ class Connection: NSObject, NSCoding {
             if let simulate = to as? Simulate {
                 DispatchQueue.main.async { [weak simulate] in simulate?.showPlaceholderIfNeeded() }
             }
-        case .numberSummary, .treeSummary, .historySummary, .taxa, .diagnosis, .treeDiagnosis, .treeDistances:
+        case .numberSummary, .treeSummary, .historySummary, .alignmentSummary, .taxa, .diagnosis, .treeDiagnosis, .treeDistances:
             break   // the tool at the end reads from the tool at the start when it needs to
         case .modelParameter:
             break   // an arrow of a model's graph: the variable holds its parameter itself

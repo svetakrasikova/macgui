@@ -39,6 +39,8 @@ extension ToolObject {
             return tool.source == nil ? ["No Number Set tool is connected to its inlet."] : []
         case let tool as HistorySetSummary:
             return tool.source == nil ? ["No Stochastic Mapping Tool is connected to its inlet."] : []
+        case let tool as AlignmentSetSummary:
+            return tool.source == nil ? ["No Alignment Set Tool is connected to its inlet."] : []
         case let tool as TreeSetSummary:
             return tool.source == nil ? ["No Tree Set tool is connected to its inlet."] : []
         case let tool as Diagnose:

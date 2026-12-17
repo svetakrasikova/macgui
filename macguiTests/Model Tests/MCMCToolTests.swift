@@ -2454,7 +2454,7 @@ class MCMCToolTests: XCTestCase {
         XCTAssertEqual(keyView.rows.count, Connector.key.count + Connector.shapeKey.count)
         XCTAssertEqual(Array(keyView.rows.map { $0.name }.prefix(3)), ["Green triangle", "Blue triangle", "Green star"])
         XCTAssertEqual(Array(keyView.rows.map { $0.name }.suffix(4)), ["Square", "Circle", "Diamond", "Star"])
-        XCTAssertEqual(Set(Connector.key.map { Connector.mark(of: $0.type) }).count, 18, "each kind once")
+        XCTAssertEqual(Set(Connector.key.map { Connector.mark(of: $0.type) }).count, 19, "each kind once")
         XCTAssertEqual(Array(keyView.rows.map { $0.meaning }.prefix(2)), ["Alignment (character matrix)", "Unaligned sequences"])
         XCTAssertEqual(Array(keyView.rows.map { $0.meaning }.suffix(4)), ["Summarize", "Check convergence", "Distances", "Between PAUP* tools"])
         XCTAssertEqual(keyView.rows[3].mark.shape, .triangle)
@@ -2521,7 +2521,7 @@ class MCMCToolTests: XCTestCase {
         XCTAssertEqual(groups[0].rows, [[.readdata, .readtree, .readtaxa, .readnumbers], [.align, .concatenate, .datafilter, .partition]])
         XCTAssertEqual(groups[1].rows, [[.model], [.simulate]])
         XCTAssertEqual(groups[2].rows, [[.mcmc, .bootstrap], [.parsimony, .loop]])
-        XCTAssertEqual(groups[3].rows, [[.treeset, .treesetsummary, .treesetdiagnose, .root, .mds, .treecompare], [.numberset, .numbersetsummary, .numbersetdiagnose, .historyset, .historysetsummary, .alignmentset]])
+        XCTAssertEqual(groups[3].rows, [[.treeset, .treesetsummary, .treesetdiagnose, .root, .mds, .treecompare], [.numberset, .numbersetsummary, .numbersetdiagnose, .historyset, .historysetsummary, .alignmentset, .alignmentsetsummary]])
         // every tool is in one group, once
         XCTAssertEqual(analysisView.tools.count, ToolType.allCases.count)
         XCTAssertEqual(Set(analysisView.tools), Set(ToolType.allCases))
@@ -3202,7 +3202,7 @@ class MCMCToolTests: XCTestCase {
         analysis.tools = [mcmc, tool]
         XCTAssertEqual(tool.descriptiveName, "Alignment Set Tool")
         XCTAssertEqual(tool.inlets.map { $0.type }, [.sampledAlignments])
-        XCTAssertTrue(tool.outlets.isEmpty)
+        XCTAssertEqual(tool.outlets.map { $0.type }, [.alignmentSummary])
         XCTAssertNotNil(NSImage(named: ToolType.alignmentset.rawValue), "the tool has a picture")
         XCTAssertNil(mcmc.alignmentsEvery, "no alignments are recorded with no Alignment Set joined")
         analysis.arrows.append(try XCTUnwrap(Connection(to: tool, from: mcmc, type: .sampledAlignments)))
@@ -5395,6 +5395,140 @@ class MCMCToolTests: XCTestCase {
         tracker.discard(nil)
         XCTAssertEqual(plate.upperRange, 4, "Discard puts the plate back; it used to keep the changes")
         XCTAssertEqual(plate.index, "i")
+    }
+
+    // MARK: The Alignment Summary Tool
+
+    func testTheCredibleSetOfAlignments() throws {
+        // Two taxa: A has the residues a and c, B has g. Four ways to write three alignments:
+        // "ac-" over "--g" and "a-c" over "-g-" say the same (no residue of A is homologous to g).
+        let x1 = "ac-\t--g", x2 = "a-c\t-g-", y = "ac\tg-", z = "ac\t-g"
+        let order = [z, z, x1, x2, y, y, y, y, x1, z]
+        let text = "Iteration\tA\tB\n" + order.enumerated().map { "\(($0.offset + 1) * 10)\t\($0.element)" }.joined(separator: "\n") + "\n"
+        let record = SampledAlignments(name: "word[1]", label: "word_1", runs: [text])
+
+        // the standard order of the columns
+        let samples = record.samples()
+        XCTAssertEqual(samples.count, 10)
+        let first = AlignmentSummary.standard(samples[2]), second = AlignmentSummary.standard(samples[3])
+        XCTAssertEqual(first.columns, [[0, -1], [1, -1], [-1, 0]])
+        XCTAssertEqual(second.columns, first.columns, "the same statements of homology, written in another order")
+        XCTAssertEqual(second.rows, [["a", "c", "-"], ["-", "-", "g"]])
+        XCTAssertEqual(AlignmentSummary.standard(samples[4]).columns, [[0, 0], [1, -1]])
+        XCTAssertEqual(AlignmentSummary.standard(samples[0]).columns, [[0, -1], [1, 0]])
+        // a column that must wait: the residue of B before it has not been written
+        let waits = SampledAlignments.Sample(run: 1, iteration: 1, taxa: ["A", "B"], rows: [["-", "a", "c"], ["g", "t", "-"]])
+        XCTAssertEqual(AlignmentSummary.standard(waits).columns, [[-1, 0], [0, 1], [1, -1]])
+        // a column without a residue is left out
+        let empty = SampledAlignments.Sample(run: 1, iteration: 1, taxa: ["A", "B"], rows: [["a", "-", "c"], ["g", "-", "-"]])
+        XCTAssertEqual(AlignmentSummary.standard(empty).rows, [["a", "c"], ["g", "-"]])
+
+        // the size of the set
+        XCTAssertEqual(AlignmentSummary.setSize(counts: [4, 3, 1], total: 8, level: 0.95), 3)
+        XCTAssertEqual(AlignmentSummary.setSize(counts: [4, 3, 1], total: 8, level: 0.875), 2, "the level itself is enough")
+        XCTAssertEqual(AlignmentSummary.setSize(counts: [4, 3, 1], total: 8, level: 0.5), 1)
+        XCTAssertEqual(AlignmentSummary.setSize(counts: [4, 3, 1], total: 8, level: 1.0), 3)
+        XCTAssertEqual(AlignmentSummary.setSize(counts: [], total: 0, level: 0.95), 0)
+
+        // the summary: the first two samples of the ten are burn-in
+        let summary = AlignmentSummary(of: record, burninFraction: 0.2, level: 0.85)
+        XCTAssertEqual(summary.burnin, 2)
+        XCTAssertEqual(summary.used, 8)
+        XCTAssertEqual(summary.entries.map { $0.count }, [4, 3, 1])
+        XCTAssertEqual(summary.entries.map { $0.probability }, [0.5, 0.375, 0.125])
+        XCTAssertEqual(summary.entries.map { $0.cumulative }, [0.5, 0.875, 1.0])
+        XCTAssertEqual(summary.entries.map { $0.inSet }, [true, true, false])
+        XCTAssertEqual(summary.setSize, 2)
+        XCTAssertEqual(summary.entries[0].sample.rows, [["a", "c"], ["g", "-"]])
+        XCTAssertEqual(summary.entries[1].sample.rows, [["a", "c", "-"], ["-", "-", "g"]])
+        XCTAssertEqual(AlignmentSummary(of: record, burninFraction: 0.2, level: 0.95).setSize, 3)
+        // without a burn-in the alignment z has two samples more
+        XCTAssertEqual(AlignmentSummary(of: record, burninFraction: 0.0, level: 0.95).entries.map { $0.count }, [4, 3, 3])
+        // two runs: the burn-in is taken from each
+        let two = AlignmentSummary(of: SampledAlignments(name: "w", label: "", runs: [text, text]), burninFraction: 0.2, level: 0.95)
+        XCTAssertEqual(two.used, 16)
+        XCTAssertEqual(two.entries.map { $0.count }, [8, 6, 2])
+        let none = AlignmentSummary(of: SampledAlignments(name: "w", label: "", runs: []), burninFraction: 0.1, level: 0.95)
+        XCTAssertEqual(none.used, 0)
+        XCTAssertTrue(none.entries.isEmpty)
+
+        // the tools
+        let analysis = Analysis(name: "summary")
+        let frame = NSRect(x: 0, y: 0, width: 50, height: 50)
+        let set = AlignmentSet(frameOnCanvas: frame, analysis: analysis)
+        let tool = AlignmentSetSummary(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [set, tool]
+        XCTAssertEqual(tool.descriptiveName, "Alignment Summary Tool")
+        XCTAssertEqual(tool.inlets.map { $0.type }, [.alignmentSummary])
+        XCTAssertEqual(set.outlets.map { $0.type }, [.alignmentSummary])
+        XCTAssertEqual(Connector.mark(of: .alignmentSummary), "green square")
+        XCTAssertNotNil(NSImage(named: ToolType.alignmentsetsummary.rawValue), "the tool has a picture")
+        XCTAssertNil(tool.source)
+        XCTAssertFalse(tool.hasAlignments)
+        XCTAssertEqual(tool.unresolvedReasons, ["No Alignment Set Tool is connected to its inlet."])
+        XCTAssertEqual(tool.level, 0.95)
+        XCTAssertEqual(AlignmentSetSummary.level(typed: " 90 % "), 0.9)
+        XCTAssertEqual(AlignmentSetSummary.level(typed: "20"), 0.5)
+        XCTAssertEqual(AlignmentSetSummary.level(typed: "250"), 1.0)
+        XCTAssertNil(AlignmentSetSummary.level(typed: "many"))
+
+        AlignmentSetSummaryWindowController.summarizesInBackground = false
+        defer { AlignmentSetSummaryWindowController.summarizesInBackground = true }
+        let window = AlignmentSetSummaryWindowController(tool: tool)
+        XCTAssertEqual(window.statusLabel.stringValue, "No Alignment Set Tool is connected to the tool.")
+        XCTAssertEqual(window.numberOfRows(in: window.variablesTable), 0)
+        analysis.arrows.append(try XCTUnwrap(Connection(to: tool, from: set, type: .alignmentSummary)))
+        XCTAssertTrue(tool.source === set)
+        XCTAssertEqual(tool.unresolvedReasons, [])
+        set.burninFraction = 0.2
+        XCTAssertEqual(window.statusLabel.stringValue, "The Alignment Set Tool holds no alignments.")
+        let other = SampledAlignments(name: "word[2]", label: "word_2", runs: ["Iteration\tA\tB\n" + (1...10).map { "\($0 * 10)\t\(y)" }.joined(separator: "\n") + "\n"])
+        set.take(alignments: [record, other])
+        XCTAssertTrue(tool.hasAlignments)
+
+        // the window: a row for each variable, and the alignments of the first
+        XCTAssertEqual(window.summaries.count, 2)
+        func row(_ table: NSTableView, _ row: Int) -> [String] {
+            return table.tableColumns.map { window.text(in: table, column: $0.identifier.rawValue, row: row) }
+        }
+        XCTAssertEqual(row(window.variablesTable, 0), ["word_1 (word[1])", "8", "3", "3", "0.500"])
+        XCTAssertEqual(row(window.variablesTable, 1), ["word_2 (word[2])", "8", "1", "1", "1.000"])
+        XCTAssertEqual(window.numberOfRows(in: window.alignmentsTable), 3)
+        XCTAssertEqual(row(window.alignmentsTable, 0), ["1", "4", "0.500", "0.500", "Yes"])
+        XCTAssertEqual(row(window.alignmentsTable, 2), ["3", "1", "0.125", "1.000", "Yes"])
+        XCTAssertEqual(window.alignmentLabel.stringValue, "word_1 (word[1]), alignment 1 of 3: 4 of 8 samples (probability 0.500), in the credible set")
+        XCTAssertEqual(window.textView.string, summary.entries[0].sample.text)
+        XCTAssertEqual(window.statusLabel.stringValue, "Burn-in: 20% of each run, set in the Alignment Set Tool.")
+
+        // a smaller set
+        window.set(level: "85")
+        XCTAssertEqual(tool.level, 0.85)
+        XCTAssertEqual(window.levelField.stringValue, "85")
+        XCTAssertEqual(row(window.variablesTable, 0), ["word_1 (word[1])", "8", "3", "2", "0.500"])
+        XCTAssertEqual(row(window.alignmentsTable, 2), ["3", "1", "0.125", "1.000", "No"])
+        window.choose(alignment: 1)
+        XCTAssertEqual(window.textView.string, summary.entries[1].sample.text)
+        XCTAssertTrue(window.alignmentLabel.stringValue.hasSuffix("3 of 8 samples (probability 0.375), in the credible set"), window.alignmentLabel.stringValue)
+        window.set(level: "many")
+        XCTAssertEqual(tool.level, 0.85, "what is not a number leaves the level as it was")
+
+        // the other variable; the burn-in of the Alignment Set Tool is followed
+        window.choose(variable: 1)
+        XCTAssertEqual(window.numberOfRows(in: window.alignmentsTable), 1)
+        XCTAssertEqual(row(window.alignmentsTable, 0), ["1", "8", "1.000", "1.000", "Yes"])
+        set.burninFraction = 0.0
+        XCTAssertEqual(row(window.variablesTable, 0), ["word_1 (word[1])", "10", "3", "3", "0.400"], "nine of the ten samples are needed for 85%")
+        XCTAssertEqual(window.chosen?.name, "word[2]", "the variable that was chosen stays chosen")
+
+        // a document keeps the level, and an Alignment Set of an older document gets its outlet
+        let data = try NSKeyedArchiver.archivedData(withRootObject: analysis, requiringSecureCoding: false)
+        let unarchiver = try NSKeyedUnarchiver(forReadingFrom: data)
+        unarchiver.requiresSecureCoding = false
+        let kept = try XCTUnwrap(unarchiver.decodeObject(forKey: NSKeyedArchiveRootObjectKey) as? Analysis)
+        let keptTool = try XCTUnwrap(kept.tools.compactMap { $0 as? AlignmentSetSummary }.first)
+        XCTAssertEqual(keptTool.level, 0.85)
+        XCTAssertTrue(keptTool.source === kept.tools.compactMap { $0 as? AlignmentSet }.first)
+        XCTAssertEqual(keptTool.summaries().map { $0.setSize }, [3, 1])
     }
 }
 

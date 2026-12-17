@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Alignment Summary Tool</title>
+<meta name="robots" content="index, anchors">
+<meta name="description" content="The Alignment Summary Tool summarizes the alignments held by an Alignment Set Tool: how often each alignment was sampled, and the credible set of alignments.">
+<meta name="keywords" content="alignment summary, summarize alignments, credible set, credible set of alignments, posterior probability of an alignment, most probable alignment, alignment uncertainty, TKF91, Poisson Indel Process, PIP, homology">
+<link rel="stylesheet" href="help.css">
+</head>
+<body>
+<a name="alignment-summary"></a>
+<div class="nav"><a href="index.html">RevBayes Help</a> &rsaquo; Alignment Summary Tool</div>
+<h1 class="tool"><img class="tool" src="images/alignmentsetsummary.png" alt="">Alignment Summary Tool</h1>
+<p class="lead">This tool summarizes the alignments held by an Alignment Set Tool. For each alignment variable it counts how often each alignment was sampled, and it gives the credible set of alignments.</p>
+<p>When the alignment is estimated, as it is under the TKF91 model or the Poisson Indel Process with a move on the alignment, the chain samples many alignments of the same sequences. The <a href="alignment-set.html">Alignment Set Tool</a> shows the sampled alignments one at a time. This tool summarizes them over the samples of the analysis.</p>
+<h2>Connecting the tool</h2>
+<p>Connect the green square outlet of an Alignment Set Tool to the green square inlet of this tool.</p>
+<p>The tool holds no alignments itself. It reads the alignments from the Alignment Set Tool each time, so the summary follows the alignments while a chain runs.</p>
+<p>The samples of the burn-in are left out of the summary. The burn-in is a setting of the Alignment Set Tool.</p>
+<h2>The probability of an alignment</h2>
+<p>The probability of an alignment is the number of samples that have the alignment, divided by the number of samples after the burn-in. It is an estimate of the posterior probability of the alignment.</p>
+<p>Two alignments are counted as one when they say the same about homology. A column says which residues are homologous. A column with a residue of one taxon only can be written before or after a neighboring column with a residue of another taxon only, and the alignment says the same. The tool writes the columns of every alignment in one standard order before it counts, so the order in which such columns were written makes no difference.</p>
+<h2>The credible set</h2>
+<p>The credible set has the most probable alignments that together have at least a probability you choose. The tool puts the alignments in order of their probability, the most probable first, and takes alignments from the top until their probabilities add up to that probability or more. If you choose 95%, the alignment of the sequences is in the set with a probability of 0.95, as far as the samples can tell.</p>
+<p>A small credible set means that the data say much about the alignment. A credible set with many alignments means that the alignment is uncertain.</p>
+<p>Type the probability, as a percentage from 50 to 100, in the box at the top of the window, and press Return. You can also set it with the information button of the tool. The default is 95%.</p>
+<p>Alignments that were sampled equally often are in the order in which they were first sampled. If such alignments are at the edge of the set, which of them is in the set depends on that order.</p>
+<p>The credible set is useful when the sequences are short, as cognate words are. For long sequences nearly every sample is a different alignment. Each alignment then has a probability near zero, and the credible set has nearly all the samples.</p>
+<h2>The window</h2>
+<p>Press the magnifying glass to open the window of the tool. It has two tables and, below them, one alignment.</p>
+<p>The first table has a row for each alignment variable of the model, for example each gene or each cognate set.</p>
+<dl>
+<dt>Samples</dt>
+<dd>The number of samples after the burn-in.</dd>
+<dt>Different alignments</dt>
+<dd>The number of different alignments among the samples.</dd>
+<dt>In the credible set</dt>
+<dd>The number of alignments in the credible set.</dd>
+<dt>Most probable</dt>
+<dd>The probability of the alignment that was sampled most often.</dd>
+</dl>
+<p>Click a row. The second table then lists the alignments that were sampled for that variable, the most probable first.</p>
+<dl>
+<dt>Samples</dt>
+<dd>The number of samples that have the alignment.</dd>
+<dt>Probability</dt>
+<dd>The probability of the alignment.</dd>
+<dt>Cumulative</dt>
+<dd>The probability of the alignment and of all the alignments above it in the table.</dd>
+<dt>In the credible set</dt>
+<dd>Yes, if the alignment is in the credible set.</dd>
+</dl>
+<p>Click a row of the second table. The alignment is shown below the tables, with its columns in the standard order.</p>
+<h2>What is saved</h2>
+<p>The probability of the credible set is saved with the document. The summary is not saved. It is made again from the alignments of the Alignment Set Tool, which are saved with the document.</p>
+</body>
+</html>

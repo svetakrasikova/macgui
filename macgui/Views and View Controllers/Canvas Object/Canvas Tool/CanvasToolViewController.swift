@@ -247,6 +247,15 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
         return _historySetSummaryWindowController
     }
 
+    private var _alignmentSetSummaryWindowController: AlignmentSetSummaryWindowController? = nil
+
+    var alignmentSetSummaryWindowController: AlignmentSetSummaryWindowController? {
+        if _alignmentSetSummaryWindowController == nil, let summary = self.tool as? AlignmentSetSummary {
+            _alignmentSetSummaryWindowController = AlignmentSetSummaryWindowController(tool: summary)
+        }
+        return _alignmentSetSummaryWindowController
+    }
+
     private var _diagnosisWindowController: DiagnosisWindowController? = nil
 
     /// The window that shows what a Diagnose tool finds.
@@ -634,6 +643,8 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
             return !alignments.alignments.isEmpty
         case let summary as HistorySetSummary:
             return summary.hasMappings
+        case let summary as AlignmentSetSummary:
+            return summary.hasAlignments
         case let summary as NumberSetSummary:
             return !summary.traces.isEmpty
         case let summary as TreeSetSummary:
@@ -855,6 +866,8 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
                     (tool as? AlignmentSet)?.editSettings(in: view.window)
                 case .historysetsummary?:
                     (tool as? HistorySetSummary)?.editSettings(in: view.window)
+                case .alignmentsetsummary?:
+                    (tool as? AlignmentSetSummary)?.editSettings(in: view.window)
                 case .numbersetsummary?:
                     // the information button sets how the summary is made; the magnifying glass shows it
                     (tool as? NumberSetSummary)?.editSettings(in: view.window)
@@ -925,6 +938,10 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
         }
         if self.tool is HistorySetSummary {
             historySetSummaryWindowController?.showWindow(self)
+            return
+        }
+        if self.tool is AlignmentSetSummary {
+            alignmentSetSummaryWindowController?.showWindow(self)
             return
         }
         if self.tool is NumberSetSummary {

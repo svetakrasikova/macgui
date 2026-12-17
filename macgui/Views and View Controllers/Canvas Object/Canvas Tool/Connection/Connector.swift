@@ -74,6 +74,7 @@ class Connector: NSObject, NSCoding {
         case .histories: return ("stochastic mappings of alignments", "black", .triangle)
         case .sampledAlignments: return ("sampled alignments", "blue", .square)
         case .historySummary: return ("stochastic mappings, to sum up", "black", .square)
+        case .alignmentSummary: return ("sampled alignments, to sum up", "green", .square)
         case .orange: return ("sampled trees, to sum up", "vermilion", .square)
         case .readnumbers: return ("tables of numbers", "yellow", .triangle)
         case .numberSummary: return ("sampled parameters, to sum up", "sky blue", .square)
@@ -104,6 +105,7 @@ class Connector: NSObject, NSCoding {
         (.histories, "Stochastic mappings of alignments (insertions, deletions, substitutions)"),
         (.historySummary, "Stochastic mappings to be summarized"),
         (.sampledAlignments, "Sampled alignments"),
+        (.alignmentSummary, "Sampled alignments to be summarized"),
         (.readnumbers, "Tables of numbers read by the Read Numbers Tool"),
         (.taxa, "Taxa and their ages"),
     ]
@@ -225,6 +227,8 @@ enum ConnectorType: String {
     case sampledAlignments
     /// From a History Set tool (the Stochastic Mapping Tool) to the tool that summarizes its mappings.
     case historySummary
+    /// From an Alignment Set tool to the tool that summarizes its alignments.
+    case alignmentSummary
     case generic = "clear"
 }
 

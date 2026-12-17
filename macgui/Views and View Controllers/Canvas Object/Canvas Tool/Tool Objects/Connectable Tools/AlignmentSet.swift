@@ -280,11 +280,13 @@ class AlignmentSet: Connectable {
     init(frameOnCanvas: NSRect, analysis: Analysis) {
         super.init(name: ToolType.alignmentset.rawValue, frameOnCanvas: frameOnCanvas, analysis: analysis)
         self.inlets = [Connector(type: .sampledAlignments)]
-        self.outlets = []
+        self.outlets = [Connector(type: .alignmentSummary)]
     }
 
     required init?(coder aDecoder: NSCoder) {
         super.init(coder: aDecoder)
+        // (a tool saved before there was a tool that summarizes the alignments has no outlet for it)
+        if !outlets.contains(where: { $0.type == .alignmentSummary }) { outlets.append(Connector(type: .alignmentSummary)) }
         if aDecoder.containsValue(forKey: "burninFraction") { burninFraction = aDecoder.decodeDouble(forKey: "burninFraction") }
         if aDecoder.containsValue(forKey: "every") { every = max(aDecoder.decodeInteger(forKey: "every"), 1) }
         // (in documents of before the texts were saved in pieces, all of it was saved as one piece, under "alignments")
