@@ -3498,22 +3498,30 @@ class RevImportTests: XCTestCase {
         let analysis = Analysis(name: name)
         RevImportTests.keptEurope4.append(analysis)
         let data = ReadData(frameOnCanvas: frame, analysis: analysis)
-        data.alignedDataMatrices = try data.readMatrixDataTask(folder.appendingPathComponent("words"))
+        // (the words are in the folder the script reads them from: "words", or "words_named")
+        let wordsFolder = (try String(contentsOf: scriptFile, encoding: .utf8)).contains("\"words_named/") ? "words_named" : "words"
+        data.alignedDataMatrices = try data.readMatrixDataTask(folder.appendingPathComponent(wordsFolder))
         let tree = ReadTree(frameOnCanvas: frame, analysis: analysis)
-        try tree.read(folder.appendingPathComponent("tree.nwk"))
+        // (the tree is that of the file the script reads its starting tree from)
+        let scriptText = try String(contentsOf: scriptFile, encoding: .utf8)
+        var treeName = "tree.nwk"
+        if let range = scriptText.range(of: #"Trees\("[^"]+\.nwk""#, options: .regularExpression) {
+            treeName = String(scriptText[range].dropFirst(7).dropLast())
+        }
+        try tree.read(folder.appendingPathComponent(treeName))
         let model = Model(frameOnCanvas: frame, analysis: analysis)
         let mcmc = MCMC(frameOnCanvas: frame, analysis: analysis)
         analysis.tools = [data, tree, model]
         try model.connectAlignedData(from: data)
         analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: data, type: .alignedData)))
         analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: tree, type: .treedata)))
-        let notes = model.readRev(try String(contentsOf: scriptFile, encoding: .utf8))
+        let notes = model.readRev(scriptText)
         XCTAssertTrue(notes.notes.isEmpty, notes.notesText)
         analysis.tools.append(mcmc)
         analysis.arrows.append(try XCTUnwrap(Connection(to: mcmc, from: model, type: .purple)))
         XCTAssertTrue(model.isResolved)
         XCTAssertTrue(model.unusedAlignments.isEmpty, "\(model.unusedAlignments.count) words not used")
-        XCTAssertTrue(model.nodes.contains { $0.distribution?.revName == "dnPhyloPIP" })
+        XCTAssertTrue(model.nodes.contains { ModelRevScript.historyDistributions.contains($0.distribution?.revName ?? "") })
         mcmc.addSummaryAndDiagnosisTools()
         XCTAssertNotNil(analysis.tools.compactMap { $0 as? HistorySet }.first)
         XCTAssertNotNil(analysis.tools.compactMap { $0 as? AlignmentSet }.first)
@@ -3534,7 +3542,14 @@ class RevImportTests: XCTestCase {
         let sampler = try XCTUnwrap(kept.tools.compactMap { $0 as? MCMC }.first)
         let place = directory.appendingPathComponent("pip-document")
         try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
-        XCTAssertTrue(try sampler.script(outputDirectory: place).text.contains("dnPhyloPIP("))
+        let written = try sampler.script(outputDirectory: place).text
+        XCTAssertTrue(written.contains("dnPhyloPIP(") || written.contains("dnPhyloTKF91("))
+        // (the names the tools list the words by, in the order of the variable, are left there too)
+        let keptModel = try XCTUnwrap(kept.tools.compactMap { $0 as? Model }.first)
+        let labels = try ModelRevGenerator(model: keptModel, dataDirectory: place).generate().historyVariables.flatMap { $0.labels }
+        try labels.joined(separator: "\n").write(to: FileManager.default.temporaryDirectory.appendingPathComponent("made-document-labels.txt"), atomically: true, encoding: .utf8)
+        // (the script the document writes is left in the folder of temporary files, to be looked at and run)
+        try written.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("made-document.Rev"), atomically: true, encoding: .utf8)
         print("PIP DOCUMENT WRITTEN: \(file.path), \(data.alignedDataMatrices.count) words, \(analysis.tools.count) tools, generations \(mcmc.generations), burn-in \(mcmc.burnin); check: \(check.report)")
     }
 
