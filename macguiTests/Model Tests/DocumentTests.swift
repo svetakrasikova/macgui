@@ -1086,6 +1086,117 @@ class DocumentTests: XCTestCase {
     static var readTutorials: [DataSource] = []
     static var madeTutorials: [Document] = []
 
+    func testCitationsAreCopiedByTheirButtons() throws {
+        // a clipboard of the test's own: the user's is left alone
+        let board = NSPasteboard.withUniqueName()
+        let general = Citation.pasteboard
+        Citation.pasteboard = board
+        defer { Citation.pasteboard = general; board.releaseGlobally() }
+
+        // the button copies its text, as plain text, and shows a check mark
+        let button = CopyButton(text: Citation.pip.text)
+        XCTAssertFalse(button.showsCheck)
+        button.performClick(nil)
+        XCTAssertEqual(board.string(forType: .string), Citation.pip.text)
+        XCTAssertTrue(button.showsCheck)
+        XCTAssertNotNil(button.image)
+
+        // every citation is one line that ends with a period, and none is there twice
+        for citation in Citation.all {
+            XCTAssertFalse(citation.text.contains("\n"), citation.name)
+            XCTAssertTrue(citation.text.hasSuffix("."), citation.name)
+        }
+        XCTAssertEqual(Set(Citation.all.map { $0.text }).count, Citation.all.count)
+
+        // the About window: the citation of the program has a button; the text around it is kept
+        let delegate = try XCTUnwrap(NSApp.delegate as? AppDelegate)
+        let about = AboutWindowController(credits: delegate.aboutCredits())
+        XCTAssertEqual(about.copyButton?.text, Citation.revBayes.text)
+        XCTAssertTrue(about.aboveLabel.stringValue.contains("GNU General Public License, version 3"))
+        XCTAssertTrue(about.aboveLabel.stringValue.hasSuffix("please cite:"))
+        XCTAssertTrue(about.belowLabel.stringValue.contains("RevBayes core"))
+        XCTAssertFalse(about.aboveLabel.stringValue.contains("Höhna"))
+        about.copyButton?.performClick(nil)
+        XCTAssertEqual(board.string(forType: .string), Citation.revBayes.text)
+
+        // the notice of PAUP*
+        let notice = PaupAttributionWindow()
+        XCTAssertEqual(notice.copyButton?.text, PaupLocation.citation)
+
+        // the form of each alignment program
+        for method in Align.methods {
+            let form = OptionsFormViewController(method: method)
+            _ = form.view
+            XCTAssertEqual(form.copyButton?.text, Citation.of(method)?.text)
+            XCTAssertNotNil(form.copyButton, "\(method)")
+        }
+
+        // the information sheets of the tools
+        let sheet = Citation.accessory(AlignmentSet.citations, introduction: "Cite:", below: NSView(frame: NSRect(x: 0, y: 0, width: 350, height: 56)))
+        XCTAssertEqual(Citation.copyButtons(in: sheet).map { $0.text }, [Citation.tkf91.text, Citation.tkf91Algorithm.text, Citation.pip.text])
+        XCTAssertGreaterThan(sheet.frame.height, 56 + 3 * CopyButton.side)
+        XCTAssertEqual(HistorySet.citations, [.stochasticMapping, .stochasticMappingOfCharacters])
+        XCTAssertEqual(AlignmentSetSummary.citations, [.alignmentUncertainty, .alignmentMetric])
+
+        // the citations of an analysis: the program, and what its tools use, each once
+        let analysis = Analysis(name: "Uralic")
+        XCTAssertEqual(Citation.of(analysis), [.revBayes])
+        let frame = NSRect(x: 0, y: 0, width: 50, height: 50)
+        let align = Align(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools.append(align)
+        analysis.tools.append(AlignmentSetSummary(frameOnCanvas: frame, analysis: analysis))
+        analysis.tools.append(HistorySet(frameOnCanvas: frame, analysis: analysis))
+        analysis.tools.append(HistorySetSummary(frameOnCanvas: frame, analysis: analysis))
+        let expected: [Citation] = [.revBayes, Citation.of(align.method)!, .alignmentUncertainty, .alignmentMetric, .stochasticMapping, .stochasticMappingOfCharacters]
+        XCTAssertEqual(Citation.of(analysis), expected)
+
+        // a model: its script is searched for the models a paper is known for
+        let gtrScript = """
+            er ~ dnDirichlet(v(1,1,1,1,1,1))
+            Q := fnGTR(er, pi)
+            sr := fnDiscretizeGamma(alpha, alpha, 4)
+            seq ~ dnPhyloCTMC(tree=psi, Q=Q, siteRates=sr, pInv = p_inv, type="DNA")
+            """
+        XCTAssertEqual(Citation.of(revScript: gtrScript), [.likelihood, .gtr, .gammaRates, .invariableSitesAndGamma])
+        XCTAssertEqual(Citation.of(revScript: "Q := fnHKY(kappa, pi)\nseq ~ dnPhyloCTMC(tree=psi, Q=Q, pInv=p)"), [.likelihood, .hky])
+        XCTAssertEqual(Citation.of(revScript: "Q <- fnJC(4)"), [.jukesCantor])
+        XCTAssertEqual(Citation.of(revScript: "Q <- fnJC(3)\nm ~ dnPhyloCTMC(tree=psi, Q=Q, type=\"Standard\")"), [.likelihood, .jukesCantor, .mk])
+        XCTAssertEqual(Citation.of(revScript: "Q := fnGTRx(er)\nx ~ dnNormal(0, 1)"), [])
+        XCTAssertEqual(Citation.of(revScript: "psi ~ dnBDP(lambda, mu, rootAge=1, taxa=taxa)"), [.birthDeath])
+        XCTAssertEqual(Citation.revNames(in: "x ~ dnNormal(0,1); moves.append(mvSlide(x))"), ["dnNormal", "mvSlide"])
+
+        // the tutorial of the GTR + Gamma + Invariant Sites model, as it is in the repository
+        let tutorial = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("TutorialDocuments/runs/ctmc__mcmc_GTR_Gamma_Inv.revgui")
+        if let data = try? Data(contentsOf: tutorial) {
+            let opened = makeDocument()
+            try opened.read(from: data, ofType: "revgui")
+            let cited = (opened.dataSource?.analyses ?? []).flatMap { Citation.of($0) }
+            for wanted in [Citation.revBayes, .graphicalModels, .likelihood, .gtr, .gammaRates, .invariableSitesAndGamma, .metropolis, .hastings] {
+                XCTAssertTrue(cited.contains(wanted), wanted.name)
+            }
+        }
+
+        // an MCMC Tool: how it samples
+        let mcmc = MCMC(frameOnCanvas: frame, analysis: analysis)
+        XCTAssertEqual(Citation.of(mcmc), [.metropolis, .hastings])
+        mcmc.chains = 4
+        XCTAssertEqual(Citation.of(mcmc), [.metropolis, .hastings, .metropolisCoupling, .metropolisCouplingInPhylogenetics])
+        // (a model with nothing in it has nothing to cite)
+        XCTAssertEqual(Citation.of(Model(frameOnCanvas: frame, analysis: analysis)), [])
+
+        // its window: a button for each, and one for all (one to a line, in the order of the alphabet)
+        let window = CitationsWindowController(citations: expected, analysisName: analysis.name)
+        XCTAssertEqual(window.window?.title, "Citations for Uralic")
+        XCTAssertEqual(window.rows.flatMap { Citation.copyButtons(in: $0) }.map { $0.text }, expected.map { $0.text })
+        window.copyAll(nil)
+        let all = try XCTUnwrap(board.string(forType: .string)).components(separatedBy: "\n")
+        XCTAssertEqual(all.count, expected.count + 1)
+        XCTAssertTrue(all[0].hasPrefix("Höhna"))
+        XCTAssertTrue(all[1].hasPrefix("Huelsenbeck"))
+        XCTAssertTrue(all[expected.count - 1].hasPrefix("Sievers") || all[expected.count - 1].hasPrefix("Schwartz"))
+    }
+
     func testAboutWindowDescribesTheProgram() throws {
         let delegate = try XCTUnwrap(NSApp.delegate as? AppDelegate)
         let credits = delegate.aboutCredits()

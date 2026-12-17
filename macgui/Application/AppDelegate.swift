@@ -52,8 +52,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         return "Build \(build) (\(commit))"
     }
 
+    /// The About window that is open, if one is.
+    private(set) var aboutWindowController: AboutWindowController?
+
+    /// The About window is our own, not that of the system: it has a button beside the paper
+    /// to cite, which copies the citation.
     @IBAction func showAboutPanel(_ sender: Any?) {
-        NSApp.orderFrontStandardAboutPanel(options: [.credits: aboutCredits()])
+        if aboutWindowController?.window?.isVisible != true {
+            aboutWindowController = AboutWindowController(credits: aboutCredits())
+        }
+        aboutWindowController?.showWindow(sender)
+        aboutWindowController?.window?.makeKeyAndOrderFront(sender)
     }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
@@ -92,6 +101,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(NSMenuItem.separator())
         menu.addItem(withTitle: "Neaten Workspace", action: #selector(MainWindowController.neatenWorkspace(_:)), keyEquivalent: "")
         menu.addItem(withTitle: "Clear Results\u{2026}", action: #selector(MainWindowController.clearResults(_:)), keyEquivalent: "")
+        menu.addItem(NSMenuItem.separator())
+        menu.addItem(withTitle: "Citations\u{2026}", action: #selector(MainWindowController.showCitations(_:)), keyEquivalent: "")
         let item = NSMenuItem(title: "Analysis", action: nil, keyEquivalent: "")
         item.submenu = menu
         // before the Window and Help menus

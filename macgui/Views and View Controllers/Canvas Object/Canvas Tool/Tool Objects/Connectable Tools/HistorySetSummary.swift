@@ -291,6 +291,7 @@ class HistorySetSummary: Connectable {
         HelpButton.addHelp(to: alert, anchor: HelpTopics.anchor(of: self))
         alert.messageText = "Stochastic Mapping Summary Tool"
         alert.informativeText = "The tool summarizes, in numbers, the stochastic mappings of the Stochastic Mapping Tool it is connected to: the numbers of insertions, deletions and substitutions in a mapping, and the changes. The summary is shown by the magnifying glass on the tool. The tool has no settings of its own.\n\n" + burninDescription
+        alert.accessoryView = Citation.accessory(HistorySet.citations, introduction: "If you publish stochastic mappings, cite:")
         alert.addButton(withTitle: "OK")
         if let window = window {
             alert.beginSheetModal(for: window, completionHandler: nil)

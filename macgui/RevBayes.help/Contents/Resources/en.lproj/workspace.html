@@ -5,7 +5,7 @@
 <title>The Workspace</title>
 <meta name="robots" content="index, anchors">
 <meta name="description" content="The main window of RevBayes: placing tools on the workspace, connecting them with arrows, and checking and running the analysis.">
-<meta name="keywords" content="workspace, canvas, tools, arrows, inlet, outlet, run analysis, check, stop, zoom, notebook, select, select all, delete, move, home, neaten, clear results">
+<meta name="keywords" content="workspace, canvas, tools, arrows, inlet, outlet, run analysis, check, stop, zoom, notebook, select, select all, delete, move, home, neaten, clear results, citation, cite, copy, reference">
 <link rel="stylesheet" href="help.css">
 </head>
 <body>
@@ -112,6 +112,14 @@
 <h2>Clearing the results</h2>
 <p>When an analysis has been run, some of its tools contain results. For example, the MCMC Tool has the samples from its chain, and the Tree Set Tool and Number Set Tool connected to it have the sampled trees and the sampled values of the parameters. To empty these tools, choose Clear Results from the Analysis menu. The program first shows you a list of the tools that will lose their contents, and you can cancel if you change your mind.</p>
 <p>Only the results of running the analysis are removed. Data, trees, and numbers that were read from files are kept, and so are the model and all of the settings. This is useful if you want to save a document that is set up and ready to run, but without the results of an earlier run. (Remember that you cannot undo Clear Results. If you want to keep the results, use Duplicate in the File menu first and clear the results in the copy.)</p>
+
+<a name="workspace-citations"></a>
+<h2>Citing what you used</h2>
+<p>To see what to cite for an analysis, choose Citations from the Analysis menu. The window lists the paper of the RevBayes program and the papers of the programs and methods that the tools of the analysis use: for example, the alignment program of a Sequence Alignment Tool, PAUP*, and stochastic mapping.</p>
+<p>The model of a Model Tool is searched for the parts a paper is known for. For example, for a GTR model with gamma-distributed rates and a proportion of invariable sites, the list has the papers of the GTR model, of gamma-distributed rates among sites, and of invariable sites with gamma-distributed rates, and the paper of the likelihood of a tree. The list also has the common tree priors (for example, the birth-death process and the coalescent), the TKF91 model and the Poisson Indel Process. For the MCMC Tool it has the papers of Markov chain Monte Carlo, and those of Metropolis coupling and of stepping-stone and path sampling when you use them.</p>
+<p>Beside each citation is a button with two sheets of paper on it. Click the button to copy the citation. You can then paste it into your manuscript. The button shows a check mark for a moment when the citation has been copied. Click Copy All to copy every citation of the list, one to a line, in the order of the alphabet.</p>
+<p>The same button is beside every citation the program shows: in the About RevBayes window, in the window of the Sequence Alignment Tool, in the notice about PAUP*, and in the information windows of the Alignment Set Tool, the Alignment Summary Tool, the Stochastic Mapping Tool, and the Stochastic Mapping Summary Tool.</p>
+<p class="note">The list is made from the tools of the analysis. It does not have a citation for every model or method (for example, for a relaxed clock, or for a prior you chose for a reason given in a paper). Check the list against what you did.</p>
 
 <a name="workspace-issues"></a>
 <h2>If the analysis is not ready to run</h2>

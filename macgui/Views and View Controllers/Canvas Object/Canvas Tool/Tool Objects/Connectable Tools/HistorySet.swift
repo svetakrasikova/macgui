@@ -828,6 +828,9 @@ class HistorySet: Connectable {
     }
 
     /// Ask for the settings of the tool (the information button).
+    /// The papers to cite for stochastic mappings.
+    static let citations: [Citation] = [.stochasticMapping, .stochasticMappingOfCharacters]
+
     func editSettings(in window: NSWindow?) {
         let alert = NSAlert()
         HelpButton.addHelp(to: alert, anchor: HelpTopics.anchor(of: self))
@@ -852,7 +855,7 @@ class HistorySet: Connectable {
         burninUnit.frame = NSRect(x: 235, y: 3, width: 100, height: 17)
         let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 340, height: 56))
         for view in [everyLabel, everyField, everyUnit, burninLabel, burninField, burninUnit] { accessory.addSubview(view) }
-        alert.accessoryView = accessory
+        alert.accessoryView = Citation.accessory(HistorySet.citations, introduction: "If you publish stochastic mappings, cite:", below: accessory)
         alert.addButton(withTitle: "OK")
         alert.addButton(withTitle: "Cancel")
         let apply: (NSApplication.ModalResponse) -> Void = { [weak self] response in

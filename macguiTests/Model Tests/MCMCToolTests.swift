@@ -2611,7 +2611,7 @@ class MCMCToolTests: XCTestCase {
             if index > 1 { XCTAssertGreaterThan(frame.minX, frames[index - 2].maxX, "tool \(index) is not to the right of the one before it in its row") }
         }
         let menu = try XCTUnwrap(NSApp.mainMenu?.item(withTitle: "Analysis")?.submenu)
-        XCTAssertEqual(menu.items.map { $0.title }, ["Check Analysis", "Run Analysis", "Stop Analysis", "", "Neaten Workspace", "Clear Results\u{2026}"])
+        XCTAssertEqual(menu.items.map { $0.title }, ["Check Analysis", "Run Analysis", "Stop Analysis", "", "Neaten Workspace", "Clear Results\u{2026}", "", "Citations\u{2026}"])
     }
 
     /// The magnifying glass on a tool is shown when the tool has something to

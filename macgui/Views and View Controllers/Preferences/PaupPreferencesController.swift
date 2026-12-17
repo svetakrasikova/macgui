@@ -119,6 +119,8 @@ final class PaupAttributionWindow: NSObject {
 
     let panel: NSPanel
     let okButton = NSButton(title: "OK", target: nil, action: nil)
+    /// The button that copies the citation.
+    private(set) var copyButton: CopyButton?
 
     override init() {
         let width: CGFloat = 320
@@ -149,10 +151,13 @@ final class PaupAttributionWindow: NSObject {
         title.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
         title.alignment = .center
 
-        let text = NSTextField(wrappingLabelWithString: PaupLocation.attributionText)
+        let text = NSTextField(wrappingLabelWithString: PaupLocation.attributionLead)
         text.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         text.alignment = .center
         text.isSelectable = true
+        // the citation, with the button that copies it
+        let citationRow = Citation.row(.paup, width: width - 2 * margin)
+        copyButton = Citation.copyButtons(in: citationRow).first
 
         okButton.target = self
         okButton.action = #selector(dismiss(_:))
@@ -160,12 +165,12 @@ final class PaupAttributionWindow: NSObject {
         okButton.controlSize = .large
         okButton.bezelStyle = .rounded
 
-        let column = NSStackView(views: [plate, title, text, okButton])
+        let column = NSStackView(views: [plate, title, text, citationRow, okButton])
         column.orientation = .vertical
         column.alignment = .centerX
         column.spacing = 12
         column.setCustomSpacing(16, after: plate)
-        column.setCustomSpacing(18, after: text)
+        column.setCustomSpacing(18, after: citationRow)
         column.edgeInsets = NSEdgeInsets(top: margin + 6, left: margin, bottom: margin, right: margin)
         column.translatesAutoresizingMaskIntoConstraints = false
         let content = NSView()
@@ -181,6 +186,8 @@ final class PaupAttributionWindow: NSObject {
             logo.heightAnchor.constraint(equalToConstant: (logoWidth * logoSize.height / max(logoSize.width, 1)).rounded()),
             title.widthAnchor.constraint(equalToConstant: width - 2 * margin),
             text.widthAnchor.constraint(equalToConstant: width - 2 * margin),
+            citationRow.widthAnchor.constraint(equalToConstant: width - 2 * margin),
+            citationRow.heightAnchor.constraint(equalToConstant: citationRow.frame.height),
             okButton.widthAnchor.constraint(equalToConstant: width - 2 * margin),
         ])
         content.layoutSubtreeIfNeeded()

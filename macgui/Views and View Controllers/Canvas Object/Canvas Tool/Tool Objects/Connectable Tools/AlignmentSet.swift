@@ -234,6 +234,9 @@ class AlignmentSet: Connectable {
         return "\(samples) sampled \(samples == 1 ? "alignment" : "alignments") of \(alignments.count == 1 ? "1 variable" : "each of \(alignments.count) variables")"
     }
 
+    /// The papers to cite for the models whose alignments are sampled.
+    static let citations: [Citation] = [.tkf91, .tkf91Algorithm, .pip]
+
     /// Ask for the settings of the tool (the information button).
     func editSettings(in window: NSWindow?) {
         let alert = NSAlert()
@@ -259,7 +262,7 @@ class AlignmentSet: Connectable {
         burninUnit.frame = NSRect(x: 245, y: 3, width: 100, height: 17)
         let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 350, height: 56))
         for view in [everyLabel, everyField, everyUnit, burninLabel, burninField, burninUnit] { accessory.addSubview(view) }
-        alert.accessoryView = accessory
+        alert.accessoryView = Citation.accessory(AlignmentSet.citations, introduction: "If you publish alignments that were sampled under one of these models, cite the paper of the model (and, for the TKF91 model on a tree, the paper of the algorithm):", below: accessory)
         alert.addButton(withTitle: "OK")
         alert.addButton(withTitle: "Cancel")
         let apply: (NSApplication.ModalResponse) -> Void = { [weak self] response in

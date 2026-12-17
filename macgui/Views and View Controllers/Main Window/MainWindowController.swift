@@ -217,6 +217,19 @@ class MainWindowController: NSWindowController, NSWindowDelegate, NSUserInterfac
         }
     }
 
+    /// The window with the citations of an analysis, if one is open.
+    private(set) var citationsWindowController: CitationsWindowController?
+
+    /// Citations of the Analysis menu: what to cite for the analysis that is shown, each
+    /// citation with a button that copies it.
+    @IBAction func showCitations(_ sender: Any?) {
+        let analysis = activeAnalysis
+        citationsWindowController?.close()
+        let controller = CitationsWindowController(citations: Citation.of(analysis), analysisName: analysis.name)
+        citationsWindowController = controller
+        controller.showWindow(sender)
+    }
+
     /// The canvas of the analysis that is shown.
     var activeCanvas: GenericCanvasViewController? {
         return (contentViewController as? MainSplitViewController)?.detailViewController.canvasViewController

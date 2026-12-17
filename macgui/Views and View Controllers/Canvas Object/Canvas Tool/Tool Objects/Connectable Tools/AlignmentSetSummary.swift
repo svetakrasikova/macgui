@@ -379,6 +379,9 @@ class AlignmentSetSummary: Connectable {
         return min(max(percent / 100.0, 0.5), 1.0)
     }
 
+    /// The papers to cite for the summaries.
+    static let citations: [Citation] = [.alignmentUncertainty, .alignmentMetric]
+
     /// Ask for the setting of the tool (the information button).
     func editSettings(in window: NSWindow?) {
         let alert = NSAlert()
@@ -395,7 +398,7 @@ class AlignmentSetSummary: Connectable {
         unit.frame = NSRect(x: 270, y: 3, width: 40, height: 17)
         let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
         for view in [label, field, unit] { accessory.addSubview(view) }
-        alert.accessoryView = accessory
+        alert.accessoryView = Citation.accessory(AlignmentSetSummary.citations, introduction: "If you publish the alignment uncertainty plot or the mean alignment, cite:", below: accessory)
         alert.addButton(withTitle: "OK")
         alert.addButton(withTitle: "Cancel")
         let apply: (NSApplication.ModalResponse) -> Void = { [weak self] response in

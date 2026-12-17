@@ -79,6 +79,8 @@ class OptionsFormViewController: NSViewController {
     }
 
     private var controls: [NSControl] = []
+    /// The button that copies the citation of the program.
+    private(set) var copyButton: CopyButton?
 
     init(method: Align.Method) {
         self.method = method
@@ -154,7 +156,16 @@ class OptionsFormViewController: NSViewController {
         noteLabel.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
         noteLabel.textColor = NSColor.labelColor
         noteLabel.preferredMaxLayoutWidth = 420
-        let stack = NSStackView(views: [grid, noteLabel])
+        var parts: [NSView] = [grid, noteLabel]
+        // the paper of the program, with the button that copies the citation
+        if let citation = Citation.of(method) {
+            let cite = Citation.accessory([citation], introduction: "If you publish an alignment made by \(Align.title(of: method)), cite:", width: 420)
+            cite.widthAnchor.constraint(equalToConstant: cite.frame.width).isActive = true
+            cite.heightAnchor.constraint(equalToConstant: cite.frame.height).isActive = true
+            copyButton = Citation.copyButtons(in: cite).first
+            parts.append(cite)
+        }
+        let stack = NSStackView(views: parts)
         stack.orientation = .vertical
         stack.alignment = .centerX
         stack.spacing = 12

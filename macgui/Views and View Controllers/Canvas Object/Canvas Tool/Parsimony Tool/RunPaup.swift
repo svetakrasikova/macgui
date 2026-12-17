@@ -156,7 +156,8 @@ enum PaupLocation {
 
     /// What the user is told about giving credit for PAUP*.
     static let attributionTitle = "Proper attribution of the PAUP* program"
-    static let attributionText = "PAUP* is a separate program written by Dr. David Swofford. If you publish any analysis that uses the PAUP* tool, make certain to properly cite the program:\n\n" + citation
+    static let attributionLead = "PAUP* is a separate program written by Dr. David Swofford. If you publish any analysis that uses the PAUP* tool, make certain to properly cite the program:"
+    static let attributionText = attributionLead + "\n\n" + citation
 
     /// Tell the user how to give credit for PAUP*. It is shown when PAUP* has been chosen, and
     /// nothing else can be done in the program until it is dismissed.
