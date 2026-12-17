@@ -4,15 +4,15 @@
 <meta charset="utf-8">
 <title>Alignment Summary Tool</title>
 <meta name="robots" content="index, anchors">
-<meta name="description" content="The Alignment Summary Tool summarizes the alignments held by an Alignment Set Tool: how often each alignment was sampled, and the credible set of alignments.">
-<meta name="keywords" content="alignment summary, summarize alignments, credible set, credible set of alignments, posterior probability of an alignment, most probable alignment, alignment uncertainty, TKF91, Poisson Indel Process, PIP, homology">
+<meta name="description" content="The Alignment Summary Tool summarizes the alignments held by an Alignment Set Tool: how often each alignment was sampled, the credible set of alignments, and how certain each residue of an alignment is aligned.">
+<meta name="keywords" content="alignment summary, summarize alignments, credible set, credible set of alignments, posterior probability of an alignment, most probable alignment, alignment uncertainty, alignment uncertainty plot, AU plot, certainty of a residue, probability of a column, TKF91, Poisson Indel Process, PIP, homology">
 <link rel="stylesheet" href="help.css">
 </head>
 <body>
 <a name="alignment-summary"></a>
 <div class="nav"><a href="index.html">RevBayes Help</a> &rsaquo; Alignment Summary Tool</div>
 <h1 class="tool"><img class="tool" src="images/alignmentsetsummary.png" alt="">Alignment Summary Tool</h1>
-<p class="lead">This tool summarizes the alignments held by an Alignment Set Tool. For each alignment variable it counts how often each alignment was sampled, and it gives the credible set of alignments.</p>
+<p class="lead">This tool summarizes the alignments held by an Alignment Set Tool. For each alignment variable it counts how often each alignment was sampled, and it gives the credible set of alignments. It also shows how certain each residue of an alignment is aligned.</p>
 <p>When the alignment is estimated, as it is under the TKF91 model or the Poisson Indel Process with a move on the alignment, the chain samples many alignments of the same sequences. The <a href="alignment-set.html">Alignment Set Tool</a> shows the sampled alignments one at a time. This tool summarizes them over the samples of the analysis.</p>
 <h2>Connecting the tool</h2>
 <p>Connect the green square outlet of an Alignment Set Tool to the green square inlet of this tool.</p>
@@ -52,6 +52,12 @@
 <dd>Yes, if the alignment is in the credible set.</dd>
 </dl>
 <p>Click a row of the second table. The alignment is shown below the tables, with its columns in the standard order.</p>
+<h2>How certain an alignment is</h2>
+<p>The alignment below the tables is an alignment uncertainty plot (Redelings and Suchard 2005). Each residue is on a color that shows how certain its place in the alignment is. The color goes from nearly white, for a certainty of 0, to orange, for a certainty of 1. The key of the colors is below the alignment. A gap has no color.</p>
+<p>An alignment says, of each residue and each other taxon, which residue of that taxon the residue is homologous to, or that it is homologous to none. The certainty of a residue is the part of these statements that the samples make as the alignment does, taken over the other taxa and over the samples after the burn-in. It is 1 when every sample aligns the residue as this alignment does.</p>
+<p>The line above the alignment gives the mean certainty of the residues of the alignment.</p>
+<p>Below the alignment is the probability of each column: the part of the samples that have exactly that column. A column can have a low probability although its residues are fairly certain. This is so when the samples agree about most of the residues of the column and differ about one of them.</p>
+<p>The plot can be made for any alignment of the second table. The most probable alignment is shown first.</p>
 <h2>What is saved</h2>
 <p>The probability of the credible set is saved with the document. The summary is not saved. It is made again from the alignments of the Alignment Set Tool, which are saved with the document.</p>
 </body>

@@ -4,7 +4,8 @@
 //
 //  The Alignment Summary Tool: summarizes the alignments an Alignment Set Tool holds. For each
 //  alignment variable it counts how often each alignment was sampled, and gives the credible
-//  set: the most probable alignments that together have a chosen probability.
+//  set: the most probable alignments that together have a chosen probability. It colors an
+//  alignment by how certain each of its residues is aligned (an alignment uncertainty plot).
 //
 
 import Cocoa
@@ -23,6 +24,67 @@ struct AlignmentSummary: Equatable {
         var inSet: Bool
         /// The alignment, with its columns in the standard order (see `standard(_:)`).
         var sample: SampledAlignments.Sample
+        /// Its columns in that order: for each, the number of the residue of each taxon (from 0), or -1.
+        var columns: [[Int]]
+    }
+
+    /// How certain an alignment is, residue by residue and column by column, over the samples.
+    struct Certainty: Equatable {
+        /// For each taxon and each of its residues, in the order of the sequence: see `certainty(of:)`.
+        var residues: [[Double]] = []
+        /// For each column of the alignment: the part of the samples that have the column.
+        var columns: [Double] = []
+        /// The mean over the residues (nil for an alignment without residues).
+        var mean: Double? {
+            let all = residues.flatMap { $0 }
+            return all.isEmpty ? nil : all.reduce(0, +) / Double(all.count)
+        }
+    }
+
+    /// How certain one of the alignments is (by its place in `entries`), as in the alignment
+    /// uncertainty plot of Redelings and Suchard (2005).
+    ///
+    /// An alignment says, of each residue and each other taxon, which residue of that taxon the
+    /// residue is homologous to, or that it is homologous to none. The certainty of a residue is
+    /// the part of these statements, over the other taxa and the samples, that the samples make
+    /// as the alignment does. It is 1 if every sample aligns the residue as this alignment does.
+    /// (With one taxon there is nothing to align, and it is 1.)
+    ///
+    /// The certainty of a column is the part of the samples that have exactly that column.
+    func certainty(of index: Int) -> Certainty {
+        guard index >= 0, index < entries.count, used > 0 else { return Certainty() }
+        let reference = entries[index]
+        let taxa = reference.sample.taxa.count
+        // the column of each residue, for an alignment
+        func columnOf(_ columns: [[Int]]) -> [[Int]] {
+            var found = [[Int]](repeating: [], count: taxa)
+            for (place, column) in columns.enumerated() {
+                for taxon in 0..<min(taxa, column.count) where column[taxon] >= 0 {
+                    if found[taxon].count <= column[taxon] { found[taxon] += [Int](repeating: -1, count: column[taxon] + 1 - found[taxon].count) }
+                    found[taxon][column[taxon]] = place
+                }
+            }
+            return found
+        }
+        let own = columnOf(reference.columns)
+        var agree = own.map { [Int](repeating: 0, count: $0.count) }
+        var columnCounts = [Int](repeating: 0, count: reference.columns.count)
+        for entry in entries where entry.sample.taxa == reference.sample.taxa {
+            let other = columnOf(entry.columns)
+            for taxon in 0..<taxa where other[taxon].count == own[taxon].count {
+                for residue in own[taxon].indices where own[taxon][residue] >= 0 && other[taxon][residue] >= 0 {
+                    let mine = reference.columns[own[taxon][residue]], theirs = entry.columns[other[taxon][residue]]
+                    var same = 0
+                    for partner in 0..<taxa where partner != taxon && mine[partner] == theirs[partner] { same += 1 }
+                    agree[taxon][residue] += same * entry.count
+                    // (a column is counted once, at its first residue)
+                    if same == taxa - 1, mine.firstIndex(where: { $0 >= 0 }) == taxon { columnCounts[own[taxon][residue]] += entry.count }
+                }
+            }
+        }
+        let statements = Double(max(taxa - 1, 1) * used)
+        return Certainty(residues: agree.map { $0.map { taxa > 1 ? Double($0) / statements : 1.0 } },
+                         columns: columnCounts.map { Double($0) / Double(used) })
     }
 
     /// The Rev name of the variable, and its name as it is listed.
@@ -115,7 +177,7 @@ struct AlignmentSummary: Equatable {
         let (places, sizes) = HistorySet.places(ofRuns: samples.map { $0.run })
         struct Key: Hashable { var taxa: [String]; var columns: [[Int]] }
         var found: [Key: Int] = [:]
-        var counted: [(count: Int, sample: SampledAlignments.Sample)] = []
+        var counted: [(count: Int, sample: SampledAlignments.Sample, columns: [[Int]])] = []
         for (index, sample) in samples.enumerated() {
             if places[index] < HistorySet.burninCount(of: sizes[sample.run] ?? 0, fraction: burninFraction) {
                 burnin += 1
@@ -128,7 +190,7 @@ struct AlignmentSummary: Equatable {
                 counted[place].count += 1
             } else {
                 found[key] = counted.count
-                counted.append((1, SampledAlignments.Sample(run: sample.run, iteration: sample.iteration, taxa: sample.taxa, rows: made.rows)))
+                counted.append((1, SampledAlignments.Sample(run: sample.run, iteration: sample.iteration, taxa: sample.taxa, rows: made.rows), made.columns))
             }
         }
         // (a stable sort: the order of the first samples is kept among alignments sampled equally often)
@@ -137,7 +199,7 @@ struct AlignmentSummary: Equatable {
         var sum = 0
         for (index, one) in sorted.enumerated() {
             sum += one.count
-            entries.append(Entry(count: one.count, probability: Double(one.count) / Double(used), cumulative: Double(sum) / Double(used), inSet: index < setSize, sample: one.sample))
+            entries.append(Entry(count: one.count, probability: Double(one.count) / Double(used), cumulative: Double(sum) / Double(used), inSet: index < setSize, sample: one.sample, columns: one.columns))
         }
     }
 
@@ -146,6 +208,50 @@ struct AlignmentSummary: Equatable {
     /// A probability as it is shown.
     static func text(_ probability: Double) -> String {
         return String(format: "%.3f", probability)
+    }
+
+    /// The color of a certainty, from 0 (nearly white) to 1 (orange).
+    static func color(ofCertainty value: Double) -> NSColor {
+        let part = CGFloat(min(max(value, 0.0), 1.0))
+        // (from #F7F7F7 to #E69F00, the orange of the connectors)
+        return NSColor(srgbRed: 0.969 + (0.902 - 0.969) * part, green: 0.969 + (0.624 - 0.969) * part, blue: 0.969 + (0.0 - 0.969) * part, alpha: 1)
+    }
+
+    /// An alignment as text to read, as `SampledAlignments.Sample.text`, with each residue on the
+    /// color of its certainty, and below it the probability of each column.
+    static func coloredText(of sample: SampledAlignments.Sample, certainty: Certainty) -> NSAttributedString {
+        let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        let plain: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.labelColor]
+        let result = NSMutableAttributedString()
+        guard !sample.rows.isEmpty else { return result }
+        func pad(_ text: String, _ width: Int) -> String { return text + String(repeating: " ", count: max(width - text.count, 0)) }
+        func right(_ text: String, _ width: Int) -> String { return String(repeating: " ", count: max(width - text.count, 0)) + text }
+        let sites = sample.siteCount
+        let nameWidth = (sample.taxa.map { $0.count }.max() ?? 0) + 2
+        let cellWidth = max(sample.rows.flatMap { $0 }.map { $0.count }.max() ?? 1, String(sites).count) + 1
+        result.append(NSAttributedString(string: pad("", nameWidth) + (1...max(sites, 1)).map { right(String($0), cellWidth) }.joined() + "\n", attributes: plain))
+        for (taxon, row) in sample.rows.enumerated() {
+            result.append(NSAttributedString(string: pad(taxon < sample.taxa.count ? sample.taxa[taxon] : "", nameWidth), attributes: plain))
+            var residue = 0
+            for cell in row {
+                var attributes = plain
+                if cell != "-" {
+                    if taxon < certainty.residues.count, residue < certainty.residues[taxon].count {
+                        attributes[.backgroundColor] = color(ofCertainty: certainty.residues[taxon][residue])
+                        attributes[.foregroundColor] = NSColor.black
+                    }
+                    residue += 1
+                }
+                // (the color is under the residue and not under the space before it)
+                result.append(NSAttributedString(string: String(repeating: " ", count: max(cellWidth - cell.count, 0)), attributes: plain))
+                result.append(NSAttributedString(string: cell, attributes: attributes))
+            }
+            result.append(NSAttributedString(string: "\n", attributes: plain))
+        }
+        if !certainty.columns.isEmpty {
+            result.append(NSAttributedString(string: "\nProbability of each column:\n" + certainty.columns.enumerated().map { "\(right(String($0.offset + 1), String(sites).count))  \(text($0.element))" }.joined(separator: "\n") + "\n", attributes: plain))
+        }
+        return result
     }
 
     /// A level as a percentage, without digits that say nothing ("95", "97.5").
@@ -253,6 +359,10 @@ final class AlignmentSetSummaryWindowController: NSWindowController, NSTableView
     let noteLabel = NSTextField(wrappingLabelWithString: "")
     let alignmentLabel = NSTextField(labelWithString: "")
     let textView = NSTextView()
+    /// What the colors of the alignment mean.
+    let legendLabel = NSTextField(labelWithString: "")
+    /// The certainty of the alignment that is shown.
+    private(set) var certainty = AlignmentSummary.Certainty()
     let statusLabel = NSTextField(labelWithString: "")
     private let variablesScroll = NSScrollView()
     private let alignmentsScroll = NSScrollView()
@@ -362,7 +472,7 @@ final class AlignmentSetSummaryWindowController: NSWindowController, NSTableView
         alignmentLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         textView.isEditable = false
-        textView.isRichText = false
+        textView.isRichText = true
         textView.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
         textView.textContainerInset = NSSize(width: 6, height: 6)
         textView.isHorizontallyResizable = true
@@ -376,13 +486,24 @@ final class AlignmentSetSummaryWindowController: NSWindowController, NSTableView
         textScroll.hasHorizontalScroller = true
         textScroll.borderType = .bezelBorder
 
+        // the key of the colors: a patch for 0, 0.25, 0.5, 0.75 and 1
+        let legend = NSMutableAttributedString(string: "The color of a residue shows how certain its place is, from 0 to 1:  ", attributes: [.foregroundColor: NSColor.secondaryLabelColor])
+        for step in 0...4 {
+            let value = Double(step) / 4
+            legend.append(NSAttributedString(string: " \(step == 0 ? "0" : step == 4 ? "1" : String(value)) ", attributes: [.backgroundColor: AlignmentSummary.color(ofCertainty: value), .foregroundColor: NSColor.black]))
+        }
+        legendLabel.attributedStringValue = legend
+        legendLabel.lineBreakMode = .byTruncatingTail
+        legendLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        legendLabel.toolTip = "The certainty of a residue is the part of the samples that align it as this alignment does, taken over the other taxa."
+
         statusLabel.textColor = .secondaryLabelColor
         statusLabel.lineBreakMode = .byTruncatingTail
         statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         guard let content = window?.contentView else { return }
         let margin: CGFloat = 14
-        for view in [levelRow, noteLabel, variablesScroll, alignmentsScroll, alignmentLabel, textScroll, statusLabel] as [NSView] {
+        for view in [levelRow, noteLabel, variablesScroll, alignmentsScroll, alignmentLabel, textScroll, legendLabel, statusLabel] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(view)
             view.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: margin).isActive = true
@@ -397,7 +518,8 @@ final class AlignmentSetSummaryWindowController: NSWindowController, NSTableView
             alignmentLabel.topAnchor.constraint(equalTo: alignmentsScroll.bottomAnchor, constant: 10),
             textScroll.topAnchor.constraint(equalTo: alignmentLabel.bottomAnchor, constant: 6),
             textScroll.heightAnchor.constraint(equalTo: variablesScroll.heightAnchor),
-            textScroll.bottomAnchor.constraint(equalTo: statusLabel.topAnchor, constant: -8),
+            textScroll.bottomAnchor.constraint(equalTo: legendLabel.topAnchor, constant: -6),
+            legendLabel.bottomAnchor.constraint(equalTo: statusLabel.topAnchor, constant: -8),
             statusLabel.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -12),
         ])
     }
@@ -494,13 +616,18 @@ final class AlignmentSetSummaryWindowController: NSWindowController, NSTableView
         guard let variable = chosen, alignmentsTable.selectedRow >= 0, alignmentsTable.selectedRow < variable.entries.count else {
             alignmentLabel.stringValue = chosen.map { $0.used == 0 ? "\($0.listedName): no samples after the burn-in." : "" } ?? ""
             textView.string = ""
+            certainty = AlignmentSummary.Certainty()
+            legendLabel.isHidden = true
             return
         }
         let row = alignmentsTable.selectedRow
         let entry = variable.entries[row]
         alignmentLabel.stringValue = "\(variable.listedName), alignment \(row + 1) of \(variable.entries.count): \(entry.count) of \(variable.used) samples (probability \(AlignmentSummary.text(entry.probability)))"
             + (entry.inSet ? ", in the credible set" : ", not in the credible set")
-        textView.string = entry.sample.text
+        certainty = variable.certainty(of: row)
+        if let mean = certainty.mean { alignmentLabel.stringValue += ". Mean certainty of its residues: \(AlignmentSummary.text(mean))" }
+        textView.textStorage?.setAttributedString(AlignmentSummary.coloredText(of: entry.sample, certainty: certainty))
+        legendLabel.isHidden = false
         textView.scroll(.zero)
     }
 

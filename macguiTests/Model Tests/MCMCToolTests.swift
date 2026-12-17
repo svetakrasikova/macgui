@@ -5442,6 +5442,26 @@ class MCMCToolTests: XCTestCase {
         XCTAssertEqual(summary.entries[0].sample.rows, [["a", "c"], ["g", "-"]])
         XCTAssertEqual(summary.entries[1].sample.rows, [["a", "c", "-"], ["-", "-", "g"]])
         XCTAssertEqual(AlignmentSummary(of: record, burninFraction: 0.2, level: 0.95).setSize, 3)
+
+        // how certain an alignment is. The most probable (a with g) has 4 of the 8 samples; a has no
+        // partner in 3 more of them and c has none in 7 of the 8.
+        let certain = summary.certainty(of: 0)
+        XCTAssertEqual(certain.residues, [[0.5, 0.875], [0.5]])
+        XCTAssertEqual(certain.columns, [0.5, 0.875])
+        XCTAssertEqual(certain.mean, 0.625)
+        // the second (no residue of A with g): a is alone in 4 samples, c in 7, g in 3
+        XCTAssertEqual(summary.certainty(of: 1).residues, [[0.5, 0.875], [0.375]])
+        XCTAssertEqual(summary.certainty(of: 1).columns, [0.5, 0.875, 0.375])
+        XCTAssertEqual(summary.certainty(of: 2).residues, [[0.5, 0.125], [0.125]])
+        XCTAssertEqual(summary.certainty(of: 2).columns, [0.5, 0.125])
+        XCTAssertEqual(summary.certainty(of: 7), AlignmentSummary.Certainty())
+        // three taxa: a residue is judged against each of the other two
+        let three = SampledAlignments(name: "w", label: "", runs: ["Iteration\tA\tB\tC\n10\ta\tg\tt\n20\ta\tg\tt\n30\ta-\tg-\t-t\n40\ta-\t-g\t-t\n"])
+        let ofThree = AlignmentSummary(of: three, burninFraction: 0, level: 0.95)
+        XCTAssertEqual(ofThree.entries.map { $0.count }, [2, 1, 1])
+        XCTAssertEqual(ofThree.certainty(of: 0).residues, [[0.625], [0.75], [0.625]], "a: with g in 3 of 4 samples and with t in 2 of 4")
+        XCTAssertEqual(ofThree.certainty(of: 0).columns, [0.5])
+        XCTAssertEqual(AlignmentSummary.color(ofCertainty: 3), AlignmentSummary.color(ofCertainty: 1), "a number out of bounds is taken as the bound")
         // without a burn-in the alignment z has two samples more
         XCTAssertEqual(AlignmentSummary(of: record, burninFraction: 0.0, level: 0.95).entries.map { $0.count }, [4, 3, 3])
         // two runs: the burn-in is taken from each
@@ -5496,8 +5516,15 @@ class MCMCToolTests: XCTestCase {
         XCTAssertEqual(window.numberOfRows(in: window.alignmentsTable), 3)
         XCTAssertEqual(row(window.alignmentsTable, 0), ["1", "4", "0.500", "0.500", "Yes"])
         XCTAssertEqual(row(window.alignmentsTable, 2), ["3", "1", "0.125", "1.000", "Yes"])
-        XCTAssertEqual(window.alignmentLabel.stringValue, "word_1 (word[1]), alignment 1 of 3: 4 of 8 samples (probability 0.500), in the credible set")
-        XCTAssertEqual(window.textView.string, summary.entries[0].sample.text)
+        XCTAssertEqual(window.alignmentLabel.stringValue, "word_1 (word[1]), alignment 1 of 3: 4 of 8 samples (probability 0.500), in the credible set. Mean certainty of its residues: 0.625")
+        XCTAssertEqual(window.textView.string, summary.entries[0].sample.text + "\nProbability of each column:\n1  0.500\n2  0.875\n")
+        XCTAssertEqual(window.certainty, summary.certainty(of: 0))
+        XCTAssertFalse(window.legendLabel.isHidden)
+        // (the residue a of A is on the color of 0.5, the gap of B on none)
+        let shown = try XCTUnwrap(window.textView.textStorage)
+        let place = (shown.string as NSString).range(of: "A   a").location + 4
+        XCTAssertEqual(shown.attribute(.backgroundColor, at: place, effectiveRange: nil) as? NSColor, AlignmentSummary.color(ofCertainty: 0.5))
+        XCTAssertNil(shown.attribute(.backgroundColor, at: (shown.string as NSString).range(of: "g -").location + 2, effectiveRange: nil))
         XCTAssertEqual(window.statusLabel.stringValue, "Burn-in: 20% of each run, set in the Alignment Set Tool.")
 
         // a smaller set
@@ -5507,8 +5534,8 @@ class MCMCToolTests: XCTestCase {
         XCTAssertEqual(row(window.variablesTable, 0), ["word_1 (word[1])", "8", "3", "2", "0.500"])
         XCTAssertEqual(row(window.alignmentsTable, 2), ["3", "1", "0.125", "1.000", "No"])
         window.choose(alignment: 1)
-        XCTAssertEqual(window.textView.string, summary.entries[1].sample.text)
-        XCTAssertTrue(window.alignmentLabel.stringValue.hasSuffix("3 of 8 samples (probability 0.375), in the credible set"), window.alignmentLabel.stringValue)
+        XCTAssertTrue(window.textView.string.hasPrefix(summary.entries[1].sample.text), window.textView.string)
+        XCTAssertTrue(window.alignmentLabel.stringValue.contains("3 of 8 samples (probability 0.375), in the credible set"), window.alignmentLabel.stringValue)
         window.set(level: "many")
         XCTAssertEqual(tool.level, 0.85, "what is not a number leaves the level as it was")
 
