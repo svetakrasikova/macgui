@@ -5462,6 +5462,41 @@ class MCMCToolTests: XCTestCase {
         XCTAssertEqual(ofThree.certainty(of: 0).residues, [[0.625], [0.75], [0.625]], "a: with g in 3 of 4 samples and with t in 2 of 4")
         XCTAssertEqual(ofThree.certainty(of: 0).columns, [0.5])
         XCTAssertEqual(AlignmentSummary.color(ofCertainty: 3), AlignmentSummary.color(ofCertainty: 1), "a number out of bounds is taken as the bound")
+        // the scale goes from dark to light, and the text on it can be read
+        XCTAssertEqual(AlignmentSummary.color(ofCertainty: 0), NSColor(srgbRed: 0.267, green: 0.005, blue: 0.329, alpha: 1))
+        XCTAssertEqual(AlignmentSummary.color(ofCertainty: 1), NSColor(srgbRed: 0.993, green: 0.906, blue: 0.144, alpha: 1))
+        XCTAssertEqual(AlignmentSummary.textColor(onCertainty: 0.1), .white)
+        XCTAssertEqual(AlignmentSummary.textColor(onCertainty: 0.9), .black)
+
+        // the distance between two alignments: the statements of homology on which they differ
+        let (ofY, ofX, ofZ) = (summary.entries[0].columns, summary.entries[1].columns, summary.entries[2].columns)
+        XCTAssertEqual(AlignmentSummary.distance(ofY, ofY, taxa: 2), 0)
+        XCTAssertEqual(AlignmentSummary.distance(ofY, ofX, taxa: 2), 2, "a and g are homologous in one and not in the other")
+        XCTAssertEqual(AlignmentSummary.distance(ofX, ofY, taxa: 2), 2)
+        XCTAssertEqual(AlignmentSummary.distance(ofY, ofZ, taxa: 2), 3)
+        XCTAssertEqual(AlignmentSummary.distance(ofX, ofZ, taxa: 2), 2)
+        XCTAssertLessThanOrEqual(AlignmentSummary.distance(ofY, ofZ, taxa: 2), AlignmentSummary.distance(ofY, ofX, taxa: 2) + AlignmentSummary.distance(ofX, ofZ, taxa: 2))
+        // the mean alignment: the one with the smallest mean distance to the 8 samples
+        XCTAssertEqual(summary.statements, 3)
+        XCTAssertEqual(summary.entries.map { $0.distance }, [1.125, 1.25, 2.25], "(3 x 2 + 1 x 3) / 8, (4 x 2 + 1 x 2) / 8, (4 x 3 + 3 x 2) / 8")
+        XCTAssertEqual(summary.meanIndex, 0)
+        XCTAssertEqual(summary.meanDistance, 1.125)
+        XCTAssertEqual(summary.meanCandidates, 3)
+        // (the mean distance is the part of the statements the samples make otherwise)
+        XCTAssertEqual(summary.entries[0].distance, 3 * (1 - (certain.mean ?? 0)))
+        // without the burn-in the third alignment is the mean, although the first is the most probable
+        // (the second and the third have three samples each; the second was sampled first)
+        let whole = AlignmentSummary(of: record, burninFraction: 0.0, level: 0.95)
+        XCTAssertEqual(whole.entries.map { $0.distance }, [1.5, 1.8, 1.4])
+        XCTAssertEqual(whole.meanIndex, 2)
+        // with very many alignments only the most probable are looked at
+        let most = AlignmentSummary.mostCompared
+        AlignmentSummary.mostCompared = 12
+        let few = AlignmentSummary(of: record, burninFraction: 0.0, level: 0.95)
+        AlignmentSummary.mostCompared = most
+        XCTAssertEqual(few.meanCandidates, 1)
+        XCTAssertEqual(few.entries.map { $0.distance }, [1.5, nil, nil])
+        XCTAssertEqual(few.meanIndex, 0)
         // without a burn-in the alignment z has two samples more
         XCTAssertEqual(AlignmentSummary(of: record, burninFraction: 0.0, level: 0.95).entries.map { $0.count }, [4, 3, 3])
         // two runs: the burn-in is taken from each
@@ -5471,6 +5506,8 @@ class MCMCToolTests: XCTestCase {
         let none = AlignmentSummary(of: SampledAlignments(name: "w", label: "", runs: []), burninFraction: 0.1, level: 0.95)
         XCTAssertEqual(none.used, 0)
         XCTAssertTrue(none.entries.isEmpty)
+        XCTAssertNil(none.meanIndex)
+        XCTAssertNil(none.meanDistance)
 
         // the tools
         let analysis = Analysis(name: "summary")
@@ -5511,12 +5548,12 @@ class MCMCToolTests: XCTestCase {
         func row(_ table: NSTableView, _ row: Int) -> [String] {
             return table.tableColumns.map { window.text(in: table, column: $0.identifier.rawValue, row: row) }
         }
-        XCTAssertEqual(row(window.variablesTable, 0), ["word_1 (word[1])", "8", "3", "3", "0.500"])
-        XCTAssertEqual(row(window.variablesTable, 1), ["word_2 (word[2])", "8", "1", "1", "1.000"])
+        XCTAssertEqual(row(window.variablesTable, 0), ["word_1 (word[1])", "8", "3", "3", "0.500", "1", "1.125"])
+        XCTAssertEqual(row(window.variablesTable, 1), ["word_2 (word[2])", "8", "1", "1", "1.000", "1", "0.000"])
         XCTAssertEqual(window.numberOfRows(in: window.alignmentsTable), 3)
-        XCTAssertEqual(row(window.alignmentsTable, 0), ["1", "4", "0.500", "0.500", "Yes"])
-        XCTAssertEqual(row(window.alignmentsTable, 2), ["3", "1", "0.125", "1.000", "Yes"])
-        XCTAssertEqual(window.alignmentLabel.stringValue, "word_1 (word[1]), alignment 1 of 3: 4 of 8 samples (probability 0.500), in the credible set. Mean certainty of its residues: 0.625")
+        XCTAssertEqual(row(window.alignmentsTable, 0), ["1", "4", "0.500", "0.500", "Yes", "1.125", "Yes"])
+        XCTAssertEqual(row(window.alignmentsTable, 2), ["3", "1", "0.125", "1.000", "Yes", "2.250", "No"])
+        XCTAssertEqual(window.alignmentLabel.stringValue, "word_1 (word[1]), alignment 1 of 3: 4 of 8 samples (probability 0.500), in the credible set, the mean alignment. Mean certainty of its residues: 0.625")
         XCTAssertEqual(window.textView.string, summary.entries[0].sample.text + "\nProbability of each column:\n1  0.500\n2  0.875\n")
         XCTAssertEqual(window.certainty, summary.certainty(of: 0))
         XCTAssertFalse(window.legendLabel.isHidden)
@@ -5531,8 +5568,8 @@ class MCMCToolTests: XCTestCase {
         window.set(level: "85")
         XCTAssertEqual(tool.level, 0.85)
         XCTAssertEqual(window.levelField.stringValue, "85")
-        XCTAssertEqual(row(window.variablesTable, 0), ["word_1 (word[1])", "8", "3", "2", "0.500"])
-        XCTAssertEqual(row(window.alignmentsTable, 2), ["3", "1", "0.125", "1.000", "No"])
+        XCTAssertEqual(row(window.variablesTable, 0), ["word_1 (word[1])", "8", "3", "2", "0.500", "1", "1.125"])
+        XCTAssertEqual(row(window.alignmentsTable, 2), ["3", "1", "0.125", "1.000", "No", "2.250", "No"])
         window.choose(alignment: 1)
         XCTAssertTrue(window.textView.string.hasPrefix(summary.entries[1].sample.text), window.textView.string)
         XCTAssertTrue(window.alignmentLabel.stringValue.contains("3 of 8 samples (probability 0.375), in the credible set"), window.alignmentLabel.stringValue)
@@ -5542,9 +5579,9 @@ class MCMCToolTests: XCTestCase {
         // the other variable; the burn-in of the Alignment Set Tool is followed
         window.choose(variable: 1)
         XCTAssertEqual(window.numberOfRows(in: window.alignmentsTable), 1)
-        XCTAssertEqual(row(window.alignmentsTable, 0), ["1", "8", "1.000", "1.000", "Yes"])
+        XCTAssertEqual(row(window.alignmentsTable, 0), ["1", "8", "1.000", "1.000", "Yes", "0.000", "Yes"])
         set.burninFraction = 0.0
-        XCTAssertEqual(row(window.variablesTable, 0), ["word_1 (word[1])", "10", "3", "3", "0.400"], "nine of the ten samples are needed for 85%")
+        XCTAssertEqual(row(window.variablesTable, 0), ["word_1 (word[1])", "10", "3", "3", "0.400", "3", "1.400"], "nine of the ten samples are needed for 85%; the mean alignment is the third")
         XCTAssertEqual(window.chosen?.name, "word[2]", "the variable that was chosen stays chosen")
 
         // a document keeps the level, and an Alignment Set of an older document gets its outlet

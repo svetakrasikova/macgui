@@ -5,7 +5,8 @@
 //  The Alignment Summary Tool: summarizes the alignments an Alignment Set Tool holds. For each
 //  alignment variable it counts how often each alignment was sampled, and gives the credible
 //  set: the most probable alignments that together have a chosen probability. It colors an
-//  alignment by how certain each of its residues is aligned (an alignment uncertainty plot).
+//  alignment by how certain each of its residues is aligned (an alignment uncertainty plot), and
+//  finds the mean alignment: the sampled alignment that is nearest to the samples.
 //
 
 import Cocoa
@@ -26,6 +27,8 @@ struct AlignmentSummary: Equatable {
         var sample: SampledAlignments.Sample
         /// Its columns in that order: for each, the number of the residue of each taxon (from 0), or -1.
         var columns: [[Int]]
+        /// The mean distance from the alignment to the samples (see `distance`); nil if it was not computed.
+        var distance: Double? = nil
     }
 
     /// How certain an alignment is, residue by residue and column by column, over the samples.
@@ -55,17 +58,7 @@ struct AlignmentSummary: Equatable {
         guard index >= 0, index < entries.count, used > 0 else { return Certainty() }
         let reference = entries[index]
         let taxa = reference.sample.taxa.count
-        // the column of each residue, for an alignment
-        func columnOf(_ columns: [[Int]]) -> [[Int]] {
-            var found = [[Int]](repeating: [], count: taxa)
-            for (place, column) in columns.enumerated() {
-                for taxon in 0..<min(taxa, column.count) where column[taxon] >= 0 {
-                    if found[taxon].count <= column[taxon] { found[taxon] += [Int](repeating: -1, count: column[taxon] + 1 - found[taxon].count) }
-                    found[taxon][column[taxon]] = place
-                }
-            }
-            return found
-        }
+        func columnOf(_ columns: [[Int]]) -> [[Int]] { return AlignmentSummary.places(of: columns, taxa: taxa) }
         let own = columnOf(reference.columns)
         var agree = own.map { [Int](repeating: 0, count: $0.count) }
         var columnCounts = [Int](repeating: 0, count: reference.columns.count)
@@ -97,6 +90,79 @@ struct AlignmentSummary: Equatable {
     var entries: [Entry] = []
     /// The number of alignments in the credible set (the first so many of `entries`).
     var setSize = 0
+    /// The mean alignment: the place in `entries` of the alignment with the smallest mean distance
+    /// to the samples (of those sampled equally near, the most probable). Nil without samples.
+    var meanIndex: Int?
+    /// The number of alignments, from the most probable, among which the mean alignment was looked
+    /// for: all of them, unless there are so many that the distances would take too long.
+    var meanCandidates = 0
+    /// The number of statements of homology an alignment of these sequences makes: one for each
+    /// residue and each other taxon. It is the largest distance two alignments can have.
+    var statements = 0
+
+    /// The mean distance from the mean alignment to the samples.
+    var meanDistance: Double? { return meanIndex.flatMap { entries[$0].distance } }
+
+    /// The most distances that are computed to find the mean alignment, counted in statements.
+    static var mostCompared = 200_000_000
+
+    /// The column of each residue of an alignment: for each taxon, the place in `columns` of the
+    /// column of each of its residues.
+    static func places(of columns: [[Int]], taxa: Int) -> [[Int]] {
+        var found = [[Int]](repeating: [], count: taxa)
+        for (place, column) in columns.enumerated() {
+            for taxon in 0..<min(taxa, column.count) where column[taxon] >= 0 {
+                if found[taxon].count <= column[taxon] { found[taxon] += [Int](repeating: -1, count: column[taxon] + 1 - found[taxon].count) }
+                found[taxon][column[taxon]] = place
+            }
+        }
+        return found
+    }
+
+    /// The distance between two alignments of the same sequences (Schwartz, Myers and Pachter 2005).
+    ///
+    /// An alignment says, of each residue and each other taxon, which residue of that taxon the
+    /// residue is homologous to, or that it is homologous to none. The distance is the number of
+    /// these statements on which the two alignments differ. It is 0 for alignments that say the same,
+    /// and it is a metric. The alignments are given by their columns (see `standard(_:)`).
+    static func distance(_ first: [[Int]], _ second: [[Int]], taxa: Int) -> Int {
+        let one = places(of: first, taxa: taxa), two = places(of: second, taxa: taxa)
+        return differences(first, one, second, two, taxa: taxa)
+    }
+
+    private static func differences(_ first: [[Int]], _ one: [[Int]], _ second: [[Int]], _ two: [[Int]], taxa: Int) -> Int {
+        var different = 0
+        for taxon in 0..<taxa {
+            // (sequences that are not the same have nothing to compare: every statement differs)
+            guard one[taxon].count == two[taxon].count else { different += max(one[taxon].count, two[taxon].count) * (taxa - 1); continue }
+            for residue in one[taxon].indices {
+                let mine = first[one[taxon][residue]], theirs = second[two[taxon][residue]]
+                for partner in 0..<taxa where partner != taxon && mine[partner] != theirs[partner] { different += 1 }
+            }
+        }
+        return different
+    }
+
+    /// Finds the mean alignment among the alignments that were sampled, and the mean distance of
+    /// each alignment it looks at to the samples.
+    private mutating func findMean() {
+        guard let first = entries.first, used > 0 else { return }
+        let taxa = first.sample.taxa.count
+        let placed = entries.map { AlignmentSummary.places(of: $0.columns, taxa: taxa) }
+        statements = placed[0].reduce(0) { $0 + $1.count } * max(taxa - 1, 0)
+        // (each distance costs about as many steps as there are statements)
+        let affordable = AlignmentSummary.mostCompared / max(statements * entries.count, 1)
+        meanCandidates = min(entries.count, max(affordable, 1))
+        for candidate in 0..<meanCandidates {
+            var sum = 0
+            for (other, entry) in entries.enumerated() where other != candidate {
+                sum += entry.count * AlignmentSummary.differences(entries[candidate].columns, placed[candidate], entry.columns, placed[other], taxa: taxa)
+            }
+            let distance = Double(sum) / Double(used)
+            entries[candidate].distance = distance
+            if meanIndex == nil || distance < (entries[meanIndex!].distance ?? .infinity) { meanIndex = candidate }
+        }
+    }
 
     /// The columns of an alignment as statements of homology, in a standard order.
     ///
@@ -201,6 +267,7 @@ struct AlignmentSummary: Equatable {
             sum += one.count
             entries.append(Entry(count: one.count, probability: Double(one.count) / Double(used), cumulative: Double(sum) / Double(used), inSet: index < setSize, sample: one.sample, columns: one.columns))
         }
+        findMean()
     }
 
     init() {}
@@ -210,11 +277,28 @@ struct AlignmentSummary: Equatable {
         return String(format: "%.3f", probability)
     }
 
-    /// The color of a certainty, from 0 (nearly white) to 1 (orange).
+    /// The colors of the scale of certainty, at 0, 0.25, 0.5, 0.75 and 1: those of the scale
+    /// "viridis", which goes from dark to light evenly and can be read by people who do not see every color.
+    private static let scale: [(red: CGFloat, green: CGFloat, blue: CGFloat)] = [
+        (0.267, 0.005, 0.329), (0.229, 0.322, 0.546), (0.128, 0.567, 0.551), (0.369, 0.789, 0.383), (0.993, 0.906, 0.144)]
+
+    private static func parts(ofCertainty value: Double) -> (red: CGFloat, green: CGFloat, blue: CGFloat) {
+        let place = CGFloat(min(max(value, 0.0), 1.0)) * CGFloat(scale.count - 1)
+        let low = min(Int(place), scale.count - 2), part = place - CGFloat(low)
+        let from = scale[low], to = scale[low + 1]
+        return (from.red + (to.red - from.red) * part, from.green + (to.green - from.green) * part, from.blue + (to.blue - from.blue) * part)
+    }
+
+    /// The color of a certainty, from 0 (dark purple) through blue and green to 1 (yellow).
     static func color(ofCertainty value: Double) -> NSColor {
-        let part = CGFloat(min(max(value, 0.0), 1.0))
-        // (from #F7F7F7 to #E69F00, the orange of the connectors)
-        return NSColor(srgbRed: 0.969 + (0.902 - 0.969) * part, green: 0.969 + (0.624 - 0.969) * part, blue: 0.969 + (0.0 - 0.969) * part, alpha: 1)
+        let parts = AlignmentSummary.parts(ofCertainty: value)
+        return NSColor(srgbRed: parts.red, green: parts.green, blue: parts.blue, alpha: 1)
+    }
+
+    /// The color of text that can be read on the color of a certainty: white on the dark colors, black on the light.
+    static func textColor(onCertainty value: Double) -> NSColor {
+        let parts = AlignmentSummary.parts(ofCertainty: value)
+        return 0.299 * parts.red + 0.587 * parts.green + 0.114 * parts.blue < 0.5 ? .white : .black
     }
 
     /// An alignment as text to read, as `SampledAlignments.Sample.text`, with each residue on the
@@ -238,7 +322,7 @@ struct AlignmentSummary: Equatable {
                 if cell != "-" {
                     if taxon < certainty.residues.count, residue < certainty.residues[taxon].count {
                         attributes[.backgroundColor] = color(ofCertainty: certainty.residues[taxon][residue])
-                        attributes[.foregroundColor] = NSColor.black
+                        attributes[.foregroundColor] = textColor(onCertainty: certainty.residues[taxon][residue])
                     }
                     residue += 1
                 }
@@ -382,13 +466,13 @@ final class AlignmentSetSummaryWindowController: NSWindowController, NSTableView
     private var shownVersion = -1, shownBurnin = -1.0, shownLevel = -1.0
 
     private static let variableColumns: [(id: String, title: String, width: CGFloat)] = [
-        ("name", "Alignment", 220), ("samples", "Samples", 80), ("different", "Different alignments", 150), ("inSet", "In the credible set", 140), ("best", "Most probable", 110)]
+        ("name", "Alignment", 220), ("samples", "Samples", 80), ("different", "Different alignments", 150), ("inSet", "In the credible set", 130), ("best", "Most probable", 100), ("mean", "Mean alignment", 110), ("distance", "Its distance", 90)]
     private static let alignmentColumns: [(id: String, title: String, width: CGFloat)] = [
-        ("rank", "Alignment", 90), ("samples", "Samples", 80), ("probability", "Probability", 100), ("cumulative", "Cumulative", 100), ("inSet", "In the credible set", 140)]
+        ("rank", "Alignment", 90), ("samples", "Samples", 80), ("probability", "Probability", 100), ("cumulative", "Cumulative", 100), ("inSet", "In the credible set", 130), ("distance", "Mean distance", 110), ("mean", "Mean alignment", 110)]
 
     init(tool: AlignmentSetSummary) {
         self.tool = tool
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 640),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 660),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = tool.descriptiveName
         window.isReleasedWhenClosed = false
@@ -490,7 +574,7 @@ final class AlignmentSetSummaryWindowController: NSWindowController, NSTableView
         let legend = NSMutableAttributedString(string: "The color of a residue shows how certain its place is, from 0 to 1:  ", attributes: [.foregroundColor: NSColor.secondaryLabelColor])
         for step in 0...4 {
             let value = Double(step) / 4
-            legend.append(NSAttributedString(string: " \(step == 0 ? "0" : step == 4 ? "1" : String(value)) ", attributes: [.backgroundColor: AlignmentSummary.color(ofCertainty: value), .foregroundColor: NSColor.black]))
+            legend.append(NSAttributedString(string: " \(step == 0 ? "0" : step == 4 ? "1" : String(value)) ", attributes: [.backgroundColor: AlignmentSummary.color(ofCertainty: value), .foregroundColor: AlignmentSummary.textColor(onCertainty: value)]))
         }
         legendLabel.attributedStringValue = legend
         legendLabel.lineBreakMode = .byTruncatingTail
@@ -571,7 +655,7 @@ final class AlignmentSetSummaryWindowController: NSWindowController, NSTableView
         variablesTable.reloadData()
         if !made.isEmpty { variablesTable.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false) }
         let level = AlignmentSummary.percent(tool.level)
-        noteLabel.stringValue = "The credible set of an alignment variable has the most probable alignments that together have a probability of \(level)% or more. Alignments that differ only in the order in which their columns are written are counted as one."
+        noteLabel.stringValue = "The credible set of an alignment variable has the most probable alignments that together have a probability of \(level)% or more. Alignments that differ only in the order in which their columns are written are counted as one. The mean alignment is the sampled alignment with the smallest mean distance to the samples."
         if tool.source == nil {
             statusLabel.stringValue = "No Alignment Set Tool is connected to the tool."
         } else if made.isEmpty {
@@ -623,7 +707,7 @@ final class AlignmentSetSummaryWindowController: NSWindowController, NSTableView
         let row = alignmentsTable.selectedRow
         let entry = variable.entries[row]
         alignmentLabel.stringValue = "\(variable.listedName), alignment \(row + 1) of \(variable.entries.count): \(entry.count) of \(variable.used) samples (probability \(AlignmentSummary.text(entry.probability)))"
-            + (entry.inSet ? ", in the credible set" : ", not in the credible set")
+            + (entry.inSet ? ", in the credible set" : ", not in the credible set") + (variable.meanIndex == row ? ", the mean alignment" : "")
         certainty = variable.certainty(of: row)
         if let mean = certainty.mean { alignmentLabel.stringValue += ". Mean certainty of its residues: \(AlignmentSummary.text(mean))" }
         textView.textStorage?.setAttributedString(AlignmentSummary.coloredText(of: entry.sample, certainty: certainty))
@@ -652,6 +736,8 @@ final class AlignmentSetSummaryWindowController: NSWindowController, NSTableView
             case "different": return String(summary.entries.count)
             case "inSet": return String(summary.setSize)
             case "best": return summary.entries.first.map { AlignmentSummary.text($0.probability) } ?? ""
+            case "mean": return summary.meanIndex.map { String($0 + 1) } ?? ""
+            case "distance": return summary.meanDistance.map { AlignmentSummary.text($0) } ?? ""
             default: return ""
             }
         }
@@ -663,6 +749,8 @@ final class AlignmentSetSummaryWindowController: NSWindowController, NSTableView
         case "probability": return AlignmentSummary.text(entry.probability)
         case "cumulative": return AlignmentSummary.text(entry.cumulative)
         case "inSet": return entry.inSet ? "Yes" : "No"
+        case "distance": return entry.distance.map { AlignmentSummary.text($0) } ?? ""
+        case "mean": return chosen?.meanIndex == row ? "Yes" : "No"
         default: return ""
         }
     }
