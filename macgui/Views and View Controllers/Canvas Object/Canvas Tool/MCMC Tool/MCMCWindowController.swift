@@ -53,6 +53,7 @@ class MCMCWindowController: NSWindowController {
     private let monitorsTable = NSTableView()
     private var sampledVariables: [SampledVariable] = []
     private let scriptButton = NSButton(title: "Show Rev Script", target: nil, action: nil)
+    private let revealFolderButton = NSButton(title: "Show in Finder", target: nil, action: nil)
     private let folderLabel = NSTextField(labelWithString: "")
     private let progressIndicator = NSProgressIndicator()
     private let statusLabel = NSTextField(labelWithString: "")
@@ -257,7 +258,9 @@ class MCMCWindowController: NSWindowController {
         // where the files of a run are kept
         let chooseFolder = NSButton(title: "Choose\u{2026}", target: self, action: #selector(chooseFolderClicked(_:)))
         let clearFolder = NSButton(title: "Use a Temporary Folder", target: self, action: #selector(clearFolderClicked(_:)))
-        let revealFolder = NSButton(title: "Show in Finder", target: self, action: #selector(revealFolderClicked(_:)))
+        let revealFolder = revealFolderButton
+        revealFolder.target = self
+        revealFolder.action = #selector(revealFolderClicked(_:))
         folderLabel.lineBreakMode = .byTruncatingMiddle
         folderLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let folderRow = NSStackView(views: [NSTextField(labelWithString: "Files of a run are kept in:"), folderLabel, NSView(), chooseFolder, clearFolder, revealFolder])
@@ -882,15 +885,31 @@ class MCMCWindowController: NSWindowController {
         showSettings()
     }
 
+    /// The folder that Show in Finder opens: where the last run was copied to,
+    /// else the folder the run writes to, else the folder chosen for the runs.
+    private var folderToReveal: URL? {
+        return [tool.savedRunFolder, tool.outputDirectory, tool.outputFolder]
+            .compactMap { $0 }
+            .first { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
     @objc private func revealFolderClicked(_ sender: NSButton) {
-        if let folder = tool.savedRunFolder ?? tool.outputDirectory ?? tool.outputFolder {
+        if let folder = folderToReveal {
             NSWorkspace.shared.activateFileViewerSelecting([folder])
         }
+        showRevealFolderButton()
+    }
+
+    private func showRevealFolderButton() {
+        let folder = folderToReveal
+        revealFolderButton.isEnabled = folder != nil
+        revealFolderButton.toolTip = folder?.path ?? "There are no files yet. They are written when the analysis is run."
     }
 
     private func showSettings() {
         folderLabel.stringValue = tool.outputFolder?.path ?? "a temporary folder"
         folderLabel.toolTip = folderLabel.stringValue
+        showRevealFolderButton()
         generationsField.integerValue = tool.generations
         burninField.integerValue = tool.burnin
         runsField.integerValue = tool.runs
@@ -1078,6 +1097,7 @@ class MCMCWindowController: NSWindowController {
                     self.statusLabel.stringValue = "The chain is run when the analysis is run (Run Analysis in the main window)."
                 }
                 self.scriptButton.isEnabled = !tool.isRunning
+                self.showRevealFolderButton()
                 for field in [self.generationsField, self.burninField, self.runsField, self.tuningField, self.chainsField,
                               self.stopESSField, self.stopPSRFField, self.stopMinutesField] {
                     field.isEnabled = !tool.isRunning
