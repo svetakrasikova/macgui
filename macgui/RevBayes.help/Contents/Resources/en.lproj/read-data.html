@@ -5,7 +5,7 @@
 <title>Read Data Tool</title>
 <meta name="robots" content="index, anchors">
 <meta name="description" content="The Read Data Tool reads alignments and other character matrices from files.">
-<meta name="keywords" content="read data, alignment, Nexus, FASTA, PHYLIP, DNA, protein, morphology, continuous, VCF, allele counts, exclude, outgroup">
+<meta name="keywords" content="read data, alignment, Nexus, FASTA, PHYLIP, DNA, protein, morphology, continuous, VCF, allele counts, exclude, outgroup, state names, phonemes, IPA, cognates">
 <link rel="stylesheet" href="help.css">
 </head>
 <body>
@@ -27,6 +27,38 @@
 <dt>Allele counts</dt>
 <dd>A file of the allele counts in each population. This is the input for the polymorphism-aware (PoMo) models.</dd>
 </dl>
+
+<a name="state-names"></a>
+<h2>Names for the states of counts</h2>
+<p>In a table of counts the states are numbers: 0, 1, 2, and so on. Sometimes each number stands for something that has a name. An example is a set of cognate words in which each state is a phoneme, written with a symbol of the International Phonetic Alphabet. You can give the states their names, and the program then shows the names in place of the numbers.</p>
+<p>The names are in a text file with one line for each state. The line has the number of the state, a tab, and the name of the state:</p>
+<pre>0	a
+1	m
+2	t
+3	n&#690;
+4	&#660;</pre>
+<p>The following rules apply to the file:</p>
+<ul>
+<li>The states are numbered from 0.</li>
+<li>Every state must have a name, from state 0 up to the last state that has one. No state can be named twice.</li>
+<li>Two states cannot have the same name.</li>
+<li>The lines can be in any order.</li>
+<li>Anything after a second tab on a line is not read. You can keep other columns there, such as how often each state occurs.</li>
+<li>The file must be saved as UTF-8 text.</li>
+</ul>
+<p>To read the names, press the <b>i</b> button on the tool after the data have been read, and then press State Names. Choose the file of names. The names are given to every table of counts that the tool holds. If the file has an error, or if the data have a state that the file does not name, the program tells you what is wrong and the data are left as they were.</p>
+<p>The file can have more names than the data have states. The model then allows for all of the states that are named, including those that no taxon has.</p>
+<p class="note"><b>The same symbol written in two ways is two names.</b> The program compares names exactly as they are in the file. Some symbols can be written in more than one way. For example, a letter with an accent can be one character, or it can be the letter followed by a separate accent. The two look the same on the screen, but the program treats them as different names. This matters when you number the states yourself: if a symbol is written in two ways in your word lists, it gets two numbers, and the analysis has two states where there should be one. Check that each symbol is written in one way before you number the states.</p>
+<p>The names are shown in the following places:</p>
+<ul>
+<li>The data inspector of this tool, and of any tool that the data are passed to.</li>
+<li>The sampled alignments of the <a href="alignment-set.html">Alignment Set Tool</a> and the <a href="alignment-summary.html">Alignment Summary Tool</a>.</li>
+<li>The histories of the <a href="history-set.html">Stochastic Mapping Tool</a> and the <a href="mapping-summary.html">Stochastic Mapping Summary Tool</a>.</li>
+<li>The frequencies of the states in the <a href="number-set.html">Number Set Tool</a> and the <a href="number-set-summary.html">Number Set Summary Tool</a>. The frequency of the state named a is shown as pi[a], if pi is the name of the frequencies in the model.</li>
+</ul>
+<p>To see the numbers again, hold the Control key and click in the data inspector, and choose Show State Numbers. Choose Show State Names to go back to the names. The choice applies to all of the windows listed above. A window that is already open follows the choice the next time you open it.</p>
+<p>The names are saved with the document. The files that RevBayes writes during a run have the numbers of the states, not the names. The tools take the names from the data when they show the samples, so you can read the names after an analysis has run and still see them in its results. If you remove the data from the tool, the results show numbers again.</p>
+<p>When the program writes a Rev script for a model of these data, it also writes the names to a file next to the data file. The script reads the names with the <code>stateNames</code> argument of <code>readCharacterDataDelimited</code>. RevBayes requires a name for every state that the model allows for. If the model allows for more states than there are names, the script is written without the names.</p>
 
 <a name="matrix-inspector"></a>
 <h2>The data inspector</h2>
