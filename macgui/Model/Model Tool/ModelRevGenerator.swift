@@ -912,6 +912,29 @@ class ModelRevGenerator {
         return nil
     }
 
+    /// The root age a tree starts with, if its distribution takes one (rootAge) from a constant
+    /// or from a variable that is given a value to start from.
+    private func startingRootAge(of node: ModelNode) -> Double? {
+        guard let distribution = node.distribution, let index = distribution.parameters.firstIndex(where: { $0.name == "rootAge" }),
+              index < node.distributionParameters.count else { return nil }
+        let value: Any? = node.distributionParameters[index]
+        if let literal = value as? RevLiteral { return Double(literal.text.trimmingCharacters(in: .whitespaces)) }
+        guard let parent = value as? ModelNode else { return nil }
+        if let start = parent.startingValue, !start.valueString.isEmpty { return Double(start.valueString.trimmingCharacters(in: .whitespaces)) }
+        if let bundle = parent.constantValue as? TypeBundle { return Double(bundle.valueString.trimmingCharacters(in: .whitespaces)) }
+        return nil
+    }
+
+    /// How far the farthest tip of a tree is from its root, by the lengths of the branches. Nil if a branch has no length.
+    static func height(of tree: Tree) -> Double? {
+        var height: [ObjectIdentifier: Double] = [ObjectIdentifier(tree.root): 0]
+        for node in tree.tSequence.reversed() where node !== tree.root {      // ancestors before descendants
+            guard node.branchLength.isFinite, node.branchLength >= 0, let above = node.ancestor.flatMap({ height[ObjectIdentifier($0)] }) else { return nil }
+            height[ObjectIdentifier(node)] = above + node.branchLength
+        }
+        return height.values.max()
+    }
+
     /// The taxa of a variable, if they are written out by name, for the variable or for a constant it takes them from.
     private func namedTaxa(of node: ModelNode) -> [String]? {
         guard let distribution = node.distribution else { return nil }
@@ -1173,6 +1196,11 @@ class ModelRevGenerator {
                                 if let tree = startTree, !tree.isRooted,
                                    node.node.type == "TimeTree" || (node.distribution.map { isRooted(node, $0) } ?? false) {
                                     script.startingTreeNotes.append("The model takes \(target) as a rooted tree, and the tree it starts from has no root. Put a Root Tool before the Statistical Model Tool to root the tree.")
+                                }
+                                // A tree with a root age starts from a tree of that age, or RevBayes finds no state to start from.
+                                if let tree = startTree, let age = startingRootAge(of: node), let height = ModelRevGenerator.height(of: tree), height > 0,
+                                   abs(height - age) > 1e-6 * max(height, age) {
+                                    script.startingTreeNotes.append("The tree that \(target) starts from is \(ModelRevGenerator.number(height)) from its root to its farthest tip, and the root age of the model starts at \(ModelRevGenerator.number(age)). RevBayes cannot start from a tree whose age is not the root age: the analysis stops with \u{201C}Unable to find a starting state\u{201D}. Give the tree branch lengths that put its farthest tip \(ModelRevGenerator.number(age)) from the root, or start the root age at \(ModelRevGenerator.number(height)), or take the starting tree away from the model.")
                                 }
                                 // A tree with branch lengths cannot start from a tree that has none, or has a
                                 // branch of length zero or less: such a tree is given lengths first.

@@ -1654,6 +1654,40 @@ class ReadTreeTests: XCTestCase {
         XCTAssertTrue(root.trees.isEmpty)
     }
 
+    /// A tree with a root age cannot start from a tree of another age: RevBayes finds no state to
+    /// start from. It is said before the run.
+    func testAStartingTreeWhoseAgeIsNotTheRootAgeIsSaid() throws {
+        let (model, reader) = try modelAnalysis(withData: true, connected: false)
+        model.analysis.arrows.append(try XCTUnwrap(Connection(to: model, from: reader, type: .treedata)))
+        func notes(tree: String, rootAge: String) throws -> [String] {
+            reader.take(try TreeFileReader.trees(in: tree), from: nil)
+            let imported = model.readRev("""
+            data <- readDiscreteCharacterData("data/primates.nex")
+            start <- readTrees("data/start.tre")[1]
+            root_age ~ dnExponential(2.0)
+            root_age.setValue(\(rootAge))
+            psi ~ dnUniformTimeTree(rootAge=root_age, taxa=data.taxa())
+            psi.setValue(start)
+            Q <- fnJC(4)
+            seq ~ dnPhyloCTMC(tree=psi, Q=Q, type="DNA")
+            seq.clamp(data)
+            """)
+            XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+            let script = try ModelRevGenerator(model: model, dataDirectory: directory).generate()
+            XCTAssertTrue(script.text.contains("psi.setValue("), script.text)
+            return script.startingTreeNotes
+        }
+        // every branch 0.1: the farthest tip is 0.4 from the root
+        let uneven = "(Human:0.1,(Chimp:0.1,(Gorilla:0.1,(Orangutan:0.1,Gibbon:0.1):0.1):0.1):0.1);"
+        XCTAssertEqual(ModelRevGenerator.height(of: try XCTUnwrap(try TreeFileReader.trees(in: uneven).first)) ?? 0, 0.4, accuracy: 1e-9)
+        let said = try notes(tree: uneven, rootAge: "0.3")
+        XCTAssertEqual(said.count, 1, "\(said)")
+        XCTAssertTrue(said.first?.hasPrefix("The tree that psi starts from is 0.4 from its root to its farthest tip, and the root age of the model starts at 0.3.") ?? false, "\(said)")
+        // the root age that the tree has: nothing to say
+        XCTAssertEqual(try notes(tree: uneven, rootAge: "0.4"), [])
+        XCTAssertEqual(try notes(tree: "(Human:0.3,(Chimp:0.2,(Gorilla:0.1,(Orangutan:0.05,Gibbon:0.05):0.05):0.1):0.1);", rootAge: "0.3"), [])
+    }
+
     /// A model that takes its tree as rooted says so of a starting tree without a root; with a
     /// Root Tool before the Model Tool, the chain starts from the rooted tree.
     func testARootedModelIsStartedFromATreeTheRootToolRooted() throws {
