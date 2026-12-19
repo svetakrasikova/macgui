@@ -950,6 +950,20 @@ class ModelRevGenerator {
         return nil
     }
 
+    /// The choice, in the menu of the taxa of a variable, of the taxa of all the alignments together.
+    static let allAlignmentsTitle = "All Alignments"
+
+    /// The taxa of all the alignments together, each once, in the order they are met.
+    static func taxaOfAll(_ matrices: [DataMatrix]) -> [String] {
+        var seen = Set<String>()
+        return matrices.flatMap { $0.taxonNames }.filter { seen.insert($0).inserted }
+    }
+
+    /// Taxa written out one by one, as Rev makes them: v(taxon("A"), taxon("B")).
+    static func taxaText(_ names: [String]) -> String {
+        return "v(" + names.map { "taxon(\(quoted($0)))" }.joined(separator: ", ") + ")"
+    }
+
     /// The names of taxa that a text makes one by one: v(taxon("A"), taxon("B")). Empty if the text is not only that.
     static func taxaNamed(in text: String) -> [String] {
         let trimmed = text.trimmingCharacters(in: .whitespaces)

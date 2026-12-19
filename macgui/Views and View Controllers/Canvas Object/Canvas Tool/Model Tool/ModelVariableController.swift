@@ -180,7 +180,9 @@ class ModelVariableController: ModelPaletteItemController {
                     switch parameter.type {
                     case "Taxon":
                         if parameter.dimension == 1 {
-                            selectionItemNames = Array(model.taxaDict.keys)
+                            selectionItemNames = model.taxaDict.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+                            // (alignments of different taxa: the taxa of all of them together)
+                            if model.dataMatrices.count > 1 { selectionItemNames.insert(ModelRevGenerator.allAlignmentsTitle, at: 0) }
                         }
                     case "DataType":
                         selectionItemNames = dataTypes
@@ -205,6 +207,11 @@ class ModelVariableController: ModelPaletteItemController {
                                 itemToSelect = popup.item(withTitle: matrixTaxaPair.matrixName)
                             } else if let dataType = modelNode.distributionParameters[index] as? String, dataTypes.contains(dataType) {
                                 itemToSelect = popup.item(withTitle: dataType)
+                            } else if let literal = modelNode.distributionParameters[index] as? RevLiteral, parameter.type == "Taxon",
+                                      case let named = ModelRevGenerator.taxaNamed(in: literal.text), !named.isEmpty,
+                                      Set(named) == Set(ModelRevGenerator.taxaOfAll(model.dataMatrices)) {
+                                // (taxa written out one by one that are those of all the alignments)
+                                itemToSelect = popup.item(withTitle: ModelRevGenerator.allAlignmentsTitle) ?? popup.item(withTitle: "<no selection>")
                             } else {
                                 itemToSelect = popup.item(withTitle: "<no selection>")
                             }
@@ -300,7 +307,12 @@ class ModelVariableController: ModelPaletteItemController {
         case let node as ModelNode: return node.parameterName ?? "Unknown"
         case let pair as MatrixTaxaPair: return pair.matrixName
         case let text as String: return text
-        case let literal as RevLiteral: return literal.text
+        case let literal as RevLiteral:
+            // (Rev text has no entry in a menu, but for taxa written out that are those of all the alignments)
+            let named = ModelRevGenerator.taxaNamed(in: literal.text)
+            if !named.isEmpty, let model = (delegate as? ModelCanvasViewController)?.model, model.dataMatrices.count > 1,
+               Set(named) == Set(ModelRevGenerator.taxaOfAll(model.dataMatrices)) { return ModelRevGenerator.allAlignmentsTitle }
+            return "<no selection>"
         default: return "<no selection>"
         }
     }
@@ -346,10 +358,18 @@ class ModelVariableController: ModelPaletteItemController {
                             modelNode.distributionParameters[index] = previousParameters[index]
                             break
                         }
+                        // Rev text that the model was read with has no entry in the menu: it is kept unless something is chosen.
+                        if parameterPopup.selectedItem?.title == "<no selection>", index < previousParameters.count, previousParameters[index] is RevLiteral {
+                            modelNode.distributionParameters[index] = previousParameters[index]
+                            break
+                        }
                         if let parameterNode = delegate.model?.nodes.first(where: {$0.parameterName == parameterPopup.selectedItem?.title}) {
                             modelNode.distributionParameters[index] = parameterNode
                         } else {
-                            if let matrixName = parameterPopup.selectedItem?.title, let taxa = delegate.model?.taxaDict[matrixName] {
+                            if parameterPopup.selectedItem?.title == ModelRevGenerator.allAlignmentsTitle, index < parameters.count,
+                               ModelRevGenerator.isTaxa(parameters[index]), let model = delegate.model, model.taxaDict[ModelRevGenerator.allAlignmentsTitle] == nil {
+                                modelNode.distributionParameters[index] = RevLiteral(text: ModelRevGenerator.taxaText(ModelRevGenerator.taxaOfAll(model.dataMatrices)))
+                            } else if let matrixName = parameterPopup.selectedItem?.title, let taxa = delegate.model?.taxaDict[matrixName] {
                                 let matrixTaxaPair = MatrixTaxaPair(matrixName: matrixName, taxaList: taxa)
                                 modelNode.distributionParameters[index] = matrixTaxaPair
                             } else if let dataType = parameterPopup.selectedItem?.title, dataTypes.contains(dataType) {

@@ -1654,6 +1654,20 @@ class ReadTreeTests: XCTestCase {
         XCTAssertTrue(root.trees.isEmpty)
     }
 
+    /// The taxa of all the alignments together, written out one by one for a tree.
+    func testTheTaxaOfAllTheAlignmentsAreWrittenOut() throws {
+        func matrix(_ names: [String]) -> DataMatrix {
+            let made = DataMatrix()
+            made.taxonNames = names
+            return made
+        }
+        let names = ModelRevGenerator.taxaOfAll([matrix(["Nganasan", "Mator"]), matrix(["Mator", "Kamas"]), matrix(["Nganasan"])])
+        XCTAssertEqual(names, ["Nganasan", "Mator", "Kamas"])
+        let text = ModelRevGenerator.taxaText(names)
+        XCTAssertEqual(text, "v(taxon(\"Nganasan\"), taxon(\"Mator\"), taxon(\"Kamas\"))")
+        XCTAssertEqual(ModelRevGenerator.taxaNamed(in: text), names, "read back as taxa named one by one")
+    }
+
     /// A tree with a root age cannot start from a tree of another age: RevBayes finds no state to
     /// start from. It is said before the run.
     func testAStartingTreeWhoseAgeIsNotTheRootAgeIsSaid() throws {
