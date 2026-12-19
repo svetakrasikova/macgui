@@ -177,7 +177,7 @@ class NumberSetWindowController: NSWindowController, NSTableViewDataSource, NSTa
         }
         for (index, trace) in traces.enumerated() {
             let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("p\(index)"))
-            column.title = trace.name
+            column.title = tool.shownName(trace.name)
             column.width = 90
             column.headerCell.alignment = .right
             table.addTableColumn(column)

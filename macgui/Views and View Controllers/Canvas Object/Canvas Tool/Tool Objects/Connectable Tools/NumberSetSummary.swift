@@ -248,7 +248,9 @@ class NumberSetSummary: Connectable {
 
     /// The columns the summary has with the present settings and samples.
     var columns: [Column] {
-        var columns = [Column(id: "name", title: "Parameter", value: { $0.name })]
+        // (an element of the frequencies of states that have names is shown by the name of its state)
+        let numbers = source
+        var columns = [Column(id: "name", title: "Parameter", value: { numbers?.shownName($0.name) ?? $0.name })]
         if runsSeparately && hasSeveralRuns {
             columns.append(Column(id: "run", title: "Run", value: { $0.run.map { String($0) } ?? "all" }))
         }
@@ -355,7 +357,7 @@ class NumberSetSummarySettingsController: FormSheetController {
         list.edgeInsets = NSEdgeInsets(top: 6, left: 8, bottom: 6, right: 8)
         list.translatesAutoresizingMaskIntoConstraints = false
         for trace in tool.availableTraces {
-            let checkbox = NSButton(checkboxWithTitle: trace.name, target: nil, action: nil)
+            let checkbox = NSButton(checkboxWithTitle: tool.source?.shownName(trace.name) ?? trace.name, target: nil, action: nil)
             checkbox.state = tool.excludedParameters.contains(trace.name) ? .off : .on
             parameterCheckboxes.append(checkbox)
             list.addArrangedSubview(checkbox)

@@ -617,13 +617,16 @@ final class JointPlotWindowController: SamplePlotWindowController {
 
     override func makeJob() -> (() -> (() -> Void))? {
         // (the runs the Number Set passes on: all of them, or the one it is set to)
-        guard let source = tool.source, let x = source.passedTraces.first(where: { $0.name == xParameter }),
-              let y = source.passedTraces.first(where: { $0.name == yParameter }) else {
+        guard let source = tool.source, let sampledX = source.passedTraces.first(where: { $0.name == xParameter }),
+              let sampledY = source.passedTraces.first(where: { $0.name == yParameter }) else {
             picture.joint = JointDistribution()
             captionLabel.stringValue = picture.joint.caption
             return nil
         }
         let burnin = source.burninFraction
+        // (drawn with the names the parameters are shown by)
+        let x = ParameterTrace(name: source.shownName(sampledX.name), runs: sampledX.runs)
+        let y = ParameterTrace(name: source.shownName(sampledY.name), runs: sampledY.runs)
         return {
             let made = JointDistribution.make(x: x, y: y, burninFraction: burnin)
             return { [weak self] in
@@ -680,7 +683,7 @@ final class ComparisonWindowController: SamplePlotWindowController {
     override func makeJob() -> (() -> (() -> Void))? {
         guard let source = tool.source else { return nil }
         let passed = source.passedTraces
-        let traces = parameters.compactMap { name in passed.first { $0.name == name } }
+        let traces = parameters.compactMap { name in passed.first { $0.name == name } }.map { ParameterTrace(name: source.shownName($0.name), runs: $0.runs) }
         let burnin = source.burninFraction, kind = tool.intervalKind, level = tool.intervalLevel
         return {
             let made = ParameterComparison.make(of: traces, burninFraction: burnin, intervalKind: kind, intervalLevel: level)

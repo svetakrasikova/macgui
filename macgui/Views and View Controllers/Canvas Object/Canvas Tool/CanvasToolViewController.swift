@@ -957,6 +957,8 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
         (self.tool as? HistorySet)?.refreshStateNames()
         (self.tool as? AlignmentSetSummary)?.source?.refreshStateNames()
         (self.tool as? HistorySetSummary)?.source?.refreshStateNames()
+        if (self.tool as? NumberSet)?.refreshStateLabels() == true { _numberSetWindowController?.close(); _numberSetWindowController = nil }
+        (self.tool as? NumberSetSummary)?.source?.refreshStateLabels()
         if self.tool is NumberSet {
             numberSetWindowController?.showWindow(self)
             return

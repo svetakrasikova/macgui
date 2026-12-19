@@ -693,18 +693,27 @@ class DataMatrix : NSObject,Codable, NSCoding {
     /// (the data a model was given, for the samples of its run): those of the first matrix met
     /// that has names. Empty if there are none.
     static func stateNames(upstreamOf tool: ToolObject) -> [String] {
-        var seen: Set<ObjectIdentifier> = [ObjectIdentifier(tool)]
-        var next: [ToolObject] = [tool]
-        while !next.isEmpty {
-            let current = next.removeFirst()
+        for current in tools(upstreamOf: tool) {
             if let data = current as? DataTool, let names = (data.alignedDataMatrices + data.unalignedDataMatrices).first(where: { !$0.stateNames.isEmpty })?.stateNames {
                 return names
             }
-            for arrow in tool.analysis.arrows where arrow.to === current {
-                if seen.insert(ObjectIdentifier(arrow.from)).inserted { next.append(arrow.from) }
-            }
         }
         return []
+    }
+
+    /// A tool and the tools whose arrows lead to it, the nearest first.
+    static func tools(upstreamOf tool: ToolObject) -> [ToolObject] {
+        var seen: Set<ObjectIdentifier> = [ObjectIdentifier(tool)]
+        var found: [ToolObject] = [tool]
+        var place = 0
+        while place < found.count {
+            let current = found[place]
+            place += 1
+            for arrow in tool.analysis.arrows where arrow.to === current {
+                if seen.insert(ObjectIdentifier(arrow.from)).inserted { found.append(arrow.from) }
+            }
+        }
+        return found
     }
 
     /// Read a file of state names as RevBayes reads it (readCharacterDataDelimited, stateNames):

@@ -114,6 +114,91 @@ class NumberSet: Connectable {
         }
     }
 
+    // MARK: - Parameters with an element for each state
+
+    /// The functions that make a rate matrix from the frequencies of the states, and the place
+    /// of the frequencies among their arguments (from 0) when they are given without a label.
+    static let frequencyArguments: [String: Int] = ["fnF81": 0, "fnHKY": 1, "fnGTR": 1, "fnTrN": 2, "fnF84": 1, "fnT92": 1, "fnTIM": 1, "fnTVM": 1]
+    static let frequencyLabels: Set<String> = ["baseFrequencies", "stationaryFrequencies"]
+
+    /// The variables a script gives to a rate matrix as the frequencies of its states
+    /// ("pi" of `Q := fnF81(pi)`): their elements are in the order of the states.
+    static func frequencyVariables(inRevScript script: String) -> Set<String> {
+        var found: Set<String> = []
+        for line in script.components(separatedBy: "\n") {
+            guard let open = line.firstIndex(of: "("), let close = line.lastIndex(of: ")"), open < close else { continue }
+            let before = line[..<open]
+            guard let function = before.split(whereSeparator: { !($0.isLetter || $0.isNumber || $0 == "_") }).last.map(String.init),
+                  let place = frequencyArguments[function], before.contains("=") || before.contains("<-") else { continue }
+            // the arguments of the function, taken apart at the commas that are not inside brackets
+            var arguments: [String] = [], current = "", depth = 0
+            for character in line[line.index(after: open)..<close] {
+                if character == "(" || character == "[" { depth += 1 }
+                if character == ")" || character == "]" { depth -= 1 }
+                if character == ",", depth == 0 { arguments.append(current); current = "" } else { current.append(character) }
+            }
+            arguments.append(current)
+            var chosen: String?
+            for (index, argument) in arguments.enumerated() {
+                let parts = argument.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+                if parts.count == 2, frequencyLabels.contains(parts[0]) { chosen = parts[1]; break }
+                if parts.count == 1, index == place { chosen = parts[0] }
+            }
+            // (a variable by its name: frequencies that are written out have no samples)
+            if let name = chosen, !name.isEmpty, name.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "." }), !(name.first?.isNumber ?? true) {
+                found.insert(name)
+            }
+        }
+        return found
+    }
+
+    /// The names by which the elements of such variables are shown: "pi[14]" is "pi[ʔ]" if
+    /// state 13 has that name. Only for a variable the model gives to a rate matrix as its
+    /// frequencies, of data whose states have names, and with an element for every name.
+    static func stateLabels(of traceNames: [String], frequencyVariables: Set<String>, stateNames: [String]) -> [String: String] {
+        guard !stateNames.isEmpty, !frequencyVariables.isEmpty else { return [:] }
+        var elements: [String: [(name: String, index: Int)]] = [:]
+        for name in traceNames {
+            guard name.hasSuffix("]"), let open = name.firstIndex(of: "["), let index = Int(name[name.index(after: open)..<name.index(before: name.endIndex)]) else { continue }
+            elements[String(name[..<open]), default: []].append((name, index))
+        }
+        var labels: [String: String] = [:]
+        for variable in frequencyVariables {
+            guard let found = elements[variable], Set(found.map { $0.index }) == Set(1...stateNames.count) else { continue }
+            for element in found { labels[element.name] = "\(variable)[\(stateNames[element.index - 1])]" }
+        }
+        return labels
+    }
+
+    /// The names by which parameters are shown, where they differ from the names in the log
+    /// (see `stateLabels(of:frequencyVariables:stateNames:)`). They are not saved.
+    private(set) var stateLabels: [String: String] = [:]
+
+    /// The name a parameter is shown by.
+    func shownName(_ name: String) -> String {
+        return stateLabels[name] ?? name
+    }
+
+    /// Find again the names by which the parameters are shown, from the data and the model
+    /// upstream as they are now. True if they changed.
+    @discardableResult
+    func refreshStateLabels() -> Bool {
+        var labels: [String: String] = [:]
+        let names = MatrixViewController.showsStateNumbers ? [] : DataMatrix.stateNames(upstreamOf: self)
+        if !names.isEmpty {
+            var variables: Set<String> = []
+            for model in DataMatrix.tools(upstreamOf: self).compactMap({ $0 as? Model }) {
+                if let script = try? ModelRevGenerator(model: model, dataDirectory: FileManager.default.temporaryDirectory, includeMoves: false).generate().text {
+                    variables.formUnion(NumberSet.frequencyVariables(inRevScript: script))
+                }
+            }
+            labels = NumberSet.stateLabels(of: traces.map { $0.name }, frequencyVariables: variables, stateNames: names)
+        }
+        guard labels != stateLabels else { return false }
+        stateLabels = labels
+        return true
+    }
+
     /// The sampled parameters, in the order of the columns of the log.
     dynamic var traces: [ParameterTrace] = [] {
         didSet {

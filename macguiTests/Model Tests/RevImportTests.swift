@@ -955,6 +955,39 @@ class RevImportTests: XCTestCase {
         XCTAssertEqual(coded.runs, sampled.runs)
     }
 
+    /// The elements of the frequencies of a rate matrix are in the order of the states: they are
+    /// shown by the names of the states, if the model says the variable is the frequencies.
+    func testTheFrequenciesOfNamedStatesAreShownByTheNames() throws {
+        let script = """
+        pi ~ dnDirichlet( rep(1.0, 3) )
+        Q := fnF81(pi)
+        er ~ dnDirichlet(v(1,1,1))
+        R := fnGTR(er, freqs)
+        S <- fnHKY(kappa=2.0, baseFrequencies=bf)
+        T := fnF81(simplex(1, 1, 1))
+        site_rates := fnDiscretizeGamma(alpha, alpha, 4)
+        """
+        XCTAssertEqual(NumberSet.frequencyVariables(inRevScript: script), ["pi", "freqs", "bf"])
+
+        let names = ["a", "m", "\u{294}"]
+        let traces = ["Posterior", "pi[1]", "pi[2]", "pi[3]", "er[1]", "er[2]", "er[3]", "alpha"]
+        XCTAssertEqual(NumberSet.stateLabels(of: traces, frequencyVariables: ["pi"], stateNames: names),
+                       ["pi[1]": "pi[a]", "pi[2]": "pi[m]", "pi[3]": "pi[\u{294}]"])
+        // a vector of the same length that is not the frequencies keeps its numbers
+        XCTAssertNil(NumberSet.stateLabels(of: traces, frequencyVariables: ["pi"], stateNames: names)["er[1]"])
+        // not with an element too few or too many, and not without names
+        XCTAssertEqual(NumberSet.stateLabels(of: ["pi[1]", "pi[2]"], frequencyVariables: ["pi"], stateNames: names), [:])
+        XCTAssertEqual(NumberSet.stateLabels(of: traces + ["pi[4]"], frequencyVariables: ["pi"], stateNames: names), [:])
+        XCTAssertEqual(NumberSet.stateLabels(of: traces, frequencyVariables: ["pi"], stateNames: []), [:])
+        XCTAssertEqual(NumberSet.stateLabels(of: traces, frequencyVariables: [], stateNames: names), [:])
+
+        // a tool with nothing upstream shows the names of the log
+        let numbers = NumberSet(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)
+        numbers.traces = traces.map { ParameterTrace(name: $0, runs: [[0.1, 0.2]]) }
+        XCTAssertFalse(numbers.refreshStateLabels())
+        XCTAssertEqual(numbers.shownName("pi[3]"), "pi[3]")
+    }
+
     func testCountsAreReadFromATableAndWrittenBackAsOne() throws {
         // chromosome numbers: a taxon and its count on each line, after a heading
         let table = directory.appendingPathComponent("counts.tsv")
