@@ -70,6 +70,7 @@ class DataMatrix : NSObject,Codable, NSCoding {
         case outgroupTaxa
         case alleleCountsText
         case virtualPopulationSize
+        case stateNames
     }
     
     // MARK: - Outgroup
@@ -163,6 +164,7 @@ class DataMatrix : NSObject,Codable, NSCoding {
             self.outgroupTaxa        = (try? values.decodeIfPresent([String].self, forKey: .outgroupTaxa)) ?? []
             self.alleleCountsText    = (try? values.decodeIfPresent(String.self, forKey: .alleleCountsText)) ?? nil
             self.virtualPopulationSize = (try? values.decodeIfPresent(Int.self, forKey: .virtualPopulationSize)) ?? DataMatrix.defaultVirtualPopulationSize
+            self.stateNames          = (try? values.decodeIfPresent([String].self, forKey: .stateNames)) ?? []
             
             switch self.dataType {
             case .DNA:
@@ -199,6 +201,7 @@ class DataMatrix : NSObject,Codable, NSCoding {
             try container.encode(dataType,            forKey: .dataType)
             try container.encode(stateLabels,         forKey: .stateLabels)
             try container.encode(outgroupTaxa,        forKey: .outgroupTaxa)
+            if !stateNames.isEmpty { try container.encode(stateNames, forKey: .stateNames) }
             try container.encodeIfPresent(alleleCountsText, forKey: .alleleCountsText)
             if alleleCountsText != nil { try container.encode(virtualPopulationSize, forKey: .virtualPopulationSize) }
         }
@@ -221,6 +224,7 @@ class DataMatrix : NSObject,Codable, NSCoding {
         coder.encode(dataType.rawValue, forKey: CodingKeys.dataType.rawValue)
         coder.encode(stateLabels, forKey: CodingKeys.stateLabels.rawValue)
         coder.encode(outgroupTaxa, forKey: CodingKeys.outgroupTaxa.rawValue)
+        if !stateNames.isEmpty { coder.encode(stateNames, forKey: CodingKeys.stateNames.rawValue) }
         
     }
     required init?(coder: NSCoder) {
@@ -235,6 +239,7 @@ class DataMatrix : NSObject,Codable, NSCoding {
         dataType = DataType(rawValue: coder.decodeObject(forKey: CodingKeys.dataType.rawValue) as! String)!
         stateLabels = coder.decodeObject(forKey: CodingKeys.stateLabels.rawValue) as! String
         outgroupTaxa = coder.decodeObject(forKey: CodingKeys.outgroupTaxa.rawValue) as? [String] ?? []
+        stateNames = coder.decodeObject(forKey: CodingKeys.stateNames.rawValue) as? [String] ?? []
         
     }
     
@@ -655,6 +660,80 @@ class DataMatrix : NSObject,Codable, NSCoding {
             return max(Int(stateLabels) ?? 0, Int(greatest) + 1)
         }
         set { stateLabels = String(newValue) }
+    }
+
+    // MARK: - The names of the states
+
+    /// What is wrong with a file of state names, or with the names for a matrix.
+    struct StateNamesError: LocalizedError, Equatable {
+        let message: String
+        var errorDescription: String? { return message }
+    }
+
+    /// The names of the states of a matrix of counts, by state (state 0 first): the phonemes of
+    /// cognate data, for example. Empty if the states have no names. The states stay numbers in
+    /// the data and in the files RevBayes reads and writes; the names are for showing them.
+    var stateNames: [String] = []
+
+    /// The name of a state, or its number if the states have no names.
+    func stateName(_ state: Int) -> String {
+        return state >= 0 && state < stateNames.count ? stateNames[state] : String(state)
+    }
+
+    /// Read a file of state names as RevBayes reads it (readCharacterDataDelimited, stateNames):
+    /// on each line the number of a state, a tab, and its name. Columns after the second are
+    /// passed over, and the lines can be in any order. The names are kept as they are written:
+    /// a symbol written in two ways is two names.
+    class func readStateNames(at url: URL) throws -> [String] {
+        guard var text = try? String(contentsOf: url, encoding: .utf8) else {
+            throw StateNamesError(message: "The file “\(url.lastPathComponent)” could not be read as text (UTF-8).")
+        }
+        if text.hasPrefix("\u{FEFF}") { text.removeFirst() }
+        var named: [Int: String] = [:]
+        let lines = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n").components(separatedBy: "\n")
+        for (number, line) in lines.enumerated() where !line.isEmpty {
+            let columns = line.components(separatedBy: "\t")
+            guard columns.count >= 2, !columns[0].isEmpty, columns[0].count <= 9, columns[0].allSatisfy({ $0.isASCII && $0.isNumber }),
+                  let state = Int(columns[0]), !columns[1].isEmpty else {
+                throw StateNamesError(message: "Line \(number + 1) of “\(url.lastPathComponent)” is not the number of a state, a tab, and a name.")
+            }
+            guard named[state] == nil else {
+                throw StateNamesError(message: "State \(state) is named more than once in “\(url.lastPathComponent)”.")
+            }
+            named[state] = columns[1]
+        }
+        guard !named.isEmpty else { throw StateNamesError(message: "The file “\(url.lastPathComponent)” has no state names.") }
+        var names: [String] = []
+        for state in 0..<named.count {
+            guard let name = named[state] else {
+                throw StateNamesError(message: "State \(state) has no name in “\(url.lastPathComponent)”.")
+            }
+            names.append(name)
+        }
+        // (compared as they are written, as RevBayes compares them)
+        var seen = Set<[UInt8]>()
+        for name in names where !seen.insert(Array(name.utf8)).inserted {
+            throw StateNamesError(message: "The state name “\(name)” is given more than once in “\(url.lastPathComponent)”.")
+        }
+        return names
+    }
+
+    /// Give the states of a matrix of counts their names. There has to be a name for every state
+    /// that is met in the data; the model then allows for as many states as there are names.
+    func setStateNames(_ names: [String]) throws {
+        guard dataType == .NaturalNumbers, !isAlleleCounts else {
+            throw StateNamesError(message: "“\(matrixName)” is not a matrix of states that are numbers.")
+        }
+        if names.isEmpty { stateNames = []; return }
+        var greatest = 0.0
+        for (_, data) in taxonData {
+            for value in (data as? TaxonDataContinuous)?.variables ?? [] where !value.isNaN && !TaxonDataContinuous.isGap(value) { greatest = max(greatest, value) }
+        }
+        guard Int(greatest) < names.count else {
+            throw StateNamesError(message: "“\(matrixName)” has state \(Int(greatest)), but there are only \(names.count) names (for states 0 to \(names.count - 1)).")
+        }
+        stateNames = names
+        stateLabels = String(names.count)
     }
 
     /// A matrix of counts from a table: a taxon on each line, then its counts, with tabs, spaces or

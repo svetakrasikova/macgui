@@ -96,6 +96,7 @@ class DataFilter: DataTool {
         // (the states are those of the whole table, also when a state is no longer met in what is left)
         made.stateLabels = matrix.stateLabels
         if matrix.dataType == .NaturalNumbers { made.numberOfCountStates = matrix.numberOfCountStates }
+        made.stateNames = matrix.stateNames
         outcome.matrix = made
         return outcome
     }

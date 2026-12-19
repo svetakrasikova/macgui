@@ -49,11 +49,67 @@ class ReadData: DataTool {
         alert.addButton(withTitle: "Read Files…")
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Remove Data")
+        // (states that are numbers can be given names: the phonemes of cognate data, for example)
+        if !matricesWithNumberedStates.isEmpty {
+            alert.informativeText += "\n\n" + stateNamesNote
+            alert.addButton(withTitle: "State Names…")
+        }
         switch alert.runModal() {
         case .alertFirstButtonReturn: openFileBrowser(replacingWithoutAsking: true)
         case .alertThirdButtonReturn: removeData()
+        case NSApplication.ModalResponse(rawValue: NSApplication.ModalResponse.alertThirdButtonReturn.rawValue + 1): chooseStateNames()
         default: break
         }
+    }
+
+    // MARK: - The names of the states
+
+    /// The matrices whose states are numbers, which can be given names.
+    var matricesWithNumberedStates: [DataMatrix] {
+        return (unalignedDataMatrices + alignedDataMatrices).filter { $0.dataType == .NaturalNumbers && !$0.isAlleleCounts }
+    }
+
+    /// What the tool says of the names of its states.
+    var stateNamesNote: String {
+        let named = matricesWithNumberedStates.filter { !$0.stateNames.isEmpty }
+        if let first = named.first {
+            let shown = first.stateNames.prefix(8).joined(separator: " ")
+            return "The states have names (\(first.stateNames.count) names: \(shown)\(first.stateNames.count > 8 ? " …" : "")). Choose State Names to read other names from a file."
+        }
+        return "The states of the data are numbers. If they stand for symbols (the phonemes of cognate data, for example), choose State Names to read the names from a file: on each line the number of a state, a tab, and its name."
+    }
+
+    /// Ask for a file of state names and give the names to the matrices of the tool.
+    func chooseStateNames() {
+        let panel = NSOpenPanel()
+        panel.message = "Choose the file of state names: on each line the number of a state, a tab, and its name."
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.begin { [unowned self] result in
+            guard result == .OK, let url = panel.url else { return }
+            do {
+                try self.readStateNames(from: url)
+            } catch {
+                NSAlert.runInfoAlert(message: "Problem Reading State Names", infoText: error.localizedDescription)
+            }
+        }
+    }
+
+    /// Read a file of state names and give the names to every matrix of the tool whose states are
+    /// numbers. If the names do not do for one of the matrices, none is changed.
+    func readStateNames(from url: URL) throws {
+        let names = try DataMatrix.readStateNames(at: url)
+        let matrices = matricesWithNumberedStates
+        guard !matrices.isEmpty else { throw DataMatrix.StateNamesError(message: "The tool has no data whose states are numbers.") }
+        let before = matrices.map { ($0.stateNames, $0.stateLabels) }
+        do {
+            for matrix in matrices { try matrix.setStateNames(names) }
+        } catch {
+            for (matrix, was) in zip(matrices, before) { matrix.stateNames = was.0; matrix.stateLabels = was.1 }
+            throw error
+        }
+        propagateData()
+        NotificationCenter.default.post(name: .didUpdateDocument, object: nil)
     }
 
     func openFileBrowser(replacingWithoutAsking: Bool = false) {

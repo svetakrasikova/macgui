@@ -815,6 +815,63 @@ class RevImportTests: XCTestCase {
         XCTAssertEqual(bridge.sourceFile(file.path), 0, (bridge.takeOutput() ?? "") + script.text)
     }
 
+    /// States that are numbers can have names (the phonemes of cognate data): the names are read
+    /// from a file as RevBayes reads it, kept on the matrices, and saved with them.
+    func testTheStatesOfCountsCanBeGivenNames() throws {
+        let word = directory.appendingPathComponent("antler.tsv")
+        try "Proto\t-\t0\t1\t2\t3\nNenets\t4\t0\t1\t2\t5\n".write(to: word, atomically: true, encoding: .utf8)
+        let tool = ReadData(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)
+        let matrix = try XCTUnwrap(try tool.readMatrixDataTask(word).first)
+        tool.unalignedDataMatrices = [matrix]
+        XCTAssertEqual(matrix.stateNames, [])
+        XCTAssertEqual(matrix.stateName(4), "4")
+        XCTAssertEqual(tool.matricesWithNumberedStates.count, 1)
+        XCTAssertTrue(tool.stateNamesNote.hasPrefix("The states of the data are numbers."))
+
+        // number, tab, name; a further column is passed over; any order; a byte-order mark and
+        // the line ends of Windows; names of two code points
+        func write(_ name: String, _ text: String) throws -> URL {
+            let url = directory.appendingPathComponent(name)
+            try text.write(to: url, atomically: true, encoding: .utf8)
+            return url
+        }
+        let names = try write("segments.tsv", "\u{FEFF}6\t\u{14B}\t82\r\n0\ta\t304\r\n1\tm\t139\r\n2\tt\t213\r\n3\t\u{259}\u{311}\t63\r\n4\tn\u{2B2}\t55\r\n5\t\u{B0}\t76\r\n\r\n")
+        XCTAssertEqual(try DataMatrix.readStateNames(at: names), ["a", "m", "t", "\u{259}\u{311}", "n\u{2B2}", "\u{B0}", "\u{14B}"])
+        try tool.readStateNames(from: names)
+        XCTAssertEqual(matrix.stateNames.count, 7)
+        XCTAssertEqual(matrix.stateName(3), "\u{259}\u{311}")
+        XCTAssertEqual(matrix.stateName(4), "n\u{2B2}")
+        XCTAssertEqual(matrix.numberOfCountStates, 7, "the model allows for as many states as there are names")
+        XCTAssertTrue(tool.stateNamesNote.hasPrefix("The states have names (7 names: a m t"))
+
+        // what is wrong with a file is said, and the names the tool has are kept
+        func message(_ text: String, file: StaticString = #filePath, line: UInt = #line) -> String {
+            guard let url = try? write("faulty.tsv", text) else { return "" }
+            do { try tool.readStateNames(from: url); XCTFail("read", file: file, line: line); return "" } catch { return error.localizedDescription }
+        }
+        XCTAssertEqual(message("0\ta\n2\tt\n3\tx\n"), "State 1 has no name in \u{201C}faulty.tsv\u{201D}.")
+        XCTAssertEqual(message("0\ta\n1\tm\n1\tt\n"), "State 1 is named more than once in \u{201C}faulty.tsv\u{201D}.")
+        XCTAssertEqual(message("0\ta\nm\n"), "Line 2 of \u{201C}faulty.tsv\u{201D} is not the number of a state, a tab, and a name.")
+        XCTAssertEqual(message("0\ta\n1\ta\n"), "The state name \u{201C}a\u{201D} is given more than once in \u{201C}faulty.tsv\u{201D}.")
+        XCTAssertEqual(message("0\ta\n1\tm\n2\tt\n"), "\u{201C}antler\u{201D} has state 5, but there are only 3 names (for states 0 to 2).")
+        XCTAssertEqual(matrix.stateNames.count, 7)
+        // (a symbol written in two ways is two names: a with a breve as one code point, and as two)
+        XCTAssertEqual(try DataMatrix.readStateNames(at: try write("two.tsv", "0\t\u{103}\n1\ta\u{306}\n")).count, 2)
+
+        // the names are saved with the matrix, in both ways a matrix is saved
+        // (as JSON a matrix without gaps: a gap is not a number JSON can hold)
+        let whole = try XCTUnwrap(DataMatrix.countsTable(at: try write("whole.tsv", "Proto\t6\t0\t1\nNenets\t4\t0\t1\n")))
+        try whole.setStateNames(matrix.stateNames)
+        let coded = try JSONDecoder().decode(DataMatrix.self, from: try JSONEncoder().encode(whole))
+        XCTAssertEqual(coded.stateNames, matrix.stateNames)
+        let archived = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: NSKeyedArchiver.archivedData(withRootObject: matrix)) as? DataMatrix)
+        XCTAssertEqual(archived.stateNames, matrix.stateNames)
+        XCTAssertEqual(archived.numberOfCountStates, 7)
+        // (a matrix without names is saved as it was before there were names)
+        let plain = try XCTUnwrap(DataMatrix.countsTable(at: directory.appendingPathComponent("whole.tsv")))
+        XCTAssertFalse(String(data: try JSONEncoder().encode(plain), encoding: .utf8)!.contains("stateNames"))
+    }
+
     func testCountsAreReadFromATableAndWrittenBackAsOne() throws {
         // chromosome numbers: a taxon and its count on each line, after a heading
         let table = directory.appendingPathComponent("counts.tsv")
