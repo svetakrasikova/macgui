@@ -86,7 +86,25 @@ class DataTool: Connectable {
         aCoder.encode(trees, forKey: Key.trees.rawValue)
         aCoder.encode(numberData, forKey: Key.numberData.rawValue)
         aCoder.encode(drawsBranchLengths, forKey: "drawsBranchLengths")
+        if !matrixColumnWidths.isEmpty { aCoder.encode(matrixColumnWidths, forKey: "matrixColumnWidths") }
+        if matrixWindowSize.count == 2 { aCoder.encode(matrixWindowSize, forKey: "matrixWindowSize") }
     }
+
+    // MARK: - How the data inspector of the tool is shown
+
+    /// The width of the columns of the data inspector, where it was set: for matrices of numbers
+    /// ("numbers") and for matrices of letters ("letters"). Otherwise the width is fitted.
+    var matrixColumnWidths: [String: Double] = [:] {
+        didSet { if matrixColumnWidths != oldValue { NotificationCenter.default.post(name: .didUpdateDocument, object: self) } }
+    }
+
+    /// The size of the window of the data inspector (width, height), where it was changed.
+    var matrixWindowSize: [Double] = [] {
+        didSet { if matrixWindowSize != oldValue { NotificationCenter.default.post(name: .didUpdateDocument, object: self) } }
+    }
+
+    /// The size the window of the data inspector opens with, if none was set.
+    static let matrixWindowDefaultSize = NSSize(width: 1100, height: 600)
     
     required init?(coder aDecoder: NSCoder) {
         super.init(coder: aDecoder)
@@ -95,6 +113,8 @@ class DataTool: Connectable {
         trees = aDecoder.decodeObject(forKey: Key.trees.rawValue) as? [Tree] ?? []
         numberData = aDecoder.decodeObject(forKey: Key.numberData.rawValue) as? NumberData ?? NumberData()
         drawsBranchLengths = aDecoder.decodeBool(forKey: "drawsBranchLengths")
+        matrixColumnWidths = aDecoder.decodeObject(forKey: "matrixColumnWidths") as? [String: Double] ?? [:]
+        matrixWindowSize = aDecoder.decodeObject(forKey: "matrixWindowSize") as? [Double] ?? []
     }
     
     

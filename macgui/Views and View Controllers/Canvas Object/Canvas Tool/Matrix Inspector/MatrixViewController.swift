@@ -112,15 +112,98 @@ class MatrixViewController: NSViewController {
         return String(format: "%.4g", value)
     }
 
-    /// The menu of the table, for a matrix whose states have names: show the names or the numbers.
+    /// The menu of the table: the width of the columns, and, for a matrix whose states have
+    /// names, the names or the numbers.
     private func makeStateNamesMenu() -> NSMenu? {
-        guard !stateNames.isEmpty else { return nil }
         let menu = NSMenu()
-        let item = NSMenuItem(title: MatrixViewController.showsStateNumbers ? "Show State Names" : "Show State Numbers",
-                              action: #selector(toggleStateNames(_:)), keyEquivalent: "")
-        item.target = self
-        menu.addItem(item)
+        for (title, action) in [("Narrower Columns", #selector(narrowerColumns(_:))), ("Wider Columns", #selector(widerColumns(_:))),
+                                ("Fit Columns to What They Hold", #selector(fitColumns(_:)))] {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            menu.addItem(item)
+        }
+        if !stateNames.isEmpty {
+            menu.addItem(.separator())
+            let item = NSMenuItem(title: MatrixViewController.showsStateNumbers ? "Show State Names" : "Show State Numbers",
+                                  action: #selector(toggleStateNames(_:)), keyEquivalent: "")
+            item.target = self
+            menu.addItem(item)
+        }
         return menu
+    }
+
+    // MARK: - The width of the columns
+
+    static let narrowestColumn: CGFloat = 8, widestColumn: CGFloat = 400
+
+    /// The tool whose matrices are shown: it keeps the width of the columns.
+    private var dataTool: DataTool? {
+        return (view.window?.windowController as? InspectorWindowController)?.tool as? DataTool
+    }
+
+    /// Under which the width of the columns of the matrix that is shown is kept.
+    private var widthKey: String { return isContinuous == true ? "numbers" : "letters" }
+
+    /// The width that fits what the columns of the matrix that is shown hold.
+    private var fittedColumnWidth: CGFloat = Appearance.cellWidth
+
+    /// The width of a column that fits the longest of the texts of the cells.
+    static func fittedWidth(of texts: [String], font: NSFont) -> CGFloat {
+        var widest: CGFloat = 0
+        // (the longest few by their count of characters are measured: a wide letter can make a shorter text wider)
+        for text in Set(texts).sorted(by: { $0.count > $1.count }).prefix(40) {
+            widest = max(widest, NSAttributedString(string: text, attributes: [.font: font]).size().width)
+        }
+        return min(max((widest + 10).rounded(.up), Appearance.cellWidth), widestColumn)
+    }
+
+    /// Give the columns a width: what is shown is stretched, and the width is kept with the tool
+    /// (unless `kept` is false, while the width is being dragged).
+    func setColumnWidth(_ asked: CGFloat, kept: Bool = true) {
+        guard let dataMatrix = self.dataMatrix, dataMatrix.numberOfColumns > 0 else { return }
+        let width = min(max(asked.rounded(), MatrixViewController.narrowestColumn), MatrixViewController.widestColumn)
+        dataMatrix.cellSize = NSSize(width: width, height: Appearance.cellHeight)
+        matrixView.setFrameSize(NSSize(width: width * CGFloat(dataMatrix.numberOfColumns), height: matrixView.frame.height))
+        matrixView.needsLayout = true
+        dataMatrix.needsDisplay = true
+        if kept { dataTool?.matrixColumnWidths[widthKey] = Double(width) }
+    }
+
+    /// The width the columns have now.
+    var columnWidth: CGFloat {
+        return dataMatrix?.cellSize.width ?? Appearance.cellWidth
+    }
+
+    @objc func narrowerColumns(_ sender: Any?) { setColumnWidth(columnWidth - max(2, (columnWidth * 0.15).rounded())) }
+    @objc func widerColumns(_ sender: Any?) { setColumnWidth(columnWidth + max(2, (columnWidth * 0.15).rounded())) }
+    @objc func fitColumns(_ sender: Any?) {
+        setColumnWidth(fittedColumnWidth, kept: false)
+        dataTool?.matrixColumnWidths[widthKey] = nil
+    }
+
+    /// The table of the characters. A drag on its two heading rows makes the columns wider or
+    /// narrower: the column that was pressed follows the pointer.
+    final class StretchingMatrix: NSMatrix {
+        var headingHeight: CGFloat = 0
+        var stretched: ((_ width: CGFloat, _ done: Bool) -> Void)?
+
+        override func resetCursorRects() {
+            super.resetCursorRects()
+            addCursorRect(NSRect(x: 0, y: 0, width: bounds.width, height: headingHeight), cursor: .resizeLeftRight)
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            let start = convert(event.locationInWindow, from: nil)
+            guard start.y < headingHeight, cellSize.width > 0, let window = self.window else { super.mouseDown(with: event); return }
+            // how many columns from the left edge the pointer is (at least half of one)
+            let columns = max(start.x / cellSize.width, 0.5)
+            var width = cellSize.width
+            while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+                width = convert(next.locationInWindow, from: nil).x / columns
+                stretched?(width, next.type == .leftMouseUp)
+                if next.type == .leftMouseUp { break }
+            }
+        }
     }
 
     @objc func toggleStateNames(_ sender: Any?) {
@@ -265,10 +348,25 @@ class MatrixViewController: NSViewController {
             
             guard let isContinuous = self.isContinuous else { return }
             
-            let cellWidth =  ( isContinuous ? Appearance.cellWidth * 10 : Appearance.cellWidth )
+            // The columns are as wide as was set for the tool, or as wide as what they hold.
+            fittedColumnWidth = Appearance.cellWidth
+            if isContinuous {
+                var texts: Set<String> = []
+                for name in taxaNames {
+                    for value in (taxonData[name] ?? "").split(separator: " ") {
+                        texts.insert(MatrixViewController.cellText(value, stateNames: stateNames, showsNumbers: MatrixViewController.showsStateNumbers))
+                    }
+                }
+                fittedColumnWidth = MatrixViewController.fittedWidth(of: Array(texts), font: NSFont.systemFont(ofSize: NSFont.systemFontSize))
+            }
+            let kept = dataTool?.matrixColumnWidths[widthKey].map { CGFloat($0) }
+            let cellWidth = min(max(kept ?? fittedColumnWidth, MatrixViewController.narrowestColumn), MatrixViewController.widestColumn)
             
             let frameRect = NSRect(x: 0.0, y: 0.0, width: cellWidth * CGFloat(numberColumns), height: Appearance.cellHeight * CGFloat(numberRows))
-            let dataMatrix = NSMatrix(frame: frameRect, mode: .listModeMatrix, cellClass: NSTextFieldCell.self, numberOfRows: numberRows, numberOfColumns: numberColumns)
+            let dataMatrix = StretchingMatrix(frame: frameRect, mode: .listModeMatrix, cellClass: NSTextFieldCell.self, numberOfRows: numberRows, numberOfColumns: numberColumns)
+            dataMatrix.headingHeight = Appearance.cellHeight * 2
+            dataMatrix.stretched = { [weak self] width, done in self?.setColumnWidth(width, kept: done) }
+            dataMatrix.toolTip = "Drag the two heading rows to make the columns wider or narrower."
             
             dataMatrix.cellSize = NSSize(width: cellWidth, height: Appearance.cellHeight)
             setMatrixViewProperties(matrix: dataMatrix)

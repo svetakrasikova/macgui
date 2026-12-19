@@ -132,6 +132,20 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
             _matrixInspectorWindowController!.dataMatrices = (self.tool as! DataTool).dataMatrices
             _matrixInspectorWindowController!.toolType = self.tool?.descriptiveName
             _matrixInspectorWindowController!.tool = self.tool as? Connectable
+            // the window opens with the size it was given for this tool, or wide enough to read a matrix in
+            if let window = _matrixInspectorWindowController!.window, let tool = self.tool as? DataTool {
+                var size = DataTool.matrixWindowDefaultSize
+                if tool.matrixWindowSize.count == 2 { size = NSSize(width: tool.matrixWindowSize[0], height: tool.matrixWindowSize[1]) }
+                if let screen = (self.view.window?.screen ?? NSScreen.main)?.visibleFrame.size {
+                    size = NSSize(width: min(size.width, screen.width), height: min(size.height, screen.height))
+                }
+                window.setContentSize(NSSize(width: max(size.width, 480), height: max(size.height, 270)))
+                window.center()
+                NotificationCenter.default.addObserver(forName: NSWindow.didEndLiveResizeNotification, object: window, queue: .main) { [weak tool, weak window] _ in
+                    guard let tool = tool, let size = window?.contentView?.frame.size else { return }
+                    tool.matrixWindowSize = [Double(size.width), Double(size.height)]
+                }
+            }
         }
         return _matrixInspectorWindowController!
     }

@@ -988,6 +988,31 @@ class RevImportTests: XCTestCase {
         XCTAssertEqual(numbers.shownName("pi[3]"), "pi[3]")
     }
 
+    /// The width of the columns of the data inspector and the size of its window are kept with
+    /// the tool, and saved with it. Columns that were not given a width fit what they hold.
+    func testTheWidthOfTheColumnsOfTheDataInspectorIsKept() throws {
+        let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        let short = MatrixViewController.fittedWidth(of: ["a", "m", "-"], font: font)
+        let long = MatrixViewController.fittedWidth(of: ["a", "0.001234", "-"], font: font)
+        XCTAssertGreaterThanOrEqual(short, 18, "not narrower than a column of letters")
+        XCTAssertLessThan(short, 30)
+        XCTAssertGreaterThan(long, 40)
+        XCTAssertLessThan(long, 100, "far narrower than the 180 points the columns had")
+        XCTAssertEqual(MatrixViewController.fittedWidth(of: [], font: font), 18)
+
+        let tool = ReadData(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis)
+        XCTAssertEqual(tool.matrixColumnWidths, [:])
+        XCTAssertEqual(tool.matrixWindowSize, [])
+        tool.matrixColumnWidths["numbers"] = 31
+        tool.matrixWindowSize = [900, 500]
+        let data = try NSKeyedArchiver.archivedData(withRootObject: tool, requiringSecureCoding: false)
+        let unarchiver = try NSKeyedUnarchiver(forReadingFrom: data)
+        unarchiver.requiresSecureCoding = false
+        let read = try XCTUnwrap(unarchiver.decodeObject(forKey: NSKeyedArchiveRootObjectKey) as? ReadData)
+        XCTAssertEqual(read.matrixColumnWidths, ["numbers": 31])
+        XCTAssertEqual(read.matrixWindowSize, [900, 500])
+    }
+
     func testCountsAreReadFromATableAndWrittenBackAsOne() throws {
         // chromosome numbers: a taxon and its count on each line, after a heading
         let table = directory.appendingPathComponent("counts.tsv")
