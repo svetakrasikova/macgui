@@ -5,7 +5,7 @@
 <title>The Workspace</title>
 <meta name="robots" content="index, anchors">
 <meta name="description" content="The main window of RevBayes: placing tools on the workspace, connecting them with arrows, and checking and running the analysis.">
-<meta name="keywords" content="workspace, canvas, tools, arrows, inlet, outlet, run analysis, check, stop, zoom, notebook, select, select all, delete, move, home, neaten, clear results, citation, cite, copy, reference">
+<meta name="keywords" content="workspace, canvas, tools, arrows, inlet, outlet, run analysis, check, stop, zoom, notebook, select, select all, delete, move, home, neaten, clear results, lock, unlock, locked, padlock, share, citation, cite, copy, reference">
 <link rel="stylesheet" href="help.css">
 </head>
 <body>
@@ -90,6 +90,8 @@
 <dd>Runs the analysis. The tools are run one after another, in the order given by the arrows. The bar shows which tool is currently running. While a chain runs, a bar across its MCMC tool shows how far it has got. The bar is orange during the burn-in. It then starts again, in blue, for the generations that are sampled.</dd>
 <dt>Stop</dt>
 <dd>Stops the analysis. The results obtained up to that point are kept.</dd>
+<dt>Lock</dt>
+<dd>Locks the analysis, so that it cannot be run or changed. The button shows an open padlock when the analysis is not locked, and a closed padlock when it is. See "Locking an analysis", below.</dd>
 <dt>Home</dt>
 <dd>Scrolls the workspace so that the tools of the analysis are in the middle of the window. Use it when you have scrolled away from your analysis and want to get back. You can also choose Home from the View menu. The button cannot be pressed when there are no tools on the workspace.</dd>
 <dt>Key</dt>
@@ -112,6 +114,24 @@
 <h2>Clearing the results</h2>
 <p>When an analysis has been run, some of its tools contain results. For example, the MCMC Tool has the samples from its chain, and the Tree Set Tool and Number Set Tool connected to it have the sampled trees and the sampled values of the parameters. To empty these tools, choose Clear Results from the Analysis menu. The program first shows you a list of the tools that will lose their contents, and you can cancel if you change your mind.</p>
 <p>Only the results of running the analysis are removed. Data, trees, and numbers that were read from files are kept, and so are the model and all of the settings. This is useful if you want to save a document that is set up and ready to run, but without the results of an earlier run. (Remember that you cannot undo Clear Results. If you want to keep the results, use Duplicate in the File menu first and clear the results in the copy.)</p>
+
+<a name="workspace-lock"></a>
+<h2>Locking an analysis</h2>
+<p>Lock an analysis when you want to keep its results together with the settings that produced them. For example, you may want to give a document to a colleague. If your colleague presses Run, the samples in the document are replaced. If your colleague changes a prior in the model, the samples no longer agree with the model that is shown. A locked analysis cannot be run and cannot be changed, but everything in it can still be looked at.</p>
+<p>To lock an analysis, press Lock in the bar above the workspace, or choose Lock Analysis from the Analysis menu. The padlock in the bar closes, and the button reads Locked. The lock is saved with the document, so the analysis is still locked when the document is opened again. Each analysis of a document has its own lock.</p>
+<p>While an analysis is locked:</p>
+<ul>
+<li>You cannot run it. The Run button and the Run Analysis command cannot be chosen.</li>
+<li>You cannot clear its results.</li>
+<li>You cannot add a tool, delete a tool or an arrow, or connect two tools. You can still move the tools on the workspace.</li>
+<li>The information button of a tool that reads a file (the Read Data, Read Numbers, Read Tree, and Read Taxa tools) does nothing, and neither does the information button of the Data Filter, Concatenate, and Partition tools. The data cannot be read again, removed, filtered, or divided in another way.</li>
+<li>The information button of every other tool opens its window as usual, so you can see how the tool is set. The words "Locked: the settings cannot be changed" are under the title of the window. A click or a key that would change a setting is refused, and the program beeps. You can still scroll, change from one tab to another, select rows of a table, and press buttons that show or copy something (for example, Show Rev Script and Show in Finder). Leave the window with Cancel. If the window only has an OK button, press OK.</li>
+<li>The model of a Statistical Model Tool cannot be changed. You cannot add, delete, connect, cut, or paste variables and plates.</li>
+</ul>
+<p>The magnifying glass of a tool works as it does in an analysis that is not locked. You can look at the data, the trees, the samples, and the summaries, and you can change how they are displayed.</p>
+<p>When you try to change a locked analysis, the bar above the workspace shows "This analysis is locked. Unlock it to run it or to change it."</p>
+<p>To unlock an analysis, press the padlock again, or choose Unlock Analysis from the Analysis menu. The program asks you to confirm. Windows of tools that are open can be changed again as soon as the analysis is unlocked. An analysis cannot be locked or unlocked while it is running.</p>
+<p class="note">The lock protects against changes made by mistake. It is not a password, and anyone can unlock the analysis. If you receive a locked document and want to change the analysis, it is safer to choose Duplicate from the File menu and to unlock the copy. The original document then still has its results.</p>
 
 <a name="workspace-citations"></a>
 <h2>Citing what you used</h2>

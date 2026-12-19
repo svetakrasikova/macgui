@@ -35,6 +35,8 @@ class CanvasViewController: GenericCanvasViewController {
         
         didSet{
             reset()
+            // (the bar of the window shows whether this analysis is locked)
+            NotificationCenter.default.post(name: .analysisLockDidChange, object: analysis)
             // A window first shows the tools of its analysis, with the bottom left corner of
             // them at the bottom left of the window. (Where they are when the analysis is
             // shown: the view does not follow tools that are put on the workspace later.)
@@ -66,6 +68,8 @@ class CanvasViewController: GenericCanvasViewController {
     @objc func didConnectTools(notification: Notification){
         guard let userInfo = notification.userInfo as? [String: ConnectorItemArrowView]
         else {return}
+        // (a locked analysis: its tools are not joined)
+        if userInfo["target"]?.window == self.view.window, analysis?.allowsChange() == false { return }
         if userInfo["target"]?.window == self.view.window, let targetTool = userInfo["target"]?.concreteDelegate?.getTool() as? Connectable, let sourceTool = userInfo["source"]?.concreteDelegate?.getTool() as? Connectable {
             let toConnector = userInfo["target"]?.concreteDelegate?.getConnector() as! Connector
             if let connection = Connection(to: targetTool, from: sourceTool, type: toConnector.type) {
@@ -114,6 +118,8 @@ class CanvasViewController: GenericCanvasViewController {
     
     @objc override func deleteSelectedCanvasObjects(notification: NSNotification){
         guard isDeleteKeyPressedHere(notification) else { return }
+        // (a locked analysis: nothing is deleted from it)
+        if analysis?.allowsChange() == false { return }
         super.deleteSelectedCanvasObjects(notification: notification)
         reset()
 
@@ -184,7 +190,7 @@ class CanvasViewController: GenericCanvasViewController {
     }
     
     func addCanvasTool(center: NSPoint, name: String){
-        guard let analysis = analysis else { return }
+        guard let analysis = analysis, analysis.allowsChange() else { return }
         switch name {
         case ToolType.loop.rawValue:
             guard let loopDimension = self.canvasView.canvasLoopDimension else { return }

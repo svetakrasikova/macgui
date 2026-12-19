@@ -53,6 +53,8 @@ class AnalysisViewController: NSViewController {
     private(set) var checkButton: NSButton?
     private(set) var runButton: NSButton?
     private(set) var stopButton: NSButton?
+    /// The padlock: closed when the analysis is locked.
+    private(set) var lockButton: NSButton?
     private let runStatusLabel = NSTextField(labelWithString: "")
     
     static let analysisBarHeight: CGFloat = 46
@@ -155,6 +157,7 @@ class AnalysisViewController: NSViewController {
         let run = barButton("Run", symbol: "play.fill", action: #selector(MainWindowController.runAnalysis(_:)), toolTip: "Run Analysis: run the tools in order")
         let stop = barButton("Stop", symbol: "stop.fill", action: #selector(MainWindowController.stopAnalysis(_:)), toolTip: "Stop Analysis")
         stop.isEnabled = false
+        let lock = barButton("Lock", symbol: "lock.open", action: #selector(MainWindowController.toggleLock(_:)), toolTip: "")
         runStatusLabel.textColor = .labelColor
         runStatusLabel.lineBreakMode = .byTruncatingTail
         runStatusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -194,8 +197,9 @@ class AnalysisViewController: NSViewController {
         // Key: what the colors and the shapes of the inlets and outlets mean
         let key = barButton("Key", symbol: "list.bullet", action: #selector(showConnectorKey(_:)), toolTip: "Key: what the colors and shapes of the inlets and outlets mean")
         key.target = self
-        let stack = NSStackView(views: [runStatusLabel, spacer, check, run, stop, home, key, zoom, help])
+        let stack = NSStackView(views: [runStatusLabel, spacer, check, run, stop, lock, home, key, zoom, help])
         stack.setCustomSpacing(16, after: stop)
+        stack.setCustomSpacing(16, after: lock)
         stack.setCustomSpacing(12, after: zoom)
         stack.orientation = .horizontal
         stack.alignment = .centerY
@@ -235,6 +239,44 @@ class AnalysisViewController: NSViewController {
         checkButton = check
         runButton = run
         stopButton = stop
+        lockButton = lock
+        NotificationCenter.default.addObserver(self, selector: #selector(analysisLockDidChange(notification:)), name: .analysisLockDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(analysisLockRefusedChange(notification:)), name: .analysisLockRefusedChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(analysisLockDidChange(notification:)), name: .didUpdateAnalysis, object: nil)
+        showLockState()
+    }
+
+    // MARK: - The lock of the analysis
+
+    /// The padlock and the Run button show whether the analysis is locked.
+    func showLockState() {
+        // (the bar is made before the workspace is: there may be no canvas yet)
+        let analysis = (children.first as? CanvasViewController)?.analysis
+        let isLocked = analysis?.isLocked == true
+        let isRunning = AnalysisRunner.runningAnalysis != nil && AnalysisRunner.runningAnalysis === analysis
+        lockButton?.title = isLocked ? "Locked" : "Lock"
+        lockButton?.image = NSImage(systemSymbolName: isLocked ? "lock.fill" : "lock.open", accessibilityDescription: isLocked ? "Locked" : "Lock")?
+            .withSymbolConfiguration(.init(pointSize: 14, weight: .semibold))
+        lockButton?.toolTip = isLocked ? "This analysis is locked: it cannot be run, and tools cannot be added, deleted, joined or unjoined. Click to unlock it."
+                                       : "Lock Analysis: keep the analysis from being run or its workspace from being changed, so that its results stay those of what it shows"
+        lockButton?.isEnabled = !isRunning
+        runButton?.isEnabled = !isRunning && !isLocked
+        runButton?.toolTip = isLocked ? "The analysis is locked. Unlock it to run it." : "Run Analysis: run the tools in order"
+        for button in [runButton, lockButton] { (button as? BarButton)?.showEnabledState() }
+        if !isLocked, runStatusLabel.stringValue == Analysis.lockedNote { runStatusLabel.stringValue = "" }
+    }
+
+    @objc func analysisLockDidChange(notification: Notification) {
+        if let analysis = notification.object as? Analysis, analysis !== (children.first as? CanvasViewController)?.analysis { return }
+        showLockState()
+    }
+
+    /// Something was tried that a locked analysis does not allow: the bar says why nothing happened.
+    @objc func analysisLockRefusedChange(notification: Notification) {
+        guard let analysis = notification.object as? Analysis, analysis === (children.first as? CanvasViewController)?.analysis else { return }
+        NSSound.beep()
+        runStatusLabel.textColor = .labelColor
+        runStatusLabel.stringValue = Analysis.lockedNote
     }
     
     // MARK: - The outcome of a check
@@ -404,10 +446,11 @@ class AnalysisViewController: NSViewController {
     /// Run and Check are offered when nothing is running, Stop when something is.
     @objc func analysisRunDidChange(notification: Notification) {
         guard let runner = notification.object as? AnalysisRunner, runner.analysis === canvasViewController?.analysis else { return }
-        runButton?.isEnabled = !runner.isRunning
+        runButton?.isEnabled = !runner.isRunning && !runner.analysis.isLocked
         checkButton?.isEnabled = !runner.isRunning
         stopButton?.isEnabled = runner.isRunning
-        for button in [runButton, checkButton, stopButton] { (button as? BarButton)?.showEnabledState() }
+        lockButton?.isEnabled = !runner.isRunning
+        for button in [runButton, checkButton, stopButton, lockButton] { (button as? BarButton)?.showEnabledState() }
         checkResultText = nil
         runStatusLabel.textColor = .labelColor
         if runner.isRunning, let tool = runner.currentTool {

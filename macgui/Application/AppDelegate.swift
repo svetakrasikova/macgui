@@ -101,6 +101,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(NSMenuItem.separator())
         menu.addItem(withTitle: "Neaten Workspace", action: #selector(MainWindowController.neatenWorkspace(_:)), keyEquivalent: "")
         menu.addItem(withTitle: "Clear Results\u{2026}", action: #selector(MainWindowController.clearResults(_:)), keyEquivalent: "")
+        menu.addItem(withTitle: "Lock Analysis", action: #selector(MainWindowController.toggleLock(_:)), keyEquivalent: "")
         menu.addItem(NSMenuItem.separator())
         menu.addItem(withTitle: "Citations\u{2026}", action: #selector(MainWindowController.showCitations(_:)), keyEquivalent: "")
         let item = NSMenuItem(title: "Analysis", action: nil, keyEquivalent: "")

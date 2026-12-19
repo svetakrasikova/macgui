@@ -709,6 +709,11 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
 
     /// The bar across the tool: dark blue for the work of a tool, and orange while a chain is in its burn-in.
     func showProgress(_ fraction: Double?, burnin: Bool) {
+        showProgress(fraction, burnin: burnin, note: nil)
+    }
+
+    /// `note`: what the tool tip of the bar says, when it is not the percentage done.
+    func showProgress(_ fraction: Double?, burnin: Bool, note: String?) {
         guard isViewLoaded else { return }
         if progressBar == nil {
             // square, dark blue overtaking white, to be seen against any tool
@@ -725,7 +730,7 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
             progressBar?.fillColor = burnin ? .toolBurnin : .toolProgress
             progressBar?.doubleValue = fraction
             progressBar?.isHidden = false
-            progressBar?.toolTip = String(format: burnin ? "Burn-in: %.0f%% done" : "%.0f%% done", fraction * 100)
+            progressBar?.toolTip = note ?? String(format: burnin ? "Burn-in: %.0f%% done" : "%.0f%% done", fraction * 100)
         } else {
             progressBar?.isHidden = true
         }
@@ -834,6 +839,29 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
         case .Info:
             if let toolName = tool?.name {
                 let toolType = ToolType(rawValue: toolName)
+                // A locked analysis: what a tool has read is not read again or removed, and the
+                // tools that filter, join or divide the data are not opened to be set. The
+                // settings of the other tools can be looked at, and not changed: the windows
+                // and sheets that are opened here are guarded (see `LockShield`).
+                let refused: [ToolType?] = [.readdata, .readnumbers, .readtree, .readtaxa, .datafilter, .concatenate, .partition]
+                if let tool = tool, tool.analysis.isLocked, refused.contains(toolType) {
+                    _ = tool.analysis.allowsChange()
+                    return
+                }
+                let before = Set(NSApp.windows.filter { $0.isVisible }.map { ObjectIdentifier($0) })
+                defer {
+                    if let analysis = tool?.analysis {
+                        let main = view.window
+                        let guardNew = {
+                            for window in NSApp.windows where window.isVisible && window !== main && !before.contains(ObjectIdentifier(window)) {
+                                LockShield.shared.guardWindow(window, of: analysis)
+                            }
+                            if let sheet = main?.attachedSheet { LockShield.shared.guardWindow(sheet, of: analysis) }
+                        }
+                        guardNew()
+                        DispatchQueue.main.async(execute: guardNew)
+                    }
+                }
                 switch toolType {
                 case  .readdata?:
                     (tool as! ReadData).readOrRemoveData()
@@ -1084,5 +1112,160 @@ extension CanvasToolViewController: NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         if menu === view.menu { fillPaupToolMenu(menu) }
+    }
+}
+
+
+// MARK: - The settings of the tools of a locked analysis
+
+/// Keeps the settings of the tools of a locked analysis from being changed. The windows and
+/// sheets in which a tool is set are noted when they are opened; while the analysis of one is
+/// locked, a click or a key that would change something in it is not passed on. What only
+/// shows or leaves (scrolling, tabs, the rows of a table, Cancel, Help, Copy, Show) is let through.
+final class LockShield {
+
+    static let shared = LockShield()
+
+    static let subtitle = "Locked: the settings cannot be changed"
+
+    private let analyses = NSMapTable<NSWindow, Analysis>.weakToWeakObjects()
+    private var monitor: Any?
+
+    private init() {
+        NotificationCenter.default.addObserver(forName: .analysisLockDidChange, object: nil, queue: .main) { [weak self] _ in self?.showSubtitles() }
+    }
+
+    /// Note a window in which a tool of `analysis` is set.
+    func guardWindow(_ window: NSWindow, of analysis: Analysis) {
+        analyses.setObject(analysis, forKey: window)
+        if monitor == nil {
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .keyDown]) { [weak self] event in
+                guard let self = self, let window = event.window, self.isLocked(window) else { return event }
+                let refused = event.type == .keyDown
+                    ? self.refusesKey(event.charactersIgnoringModifiers ?? "", command: event.modifierFlags.contains(.command), in: window)
+                    : self.refusesClick(at: event.locationInWindow, in: window)
+                if refused { NSSound.beep() }
+                return refused ? nil : event
+            }
+        }
+        showSubtitles()
+    }
+
+    /// The analysis whose tool is set in a window, or in the window a sheet or a popover belongs to.
+    func analysis(guarding window: NSWindow) -> Analysis? {
+        var next: NSWindow? = window
+        var steps = 0
+        while let current = next, steps < 8 {
+            if let analysis = analyses.object(forKey: current) { return analysis }
+            next = current.sheetParent ?? current.parent
+            steps += 1
+        }
+        return nil
+    }
+
+    func isLocked(_ window: NSWindow) -> Bool {
+        return analysis(guarding: window)?.isLocked == true
+    }
+
+    private func showSubtitles() {
+        for window in (analyses.keyEnumerator().allObjects as? [NSWindow]) ?? [] {
+            let locked = analyses.object(forKey: window)?.isLocked == true
+            if locked, window.subtitle.isEmpty { window.subtitle = LockShield.subtitle }
+            if !locked, window.subtitle == LockShield.subtitle { window.subtitle = "" }
+        }
+    }
+
+    /// The buttons that change nothing: they leave the window, or show, copy or save what is there.
+    static func allows(_ button: NSButton) -> Bool {
+        if button is NSPopUpButton { return false }
+        if button is HelpButton || button.identifier?.rawValue == "lock-allowed" { return true }
+        if button.keyEquivalent == "\u{1b}" { return true }
+        if button.bezelStyle == .disclosure || button.bezelStyle == .pushDisclosure { return true }
+        let words = [button.title, button.toolTip ?? ""]
+        for word in ["Cancel", "Close", "Done", "Show", "Copy", "Reveal", "Export", "Save", "Print", "Help"] {
+            if words.contains(where: { $0.hasPrefix(word) }) { return true }
+        }
+        return false
+    }
+
+    /// Whether a click on `view` (the view the click falls on) would change a setting.
+    static func refusesClick(on view: NSView) -> Bool {
+        var next: NSView? = view
+        while let current = next {
+            if current is NSScroller || current is NSTableView { return false }
+            if let text = current as? NSTextView { return text.isEditable }
+            if let button = current as? NSButton { return !allows(button) }
+            if let field = current as? NSTextField {
+                // (in a table the click chooses the row; what is typed is refused)
+                return field.isEditable && field.enclosingTable == nil
+            }
+            if current is NSControl { return true }
+            next = current.superview
+        }
+        return false
+    }
+
+    func refusesClick(at point: NSPoint, in window: NSWindow) -> Bool {
+        guard let content = window.contentView, let frame = content.superview, let hit = frame.hitTest(point) else { return false }
+        // (the title bar and the toolbar are not the settings)
+        guard hit === content || hit.isDescendant(of: content) else { return false }
+        if let button = LockShield.button(at: hit), LockShield.isOnlyWayOut(button, of: window) { return false }
+        return LockShield.refusesClick(on: hit)
+    }
+
+    private static func button(at view: NSView) -> NSButton? {
+        var next: NSView? = view
+        while let current = next {
+            if let button = current as? NSButton { return button }
+            next = current.superview
+        }
+        return nil
+    }
+
+    private static func leaves(_ button: NSButton) -> Bool {
+        return button.keyEquivalent == "\u{1b}" || ["Cancel", "Close", "Done"].contains(button.title)
+    }
+
+    /// A window that has an OK button and no button to leave by otherwise (a sheet that only
+    /// says something, a window with OK alone): OK is then let through, or the window could
+    /// not be left. Nothing in it could be changed, so OK accepts what was there.
+    static func isOnlyWayOut(_ button: NSButton, of window: NSWindow) -> Bool {
+        guard button.keyEquivalent == "\r" || button.title == "OK", !(button is NSPopUpButton) else { return false }
+        var views: [NSView] = window.contentView.map { [$0] } ?? []
+        while let view = views.popLast() {
+            if let other = view as? NSButton, other !== button, !other.isHidden, leaves(other) { return false }
+            views.append(contentsOf: view.subviews)
+        }
+        return true
+    }
+
+    /// Whether a key would change a setting: typing into a field, Return for the button that
+    /// accepts, the space bar on a control.
+    func refusesKey(_ characters: String, command: Bool, in window: NSWindow) -> Bool {
+        let editing = (window.firstResponder as? NSTextView)?.isEditable == true
+        if command { return editing && ["v", "x", "z", "Z"].contains(characters) }
+        guard let scalar = characters.unicodeScalars.first else { return false }
+        // (Escape, Tab, and the arrow and function keys)
+        if scalar.value == 0x1b || scalar.value == 0x09 || scalar.value == 0x19 || (0xF700...0xF8FF).contains(scalar.value) { return false }
+        if editing { return true }
+        if scalar.value == 0x0d || scalar.value == 0x03 {
+            if let button = window.defaultButtonCell?.controlView as? NSButton {
+                return !LockShield.allows(button) && !LockShield.isOnlyWayOut(button, of: window)
+            }
+            return false
+        }
+        if characters == " ", let view = window.firstResponder as? NSView { return LockShield.refusesClick(on: view) }
+        return false
+    }
+}
+
+private extension NSView {
+    var enclosingTable: NSTableView? {
+        var next = superview
+        while let current = next {
+            if let table = current as? NSTableView { return table }
+            next = current.superview
+        }
+        return nil
     }
 }

@@ -116,6 +116,7 @@ class MainWindowController: NSWindowController, NSWindowDelegate, NSUserInterfac
     @IBAction func runAnalysis(_ sender: Any?) {
         guard runner?.isRunning != true, overwriteAlert == nil, pruneAlert == nil else { return }
         let analysis = activeAnalysis
+        guard analysis.allowsChange() else { return }
         // one analysis at a time: say so before anything else is asked or done
         if let other = AnalysisRunner.runningAnalysis, other !== analysis {
             show(title: "Another analysis is running.",
@@ -199,6 +200,7 @@ class MainWindowController: NSWindowController, NSWindowDelegate, NSUserInterfac
     @IBAction func clearResults(_ sender: Any?) {
         guard runner?.isRunning != true, clearAlert == nil, overwriteAlert == nil, let window = self.window else { return }
         let analysis = activeAnalysis
+        guard analysis.allowsChange() else { return }
         let held = AnalysisCheck.resultsToClear(in: analysis)
         guard !held.isEmpty else { return }
         let alert = NSAlert()
@@ -213,6 +215,35 @@ class MainWindowController: NSWindowController, NSWindowDelegate, NSUserInterfac
             self?.clearAlert = nil
             guard response == .alertFirstButtonReturn else { return }
             AnalysisCheck.clearResults(in: analysis)
+            (self?.document as? NSDocument)?.updateChangeCount(.changeDone)
+        }
+    }
+
+    /// The question that is being asked before an analysis is unlocked, if one is.
+    private(set) var unlockAlert: NSAlert?
+
+    /// Analysis > Lock Analysis, and the padlock of the bar. A locked analysis is not run and its
+    /// workspace is not changed, so that its results stay those of what it shows. Locking is
+    /// done at once; unlocking is asked about first.
+    @IBAction func toggleLock(_ sender: Any?) {
+        guard runner?.isRunning != true, unlockAlert == nil else { return }
+        let analysis = activeAnalysis
+        guard analysis.isLocked, let window = self.window else {
+            analysis.isLocked = !analysis.isLocked
+            (document as? NSDocument)?.updateChangeCount(.changeDone)
+            return
+        }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Unlock this analysis?"
+        alert.informativeText = "The results in this document go with the tools and settings it shows. When it is unlocked, it can be run again and its workspace can be changed, and the results may then no longer go with them.\n\nTo try something else and keep this analysis as it is, cancel, save a copy of the document under another name, and unlock the copy."
+        alert.addButton(withTitle: "Unlock")
+        alert.addButton(withTitle: "Cancel")
+        unlockAlert = alert
+        alert.beginSheetModal(for: window) { [weak self] response in
+            self?.unlockAlert = nil
+            guard response == .alertFirstButtonReturn else { return }
+            analysis.isLocked = false
             (self?.document as? NSDocument)?.updateChangeCount(.changeDone)
         }
     }
@@ -260,9 +291,14 @@ class MainWindowController: NSWindowController, NSWindowDelegate, NSUserInterfac
     /// Run is offered when nothing is running, and Stop when something is.
     func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
         let isRunning = runner?.isRunning == true
+        let isLocked = activeAnalysis.isLocked
         switch item.action {
-        case #selector(runAnalysis(_:)), #selector(checkAnalysis(_:)): return !isRunning
-        case #selector(clearResults(_:)): return !isRunning && !AnalysisCheck.resultsToClear(in: activeAnalysis).isEmpty
+        case #selector(runAnalysis(_:)): return !isRunning && !isLocked
+        case #selector(checkAnalysis(_:)): return !isRunning
+        case #selector(toggleLock(_:)):
+            (item as? NSMenuItem)?.title = isLocked ? "Unlock Analysis\u{2026}" : "Lock Analysis"
+            return !isRunning
+        case #selector(clearResults(_:)): return !isRunning && !isLocked && !AnalysisCheck.resultsToClear(in: activeAnalysis).isEmpty
         case #selector(selectAll(_:)): return !(activeCanvas?.canvasObjects.isEmpty ?? true)
         case #selector(goHome(_:)): return activeCanvas?.graphFrame != nil
         case #selector(neatenWorkspace(_:)): return !isRunning && ((activeCanvas as? CanvasViewController)?.canNeaten ?? false)

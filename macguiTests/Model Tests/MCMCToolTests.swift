@@ -1334,6 +1334,10 @@ class MCMCToolTests: XCTestCase {
         }
         wait(for: [finished], timeout: 180)
         XCTAssertEqual(result, .finished, mcmc.log)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent(MCMC.marginalBurninFolderName).path), "what the burn-in noted of its progress is removed")
+        let runFolder = try XCTUnwrap(mcmc.outputDirectory)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: runFolder.appendingPathComponent(MCMC.marginalBurninFolderName).path))
+        XCTAssertEqual(MCMC.marginalProgress(in: runFolder, stones: 4, generations: 30)?.completed, 4, "the four stones are counted from their files")
         let estimate = try XCTUnwrap(mcmc.marginalLikelihood, mcmc.log)
         XCTAssertLessThan(estimate.steppingStone, 0)
         XCTAssertLessThan(estimate.pathSampling, 0)
@@ -2611,7 +2615,9 @@ class MCMCToolTests: XCTestCase {
             if index > 1 { XCTAssertGreaterThan(frame.minX, frames[index - 2].maxX, "tool \(index) is not to the right of the one before it in its row") }
         }
         let menu = try XCTUnwrap(NSApp.mainMenu?.item(withTitle: "Analysis")?.submenu)
-        XCTAssertEqual(menu.items.map { $0.title }, ["Check Analysis", "Run Analysis", "Stop Analysis", "", "Neaten Workspace", "Clear Results\u{2026}", "", "Citations\u{2026}"])
+        // (the item of the lock reads Lock Analysis or Unlock Analysis…, by the analysis it was last shown for)
+        XCTAssertEqual(menu.items.map { $0.action == #selector(MainWindowController.toggleLock(_:)) ? "Lock Analysis" : $0.title },
+                       ["Check Analysis", "Run Analysis", "Stop Analysis", "", "Neaten Workspace", "Clear Results\u{2026}", "Lock Analysis", "", "Citations\u{2026}"])
     }
 
     /// The magnifying glass on a tool is shown when the tool has something to
@@ -2735,6 +2741,50 @@ class MCMCToolTests: XCTestCase {
         let data = try NSKeyedArchiver.archivedData(withRootObject: analysis!, requiringSecureCoding: false)
         let restored = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: data) as? Analysis)
         XCTAssertEqual((restored.tools[2] as? MCMC)?.outputFolder?.standardizedFileURL.path, chosen.standardizedFileURL.path)
+    }
+
+    /// What the chain sampled is passed on, and its files are copied, before the stones are begun;
+    /// the files of the marginal likelihood are added to the same folder when they are done.
+    func testTheSamplesOfTheChainArePassedOnBeforeTheStones() throws {
+        try buildGTRGamma()
+        let chosen = directory.appendingPathComponent("My Runs")
+        try FileManager.default.createDirectory(at: chosen, withIntermediateDirectories: true)
+        mcmc.setOutputFolder(chosen)
+        mcmc.generations = 20
+        mcmc.burnin = 0
+        mcmc.sampleEvery = 10
+        let setting = MarginalLikelihoodSetting()
+        setting.isEnabled = true
+        setting.stones = 3
+        setting.generations = 20
+        setting.burnin = 10
+        setting.sampleEvery = 5
+        mcmc.marginal = setting
+
+        let finished = expectation(description: "the analysis finishes")
+        var result: MCMC.RunOutcome?
+        mcmc.run { outcome in
+            result = outcome
+            finished.fulfill()
+        }
+        wait(for: [finished], timeout: 180)
+        XCTAssertEqual(result, .finished, mcmc.log)
+
+        let passedOn = try XCTUnwrap(mcmc.log.range(of: "They are passed on now, before the marginal likelihood is estimated."), mcmc.log)
+        let stones = try XCTUnwrap(mcmc.log.range(of: "Estimating the marginal likelihood:"), mcmc.log)
+        XCTAssertLessThan(passedOn.lowerBound, stones.lowerBound, "before the stones")
+        XCTAssertGreaterThan(mcmc.sampledTreeCount, 0)
+        XCTAssertNotNil(mcmc.marginalLikelihood, mcmc.log)
+
+        // one folder, with the files of the chain and of the marginal likelihood
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: chosen.path).filter { !$0.hasPrefix(".") }.count, 1)
+        let saved = try XCTUnwrap(mcmc.savedRunFolder)
+        let files = Set(try FileManager.default.contentsOfDirectory(atPath: saved.path))
+        for wanted in ["analysis.Rev", "samples.log", "samples.trees", "power_posterior.out", "power_posterior_stone_3.out",
+                       MCMC.steppingStoneFileName, MCMC.pathSamplingFileName] {
+            XCTAssertTrue(files.contains(wanted), "\(wanted) is not among \(files.sorted())")
+        }
+        XCTAssertFalse(files.contains(MCMC.marginalBurninFolderName))
     }
 
     func testTaxonNamesInTheAlignmentViewerShowSpaces() {
@@ -4904,6 +4954,241 @@ class MCMCToolTests: XCTestCase {
         analysis.tools.append(simulate)
         analysis.arrows.append(try XCTUnwrap(Connection(to: simulate, from: model, type: .purple)))
         XCTAssertEqual(simulate.unresolvedReasons, ["The model has no random variable of character data to simulate."])
+    }
+
+    // MARK: - The lock of an analysis
+
+    /// A locked analysis is not run and its workspace is not changed; the lock is saved with the
+    /// document, and unlocking is asked about first.
+    func testALockedAnalysisIsNotRunOrChanged() throws {
+        try buildGTRGamma()
+        let analysis = try XCTUnwrap(self.analysis)
+        let windowController = try XCTUnwrap(NSStoryboard(name: "Main", bundle: nil).instantiateController(withIdentifier: "Document Window Controller") as? MainWindowController)
+        windowController.showWindow(nil)
+        defer { windowController.close() }
+        let split = try XCTUnwrap(windowController.contentViewController as? MainSplitViewController)
+        let analysisView = split.detailViewController
+        _ = analysisView.view
+        analysisView.addAnalysisToCanvas(analysis: analysis)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        let canvas = try XCTUnwrap(analysisView.canvasViewController)
+        let window = try XCTUnwrap(windowController.window)
+        let lock = try XCTUnwrap(analysisView.lockButton)
+        let runItem = try XCTUnwrap(NSApp.mainMenu?.item(withTitle: "Analysis")?.submenu?.item(withTitle: "Run Analysis"))
+        let lockItem = try XCTUnwrap(NSApp.mainMenu?.item(withTitle: "Analysis")?.submenu?.items.first { $0.action == #selector(MainWindowController.toggleLock(_:)) })
+
+        // unlocked, as every analysis is at first
+        XCTAssertFalse(analysis.isLocked)
+        XCTAssertEqual(lock.title, "Lock")
+        XCTAssertEqual(analysisView.runButton?.isEnabled, true)
+        XCTAssertTrue(windowController.validateUserInterfaceItem(runItem))
+        XCTAssertTrue(windowController.validateUserInterfaceItem(lockItem))
+        XCTAssertEqual(lockItem.title, "Lock Analysis")
+
+        // locking is done at once
+        windowController.toggleLock(nil)
+        XCTAssertTrue(analysis.isLocked)
+        XCTAssertNil(window.attachedSheet)
+        XCTAssertEqual(lock.title, "Locked")
+        XCTAssertEqual(analysisView.runButton?.isEnabled, false)
+        XCTAssertFalse(windowController.validateUserInterfaceItem(runItem))
+        XCTAssertTrue(windowController.validateUserInterfaceItem(lockItem))
+        XCTAssertEqual(lockItem.title, "Unlock Analysis\u{2026}")
+
+        // it is not run, and no tool is put on its workspace or deleted from it
+        windowController.runAnalysis(nil)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertNil(windowController.runner)
+        XCTAssertNil(window.attachedSheet)
+        let tools = analysis.tools.count, arrows = analysis.arrows.count
+        canvas.addCanvasTool(center: NSPoint(x: 300, y: 300), name: ToolType.loop.rawValue)
+        XCTAssertEqual(analysis.tools.count, tools)
+        canvas.selectAll(nil)
+        NotificationCenter.default.post(name: .didSelectDeleteKey, object: canvas)
+        XCTAssertEqual(analysis.tools.count, tools)
+        XCTAssertEqual(analysis.arrows.count, arrows)
+
+        // the lock is saved with the document
+        let data = try NSKeyedArchiver.archivedData(withRootObject: analysis, requiringSecureCoding: false)
+        let restored = try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: data) as? Analysis)
+        XCTAssertTrue(restored.isLocked)
+        XCTAssertEqual(restored.tools.count, tools)
+
+        // unlocking is asked about: Cancel leaves it locked
+        windowController.toggleLock(nil)
+        XCTAssertTrue(analysis.isLocked, "not before the answer")
+        var alert = try XCTUnwrap(windowController.unlockAlert)
+        XCTAssertEqual(alert.buttons.map { $0.title }, ["Unlock", "Cancel"])
+        alert.buttons[1].performClick(nil)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        XCTAssertTrue(analysis.isLocked)
+        windowController.toggleLock(nil)
+        alert = try XCTUnwrap(windowController.unlockAlert)
+        alert.buttons[0].performClick(nil)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        XCTAssertFalse(analysis.isLocked)
+        XCTAssertEqual(lock.title, "Lock")
+        XCTAssertEqual(analysisView.runButton?.isEnabled, true)
+
+        // and the workspace can be changed again
+        canvas.addCanvasTool(center: NSPoint(x: 300, y: 300), name: ToolType.loop.rawValue)
+        XCTAssertEqual(analysis.tools.count, tools + 1)
+        // (an analysis saved before there was a lock is not locked)
+        XCTAssertFalse(try XCTUnwrap(NSKeyedUnarchiver.unarchiveObject(with: NSKeyedArchiver.archivedData(withRootObject: Analysis(), requiringSecureCoding: false)) as? Analysis).isLocked)
+    }
+
+    /// The settings of the tools of a locked analysis can be looked at and not changed: in a
+    /// window in which a tool is set, what would change a setting is refused, and what shows or leaves is not.
+    func testTheSettingsOfALockedAnalysisAreNotChanged() throws {
+        let analysis = Analysis()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false    // the test holds it
+        window.title = "A Tool"
+        defer { window.close() }
+        let ok = NSButton(title: "OK", target: nil, action: nil)
+        ok.keyEquivalent = "\r"
+        let cancel = NSButton(title: "Cancel", target: nil, action: nil)
+        cancel.keyEquivalent = "\u{1b}"
+        let box = NSButton(checkboxWithTitle: "Estimate the marginal likelihood", target: nil, action: nil)
+        let choose = NSButton(title: "Choose\u{2026}", target: nil, action: nil)
+        let show = NSButton(title: "Show in Finder", target: nil, action: nil)
+        let copy = NSButton(image: NSImage(), target: nil, action: nil)
+        copy.toolTip = "Copy the citation"
+        let popUp = NSPopUpButton(frame: .zero, pullsDown: false)
+        let field = NSTextField(string: "1000")
+        let label = NSTextField(labelWithString: "Generations")
+        let stepper = NSStepper()
+        let help = HelpButton(anchor: "workspace")
+        let table = NSTableView()
+        let cell = NSTextField(string: "0.5")
+        table.addSubview(cell)
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        let plain = NSView()
+        let content = try XCTUnwrap(window.contentView)
+        for view in [ok, cancel, box, choose, show, copy, popUp, field, label, stepper, help, table, scroll, plain] as [NSView] { content.addSubview(view) }
+
+        // what would change a setting, and what would not
+        for view in [ok, box, choose, popUp, field, stepper] as [NSView] { XCTAssertTrue(LockShield.refusesClick(on: view), "\(view)") }
+        for view in [cancel, show, copy, label, help, table, cell, plain, content] as [NSView] { XCTAssertFalse(LockShield.refusesClick(on: view), "\(view)") }
+        XCTAssertFalse(LockShield.refusesClick(on: try XCTUnwrap(scroll.verticalScroller)))
+
+        // a window is guarded while its analysis is locked
+        let shield = LockShield.shared
+        XCTAssertNil(shield.analysis(guarding: window))
+        shield.guardWindow(window, of: analysis)
+        XCTAssertFalse(shield.isLocked(window))
+        XCTAssertEqual(window.subtitle, "")
+        analysis.isLocked = true
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        XCTAssertTrue(shield.isLocked(window))
+        XCTAssertEqual(window.subtitle, LockShield.subtitle)
+        // (and so is a sheet of it)
+        let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
+        sheet.isReleasedWhenClosed = false
+        window.orderFront(nil)
+        window.beginSheet(sheet, completionHandler: nil)
+        XCTAssertTrue(shield.isLocked(sheet))
+        window.endSheet(sheet)
+
+        // keys: Return would press OK; Escape leaves; typing into a field is refused, copying from it is not
+        window.defaultButtonCell = ok.cell as? NSButtonCell
+        XCTAssertTrue(shield.refusesKey("\r", command: false, in: window))
+        XCTAssertFalse(shield.refusesKey("\u{1b}", command: false, in: window))
+        window.makeFirstResponder(nil)
+        XCTAssertFalse(shield.refusesKey("a", command: false, in: window), "no field has the keyboard")
+        XCTAssertTrue(window.makeFirstResponder(field))
+        XCTAssertTrue(shield.refusesKey("7", command: false, in: window))
+        XCTAssertTrue(shield.refusesKey("v", command: true, in: window))
+        XCTAssertFalse(shield.refusesKey("c", command: true, in: window))
+        XCTAssertFalse(shield.refusesKey("\t", command: false, in: window))
+
+        // a window with OK and no Cancel can be left by its OK; one with a Cancel is left by that
+        XCTAssertFalse(LockShield.isOnlyWayOut(ok, of: window), "there is a Cancel")
+        cancel.removeFromSuperview()
+        XCTAssertTrue(LockShield.isOnlyWayOut(ok, of: window))
+        window.makeFirstResponder(nil)
+        XCTAssertFalse(shield.refusesKey("\r", command: false, in: window))
+        XCTAssertFalse(LockShield.isOnlyWayOut(choose, of: window), "not a button that accepts")
+
+        analysis.isLocked = false
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        XCTAssertFalse(shield.isLocked(window))
+        XCTAssertEqual(window.subtitle, "")
+    }
+
+    // MARK: - The progress of a power posterior analysis
+
+    /// The bar follows the stones: how far they have got is read from the files RevBayes writes.
+    func testTheProgressOfTheStonesIsReadFromTheirFiles() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("stones-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func write(_ text: String, _ name: String) throws { try text.write(to: folder.appendingPathComponent(name), atomically: true, encoding: .utf8) }
+
+        XCTAssertNil(MCMC.marginalProgress(in: folder, stones: 4, generations: 100), "no stone has been begun")
+        // the first stone, begun: its file has only the names of its columns
+        try write("state\tpower\tlikelihood\n", "power_posterior_stone_1.out")
+        var progress = try XCTUnwrap(MCMC.marginalProgress(in: folder, stones: 4, generations: 100))
+        XCTAssertEqual(progress.completed, 0)
+        XCTAssertEqual(progress.fraction, 0.125, accuracy: 1e-9, "the generations that are not sampled, half of the stone, are behind it")
+        XCTAssertEqual(MCMC.marginalNote(completed: progress.completed, stones: 4), "Marginal likelihood: stone 1 of 4")
+        // half of it sampled
+        try write("state\tpower\tlikelihood\n30\t1\t-10.5\n50\t1\t-10.2\n", "power_posterior_stone_1.out")
+        progress = try XCTUnwrap(MCMC.marginalProgress(in: folder, stones: 4, generations: 100))
+        XCTAssertEqual(progress.completed, 0)
+        XCTAssertEqual(progress.fraction, 0.1875, accuracy: 1e-9)
+        // the first two done, the third not begun
+        try write("state\tpower\tlikelihood\n100\t1\t-10.2\n", "power_posterior_stone_1.out")
+        try write("state\tpower\tlikelihood\n100\t0.5\t-12.2\n", "power_posterior_stone_2.out")
+        progress = try XCTUnwrap(MCMC.marginalProgress(in: folder, stones: 4, generations: 100))
+        XCTAssertEqual(progress.completed, 2)
+        XCTAssertEqual(progress.fraction, 0.5, accuracy: 1e-9)
+        XCTAssertEqual(MCMC.marginalNote(completed: progress.completed, stones: 4), "Marginal likelihood: stone 3 of 4")
+        // the third at 20 of 100
+        try write("state\tpower\tlikelihood\n100\t1\t-10.2\n", "power_posterior_stone_1.out")
+        try write("state\tpower\tlikelihood\n100\t0.5\t-12.2\n", "power_posterior_stone_2.out")
+        try write("state\tpower\tlikelihood\n20\t0.1\t-15.0\n", "power_posterior_stone_3.out")
+        try write("state\tpower\tlikelihood\n", "power_posterior.out")     // (not the file of a stone)
+        progress = try XCTUnwrap(MCMC.marginalProgress(in: folder, stones: 4, generations: 100))
+        XCTAssertEqual(progress.completed, 2)
+        XCTAssertEqual(progress.fraction, 0.65, accuracy: 1e-9)
+        XCTAssertEqual(MCMC.marginalNote(completed: progress.completed, stones: 4), "Marginal likelihood: stone 3 of 4")
+        // all four done
+        try write("state\tpower\tlikelihood\n100\t0.1\t-15.0\n", "power_posterior_stone_3.out")
+        try write("state\tpower\tlikelihood\n100\t0\t-19.0\n", "power_posterior_stone_4.out")
+        progress = try XCTUnwrap(MCMC.marginalProgress(in: folder, stones: 4, generations: 100))
+        XCTAssertEqual(progress.completed, 4)
+        XCTAssertEqual(progress.fraction, 1.0, accuracy: 1e-9)
+        XCTAssertEqual(MCMC.marginalNote(completed: 4, stones: 4), "Marginal likelihood: 4 of 4 stones done")
+
+        // the burn-in: the generation RevBayes notes it has reached
+        XCTAssertNil(MCMC.marginalBurninGeneration(in: folder))
+        try write("iter = 350\nplanned_burnin = 1000\n", "burnin_burnin_info.ckp")
+        XCTAssertEqual(MCMC.marginalBurninGeneration(in: folder), 350)
+    }
+
+    /// The tool tip of the bar says which stone the analysis is on.
+    func testTheToolTipOfTheBarNamesTheStone() throws {
+        try buildGTRGamma()
+        let controller = try XCTUnwrap(NSStoryboard.loadVC(.canvasTool) as? CanvasToolViewController)
+        controller.tool = mcmc
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false    // the test holds it
+        window.contentView?.addSubview(controller.view)
+        window.orderFront(nil)
+        defer { window.close() }
+
+        controller.showProgress(0.4, burnin: true, note: "Marginal likelihood, burn-in: 40% done")
+        let bar = try XCTUnwrap(controller.progressBar)
+        XCTAssertEqual(bar.fillColor, NSColor.toolBurnin)
+        XCTAssertEqual(bar.toolTip, "Marginal likelihood, burn-in: 40% done")
+        controller.showProgress(0.07, burnin: false, note: MCMC.marginalNote(completed: 3, stones: 50))
+        XCTAssertEqual(bar.fillColor, NSColor.toolProgress)
+        XCTAssertEqual(bar.doubleValue, 0.07)
+        XCTAssertEqual(bar.toolTip, "Marginal likelihood: stone 4 of 50")
+        controller.showProgress(0.5)
+        XCTAssertEqual(bar.toolTip, "50% done")
     }
 
     // MARK: - Fixes to the tools on the canvas and the constant editor

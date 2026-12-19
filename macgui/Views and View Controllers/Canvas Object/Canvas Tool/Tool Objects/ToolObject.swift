@@ -54,11 +54,14 @@ protocol ToolObjectDelegate: AnyObject {
     func showProgress(_ fraction: Double?)
     /// The same, for a chain: whether what it has got on with is its burn-in (shown in another color).
     func showProgress(_ fraction: Double?, burnin: Bool)
+    /// The same, with what the tool tip of the bar says (nil for the percentage done).
+    func showProgress(_ fraction: Double?, burnin: Bool, note: String?)
 }
 
 extension ToolObjectDelegate {
     func showProgress(_ fraction: Double?) {}
     func showProgress(_ fraction: Double?, burnin: Bool) { showProgress(fraction) }
+    func showProgress(_ fraction: Double?, burnin: Bool, note: String?) { showProgress(fraction, burnin: burnin) }
 }
 
 

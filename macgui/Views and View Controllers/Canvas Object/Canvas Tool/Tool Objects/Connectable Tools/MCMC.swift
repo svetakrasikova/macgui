@@ -280,19 +280,24 @@ class MCMC: DataTool {
 
     /// Copy the files of the run (script, data, log, trees) into a new,
     /// dated folder inside the chosen folder. Returns that folder.
+    /// `addingTo`: a folder the files were copied to earlier in the run; the
+    /// files written since are added to it, and no new folder is made.
     @discardableResult
-    func copyRunFilesToOutputFolder() -> URL? {
+    func copyRunFilesToOutputFolder(addingTo earlier: URL? = nil) -> URL? {
         guard let source = outputDirectory, let folder = outputFolder else { return nil }
         let scoped = folder.startAccessingSecurityScopedResource()
         defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
         let name = (analysis.name.isEmpty ? "Analysis" : analysis.name).replacingOccurrences(of: "/", with: "-")
-        let destination = folder.appendingPathComponent("\(name) \(formatter.string(from: Date()))")
+        let destination = earlier ?? folder.appendingPathComponent("\(name) \(formatter.string(from: Date()))")
         do {
             try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
-            for file in try FileManager.default.contentsOfDirectory(at: source, includingPropertiesForKeys: nil) where file.lastPathComponent != "setup.Rev" {
-                try FileManager.default.copyItem(at: file, to: destination.appendingPathComponent(file.lastPathComponent))
+            for file in try FileManager.default.contentsOfDirectory(at: source, includingPropertiesForKeys: nil)
+            where file.lastPathComponent != "setup.Rev" && file.lastPathComponent != MCMC.marginalBurninFolderName {
+                let copy = destination.appendingPathComponent(file.lastPathComponent)
+                if earlier != nil, FileManager.default.fileExists(atPath: copy.path) { continue }
+                try FileManager.default.copyItem(at: file, to: copy)
             }
             savedRunFolder = destination
             return destination
@@ -899,6 +904,55 @@ class MCMC: DataTool {
     static let pathSamplingFileName = "marginal_path_sampling.out"
 
     /// The marginal likelihood a run wrote into its folder, if it estimated it.
+    /// How far the stones of a power posterior analysis have got, from the files RevBayes writes
+    /// in `folder`: one for each stone, with a line for each sample of it. RevBayes first runs a
+    /// stone for as many generations again without sampling it, and begins its file after that:
+    /// a stone whose file is begun is taken to be half done, and the other half is read from its
+    /// samples. `completed`: the stones that are done. `fraction`: of the whole. Nil if no file
+    /// has been begun.
+    static func marginalProgress(in folder: URL, stones: Int, generations: Int) -> (completed: Int, fraction: Double)? {
+        let stem = (powerPosteriorFileName as NSString).deletingPathExtension + "_stone_"
+        let ending = "." + (powerPosteriorFileName as NSString).pathExtension
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        var begun: [Int] = []
+        for name in names where name.hasPrefix(stem) && name.hasSuffix(ending) {
+            if let index = Int(name.dropFirst(stem.count).dropLast(ending.count)) { begun.append(index) }
+        }
+        guard let newest = begun.max(), stones > 0 else { return nil }
+        // (the stone that was begun last: the generation of its last sample)
+        var generation = 0
+        if let text = try? String(contentsOf: folder.appendingPathComponent(stem + String(newest) + ending), encoding: .utf8),
+           let line = text.split(separator: "\n").last, let first = line.split(separator: "\t").first, let state = Int(first) {
+            generation = state
+        }
+        let within = 0.5 + 0.5 * min(max(Double(generation) / Double(max(generations, 1)), 0), 1)
+        let completed = min(begun.count - 1 + (generation >= generations ? 1 : 0), stones)
+        return (completed, min((Double(begun.count - 1) + within) / Double(stones), 1))
+    }
+
+    /// The folder (in the folder of the run) in which RevBayes notes how far the burn-in of a power
+    /// posterior analysis has got. It is removed when the burn-in is over.
+    static let marginalBurninFolderName = "marginal_burnin_progress"
+
+    /// The generation the burn-in of a power posterior analysis has reached, from what RevBayes
+    /// notes in `folder` ("iter = 350"). Nil if it has noted nothing yet.
+    static func marginalBurninGeneration(in folder: URL) -> Int? {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        guard let name = names.first(where: { $0.contains("_burnin_info") && !$0.hasPrefix(".") }),
+              let text = try? String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8) else { return nil }
+        for line in text.split(separator: "\n") {
+            let parts = line.components(separatedBy: " = ")
+            if parts.count == 2, parts[0].trimmingCharacters(in: .whitespaces) == "iter" { return Int(parts[1].trimmingCharacters(in: .whitespaces)) }
+        }
+        return nil
+    }
+
+    /// What the tool tip of the bar says while the stones are run.
+    static func marginalNote(completed: Int, stones: Int) -> String {
+        return completed >= stones ? "Marginal likelihood: \(stones) of \(stones) stones done"
+                                   : "Marginal likelihood: stone \(completed + 1) of \(stones)"
+    }
+
     func readMarginalLikelihood(in folder: URL? = nil) -> (steppingStone: Double, pathSampling: Double)? {
         guard let directory = folder ?? outputDirectory else { return nil }
         func number(_ name: String) -> Double? {
@@ -1680,11 +1734,100 @@ class MCMC: DataTool {
             // command, which cannot be stopped part of the way; what it
             // prints of its progress goes into the log.
             var estimate: (steppingStone: Double, pathSampling: Double)?
+            // What the chain sampled is passed on, and its files are copied, before the stones are
+            // begun: they take long and cannot be stopped, and the samples do not wait on them.
+            var passedOnBeforeStones = false
+            var folderBeforeStones: URL?       // (set and read on the main thread)
+            if outcome == .finished, samplesChain, !script.marginalCommands.isEmpty {
+                self.setCurrentReader(nil)
+                self.setHistoryReader(nil)
+                let treeRuns = self.readSampledTreesByRun()
+                let traces = self.readSampledParameters()
+                let elementTraces = self.readSampledTreeTraces()
+                let histories = self.readSampledHistories(script.histories, trees: script.historyTrees)
+                let alignments = self.readSampledAlignments(script.alignments)
+                passedOnBeforeStones = true
+                DispatchQueue.main.async {
+                    self.log += "\nThe chain is done: \(treeRuns.reduce(0) { $0 + $1.count }) trees and \(traces.count) parameters were sampled. They are passed on now, before the marginal likelihood is estimated.\n"
+                    folderBeforeStones = self.copyRunFilesToOutputFolder()
+                    if let saved = folderBeforeStones { self.log += "The files of the chain are in \(saved.path)\n" }
+                    self.deliver(treeRuns: treeRuns, traces: traces, elementTraces: elementTraces)
+                    self.sendHistoriesToConnectedTools(histories.histories, trees: histories.trees)
+                    self.sendAlignmentsToConnectedTools(alignments)
+                    NotificationCenter.default.post(name: .didUpdateDocument, object: self)
+                }
+            }
             if outcome == .finished, !script.marginalCommands.isEmpty {
                 DispatchQueue.main.async {
                     self.log += "\nEstimating the marginal likelihood: \(self.marginal.stones) stones of \(self.marginal.generations) generations. This part cannot be stopped.\n"
                 }
+                // How far it has got is not printed where it can be read. It is taken from what
+                // RevBayes writes: a file for each stone, and (asked for here, with two more
+                // arguments to the burn-in) a note of the generation the burn-in has reached.
+                let folder = self.outputDirectory
+                let stones = max(self.marginal.stones, 1), stoneGenerations = max(self.marginal.generations, 1)
+                let marginalBurnin = max(self.marginal.burnin, 1)
+                let burninFolder = folder?.appendingPathComponent(MCMC.marginalBurninFolderName)
+                if let folder = folder {
+                    // (the files of stones of an earlier analysis in this folder would be counted)
+                    let stem = (MCMC.powerPosteriorFileName as NSString).deletingPathExtension + "_stone_"
+                    for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where name.hasPrefix(stem) {
+                        try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+                    }
+                }
+                if let burninFolder = burninFolder {
+                    try? FileManager.default.removeItem(at: burninFolder)
+                    try? FileManager.default.createDirectory(at: burninFolder, withIntermediateDirectories: true)
+                }
+                let phaseLock = NSLock()
+                var phase = 0       // 1: the burn-in, 2: the stones
+                var stonesReported = 0
+                let watcher = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+                watcher.schedule(deadline: .now() + 0.5, repeating: 0.5)
+                watcher.setEventHandler { [weak self] in
+                    phaseLock.lock()
+                    let now = phase
+                    phaseLock.unlock()
+                    var fraction = 0.0, note = "", lines = ""
+                    if now == 1, let burninFolder = burninFolder {
+                        let generation = MCMC.marginalBurninGeneration(in: burninFolder) ?? 0
+                        fraction = min(Double(generation) / Double(marginalBurnin), 1)
+                        note = String(format: "Marginal likelihood, burn-in: %.0f%% done", fraction * 100)
+                    } else if now == 2, let folder = folder {
+                        let progress = MCMC.marginalProgress(in: folder, stones: stones, generations: stoneGenerations) ?? (0, 0.0)
+                        fraction = progress.fraction
+                        note = MCMC.marginalNote(completed: progress.completed, stones: stones)
+                        while stonesReported < progress.completed {
+                            stonesReported += 1
+                            lines += "   Marginal likelihood: stone \(stonesReported) of \(stones) is done\n"
+                        }
+                    } else {
+                        return
+                    }
+                    DispatchQueue.main.async {
+                        guard let self = self, self.isRunning else { return }
+                        self.progress = fraction
+                        self.isBurningIn = now == 1
+                        self.delegate?.showProgress(fraction, burnin: now == 1, note: note)
+                        if !lines.isEmpty { self.log += lines }
+                    }
+                }
+                watcher.resume()
+                defer { watcher.cancel() }
                 for command in script.marginalCommands where outcome == .finished {
+                    var command = command
+                    phaseLock.lock()
+                    if command.hasPrefix("pow_p.burnin("), command.hasSuffix(")"), let burninFolder = burninFolder {
+                        phase = 1
+                        let file = ModelRevGenerator.quoted(burninFolder.appendingPathComponent("burnin.ckp").path)
+                        command = String(command.dropLast()) + ", checkpointFile=\(file), checkpointInterval=\(max(marginalBurnin / 50, 1)))"
+                    } else if command.hasPrefix("pow_p.run(") {
+                        phase = 2
+                    } else {
+                        phase = 0
+                    }
+                    phaseLock.unlock()
+                    defer { if command.hasPrefix("pow_p.burnin("), let burninFolder = burninFolder { try? FileManager.default.removeItem(at: burninFolder) } }
                     if !self.send(command) {
                         let output = self.revbayesBridge.takeOutput() ?? ""
                         setupOutput += output
@@ -1739,18 +1882,23 @@ class MCMC: DataTool {
                     self.log += "\nThe analysis was stopped. The \(trees.count) trees sampled so far are kept.\n"
                 case .failed:
                     self.log += "\nThe analysis stopped with an error.\n"
+                    if passedOnBeforeStones { self.log += "What the chain sampled was passed on before the error, and is kept.\n" }
                 }
                 self.isRunning = false
                 self.delegate?.showProgress(nil)
-                if let saved = self.copyRunFilesToOutputFolder() {
+                // (a folder made before the stones is added to: the files of the chain are in it already)
+                let earlier = passedOnBeforeStones ? folderBeforeStones : nil
+                if let saved = (passedOnBeforeStones && earlier == nil) ? nil : self.copyRunFilesToOutputFolder(addingTo: earlier) {
                     self.log += "The files of the run are in \(saved.path)\n"
                 }
-                if case .failed = outcome {
+                if case .failed = outcome, !passedOnBeforeStones {
                     // the samples of a failed run are not passed on
                 } else {
-                    self.deliver(treeRuns: treeRuns, traces: traces, elementTraces: elementTraces)
-                    self.sendHistoriesToConnectedTools(histories.histories, trees: histories.trees)
-                    self.sendAlignmentsToConnectedTools(alignments)
+                    if !passedOnBeforeStones {
+                        self.deliver(treeRuns: treeRuns, traces: traces, elementTraces: elementTraces)
+                        self.sendHistoriesToConnectedTools(histories.histories, trees: histories.trees)
+                        self.sendAlignmentsToConnectedTools(alignments)
+                    }
                     if !alignments.isEmpty {
                         let samples = alignments[0].sampleCount
                         self.log += "\(samples) \(samples == 1 ? "alignment was" : "alignments were") sampled for \(alignments.count == 1 ? "the alignment variable" : "each of \(alignments.count) alignment variables").\n"

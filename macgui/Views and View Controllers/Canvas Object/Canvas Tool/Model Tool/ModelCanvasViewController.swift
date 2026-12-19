@@ -95,6 +95,8 @@ class ModelCanvasViewController: GenericCanvasViewController {
     @objc func didConnectNodes(notification: Notification) {
         guard let userInfo = notification.userInfo as? [String: ModelCanvasItemView]
             else { return }
+        // (the model of a locked analysis is not changed)
+        if userInfo["target"]?.window == self.view.window, model?.analysis.allowsChange() == false { return }
         
         guard let target = userInfo["target"]?.delegate as? ModelCanvasItemViewController else { return }
 
@@ -126,6 +128,7 @@ class ModelCanvasViewController: GenericCanvasViewController {
     }
     
     @objc override func deleteSelectedCanvasObjects(notification: NSNotification){
+        if isDeleteKeyPressedHere(notification), model?.analysis.allowsChange() == false { return }
             super.deleteSelectedCanvasObjects(notification: notification)
 
     }
@@ -160,7 +163,7 @@ class ModelCanvasViewController: GenericCanvasViewController {
     }
     
     func addVariableToModel(frame: NSRect, item: PaletteVariable, type: PaletteVariable.VariableType) {
-        guard let model = self.model else { return }
+        guard let model = self.model, model.analysis.allowsChange() else { return }
         let node = ModelNode(name: item.type, frameOnCanvas: frame, analysis: model.analysis, node: item)
         node.nodeType = type
         node.defaultParameterName = getParameterName()
@@ -169,7 +172,7 @@ class ModelCanvasViewController: GenericCanvasViewController {
     }
     
     func addPlateToModel(frame: NSRect) {
-        guard let model = self.model else { return }
+        guard let model = self.model, model.analysis.allowsChange() else { return }
         if let index = generateActiveIndex() {
             let plate = Plate(frameOnCanvas: frame, analysis: model.analysis, index: index)
             model.plates.append(plate)
@@ -219,6 +222,7 @@ class ModelCanvasViewController: GenericCanvasViewController {
 
     /// Edit > Cut: the selection is copied and then removed.
     func cutSelection() {
+        if model?.analysis.allowsChange() == false { return }
         guard copySelection() else { return }
         deleteSelectedCanvasObjects()
     }
@@ -226,7 +230,7 @@ class ModelCanvasViewController: GenericCanvasViewController {
     /// Edit > Paste: the parts on the pasteboard are added to the model and selected.
     @discardableResult
     func pasteParts() -> PastedModelParts {
-        guard let model = self.model, let data = pasteboard.data(forType: ModelClipboard.pasteboardType) else { return PastedModelParts() }
+        guard let model = self.model, model.analysis.allowsChange(), let data = pasteboard.data(forType: ModelClipboard.pasteboardType) else { return PastedModelParts() }
         if changeCountOfCopy != pasteboard.changeCount {
             changeCountOfCopy = pasteboard.changeCount
             pastesOfCopy = 0

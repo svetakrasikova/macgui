@@ -5,7 +5,7 @@
 <title>MCMC Tool</title>
 <meta name="robots" content="index, anchors">
 <meta name="description" content="The MCMC Tool runs the Markov chain Monte Carlo analysis: the number of generations, burn-in, runs, heated chains, stopping rules, checkpoints, moves, monitors, and model testing.">
-<meta name="keywords" content="MCMC, chain, generations, burn-in, runs, heated chains, Metropolis coupling, mcmcmc, stopping rules, ESS, PSRF, checkpoint, moves, monitors, marginal likelihood, posterior predictive">
+<meta name="keywords" content="MCMC, chain, generations, burn-in, runs, heated chains, Metropolis coupling, mcmcmc, stopping rules, ESS, PSRF, checkpoint, moves, monitors, marginal likelihood, power posterior, stones, stepping stone, posterior predictive">
 <link rel="stylesheet" href="help.css">
 </head>
 <body>
@@ -92,7 +92,10 @@
 <h2>Model Testing</h2>
 <dl>
 <dt>Estimate the marginal likelihood</dt>
-<dd>The marginal likelihood is what you need to compare models using Bayes factors. It is estimated with a power posterior analysis, which is done after the chain has finished. In a power posterior analysis, a series of chains (called stones) is run, starting at the posterior distribution and ending at the prior. You set the number of stones, the number of generations on each stone, the burn-in on each stone, and how often the likelihood is saved. If you check 'Do this in place of sampling the chain', the ordinary MCMC analysis is skipped and only the power posterior analysis is done.</dd>
+<dd>The marginal likelihood is what you need to compare models using Bayes factors. It is estimated with a power posterior analysis, which is done after the chain has finished. In a power posterior analysis, a series of chains (called stones) is run, starting at the posterior distribution and ending at the prior. You set the number of stones, the number of generations on each stone, the burn-in on each stone, and how often the likelihood is saved. If you check 'Do this in place of sampling the chain', the ordinary MCMC analysis is skipped and only the power posterior analysis is done.
+<p>On each stone, the chain is first run for the number of generations you set without saving anything, and is then run for the same number of generations while the likelihood is saved. A power posterior analysis therefore takes about twice as many generations as the number of stones times the number of generations on a stone, in addition to its burn-in.</p>
+<p>The bar across the MCMC tool shows how far the power posterior analysis has got. It is orange during the burn-in of the power posterior analysis, and blue while the stones are run. The blue bar advances as the stones are completed. Hold the pointer over the bar to see which stone is being run (for example, "Marginal likelihood: stone 4 of 50"). A line is also added to the log of the tool each time a stone is completed.</p>
+<p>If the chain is sampled as well, its samples are passed on to the tools connected to the MCMC tool as soon as the chain has finished, before the first stone is run. You can look at the trees and the values of the parameters while the marginal likelihood is being estimated. If you chose a folder for the files of a run, the files of the chain are copied to it at the same time, and the files of the power posterior analysis are added to the same folder when it has finished. If the power posterior analysis is stopped or ends with an error, the samples of the chain are kept.</p></dd>
 <dt>Simulate data from the posterior</dt>
 <dd>This is used to judge how well the model fits the data (posterior predictive simulation). After the chain has finished, new data sets are simulated using parameter values sampled by the chain. Each simulated data set is written to the folder with the other output files. 'Use one sample of the chain in every' determines how many of the samples are used. For example, a value of 10 means that every tenth sample is used.</dd>
 </dl>

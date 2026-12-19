@@ -26,6 +26,25 @@ class Analysis: NSObject, NSCoding, NSCopying {
     }
     @objc dynamic var arrows: [Connection] = []
 
+    /// A locked analysis cannot be run, and its tools cannot be added, deleted, joined or
+    /// unjoined: its results go with what is on the workspace. It is saved with the document.
+    /// (It guards against a mistake: anyone can unlock it.)
+    @objc dynamic var isLocked = false {
+        didSet {
+            guard isLocked != oldValue else { return }
+            NotificationCenter.default.post(name: .didUpdateDocument, object: self)
+            NotificationCenter.default.post(name: .analysisLockDidChange, object: self)
+        }
+    }
+
+    static let lockedNote = "This analysis is locked. Unlock it to run it or to change it."
+
+    /// Whether the analysis can be changed. If it is locked, the window is told, so that it can say why not.
+    func allowsChange() -> Bool {
+        if isLocked { NotificationCenter.default.post(name: .analysisLockRefusedChange, object: self) }
+        return !isLocked
+    }
+
     /// The text of the notebook, without its formatting and pictures.
     var notes: String? {
         didSet {
@@ -100,6 +119,7 @@ class Analysis: NSObject, NSCoding, NSCopying {
         name = aDecoder.decodeObject(forKey: Key.name.rawValue) as! String
         tools = aDecoder.decodeObject(forKey: Key.tools.rawValue) as! [ToolObject]
         arrows = aDecoder.decodeObject(forKey: Key.arrows.rawValue) as! [Connection]
+        isLocked = aDecoder.containsValue(forKey: "isLocked") && aDecoder.decodeBool(forKey: "isLocked")
         // The arrows that carry trees to be checked were gray once, as those for parameters are.
         // One between a tool of trees and a tool that checks trees is given its own color. A
         // sky blue circle arrow could also join a tool of trees to a tool that checks parameters (or the
@@ -128,6 +148,7 @@ class Analysis: NSObject, NSCoding, NSCopying {
         aCoder.encode(name, forKey: Key.name.rawValue)
         aCoder.encode(tools, forKey: Key.tools.rawValue)
         aCoder.encode(arrows, forKey: Key.arrows.rawValue)
+        if isLocked { aCoder.encode(true, forKey: "isLocked") }
         if let notes = notes {
             aCoder.encode(notes, forKey: Key.notes.rawValue)
         }

@@ -24,5 +24,9 @@ extension NSNotification.Name {
     static let didChangeModelParameterName = Notification.Name("didChangeModelParameterName")
     static let didUpdateAnalysis = Notification.Name("didUpdateAnalysis")
     static let didMarkForDeletion = Notification.Name("didMarkForDeletion")
+    /// An analysis was locked or unlocked (the object is the analysis).
+    static let analysisLockDidChange = Notification.Name("analysisLockDidChange")
+    /// A change to a locked analysis was refused (the object is the analysis).
+    static let analysisLockRefusedChange = Notification.Name("analysisLockRefusedChange")
     
 }
