@@ -88,8 +88,49 @@ class MatrixViewController: NSViewController {
     }
     
     
+    // MARK: - The names of the states
+
+    /// The names of the states of the matrix that is shown, if its states are numbers with names.
+    private(set) var stateNames: [String] = []
+    private var shownMatrixIndex: Int?
+
+    static let showsStateNumbersKey = "matrixViewerShowsStateNumbers"
+
+    /// Whether states that have names are shown by their numbers all the same (a choice of the
+    /// menu of the table, remembered).
+    static var showsStateNumbers: Bool {
+        get { return UserDefaults.standard.bool(forKey: showsStateNumbersKey) }
+        set { UserDefaults.standard.set(newValue, forKey: showsStateNumbersKey) }
+    }
+
+    /// What a cell of a matrix of numbers shows: the name of a state if the states have names,
+    /// "-" for a gap, "?" for a value that is not known, and otherwise the number.
+    static func cellText(_ written: Substring, stateNames: [String], showsNumbers: Bool) -> String {
+        if written == "-" { return "-" }
+        guard let value = Double(written) else { return "?" }
+        if !stateNames.isEmpty, !showsNumbers, value >= 0, value == value.rounded(), Int(value) < stateNames.count { return stateNames[Int(value)] }
+        return String(format: "%.4g", value)
+    }
+
+    /// The menu of the table, for a matrix whose states have names: show the names or the numbers.
+    private func makeStateNamesMenu() -> NSMenu? {
+        guard !stateNames.isEmpty else { return nil }
+        let menu = NSMenu()
+        let item = NSMenuItem(title: MatrixViewController.showsStateNumbers ? "Show State Names" : "Show State Numbers",
+                              action: #selector(toggleStateNames(_:)), keyEquivalent: "")
+        item.target = self
+        menu.addItem(item)
+        return menu
+    }
+
+    @objc func toggleStateNames(_ sender: Any?) {
+        MatrixViewController.showsStateNumbers.toggle()
+        if let index = shownMatrixIndex { showSelectedMatrix(matrixIndex: index) }
+    }
+
     func showSelectedMatrix(matrixIndex: Int) {
         
+        shownMatrixIndex = matrixIndex
         if let matrixToShow = self.dataMatrices?[matrixIndex] {
             clearMatrixView()
             setDataFromSelectedMatrix(matrixToShow)
@@ -116,6 +157,7 @@ class MatrixViewController: NSViewController {
         // counts are shown as numbers too
         self.isContinuous = matrix.dataType == DataType.Continuous || matrix.dataType == DataType.NaturalNumbers
         self.dataType = matrix.dataType
+        self.stateNames = matrix.dataType == .NaturalNumbers ? matrix.stateNames : []
         self.taxaNames = matrix.getTaxaNames()
         var taxonData = [String:String]()
         let activeTaxonNames : [String] = matrix.getActiveTaxaNames()
@@ -294,8 +336,7 @@ class MatrixViewController: NSViewController {
                         if isContinuous {
                             // a number for each character, written with spaces between them
                             let values = taxonData[taxaNames[i-2]]!.split(separator: " ")
-                            let value = j < values.count ? Double(values[j]) : nil
-                            stringValue = value.map { String(format: "%.4g", $0) } ?? "?"
+                            stringValue = j < values.count ? MatrixViewController.cellText(values[j], stateNames: stateNames, showsNumbers: MatrixViewController.showsStateNumbers) : "?"
                             setMatrixCell(cell: cell, backgroundColor: NSColor(white: 0.93, alpha: 1), textColor: NSColor.black, stringValue: stringValue)
                         } else {
                             let char = NSString(string: taxonData[taxaNames[i-2]]!).character(at: j)
@@ -318,6 +359,7 @@ class MatrixViewController: NSViewController {
                 }
         
             }
+            dataMatrix.menu = makeStateNamesMenu()
             self.dataMatrix = dataMatrix
         }
     }

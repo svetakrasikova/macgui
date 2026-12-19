@@ -858,6 +858,15 @@ class RevImportTests: XCTestCase {
         // (a symbol written in two ways is two names: a with a breve as one code point, and as two)
         XCTAssertEqual(try DataMatrix.readStateNames(at: try write("two.tsv", "0\t\u{103}\n1\ta\u{306}\n")).count, 2)
 
+        // the viewer of the matrix shows a state by its name, or by its number if that is chosen
+        XCTAssertEqual(MatrixViewController.cellText("4", stateNames: matrix.stateNames, showsNumbers: false), "n\u{2B2}")
+        XCTAssertEqual(MatrixViewController.cellText("4", stateNames: matrix.stateNames, showsNumbers: true), "4")
+        XCTAssertEqual(MatrixViewController.cellText("4", stateNames: [], showsNumbers: false), "4")
+        XCTAssertEqual(MatrixViewController.cellText("-", stateNames: matrix.stateNames, showsNumbers: false), "-")
+        XCTAssertEqual(MatrixViewController.cellText("?", stateNames: matrix.stateNames, showsNumbers: false), "?")
+        XCTAssertEqual(MatrixViewController.cellText("9", stateNames: matrix.stateNames, showsNumbers: false), "9", "a state without a name")
+        XCTAssertEqual(MatrixViewController.cellText("0.25", stateNames: [], showsNumbers: false), "0.25")
+
         // the names are saved with the matrix, in both ways a matrix is saved
         // (as JSON a matrix without gaps: a gap is not a number JSON can hold)
         let whole = try XCTUnwrap(DataMatrix.countsTable(at: try write("whole.tsv", "Proto\t6\t0\t1\nNenets\t4\t0\t1\n")))
