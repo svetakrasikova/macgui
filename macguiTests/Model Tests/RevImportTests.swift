@@ -1036,6 +1036,77 @@ class RevImportTests: XCTestCase {
         XCTAssertEqual(bridge.sourceFile(file.path), 0, (bridge.takeOutput() ?? "") + script.text)
     }
 
+    /// A script names the states of counts from a file (stateNames): the matrix takes the names
+    /// when the script is read, and the script that is written reads them from a file written
+    /// beside the table.
+    func testAScriptReadsAndWritesTheNamesOfTheStates() throws {
+        let table = directory.appendingPathComponent("word.tsv")
+        try "A\t0\t1\t2\nB\t0\t3\t2\nC\t0\t1\t-\nD\t3\t1\t2\n".write(to: table, atomically: true, encoding: .utf8)
+        let word = try XCTUnwrap(try ReadData(frameOnCanvas: NSRect(x: 0, y: 0, width: 50, height: 50), analysis: analysis).readMatrixDataTask(table).first)
+        let names = directory.appendingPathComponent("segments.tsv")
+        try "0\ta\t9\n1\tm\t4\n2\t\u{294}\t3\n3\tn\u{2B2}\t2\n".write(to: names, atomically: true, encoding: .utf8)
+        func rev(stateNames: String) -> String {
+            return """
+            word = readCharacterDataDelimited("data/word.tsv", stateLabels=4, type="NaturalNumbers", delimiter="\\t", header=FALSE, stateNames="\(stateNames)")
+            taxa <- word.taxa()
+            topology ~ dnUniformTopology(taxa)
+            for (i in 1:5) {
+                bl[i] ~ dnExponential(10.0)
+            }
+            phylogeny := treeAssembly(topology, bl)
+            pi ~ dnDirichlet(rep(1, 4))
+            Q := fnF81(pi)
+            seq ~ dnPhyloCTMC(Q=Q, tree=phylogeny, type="NaturalNumbers")
+            seq.clamp(word)
+            """
+        }
+
+        // a file that is not there: said, and the model is read all the same
+        model.alignedDataMatrices = [word]
+        let without = model.readRev(rev(stateNames: "data/not_there.tsv"))
+        XCTAssertEqual(without.notes.count, 1, without.notesText)
+        XCTAssertTrue(without.notesText.contains("not_there.tsv"), without.notesText)
+        XCTAssertEqual(word.stateNames, [])
+        var script = try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate()
+        XCTAssertFalse(script.text.contains("stateNames"), script.text)
+
+        // the file of the script
+        let imported = model.readRev(rev(stateNames: names.path))
+        XCTAssertTrue(imported.notes.isEmpty, imported.notesText)
+        XCTAssertEqual(word.stateNames, ["a", "m", "\u{294}", "n\u{2B2}"])
+
+        script = try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate()
+        XCTAssertTrue(script.text.contains("header=FALSE, stateNames=\"\(directory.path)/data_1_states.tsv\")"), script.text)
+        XCTAssertEqual(NumberSet.frequencyVariables(inRevScript: script.text), ["pi"])
+        for (matrix, url) in script.dataFiles { try matrix.writeDataFile(dataFileURL: url) }
+        XCTAssertEqual(try String(contentsOf: directory.appendingPathComponent("data_1_states.tsv"), encoding: .utf8), "0\ta\n1\tm\n2\t\u{294}\n3\tn\u{2B2}\n")
+
+        // the script that is exported has the file in its folder of data
+        let exported = try model.revExportFolder(name: "word")
+        let data = try XCTUnwrap(exported.fileWrappers?["data"]?.fileWrappers)
+        XCTAssertEqual(data.keys.sorted(), ["data_1.tsv", "data_1_states.tsv"])
+        let text = String(decoding: try XCTUnwrap(exported.fileWrappers?["word.Rev"]?.regularFileContents), as: UTF8.self)
+        XCTAssertTrue(text.contains("stateNames=\"data/data_1_states.tsv\""), text)
+
+        // RevBayes reads the names (a script that finds them wrong stops with an error)
+        let bridge = try XCTUnwrap((NSApp.delegate as? AppDelegate)?.coreBridge)
+        let file = directory.appendingPathComponent("word.Rev")
+        func check(_ name: String) throws -> Int32 {
+            try ("clear()\n" + script.text + "\nmymodel = model(\(script.anyVariable))\nfound <- data_1.getStateDescriptions()\nif (found.size() != 4 || found[4] != \"\(name)\") { not_a_function() }\n").write(to: file, atomically: true, encoding: .utf8)
+            _ = bridge.takeOutput()
+            return bridge.sourceFile(file.path)
+        }
+        XCTAssertEqual(try check("n\u{2B2}"), 0, (bridge.takeOutput() ?? "") + script.text)
+        XCTAssertNotEqual(try check("n"), 0, "the check can fail")
+        _ = bridge.takeOutput()
+
+        // more states allowed for than there are names: RevBayes would refuse the file, so it is left out
+        word.numberOfCountStates = 6
+        script = try ModelRevGenerator(model: model, dataDirectory: directory, includeMoves: false).generate()
+        XCTAssertTrue(script.text.contains("stateLabels=6"), script.text)
+        XCTAssertFalse(script.text.contains("stateNames"), script.text)
+    }
+
     func testAGapInATableOfCountsIsKeptApartFromACountThatIsNotKnown() throws {
         // the segments of a word in three languages, as numbers: "-" where a language has no segment, "?" where it is not known
         let text = "A\t0\t-\t3\nB\t0\t?\t3\nC\t-\t5\t3\n"

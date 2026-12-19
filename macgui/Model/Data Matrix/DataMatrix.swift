@@ -657,7 +657,7 @@ class DataMatrix : NSObject,Codable, NSCoding {
             for (_, data) in taxonData {
                 for value in (data as? TaxonDataContinuous)?.variables ?? [] where !value.isNaN { greatest = max(greatest, value) }
             }
-            return max(Int(stateLabels) ?? 0, Int(greatest) + 1)
+            return max(Int(stateLabels) ?? 0, Int(greatest) + 1, stateNames.count)
         }
         set { stateLabels = String(newValue) }
     }
@@ -678,6 +678,11 @@ class DataMatrix : NSObject,Codable, NSCoding {
     /// The name of a state, or its number if the states have no names.
     func stateName(_ state: Int) -> String {
         return state >= 0 && state < stateNames.count ? stateNames[state] : String(state)
+    }
+
+    /// The file of the names of the states that is written beside a table of counts.
+    static func stateNamesURL(beside dataFileURL: URL) -> URL {
+        return dataFileURL.deletingLastPathComponent().appendingPathComponent(dataFileURL.deletingPathExtension().lastPathComponent + "_states.tsv")
     }
 
     /// A state as a sample of a run writes it, by its name: "4" is the name of state 4, and a
@@ -833,6 +838,11 @@ class DataMatrix : NSObject,Codable, NSCoding {
             do { try counts.write(to: dataFileURL, atomically: true, encoding: .utf8) } catch { throw DataMatrixError.writeError }
         } else if dataType == .NaturalNumbers {
             try writeCountsTable(dataFileURL: dataFileURL)
+            // (the names of the states, in a file beside the table)
+            if !stateNames.isEmpty {
+                let text = stateNames.enumerated().map { "\($0.offset)\t\($0.element)\n" }.joined()
+                do { try text.write(to: DataMatrix.stateNamesURL(beside: dataFileURL), atomically: true, encoding: .utf8) } catch { throw DataMatrixError.writeError }
+            }
         } else {
             try writeNexusFile(dataFileURL: dataFileURL)
         }

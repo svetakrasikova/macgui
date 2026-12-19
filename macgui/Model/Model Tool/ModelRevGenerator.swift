@@ -235,7 +235,10 @@ class ModelRevGenerator {
                     dataLines.append("\(dataName) <- readPoMoCountFile(\(ModelRevGenerator.quoted(url.path)), virtualPopulationSize=\(max(matrix.virtualPopulationSize, 2)))")
                 } else if matrix.dataType == .NaturalNumbers {
                     // counts, from a table
-                    dataLines.append("\(dataName) <- readCharacterDataDelimited(\(ModelRevGenerator.quoted(url.path)), stateLabels=\(max(matrix.numberOfCountStates, statesOfCounts[ObjectIdentifier(matrix)] ?? 0)), type=\"NaturalNumbers\", delimiter=\"\\t\", header=FALSE)")
+                    // (with the names of the states, if there is a name for every state the model allows for)
+                    let states = max(matrix.numberOfCountStates, statesOfCounts[ObjectIdentifier(matrix)] ?? 0)
+                    let names = matrix.stateNames.count == states ? ", stateNames=\(ModelRevGenerator.quoted(DataMatrix.stateNamesURL(beside: url).path))" : ""
+                    dataLines.append("\(dataName) <- readCharacterDataDelimited(\(ModelRevGenerator.quoted(url.path)), stateLabels=\(states), type=\"NaturalNumbers\", delimiter=\"\\t\", header=FALSE\(names))")
                 } else {
                     let reader = matrix.dataType == .Continuous ? "readContinuousCharacterData" : "readDiscreteCharacterData"
                     dataLines.append("\(dataName) <- \(reader)(\(ModelRevGenerator.quoted(url.path)))")

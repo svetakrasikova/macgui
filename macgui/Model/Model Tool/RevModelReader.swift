@@ -1938,6 +1938,14 @@ class RevModelReader {
                         default: break
                         }
                     }
+                    // counts: the script names the states from a file
+                    if function == "readCharacterDataDelimited", let matrix = matrix, matrix.dataType == .NaturalNumbers, matrix.stateNames.isEmpty,
+                       let asked = arguments.first(where: { $0.label == "stateNames" })?.value, case .string(let path)? = evaluate(asked), !path.isEmpty {
+                        let names = try? DataMatrix.readStateNames(at: URL(fileURLWithPath: path))
+                        if names == nil || (try? matrix.setStateNames(names ?? [])) == nil {
+                            note("The script reads the names of the states from \(URL(fileURLWithPath: path).lastPathComponent). Read that file in the Read Data tool (the information button, then State Names) to see the states by their names.")
+                        }
+                    }
                     return .data(matrix)
                 }
                 if RevModelReader.treeReaders.contains(function) {
@@ -4910,6 +4918,9 @@ extension Model {
                 let file = scratch.appendingPathComponent(fileName)
                 try matrix.writeDataFile(dataFileURL: file)
                 files[fileName] = FileWrapper(regularFileWithContents: try Data(contentsOf: file))
+                // (and the names of its states, if it wrote them)
+                let names = DataMatrix.stateNamesURL(beside: file)
+                if let data = try? Data(contentsOf: names) { files[names.lastPathComponent] = FileWrapper(regularFileWithContents: data) }
             }
             for (newick, fileName) in script.trees {
                 files[fileName] = FileWrapper(regularFileWithContents: Data((newick + "\n").utf8))
