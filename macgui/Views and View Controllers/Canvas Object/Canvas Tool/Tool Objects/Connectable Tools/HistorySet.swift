@@ -31,6 +31,20 @@ struct SampledHistories: Codable, Equatable {
     /// chain ran: A, C, G, T for nucleotides. Nil if they were not recorded (a document of before
     /// they were): `statesSeen(in:)` then gives them from the histories.
     var states: [String]? = nil
+    /// The names of the states, if the states are numbers that have names (see DataMatrix.stateNames).
+    /// They are those of the data upstream, and are not saved with the samples.
+    var stateNames: [String]? = nil
+
+    private enum CodingKeys: String, CodingKey { case name, label, treeName, maps, alignments, states }
+
+    /// The names that are shown: none if the numbers were asked for.
+    private var namesShown: [String]? { return MatrixViewController.showsStateNumbers ? nil : stateNames }
+
+    /// The states of the model as they are shown: by their names, if they have names.
+    var shownStates: [String]? {
+        guard let names = namesShown else { return states }
+        return states?.map { DataMatrix.shown($0, names: names) }
+    }
 
     /// The twenty amino acids, in the order RevBayes has them.
     static let aminoAcids = ["A", "R", "N", "D", "C", "Q", "E", "G", "H", "I", "L", "K", "M", "F", "P", "S", "T", "W", "Y", "V"]
@@ -138,6 +152,13 @@ struct SampledHistories: Codable, Equatable {
                     let wide = sample.events.contains { $0.to.count > 1 || $0.from.count > 1 }
                     sample.taxa = taxa
                     sample.rows = rows.map { SampledHistories.cells(of: $0, wide: wide) }
+                }
+                if let names = namesShown {
+                    sample.rows = sample.rows.map { $0.map { DataMatrix.shown($0, names: names) } }
+                    for index in sample.events.indices {
+                        sample.events[index].from = DataMatrix.shown(sample.events[index].from, names: names)
+                        sample.events[index].to = DataMatrix.shown(sample.events[index].to, names: names)
+                    }
                 }
                 all.append(sample)
             }
@@ -733,6 +754,8 @@ class HistorySet: Connectable {
 
     /// Takes the histories of a run, in place of those it held.
     func take(histories: [SampledHistories], trees: [SampledTrees]) {
+        let names = DataMatrix.stateNames(upstreamOf: self)
+        let histories = histories.map { record -> SampledHistories in var named = record; named.stateNames = names.isEmpty ? nil : names; return named }
         guard histories != self.histories || trees != self.trees else { return }
         self.histories = histories
         self.trees = trees
@@ -740,6 +763,18 @@ class HistorySet: Connectable {
         knownCount = nil
         version += 1
         NotificationCenter.default.post(name: .didUpdateDocument, object: self)
+        NotificationCenter.default.post(name: .historySetDidChange, object: self)
+    }
+
+    /// The names of the states are those of the data upstream as they are now (they can have
+    /// been read after the samples were taken, or the document can have been opened since).
+    func refreshStateNames() {
+        let found = DataMatrix.stateNames(upstreamOf: self)
+        let names: [String]? = found.isEmpty ? nil : found
+        guard histories.contains(where: { $0.stateNames != names }) else { return }
+        // (the names are not saved with the samples: the document is as it was)
+        histories = histories.map { record -> SampledHistories in var named = record; named.stateNames = names; return named }
+        version += 1
         NotificationCenter.default.post(name: .historySetDidChange, object: self)
     }
 
@@ -1005,7 +1040,7 @@ final class HistorySetWindowController: NSWindowController {
         init(_ record: SampledHistories?) {
             let samples = record?.samples() ?? []
             self.samples = samples
-            modelStates = record.map { $0.states ?? SampledHistories.statesSeen(in: samples) } ?? []
+            modelStates = record.map { $0.shownStates ?? SampledHistories.statesSeen(in: samples) } ?? []
             // an alignment that is fixed (an ordinary substitution model) has substitutions only: no
             // character is inserted or deleted, so there are no hidden histories to show
             hasIndels = samples.isEmpty || samples.contains { $0.events.contains { $0.kind == .insertion || $0.kind == .deletion } }

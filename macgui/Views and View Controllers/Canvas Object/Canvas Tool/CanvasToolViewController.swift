@@ -952,6 +952,11 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
 
     private func showWhatTheToolHolds() {
         if self.tool is MCMC { return }
+        // (samples of states that are numbers are shown by the names the data have now)
+        (self.tool as? AlignmentSet)?.refreshStateNames()
+        (self.tool as? HistorySet)?.refreshStateNames()
+        (self.tool as? AlignmentSetSummary)?.source?.refreshStateNames()
+        (self.tool as? HistorySetSummary)?.source?.refreshStateNames()
         if self.tool is NumberSet {
             numberSetWindowController?.showWindow(self)
             return

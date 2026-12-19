@@ -680,6 +680,33 @@ class DataMatrix : NSObject,Codable, NSCoding {
         return state >= 0 && state < stateNames.count ? stateNames[state] : String(state)
     }
 
+    /// A state as a sample of a run writes it, by its name: "4" is the name of state 4, and a
+    /// character that can have several states, "(0,1)", is those names in parentheses. Anything
+    /// else (a gap, "?", a state without a name) is left as it is.
+    static func shown(_ written: String, names: [String]) -> String {
+        if let state = Int(written) { return state >= 0 && state < names.count ? names[state] : written }
+        guard written.hasPrefix("("), written.hasSuffix(")"), written.count > 2 else { return written }
+        return "(" + written.dropFirst().dropLast().split(separator: ",").map { shown(String($0), names: names) }.joined(separator: ",") + ")"
+    }
+
+    /// The names of the states of the data that reach a tool through the arrows of its analysis
+    /// (the data a model was given, for the samples of its run): those of the first matrix met
+    /// that has names. Empty if there are none.
+    static func stateNames(upstreamOf tool: ToolObject) -> [String] {
+        var seen: Set<ObjectIdentifier> = [ObjectIdentifier(tool)]
+        var next: [ToolObject] = [tool]
+        while !next.isEmpty {
+            let current = next.removeFirst()
+            if let data = current as? DataTool, let names = (data.alignedDataMatrices + data.unalignedDataMatrices).first(where: { !$0.stateNames.isEmpty })?.stateNames {
+                return names
+            }
+            for arrow in tool.analysis.arrows where arrow.to === current {
+                if seen.insert(ObjectIdentifier(arrow.from)).inserted { next.append(arrow.from) }
+            }
+        }
+        return []
+    }
+
     /// Read a file of state names as RevBayes reads it (readCharacterDataDelimited, stateNames):
     /// on each line the number of a state, a tab, and its name. Columns after the second are
     /// passed over, and the lines can be in any order. The names are kept as they are written:

@@ -19,6 +19,11 @@ struct SampledAlignments: Codable, Equatable {
     var label: String
     /// For each run: a line of titles (Iteration, then the taxa) and a line for each sample, with the row of each taxon.
     var runs: [String]
+    /// The names of the states, if the states are numbers that have names (see DataMatrix.stateNames).
+    /// They are those of the data upstream, and are not saved with the samples.
+    var stateNames: [String]? = nil
+
+    private enum CodingKeys: String, CodingKey { case name, label, runs }
 
     var listedName: String { return label.isEmpty || label == name ? name : "\(label) (\(name))" }
 
@@ -69,8 +74,12 @@ struct SampledAlignments: Codable, Equatable {
             // written "(0,1)", is one of them.)
             let wide = lines.contains { $0.rows.contains { $0.contains(" ") }
                 || Set($0.rows.map { SampledHistories.cells(of: $0, wide: false).count }).count > 1 }
+            // (states that have names are shown by them, unless the numbers were asked for)
+            let names = MatrixViewController.showsStateNumbers ? nil : stateNames
             for line in lines {
-                all.append(Sample(run: index + 1, iteration: line.iteration, taxa: taxa, rows: line.rows.map { SampledHistories.cells(of: $0, wide: wide) }))
+                var rows = line.rows.map { SampledHistories.cells(of: $0, wide: wide) }
+                if let names = names { rows = rows.map { $0.map { DataMatrix.shown($0, names: names) } } }
+                all.append(Sample(run: index + 1, iteration: line.iteration, taxa: taxa, rows: rows))
             }
         }
         return all
@@ -198,12 +207,26 @@ class AlignmentSet: Connectable {
 
     /// Takes the alignments of a run, in place of those it held.
     func take(alignments: [SampledAlignments]) {
+        let names = DataMatrix.stateNames(upstreamOf: self)
+        let alignments = alignments.map { record -> SampledAlignments in var named = record; named.stateNames = names.isEmpty ? nil : names; return named }
         guard alignments != self.alignments else { return }
         self.alignments = alignments
         if alignments.isEmpty { counted = GrowingTexts(); packedTexts = [] }
         knownCount = nil
         version += 1
         NotificationCenter.default.post(name: .didUpdateDocument, object: self)
+        NotificationCenter.default.post(name: .alignmentSetDidChange, object: self)
+    }
+
+    /// The names of the states are those of the data upstream as they are now (they can have
+    /// been read after the samples were taken, or the document can have been opened since).
+    func refreshStateNames() {
+        let found = DataMatrix.stateNames(upstreamOf: self)
+        let names: [String]? = found.isEmpty ? nil : found
+        guard alignments.contains(where: { $0.stateNames != names }) else { return }
+        // (the names are not saved with the samples: the document is as it was)
+        alignments = alignments.map { record -> SampledAlignments in var named = record; named.stateNames = names; return named }
+        version += 1
         NotificationCenter.default.post(name: .alignmentSetDidChange, object: self)
     }
 

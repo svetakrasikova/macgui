@@ -881,6 +881,80 @@ class RevImportTests: XCTestCase {
         XCTAssertFalse(String(data: try JSONEncoder().encode(plain), encoding: .utf8)!.contains("stateNames"))
     }
 
+    /// The samples of a run are written with the numbers of the states. The Alignment Set and
+    /// Stochastic Mapping tools show them by the names the data upstream have.
+    func testTheSamplesOfARunAreShownByTheNamesOfTheStates() throws {
+        let frame = NSRect(x: 0, y: 0, width: 50, height: 50)
+        let word = directory.appendingPathComponent("antler.tsv")
+        try "Proto\t-\t0\t1\nNenets\t4\t0\t1\n".write(to: word, atomically: true, encoding: .utf8)
+        let data = ReadData(frameOnCanvas: frame, analysis: analysis)
+        let matrix = try XCTUnwrap(try data.readMatrixDataTask(word).first)
+        data.alignedDataMatrices = [matrix]
+        let model = Model(frameOnCanvas: frame, analysis: analysis)
+        let mcmc = MCMC(frameOnCanvas: frame, analysis: analysis)
+        let alignmentSet = AlignmentSet(frameOnCanvas: frame, analysis: analysis)
+        let historySet = HistorySet(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [data, model, mcmc, alignmentSet, historySet]
+        analysis.arrows = [try XCTUnwrap(Connection(to: model, from: data, type: .alignedData)),
+                           try XCTUnwrap(Connection(to: mcmc, from: model, type: .purple)),
+                           try XCTUnwrap(Connection(to: alignmentSet, from: mcmc, type: .sampledAlignments)),
+                           try XCTUnwrap(Connection(to: historySet, from: mcmc, type: .histories))]
+        defer { analysis.arrows = []; analysis.tools = [] }
+        let wasShowingNumbers = MatrixViewController.showsStateNumbers
+        MatrixViewController.showsStateNumbers = false
+        defer { MatrixViewController.showsStateNumbers = wasShowingNumbers }
+
+        XCTAssertEqual(DataMatrix.shown("4", names: ["a", "m"]), "4", "a state without a name")
+        XCTAssertEqual(DataMatrix.shown("(0,1)", names: ["a", "m"]), "(a,m)")
+        XCTAssertEqual(DataMatrix.shown("-", names: ["a", "m"]), "-")
+
+        // without names, the numbers
+        let sampled = SampledAlignments(name: "word", label: "antler", runs: ["Iteration\tProto\tNenets\n10\t- 0 1\t4 0 (0,1)\n"])
+        alignmentSet.take(alignments: [sampled])
+        XCTAssertEqual(alignmentSet.alignments.first?.samples().first?.rows, [["-", "0", "1"], ["4", "0", "(0,1)"]])
+        let map = "Iteration\tNode\tTime\tEvent\tLink\tAfter\tColumn\tFrom\tTo\n10\t3\tNA\tstart\t1\t0\t1\tNA\t0\n10\t1\t0.1\tsubstitution\t1\tNA\t1\t0\t4\n"
+        let histories = SampledHistories(name: "word", label: "antler", maps: [map], alignments: [sampled.runs[0]], states: ["0", "1", "2", "3", "4"])
+        historySet.take(histories: [histories], trees: [])
+        XCTAssertEqual(historySet.histories.first?.samples().first?.events.map { $0.to }, ["0", "4"])
+
+        // the names are read after the run: the tools take them when they show what they hold
+        try data.readStateNames(from: {
+            let url = directory.appendingPathComponent("names.tsv")
+            try "0\ta\n1\tm\n2\tt\n3\t\u{259}\u{311}\n4\tn\u{2B2}\n".write(to: url, atomically: true, encoding: .utf8)
+            return url
+        }())
+        XCTAssertEqual(DataMatrix.stateNames(upstreamOf: historySet), ["a", "m", "t", "\u{259}\u{311}", "n\u{2B2}"])
+        let version = alignmentSet.version
+        alignmentSet.refreshStateNames()
+        historySet.refreshStateNames()
+        XCTAssertEqual(alignmentSet.version, version + 1)
+        XCTAssertEqual(alignmentSet.alignments.first?.samples().first?.rows, [["-", "a", "m"], ["n\u{2B2}", "a", "(a,m)"]])
+        let sample = try XCTUnwrap(historySet.histories.first?.samples().first)
+        XCTAssertEqual(sample.events.map { $0.to }, ["a", "n\u{2B2}"])
+        XCTAssertEqual(sample.events.map { $0.from }, ["", "a"])
+        XCTAssertEqual(sample.rows, [["-", "a", "m"], ["n\u{2B2}", "a", "(a,m)"]])
+        XCTAssertEqual(historySet.histories.first?.shownStates, ["a", "m", "t", "\u{259}\u{311}", "n\u{2B2}"])
+        // (nothing changes when the names are the same)
+        alignmentSet.refreshStateNames()
+        XCTAssertEqual(alignmentSet.version, version + 1)
+        // the samples of a run that follows have the names at once
+        alignmentSet.take(alignments: [])
+        alignmentSet.take(alignments: [sampled])
+        XCTAssertEqual(alignmentSet.alignments.first?.samples().first?.rows.last, ["n\u{2B2}", "a", "(a,m)"])
+
+        // the numbers, if they are asked for
+        MatrixViewController.showsStateNumbers = true
+        XCTAssertEqual(alignmentSet.alignments.first?.samples().first?.rows.last, ["4", "0", "(0,1)"])
+        XCTAssertEqual(historySet.histories.first?.samples().first?.events.map { $0.to }, ["0", "4"])
+        XCTAssertEqual(historySet.histories.first?.shownStates, ["0", "1", "2", "3", "4"])
+        MatrixViewController.showsStateNumbers = false
+
+        // the names are not saved with the samples
+        let coded = try JSONDecoder().decode(SampledAlignments.self, from: try JSONEncoder().encode(try XCTUnwrap(alignmentSet.alignments.first)))
+        XCTAssertNil(coded.stateNames)
+        XCTAssertEqual(coded.runs, sampled.runs)
+    }
+
     func testCountsAreReadFromATableAndWrittenBackAsOne() throws {
         // chromosome numbers: a taxon and its count on each line, after a heading
         let table = directory.appendingPathComponent("counts.tsv")
