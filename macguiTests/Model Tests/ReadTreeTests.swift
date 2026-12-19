@@ -1654,6 +1654,19 @@ class ReadTreeTests: XCTestCase {
         XCTAssertTrue(root.trees.isEmpty)
     }
 
+    /// The value a variable starts with, as it is typed in the editor of the variable.
+    func testAStartingValueThatIsTyped() throws {
+        typealias Typed = ModelVariableController.StartingValueText
+        XCTAssertEqual(ModelVariableController.startingValue(typed: "  ", type: "RealPos"), Typed.none)
+        XCTAssertEqual(ModelVariableController.startingValue(typed: " 0.9 ", type: "RealPos"), Typed.number(0.9, "0.9"))
+        XCTAssertEqual(ModelVariableController.startingValue(typed: "-2.5", type: "Real"), Typed.number(-2.5, "-2.5"))
+        XCTAssertEqual(ModelVariableController.startingValue(typed: "3", type: "Natural"), Typed.number(3, "3"))
+        XCTAssertEqual(ModelVariableController.startingValue(typed: "0", type: "RealPos"), Typed.faulty("The value has to be greater than 0."))
+        XCTAssertEqual(ModelVariableController.startingValue(typed: "1.5", type: "Probability"), Typed.faulty("The value has to be from 0 to 1."))
+        XCTAssertEqual(ModelVariableController.startingValue(typed: "2.5", type: "Natural"), Typed.faulty("The value has to be a whole number, 0 or greater."))
+        XCTAssertEqual(ModelVariableController.startingValue(typed: "big", type: "Real"), Typed.faulty("\u{201C}big\u{201D} is not a number."))
+    }
+
     /// The taxa of all the alignments together, written out one by one for a tree.
     func testTheTaxaOfAllTheAlignmentsAreWrittenOut() throws {
         func matrix(_ names: [String]) -> DataMatrix {

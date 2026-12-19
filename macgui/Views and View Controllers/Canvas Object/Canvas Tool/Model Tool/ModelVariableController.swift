@@ -117,6 +117,91 @@ class ModelVariableController: ModelPaletteItemController {
     //    MARK: -- View Controller Life Cycle
     
     
+    // MARK: - The value a variable starts with
+
+    /// The row for the value the chain starts the variable from (x.setValue(0.3) in the script).
+    private var startingValueRow: NSStackView?
+    private var startingValueField: NSTextField?
+
+    /// The types of variables whose starting value is a number that can be typed.
+    static let numberTypes: Set<String> = ["Real", "RealPos", "Probability", "Natural", "Integer"]
+
+    enum StartingValueText: Equatable {
+        case none                       // nothing typed: RevBayes draws the value
+        case number(Double, String)     // the number, and how it is written
+        case faulty(String)             // what is wrong with what was typed
+    }
+
+    /// What a text typed as the starting value of a variable of a type says.
+    static func startingValue(typed text: String, type: String) -> StartingValueText {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        if trimmed.isEmpty { return .none }
+        guard let number = Double(trimmed), number.isFinite else { return .faulty("\u{201C}\(trimmed)\u{201D} is not a number.") }
+        switch type {
+        case "RealPos" where number <= 0: return .faulty("The value has to be greater than 0.")
+        case "Probability" where number < 0 || number > 1: return .faulty("The value has to be from 0 to 1.")
+        case "Natural" where number < 0 || number != number.rounded(): return .faulty("The value has to be a whole number, 0 or greater.")
+        case "Integer" where number != number.rounded(): return .faulty("The value has to be a whole number.")
+        default: break
+        }
+        let whole = type == "Natural" || type == "Integer"
+        return .number(number, whole ? String(Int(number)) : ModelRevGenerator.number(number))
+    }
+
+    /// Whether the variable, with the distribution chosen, starts from a number that can be typed:
+    /// one number, drawn from a distribution, that does not already start from something else (a tree, Rev text).
+    private var hasStartingNumber: Bool {
+        guard let modelNode = self.modelNode, ModelVariableController.numberTypes.contains(modelNode.node.type),
+              ((modelNode.node as? PaletteVariable)?.dimension ?? 0) == 0 else { return false }
+        let chosen = distributions.first(where: { $0.name == distributionPopup.selectedItem?.title }) ?? modelNode.distribution
+        guard let distribution = chosen, distribution.revName.hasPrefix("dn") else { return false }
+        if let start = modelNode.startingValue, !(start.value is NSNumber) { return false }
+        return true
+    }
+
+    /// The starting value the node has, as it is written in the field.
+    private var startingValueText: String {
+        guard let start = modelNode?.startingValue, start.value is NSNumber else { return "" }
+        return start.valueString
+    }
+
+    /// Show the row for the starting value below the parameters, or hide it.
+    private func showStartingValue() {
+        guard hasStartingNumber, let templatePopup = param1StackView.subviews.compactMap({ $0 as? NSPopUpButton }).first else {
+            startingValueRow?.isHidden = true
+            return
+        }
+        if startingValueRow == nil {
+            let label = NSTextField(labelWithString: "starts at")
+            label.font = param1StackView.subviews.compactMap({ $0 as? NSTextField }).first?.font
+            label.alignment = .right
+            label.textColor = .secondaryLabelColor
+            label.setContentHuggingPriority(NSLayoutConstraint.Priority(251), for: .horizontal)
+            let field = NSTextField(string: "")
+            field.font = templatePopup.font
+            field.placeholderString = "drawn by RevBayes"
+            field.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
+            let row = NSStackView(views: [label, field])
+            row.orientation = .horizontal
+            row.alignment = .centerY
+            row.spacing = param1StackView.spacing
+            row.toolTip = "The value the chain starts this variable from. Leave it empty to let RevBayes draw the value."
+            startingValueRow = row
+            startingValueField = field
+            distributionParametersStackView.addArrangedSubview(row)
+            NSLayoutConstraint.activate([
+                field.widthAnchor.constraint(equalTo: templatePopup.widthAnchor),
+                field.trailingAnchor.constraint(equalTo: templatePopup.trailingAnchor)
+            ])
+        } else if let row = startingValueRow, distributionParametersStackView.arrangedSubviews.last !== row {
+            // (below the rows of the parameters, also those that were added since)
+            distributionParametersStackView.removeArrangedSubview(row)
+            distributionParametersStackView.addArrangedSubview(row)
+        }
+        startingValueField?.stringValue = startingValueText
+        startingValueRow?.isHidden = false
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         setUpTitle()
@@ -149,6 +234,7 @@ class ModelVariableController: ModelPaletteItemController {
         
         ensureParameterRows(parameters.count)
         showAlternative()
+        showStartingValue()
         for (index, parameter) in parameters.enumerated() {
             guard index < parametersStack.count else { return }
             let parameterStackView = parametersStack[index]
@@ -324,6 +410,8 @@ class ModelVariableController: ModelPaletteItemController {
         guard let modelNode = self.modelNode, isViewLoaded else { return false }
         guard let chosen = distributionPopup.selectedItem?.title, distributionNames.contains(chosen) else { return false }
         if chosen != modelNode.distribution?.name { return true }
+        if let row = startingValueRow, !row.isHidden, let field = startingValueField,
+           field.stringValue.trimmingCharacters(in: .whitespaces) != startingValueText { return true }
         for (index, _) in parameters.enumerated() where index < parametersStack.count {
             // only a menu that has been filled with the variables to choose from says anything
             guard let popup = parametersStack[index].subviews.compactMap({ $0 as? NSPopUpButton }).first,
@@ -335,7 +423,24 @@ class ModelVariableController: ModelPaletteItemController {
     }
     
     override func applyPendingChanges() -> Bool {
-        
+
+        // the value the variable starts with, if it was typed
+        if let modelNode = self.modelNode, let row = startingValueRow, !row.isHidden, let field = startingValueField {
+            switch ModelVariableController.startingValue(typed: field.stringValue, type: modelNode.node.type) {
+            case .faulty(let reason):
+                NSAlert.runInfoAlert(message: "The starting value cannot be used.", infoText: reason)
+                return false
+            case .none:
+                if modelNode.startingValue?.value is NSNumber { modelNode.startingValue = nil }
+            case .number(let number, let text):
+                if text != startingValueText {
+                    let whole = modelNode.node.type == "Natural" || modelNode.node.type == "Integer"
+                    modelNode.startingValue = TypeBundle(value: whole ? NSNumber(value: Int(number)) : NSNumber(value: number),
+                                                         type: modelNode.node.type, dimension: 0, valueString: text)
+                }
+            }
+        }
+
         if let delegate = self.delegate as? ModelCanvasViewController, let modelNode = self.modelNode, let selectedDistribution = (modelNode.distribution?.name == distributionPopup.selectedItem?.title ? modelNode.distribution : nil)
             ?? distributions.first(where: { $0.name == distributionPopup.selectedItem?.title}) {
             // the choices made before, if the same distribution is kept
