@@ -385,64 +385,119 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
     /// The window that shows the trees of a credible set.
     private var credibleSetWindowController: TreeInspectorWindowController?
 
-    func showConsensusTree() {
+    /// The bar of the window that shows the summary, where the kind of summary is chosen.
+    private(set) var summaryBar: TreeSummaryBar?
+    /// The window that shows the summary.
+    private(set) weak var summaryWindow: NSWindow?
+
+    /// Give the window that shows a summary its bar, and put it where the window before it was.
+    private func setUpSummaryWindow(_ window: NSWindow?, of summary: TreeSetSummary, inPlaceOf frame: NSRect?) {
+        guard let window = window else { return }
+        let bar = TreeSummaryBar(summary: summary)
+        bar.onChange = { [weak self] choice in self?.summaryChosen(choice) }
+        window.addTitlebarAccessoryViewController(bar)
+        summaryBar = bar
+        summaryWindow = window
+        if let frame = frame { window.setFrame(frame, display: true) }
+    }
+
+    /// Something else was chosen in the bar of the window: show that summary. If it cannot be
+    /// shown, the tool and the bar keep what they had.
+    func summaryChosen(_ choice: TreeSetSummary.Choice) {
         guard let summary = self.tool as? TreeSetSummary else { return }
-        func say(_ message: String, _ detail: String = "") {
+        let before = summary.choice
+        guard choice != before else { return }
+        summary.choice = choice
+        if !showConsensusTree() {
+            summary.choice = before
+            summaryBar?.showSettingsOfTool()
+        }
+    }
+
+    /// Show the summary of the trees in its window. Says why if it cannot be shown.
+    /// - Returns: whether the summary is shown.
+    @discardableResult
+    func showConsensusTree() -> Bool {
+        guard let summary = self.tool as? TreeSetSummary else { return false }
+        func say(_ message: String, _ detail: String = "") -> Bool {
             let alert = NSAlert()
             alert.messageText = message
             alert.informativeText = detail
             alert.runModal()
+            return false
         }
         if summary.source == nil { return say("Connect a Tree Set tool to this tool.") }
-        if !summary.kind.isOfStates && summary.trees.isEmpty { return say("The Tree Set tool has no trees yet.") }
+        if !summary.kind.isOfStates && summary.trees.isEmpty {
+            // without sampled trees there is no window to choose the kind in: the states can be chosen here
+            let kinds = summary.stateKindsRecorded
+            guard !kinds.isEmpty else { return say("The Tree Set tool has no trees yet.") }
+            let alert = NSAlert()
+            alert.messageText = "The Tree Set tool has no trees yet."
+            alert.informativeText = "The MCMC Tool records the states of a character. You can summarize those on the tree of the model."
+            for kind in kinds { alert.addButton(withTitle: kind.title) }
+            alert.addButton(withTitle: "Cancel")
+            let place = alert.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+            guard kinds.indices.contains(place) else { return false }
+            let before = summary.kind
+            summary.kind = kinds[place]
+            if showConsensusTree() { return true }
+            summary.kind = before
+            return false
+        }
         // RevBayes makes the MAP and MCC trees, and does one thing at a time
         if summary.kind != .consensus, summary.kind != .credibleSet, summary.analysis.tools.contains(where: { ($0 as? MCMC)?.isRunning ?? false }) {
             return say("RevBayes is running an analysis.", "The \(summary.kind.title) can be made when the analysis is done.")
         }
+        // the window takes the place of the one that shows a summary now
+        let place = summaryWindow?.isVisible == true ? summaryWindow?.frame : nil
+        func viewerOptions() -> TreeViewOptions {
+            return TreeViewOptions(drawsBranchLengths: summary.drawsBranchLengths) { [weak summary] options in
+                summary?.drawsBranchLengths = options.drawsBranchLengths
+            }
+        }
         if summary.kind == .credibleSet {
             // the trees of the set, most probable first, in the viewer of trees (the weight of each is its probability)
             guard let set = summary.credibleSet() else { return say("The tree could not be made.", "There are no trees to make a credible set of.") }
+            guard let viewer = NSStoryboard.loadWC(StoryBoardName.treeInspector) as? TreeInspectorWindowController else { return false }
             credibleSetWindowController?.close()
-            guard let viewer = NSStoryboard.loadWC(StoryBoardName.treeInspector) as? TreeInspectorWindowController else { return }
+            consensusWindowController?.close()
             viewer.trees = set.members.map { $0.tree }
-            viewer.options = TreeViewOptions(drawsBranchLengths: summary.drawsBranchLengths) { [weak summary] options in
-                summary?.drawsBranchLengths = options.drawsBranchLengths
-            }
+            viewer.options = viewerOptions()
             credibleSetWindowController = viewer
             viewer.showWindow(self)
             viewer.window?.title = String(format: "%.4g%% Credible Set: %d of %d Distinct Trees", set.level * 100, set.members.count, set.distinct)
-            return
+            setUpSummaryWindow(viewer.window, of: summary, inPlaceOf: place)
+            return true
         }
         do {
             if let runs = try summary.summaryTreesOfRuns() {
                 // the tree of all the runs first, and then that of each run, in the viewer of trees
                 let all = try summary.summaryTree()
+                guard let viewer = NSStoryboard.loadWC(StoryBoardName.treeInspector) as? TreeInspectorWindowController else { return false }
                 credibleSetWindowController?.close()
                 consensusWindowController?.close()
-                guard let viewer = NSStoryboard.loadWC(StoryBoardName.treeInspector) as? TreeInspectorWindowController else { return }
                 viewer.trees = [all.tree] + runs.map { $0.tree }
-                viewer.options = TreeViewOptions(drawsBranchLengths: summary.drawsBranchLengths) { [weak summary] options in
-                    summary?.drawsBranchLengths = options.drawsBranchLengths
-                }
+                viewer.options = viewerOptions()
                 credibleSetWindowController = viewer
                 viewer.showWindow(self)
                 let name = ["consensus": "Consensus", "map": "MAP Tree", "mcc": "MCC Tree"][summary.kind.rawValue] ?? "Summary"
                 viewer.window?.title = "\(name) of All Runs (Tree 1), and of Each of \(runs.count) Runs (Trees 2 to \(runs.count + 1))"
-                return
+                setUpSummaryWindow(viewer.window, of: summary, inPlaceOf: place)
+                return true
             }
             let made = try summary.summaryTree()
             consensusWindowController?.close()
-            let options = TreeViewOptions(drawsBranchLengths: summary.drawsBranchLengths) { [weak summary] options in
-                summary?.drawsBranchLengths = options.drawsBranchLengths
-            }
-            let controller = TreeCloseUpWindowController(tree: made.tree, title: made.title, options: options)
+            credibleSetWindowController?.close()
+            let controller = TreeCloseUpWindowController(tree: made.tree, title: made.title, options: viewerOptions())
             if summary.kind == .consensus && summary.threshold <= 0.5 { controller.window?.title = "Majority-Rule Consensus of \(made.treeCount) Trees" }
             consensusWindowController = controller
+            setUpSummaryWindow(controller.window, of: summary, inPlaceOf: place)
             controller.showWindow(self)
             controller.fillWindow()
             followTreesForConsensus(of: summary)
+            return true
         } catch {
-            say("The tree could not be made.", error.localizedDescription)
+            return say("The tree could not be made.", error.localizedDescription)
         }
     }
     
@@ -662,7 +717,7 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
         case let summary as NumberSetSummary:
             return !summary.traces.isEmpty
         case let summary as TreeSetSummary:
-            return !summary.trees.isEmpty || summary.kind.isOfStates
+            return !summary.trees.isEmpty || summary.kind.isOfStates || !summary.stateKindsRecorded.isEmpty
         case let diagnose as Diagnose:
             return diagnose.hasSamples
         case let compare as CompareTrees:

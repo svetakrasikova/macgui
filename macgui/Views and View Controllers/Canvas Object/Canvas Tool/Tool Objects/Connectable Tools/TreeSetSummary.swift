@@ -371,10 +371,40 @@ class TreeSetSummary: Connectable {
     }
 
     /// What the menu of the kinds does when a kind is chosen.
-    private final class KindChosen: NSObject {
-        let then: () -> Void
-        init(_ then: @escaping () -> Void) { self.then = then }
-        @objc func chosen(_ sender: Any?) { then() }
+    // MARK: - What is chosen in the window of the summary
+
+    /// The settings that are chosen in the bar of the window that shows the summary.
+    struct Choice: Equatable {
+        var kind: Kind
+        var threshold: Double
+        var level: Double
+        var treeForStates: TreeForStates
+        var runsSeparately: Bool
+    }
+
+    var choice: Choice {
+        get { return Choice(kind: kind, threshold: threshold, level: level, treeForStates: treeForStates, runsSeparately: runsSeparately) }
+        set {
+            kind = newValue.kind
+            threshold = TreeSetSummary.acceptable(newValue.threshold)
+            level = TreeSetSummary.acceptableLevel(newValue.level)
+            treeForStates = newValue.treeForStates
+            runsSeparately = newValue.runsSeparately
+        }
+    }
+
+    /// Whether the chain was run several times, so that each run can be summed up on its own.
+    var hasSeveralRuns: Bool {
+        return (source?.summarizedRuns.filter { !$0.isEmpty }.count ?? 0) > 1
+    }
+
+    /// The summaries of states that the MCMC Tool records the samples for.
+    var stateKindsRecorded: [Kind] {
+        guard let mcmc = sampler else { return [] }
+        return Kind.allCases.filter { kind in
+            guard let monitor = kind.monitor else { return false }
+            return mcmc.customMonitors.contains { $0.revName == monitor && $0.isEnabled }
+        }
     }
 
     /// Ask for the settings of the tool (the information button).
@@ -384,81 +414,22 @@ class TreeSetSummary: Connectable {
         alert.messageText = "Tree Set Summary"
         let count = trees.count
         let about = source == nil ? "No Tree Set tool is connected." : (count == 1 ? "The Tree Set tool gives 1 tree, after its burn-in." : "The Tree Set tool gives \(count) trees, after its burn-in.")
-        alert.informativeText = "This tool summarizes the trees of a Tree Set tool as a single tree or as a credible set of trees. Choose the kind of summary from the menu. You can see the result by pressing the magnifying glass on the tool.\n\nConsensus tree: the tree with the groups of taxa that are found in more than a given percentage of the trees. More than 50% gives the majority-rule consensus; a higher percentage gives a stricter one. With a lower percentage, the groups are taken from the most frequent to the least, and a group is kept only if it fits on the tree with the groups already kept; 0% gives the most resolved tree.\n\nMAP and MCC trees: the MAP tree is the tree that was sampled most often. The MCC tree is the sampled tree whose groups have the highest support. RevBayes makes these two trees, and the options for RevBayes apply to them.\n\nAncestral states and character histories: the states or histories of a character that the MCMC Tool recorded in its last run (with the monitor mnJoint\u{00AD}Conditional\u{00AD}Ancestral\u{00AD}State or mnStochastic\u{00AD}Character\u{00AD}Map), summarized on the tree of the model. If the tree was also sampled, they are summarized over the sampled trees and drawn on their MCC or MAP tree. The trees and the states must then be recorded at the same interval of generations.\n\nCredible set: the most frequently sampled trees that together hold a given percentage of the probability. To see whether the set holds a tree of your own (the tree the data were simulated on, for example), connect the tool that has that tree to the second inlet.\n\nIf the chain was run several times, you can also summarize each run on its own to see whether the runs agree. The magnifying glass then shows a tree for each run.\n\n\(about)\(kind == .credibleSet && count > 0 ? "\n\n" + credibleSetReport : "")"
-        let label = NSTextField(labelWithString: "Keep groups found in more than")
-        label.frame = NSRect(x: 0, y: 3, width: 205, height: 17)
-        label.alignment = .right
-        let field = NSTextField(string: TypedNumber.percent(threshold))
-        field.alignment = .right
-        field.frame = NSRect(x: 210, y: 0, width: 46, height: 22)
-        let percent = NSTextField(labelWithString: "% of the trees")
-        percent.frame = NSRect(x: 261, y: 3, width: 100, height: 17)
-        let kinds = NSPopUpButton(frame: NSRect(x: 0, y: 58, width: 365, height: 26), pullsDown: false)
-        kinds.addItems(withTitles: Kind.allCases.map { $0.title })
-        kinds.selectItem(at: Kind.allCases.firstIndex(of: kind) ?? 0)
-        let levelLabel = NSTextField(labelWithString: "The credible set holds")
-        levelLabel.frame = NSRect(x: 0, y: 32, width: 205, height: 17)
-        levelLabel.alignment = .right
-        let levelField = NSTextField(string: TypedNumber.percent(level))
-        levelField.alignment = .right
-        levelField.frame = NSRect(x: 210, y: 29, width: 46, height: 22)
-        let levelPercent = NSTextField(labelWithString: "% of the probability")
-        levelPercent.frame = NSRect(x: 261, y: 32, width: 130, height: 17)
+        alert.informativeText = "This tool summarizes the trees of a Tree Set tool as a single tree or as a credible set of trees. Press the magnifying glass on the tool to see the summary. You choose the kind of summary from the menu at the top of that window, where the settings of each kind are too.\n\nConsensus tree: the tree with the groups of taxa that are found in more than a given percentage of the trees. More than 50% gives the majority-rule consensus; a higher percentage gives a stricter one. With a lower percentage, the groups are taken from the most frequent to the least, and a group is kept only if it fits on the tree with the groups already kept; 0% gives the most resolved tree.\n\nMAP and MCC trees: the MAP tree is the tree that was sampled most often. The MCC tree is the sampled tree whose groups have the highest support. RevBayes makes these two trees, and the options for RevBayes below apply to them and to the summaries of states.\n\nAncestral states and character histories: the states or histories of a character that the MCMC Tool recorded in its last run (with the monitor mnJoint\u{00AD}Conditional\u{00AD}Ancestral\u{00AD}State or mnStochastic\u{00AD}Character\u{00AD}Map), summarized on the tree of the model. If the tree was also sampled, they are summarized over the sampled trees and drawn on their MCC or MAP tree. The trees and the states must then be recorded at the same interval of generations.\n\nCredible set: the most frequently sampled trees that together hold a given percentage of the probability. To see whether the set holds a tree of your own (the tree the data were simulated on, for example), connect the tool that has that tree to the second inlet.\n\nIf the chain was run several times, you can also summarize each run on its own to see whether the runs agree. The window then shows a tree for each run.\n\n\(about)\(kind == .credibleSet && count > 0 ? "\n\n" + credibleSetReport : "")"
         let optionsLabel = NSTextField(labelWithString: "Options for RevBayes:")
         optionsLabel.frame = NSRect(x: 0, y: 3, width: 140, height: 17)
         let optionsField = NSTextField(string: options)
         optionsField.placeholderString = "conditionalAges=TRUE"
         optionsField.frame = NSRect(x: 145, y: 0, width: 220, height: 22)
-        for view in [label, field, percent] { view.frame.origin.y += 58 }
-        kinds.frame.origin.y += 29
-        let separately = NSButton(checkboxWithTitle: "Sum up each run of the chain on its own", target: nil, action: nil)
-        separately.frame = NSRect(x: 0, y: 147, width: 395, height: 20)
-        separately.state = runsSeparately ? .on : .off
-        let drawnLabel = NSTextField(labelWithString: "Draw states over sampled trees on the")
-        drawnLabel.frame = NSRect(x: 0, y: 120, width: 250, height: 17)
-        let drawn = NSPopUpButton(frame: NSRect(x: 252, y: 114, width: 113, height: 26), pullsDown: false)
-        drawn.addItems(withTitles: TreeForStates.allCases.map { $0.title })
-        drawn.selectItem(at: TreeForStates.allCases.firstIndex(of: treeForStates) ?? 0)
-        let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 395, height: 171))
-        accessory.addSubview(separately)
-        accessory.addSubview(drawnLabel)
-        accessory.addSubview(drawn)
-        for view in [levelLabel, levelField, levelPercent] { accessory.addSubview(view) }
-        accessory.addSubview(kinds)
-        accessory.addSubview(label)
-        accessory.addSubview(field)
-        accessory.addSubview(percent)
+        let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 395, height: 26))
         accessory.addSubview(optionsLabel)
         accessory.addSubview(optionsField)
         alert.accessoryView = accessory
-        // each setting can be changed only with the kinds of summary that use it
-        let chosen = KindChosen {
-            let kind = Kind.allCases[max(kinds.indexOfSelectedItem, 0)]
-            field.isEnabled = TreeSetSummary.uses(.threshold, kind: kind)
-            levelField.isEnabled = TreeSetSummary.uses(.level, kind: kind)
-            optionsField.isEnabled = TreeSetSummary.uses(.options, kind: kind)
-            drawn.isEnabled = TreeSetSummary.uses(.treeForStates, kind: kind)
-            separately.isEnabled = TreeSetSummary.uses(.runsSeparately, kind: kind)
-            for (labels, setting) in [([label, percent], SheetSetting.threshold), ([levelLabel, levelPercent], .level), ([optionsLabel], .options), ([drawnLabel], .treeForStates)] {
-                for text in labels { text.textColor = TreeSetSummary.uses(setting, kind: kind) ? .labelColor : .disabledControlTextColor }
-            }
-        }
-        kinds.target = chosen
-        kinds.action = #selector(KindChosen.chosen(_:))
-        chosen.then()
         alert.addButton(withTitle: "OK")
         alert.addButton(withTitle: "Cancel")
         if count > 0 || sampler != nil { alert.addButton(withTitle: "Save Tree…") }
         let apply: (NSApplication.ModalResponse) -> Void = { [weak self] response in
-            _ = chosen      // (kept while the sheet is shown)
             guard response != .alertSecondButtonReturn else { return }
-            // (what is not a number leaves the percentage as it was)
-            if let typed = field.typedNumber { self?.threshold = TreeSetSummary.acceptable(typed / 100.0) }
-            self?.kind = Kind.allCases[max(kinds.indexOfSelectedItem, 0)]
             self?.options = optionsField.stringValue.trimmingCharacters(in: .whitespaces)
-            if let typed = levelField.typedNumber { self?.level = TreeSetSummary.acceptableLevel(typed / 100.0) }
-            self?.runsSeparately = separately.state == .on
-            self?.treeForStates = TreeForStates.allCases[max(drawn.indexOfSelectedItem, 0)]
             if response == .alertThirdButtonReturn { self?.saveTree() }
         }
         if let window = window {
@@ -1188,3 +1159,136 @@ struct CredibleSetOfTrees {
     }
 }
 
+
+
+// MARK: - The bar of the window that shows the summary
+
+/// The bar across the top of the window that shows a summary: the kind of summary, and the
+/// settings that go with that kind.
+final class TreeSummaryBar: NSTitlebarAccessoryViewController {
+
+    private(set) weak var summary: TreeSetSummary?
+    /// What is chosen in the bar.
+    private(set) var choice: TreeSetSummary.Choice
+    /// Called when something else is chosen.
+    var onChange: ((TreeSetSummary.Choice) -> Void)?
+
+    let kinds = NSPopUpButton(frame: .zero, pullsDown: false)
+    let before = NSTextField(labelWithString: "")
+    let field = NSTextField(string: "")
+    let after = NSTextField(labelWithString: "")
+    let drawnLabel = NSTextField(labelWithString: "Drawn on the")
+    let drawn = NSPopUpButton(frame: .zero, pullsDown: false)
+    let separately = NSButton(checkboxWithTitle: "Each run on its own", target: nil, action: nil)
+
+    init(summary: TreeSetSummary) {
+        self.summary = summary
+        self.choice = summary.choice
+        super.init(nibName: nil, bundle: nil)
+        layoutAttribute = .bottom
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("TreeSummaryBar is created in code")
+    }
+
+    override func loadView() {
+        kinds.addItems(withTitles: TreeSetSummary.Kind.allCases.map { $0.title })
+        kinds.target = self
+        kinds.action = #selector(kindChosen(_:))
+        kinds.toolTip = "The kind of summary that is shown"
+        field.alignment = .right
+        field.target = self
+        field.action = #selector(numberTyped(_:))
+        field.widthAnchor.constraint(equalToConstant: 52).isActive = true
+        drawn.addItems(withTitles: TreeSetSummary.TreeForStates.allCases.map { $0.title })
+        drawn.target = self
+        drawn.action = #selector(treeChosen(_:))
+        drawn.toolTip = "If the tree was sampled too, the states are summarized over the sampled trees and drawn on this tree"
+        separately.target = self
+        separately.action = #selector(separatelyToggled(_:))
+        separately.toolTip = "Show a tree for each run of the chain after the tree of all the runs, to see whether the runs agree"
+        let stack = NSStackView(views: [NSTextField(labelWithString: "Summary:"), kinds, before, field, after, drawnLabel, drawn, separately])
+        stack.orientation = .horizontal
+        stack.spacing = 6
+        stack.setCustomSpacing(14, after: kinds)
+        stack.setCustomSpacing(14, after: after)
+        stack.setCustomSpacing(14, after: drawn)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        let bar = NSView(frame: NSRect(x: 0, y: 0, width: 700, height: 36))
+        bar.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: 10),
+            stack.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
+        ])
+        view = bar
+        show()
+    }
+
+    /// Show the settings of the tool as they are (after a choice that could not be shown).
+    func showSettingsOfTool() {
+        if let summary = summary { choice = summary.choice }
+        show()
+    }
+
+    private func show() {
+        typealias S = TreeSetSummary
+        let kind = choice.kind
+        kinds.selectItem(at: S.Kind.allCases.firstIndex(of: kind) ?? 0)
+        let hasNumber = S.uses(.threshold, kind: kind) || S.uses(.level, kind: kind)
+        for view in [before, field, after] { view.isHidden = !hasNumber }
+        if S.uses(.threshold, kind: kind) {
+            before.stringValue = "Groups in more than"
+            field.stringValue = TypedNumber.percent(choice.threshold)
+            after.stringValue = "% of the trees"
+            field.toolTip = "More than 50% gives the majority-rule consensus. 0% gives the most resolved tree."
+        } else if S.uses(.level, kind: kind) {
+            before.stringValue = "The set holds"
+            field.stringValue = TypedNumber.percent(choice.level)
+            after.stringValue = "% of the probability"
+            field.toolTip = "The most frequently sampled trees that together hold this percentage of the probability"
+        }
+        let hasTree = S.uses(.treeForStates, kind: kind)
+        drawnLabel.isHidden = !hasTree
+        drawn.isHidden = !hasTree
+        drawn.selectItem(at: S.TreeForStates.allCases.firstIndex(of: choice.treeForStates) ?? 0)
+        separately.isHidden = !(S.uses(.runsSeparately, kind: kind) && (summary?.hasSeveralRuns ?? false))
+        separately.state = choice.runsSeparately ? .on : .off
+    }
+
+    /// Take the number that is typed for the kind that is showing. (What is not a number leaves it as it was.)
+    private func takeNumber() {
+        guard let typed = field.typedNumber else { return }
+        if TreeSetSummary.uses(.threshold, kind: choice.kind) { choice.threshold = TreeSetSummary.acceptable(typed / 100.0) }
+        if TreeSetSummary.uses(.level, kind: choice.kind) { choice.level = TreeSetSummary.acceptableLevel(typed / 100.0) }
+    }
+
+    /// The window of the bar may be replaced by another when the summary is shown, so that is
+    /// done when the control is done with the click.
+    private func tell() {
+        show()
+        let choice = self.choice
+        DispatchQueue.main.async { [weak self] in self?.onChange?(choice) }
+    }
+
+    @objc func kindChosen(_ sender: Any?) {
+        takeNumber()
+        choice.kind = TreeSetSummary.Kind.allCases[max(kinds.indexOfSelectedItem, 0)]
+        tell()
+    }
+
+    @objc func numberTyped(_ sender: Any?) {
+        takeNumber()
+        tell()
+    }
+
+    @objc func treeChosen(_ sender: Any?) {
+        choice.treeForStates = TreeSetSummary.TreeForStates.allCases[max(drawn.indexOfSelectedItem, 0)]
+        tell()
+    }
+
+    @objc func separatelyToggled(_ sender: Any?) {
+        choice.runsSeparately = separately.state == .on
+        tell()
+    }
+}

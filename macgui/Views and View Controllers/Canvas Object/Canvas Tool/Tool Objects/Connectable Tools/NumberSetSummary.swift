@@ -29,7 +29,7 @@ class NumberSetSummary: Connectable {
     }
 
     enum Key: String {
-        case intervalLevel, intervalKind, runsSeparately, excludedParameters, significantDigits, flagsLowESS, lowESS
+        case intervalLevel, intervalKind, runsSeparately, excludedParameters, significantDigits, flagsLowESS, lowESS, axisFrom, axisTo
     }
 
     // MARK: - How the summary is made
@@ -40,6 +40,11 @@ class NumberSetSummary: Connectable {
 
     /// The share of the samples the credible interval holds.
     var intervalLevel: Double = 0.95 { didSet { settingsDidChange() } }
+    /// The ends of the horizontal axis that were set by hand in the picture of a parameter's
+    /// distribution, by the name of the parameter.
+    var axisLimits: [String: ParameterAxisLimits] = [:] {
+        didSet { if axisLimits != oldValue { NotificationCenter.default.post(name: .didUpdateDocument, object: self) } }
+    }
     static let intervalLevels: [Double] = [0.50, 0.90, 0.95, 0.99]
 
     var intervalKind: IntervalKind = .highestDensity { didSet { settingsDidChange() } }
@@ -78,11 +83,16 @@ class NumberSetSummary: Connectable {
             flagsLowESS = aDecoder.decodeBool(forKey: Key.flagsLowESS.rawValue)
             lowESS = aDecoder.decodeDouble(forKey: Key.lowESS.rawValue)
         }
+        let from = aDecoder.decodeObject(forKey: Key.axisFrom.rawValue) as? [String: Double] ?? [:]
+        let to = aDecoder.decodeObject(forKey: Key.axisTo.rawValue) as? [String: Double] ?? [:]
+        for name in Set(from.keys).union(to.keys) { axisLimits[name] = ParameterAxisLimits(from: from[name], to: to[name]) }
     }
 
     override func encode(with coder: NSCoder) {
         super.encode(with: coder)
         coder.encode(intervalLevel, forKey: Key.intervalLevel.rawValue)
+        coder.encode(axisLimits.compactMapValues { $0.from }, forKey: Key.axisFrom.rawValue)
+        coder.encode(axisLimits.compactMapValues { $0.to }, forKey: Key.axisTo.rawValue)
         coder.encode(intervalKind.rawValue, forKey: Key.intervalKind.rawValue)
         coder.encode(runsSeparately, forKey: Key.runsSeparately.rawValue)
         coder.encode(excludedParameters, forKey: Key.excludedParameters.rawValue)

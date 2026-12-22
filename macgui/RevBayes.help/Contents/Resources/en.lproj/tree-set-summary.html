@@ -13,7 +13,9 @@
 <div class="nav"><a href="index.html">RevBayes Help</a> &rsaquo; Tree Set Summary Tool</div>
 <h1 class="tool"><img class="tool" src="images/treesetsummary.png" alt="">Tree Set Summary Tool</h1>
 <p class="lead">This tool summarizes a set of trees as a single tree.</p>
-<p>Connect the vermilion square outlet of a Tree Set Tool to the vermilion square inlet of this tool. The summary tree is passed on through the vermilion triangle outlet. Press the <b>i</b> button on the tool to open its settings, and press the magnifying glass to look at the tree.</p>
+<p>Connect the vermilion square outlet of a Tree Set Tool to the vermilion square inlet of this tool. The summary tree is passed on through the vermilion triangle outlet. Press the magnifying glass on the tool to look at the tree.</p>
+<p>You choose the kind of summary in the window that the magnifying glass opens. The <b>Summary</b> menu is at the top of the window. When you choose a kind from the menu, the program makes that summary and shows it in the same window. The settings that go with a kind are to the right of the menu. The kind you choose is saved with the analysis, so the window shows the same kind of summary the next time you open it.</p>
+<p>The MAP tree, the MCC tree, and the summaries of states are made by RevBayes. You cannot choose them while an analysis is running.</p>
 
 <h2>Kinds of summary</h2>
 <dl>
@@ -36,12 +38,22 @@
 <p>If the tree is a random variable of the model, the chain samples a different tree in each generation, and there is no single tree to put the states on. In this case the program first summarizes the sampled trees as an MCC tree or a MAP tree. It then goes through the samples one at a time. For each node of the summary tree, it finds the same group of taxa in the sampled tree and uses the state that was saved for that group. For example, if a node of the MCC tree is found in 800 of 1000 sampled trees, the probabilities of the states at that node are calculated from those 800 samples.</p>
 <p>For this to work, there has to be one sampled tree for every sample of the states. The monitor for the trees has to be turned on in the MCMC Tool, and it has to save as often as the monitor for the states. (If the trees are saved every 10 generations, the states have to be saved every 10 generations too.) The MCMC Tool will tell you if this is not the case before the analysis is run.</p>
 
-<h2>Other settings</h2>
+<h2>Settings in the window</h2>
 <dl>
-<dt>Draw states over sampled trees on the</dt>
+<dt>Groups in more than</dt>
+<dd>The percentage of the sampled trees that a group has to be in to be on the consensus tree. Type a number and press Return. This setting is shown for the consensus tree.</dd>
+<dt>The set holds</dt>
+<dd>The percentage of the probability that the credible set holds. Type a number and press Return. This setting is shown for the credible set.</dd>
+<dt>Drawn on the</dt>
 <dd>The tree that the ancestral states or the character map are drawn on when the tree of the model was sampled: the MCC tree or the MAP tree of the sampled trees. The default is the MCC tree. This setting is not used when the tree of the model was read from a file.</dd>
-<dt>Sum up each run of the chain on its own</dt>
-<dd>Makes a separate summary tree for each run, so that you can compare the runs.</dd>
+<dt>Each run on its own</dt>
+<dd>Makes a separate summary tree for each run, so that you can compare the runs. The tree of all the runs is shown first. This setting is shown when the chain was run more than once.</dd>
+</dl>
+
+<h2>Settings under the i button</h2>
+<dl>
+<dt>Options for RevBayes</dt>
+<dd>Further arguments for the RevBayes function that makes the MAP tree, the MCC tree, or the summary of states (for example, conditionalAges=TRUE).</dd>
 <dt>Save Tree</dt>
 <dd>Writes the summary tree to a file.</dd>
 </dl>

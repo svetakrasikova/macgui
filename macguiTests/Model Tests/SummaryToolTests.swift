@@ -739,6 +739,108 @@ class SummaryToolTests: XCTestCase {
         XCTAssertTrue(window.treeView.isCloseUp)
     }
 
+    func testTheKindOfSummaryIsChosenInTheWindowOfTheSummary() throws {
+        let treeSet = TreeSet(frameOnCanvas: frame, analysis: analysis)
+        let summary = TreeSetSummary(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [treeSet, summary]
+        try connect(treeSet, to: summary, .treeSummary)
+        treeSet.trees = try ["((A:1,B:1):1,C:1,D:1);", "((A:1,B:1):1,C:1,D:1);", "((A:1,C:1):1,B:1,D:1);"].map { try Tree(newickString: $0) }
+        let controller = try XCTUnwrap(NSStoryboard.loadVC(.canvasTool) as? CanvasToolViewController)
+        controller.tool = summary
+        _ = controller.view
+        XCTAssertTrue(controller.showConsensusTree())
+        defer { controller.summaryWindow?.close() }
+
+        // the window of the consensus has the bar: the menu of the kinds, and the percentage of the trees
+        let first = try XCTUnwrap(controller.summaryWindow)
+        XCTAssertTrue(first === controller.consensusWindowController?.window)
+        var bar = try XCTUnwrap(controller.summaryBar)
+        XCTAssertTrue(first.titlebarAccessoryViewControllers.contains(bar))
+        _ = bar.view
+        XCTAssertEqual(bar.kinds.itemTitles, TreeSetSummary.Kind.allCases.map { $0.title })
+        XCTAssertEqual(bar.kinds.titleOfSelectedItem, "Consensus tree")
+        XCTAssertFalse(bar.field.isHidden)
+        XCTAssertEqual(bar.field.stringValue, "50")
+        XCTAssertEqual(bar.after.stringValue, "% of the trees")
+        XCTAssertTrue(bar.drawn.isHidden)
+        XCTAssertTrue(bar.separately.isHidden, "the trees are not of several runs")
+
+        // another percentage: the consensus is made again, in a window at the same place
+        first.setFrame(NSRect(x: 80, y: 90, width: 640, height: 480), display: false)
+        var choice = summary.choice
+        choice.threshold = 0.8
+        controller.summaryChosen(choice)
+        XCTAssertEqual(summary.threshold, 0.8)
+        var window = try XCTUnwrap(controller.summaryWindow)
+        XCTAssertEqual(window.frame, NSRect(x: 80, y: 90, width: 640, height: 480))
+        XCTAssertFalse(first.isVisible)
+        XCTAssertTrue(window.title.contains("80%"), window.title)
+
+        // the credible set is shown in the viewer of trees, which has the bar too, with the percentage of the probability
+        bar = try XCTUnwrap(controller.summaryBar)
+        _ = bar.view
+        bar.kinds.selectItem(withTitle: "Credible set of trees")
+        var chosen: TreeSetSummary.Choice?
+        bar.onChange = { chosen = $0 }
+        bar.kindChosen(nil)
+        let told = expectation(description: "the choice is passed on when the menu is done")
+        DispatchQueue.main.async { told.fulfill() }
+        wait(for: [told], timeout: 5)
+        XCTAssertEqual(chosen?.kind, .credibleSet)
+        XCTAssertEqual(bar.after.stringValue, "% of the probability")
+        XCTAssertEqual(bar.field.stringValue, "95")
+        let consensusWindow = window
+        controller.summaryChosen(try XCTUnwrap(chosen))
+        XCTAssertEqual(summary.kind, .credibleSet)
+        window = try XCTUnwrap(controller.summaryWindow)
+        XCTAssertFalse(window === consensusWindow)
+        XCTAssertFalse(consensusWindow.isVisible)
+        XCTAssertTrue(window.windowController is TreeInspectorWindowController)
+        XCTAssertEqual(window.frame, NSRect(x: 80, y: 90, width: 640, height: 480))
+        XCTAssertTrue(window.title.contains("Credible Set"), window.title)
+        bar = try XCTUnwrap(controller.summaryBar)
+        XCTAssertTrue(window.titlebarAccessoryViewControllers.contains(bar))
+        _ = bar.view
+        XCTAssertEqual(bar.kinds.titleOfSelectedItem, "Credible set of trees")
+
+        // a number that is typed is taken for the kind that is showing; what is not a number changes nothing
+        bar.field.stringValue = "50"
+        bar.onChange = { chosen = $0 }
+        bar.numberTyped(nil)
+        XCTAssertEqual(bar.choice.level, 0.5)
+        XCTAssertEqual(bar.choice.threshold, 0.8)
+        bar.field.stringValue = "half"
+        bar.numberTyped(nil)
+        XCTAssertEqual(bar.choice.level, 0.5)
+        XCTAssertEqual(bar.field.stringValue, "50")
+
+        // the summaries of states have the tree they are drawn on to choose, and no percentage
+        bar.kinds.selectItem(withTitle: "Ancestral states on the tree")
+        bar.kindChosen(nil)
+        XCTAssertTrue(bar.field.isHidden)
+        XCTAssertFalse(bar.drawn.isHidden)
+        XCTAssertEqual(bar.drawn.itemTitles, ["MCC tree", "MAP tree"])
+        // (the bar shows the settings of the tool again when what was chosen cannot be shown)
+        bar.showSettingsOfTool()
+        XCTAssertEqual(bar.kinds.titleOfSelectedItem, "Credible set of trees")
+        XCTAssertFalse(bar.field.isHidden)
+
+        // back to the consensus: one window again, and the choice is kept by the tool
+        choice = summary.choice
+        choice.kind = .consensus
+        choice.threshold = 0.5
+        controller.summaryChosen(choice)
+        XCTAssertFalse(window.isVisible)
+        XCTAssertEqual(controller.summaryWindow?.title, "Majority-Rule Consensus of 3 Trees")
+        choice.kind = .credibleSet
+        summary.choice = choice
+        XCTAssertEqual(summary.kind, .credibleSet)
+
+        // each run on its own can be chosen when there are several runs
+        XCTAssertFalse(summary.hasSeveralRuns)
+        XCTAssertEqual(summary.stateKindsRecorded, [], "no MCMC Tool is connected")
+    }
+
     // MARK: - Summaries that follow a chain that is running
 
     /// The work is done away from the main thread, one at a time; requests that come while it is
@@ -1545,6 +1647,92 @@ class SummaryToolTests: XCTestCase {
         XCTAssertTrue(slow.caption.contains("effective sample size"), slow.caption)
         view.distribution = slow
         try picture(of: view, named: "running-indicator")
+    }
+
+    func testTheHorizontalAxisOfADistributionIsSetByHandAndSaved() throws {
+        // a probability whose samples are all close to 0: its axis is from 0 to 1
+        let small = bell(4000, mean: 0, sd: 1, seed: 21).map { 0.002 / (1 + exp(-$0)) }
+        let trace = ParameterTrace(name: "rate", runs: [small])
+        var d = ParameterDistribution.make(of: trace, burninFraction: 0, hint: ParameterHint(kind: .probability))
+        XCTAssertEqual(d.low, 0); XCTAssertEqual(d.high, 1)
+        let fitted = try XCTUnwrap(d.fitted)
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(fitted.from), 0)
+        XCTAssertLessThan(try XCTUnwrap(fitted.to), 0.003)
+        XCTAssertGreaterThan(try XCTUnwrap(fitted.to), small.max() ?? 1)
+        // with the ends set, the curve is worked out over that stretch, and is still the density of the samples
+        d = ParameterDistribution.make(of: trace, burninFraction: 0, hint: ParameterHint(kind: .probability), limits: fitted)
+        XCTAssertEqual(d.low, fitted.from); XCTAssertEqual(d.high, fitted.to)
+        XCTAssertEqual(d.curve.first?.x, fitted.from)
+        XCTAssertEqual(try XCTUnwrap(d.curve.last?.x), try XCTUnwrap(fitted.to), accuracy: 1e-12)
+        XCTAssertEqual(d.curve.count, 240)
+        var areaUnderCurve = 0.0
+        for index in 1..<d.curve.count { areaUnderCurve += (d.curve[index].x - d.curve[index - 1].x) * (d.curve[index].y + d.curve[index - 1].y) / 2 }
+        XCTAssertEqual(areaUnderCurve, 1, accuracy: 0.01)
+        // one end only; ends that leave nothing to draw are not used
+        d = ParameterDistribution.make(of: trace, burninFraction: 0, hint: ParameterHint(kind: .probability), limits: ParameterAxisLimits(from: nil, to: 0.01))
+        XCTAssertEqual(d.low, 0); XCTAssertEqual(d.high, 0.01)
+        d = ParameterDistribution.make(of: trace, burninFraction: 0, hint: ParameterHint(kind: .probability), limits: ParameterAxisLimits(from: 2, to: nil))
+        XCTAssertEqual(d.low, 0); XCTAssertEqual(d.high, 1)
+        // on a logarithmic axis the ends are still values of the parameter
+        d = ParameterDistribution.make(of: trace, burninFraction: 0, logScale: true, limits: ParameterAxisLimits(from: 0.0001, to: 0.01))
+        XCTAssertTrue(d.isLog)
+        XCTAssertEqual(d.low, -4, accuracy: 1e-9); XCTAssertEqual(d.high, -2, accuracy: 1e-9)
+        // whole numbers: an end is put between two bars
+        let whole = ParameterTrace(name: "n", runs: [(0..<600).map { Double($0 % 30) }])
+        d = ParameterDistribution.make(of: whole, burninFraction: 0, limits: ParameterAxisLimits(from: 5, to: 12))
+        XCTAssertEqual(d.low, 4.5); XCTAssertEqual(d.high, 12.5)
+        XCTAssertEqual(d.fitted, ParameterAxisLimits(from: 0, to: 29))
+
+        // in the window: the two fields, Fit to Samples, and Automatic
+        let numbers = NumberSet(frameOnCanvas: frame, analysis: analysis)
+        let summary = NumberSetSummary(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [numbers, summary]
+        try connect(numbers, to: summary, .numberSummary)
+        numbers.burninFraction = 0
+        numbers.traces = [trace, ParameterTrace(name: "other", runs: [small])]
+        let window = ParameterDistributionWindowController(tool: summary, parameter: "rate", run: nil)
+        window.showWindow(nil)
+        defer { window.close() }
+        window.kindOverride = .probability
+        XCTAssertEqual(window.picture.distribution.high, 1)
+        XCTAssertEqual(window.fromField.stringValue, "")
+        XCTAssertFalse(window.automaticButton.isEnabled)
+        XCTAssertTrue(window.fitButton.isEnabled)
+        window.fitToSamples(nil)
+        XCTAssertEqual(summary.axisLimits["rate"], fitted)
+        XCTAssertEqual(window.picture.distribution.high, fitted.to)
+        XCTAssertNotEqual(window.toField.stringValue, "")
+        XCTAssertTrue(window.automaticButton.isEnabled)
+        try picture(of: window.picture, named: "axis-set-by-hand")
+        // typed ends; in the wrong order they are put right; what is not a number is no end
+        window.fromField.stringValue = "0.004"
+        window.toField.stringValue = "0.001"
+        window.limitsTyped(nil)
+        XCTAssertEqual(summary.axisLimits["rate"], ParameterAxisLimits(from: 0.001, to: 0.004))
+        XCTAssertEqual(window.fromField.stringValue, "0.001")
+        XCTAssertEqual(window.picture.distribution.low, 0.001)
+        window.fromField.stringValue = "none"
+        window.limitsTyped(nil)
+        XCTAssertEqual(summary.axisLimits["rate"], ParameterAxisLimits(from: nil, to: 0.004))
+        XCTAssertEqual(window.picture.distribution.low, 0)
+        XCTAssertNil(summary.axisLimits["other"], "the ends are of one parameter")
+
+        // the ends are saved with the tool, and another window of the parameter has them
+        let data = try NSKeyedArchiver.archivedData(withRootObject: analysis, requiringSecureCoding: false)
+        let unarchiver = try NSKeyedUnarchiver(forReadingFrom: data)
+        unarchiver.requiresSecureCoding = false
+        let reopened = try XCTUnwrap(unarchiver.decodeObject(forKey: NSKeyedArchiveRootObjectKey) as? Analysis)
+        let read = try XCTUnwrap(reopened.tools.compactMap { $0 as? NumberSetSummary }.first)
+        XCTAssertEqual(read.axisLimits, ["rate": ParameterAxisLimits(from: nil, to: 0.004)])
+        let again = ParameterDistributionWindowController(tool: summary, parameter: "rate", run: 1)
+        XCTAssertEqual(again.toField.stringValue, "0.004")
+        XCTAssertEqual(again.picture.distribution.high, 0.004)
+
+        // Automatic: the axis of the program again, and nothing kept
+        window.automaticAxis(nil)
+        XCTAssertEqual(summary.axisLimits, [:])
+        XCTAssertEqual(window.picture.distribution.high, 1)
+        XCTAssertEqual(window.toField.stringValue, "")
     }
 
     func testTheBurninIsSetByDraggingAcrossTheSamples() throws {

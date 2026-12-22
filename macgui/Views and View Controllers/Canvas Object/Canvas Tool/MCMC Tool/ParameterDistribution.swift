@@ -260,6 +260,15 @@ struct PriorDivergence: Equatable {
 
 /// The distribution of the samples of one parameter, ready to be drawn. It is worked out from a
 /// snapshot of the samples, away from the main thread.
+/// The ends of the horizontal axis that are set by hand for a parameter, as values of the
+/// parameter. An end that is not set is where the program puts it.
+struct ParameterAxisLimits: Equatable {
+    var from: Double?
+    var to: Double?
+
+    var isEmpty: Bool { return from == nil && to == nil }
+}
+
 struct ParameterDistribution {
 
     var name = ""
@@ -279,6 +288,29 @@ struct ParameterDistribution {
     /// The range of values the picture covers.
     var low = 0.0
     var high = 1.0
+
+    /// The range that just holds the samples that are drawn, as values of the parameter.
+    var fitted: ParameterAxisLimits?
+    /// The ends of the axis that were asked for.
+    var limits = ParameterAxisLimits()
+
+    /// The ends that were asked for, where they are along the picture; nil for an end that was
+    /// not asked for or cannot be drawn (not positive, on a logarithmic axis).
+    private var placedLimits: (from: Double?, to: Double?) {
+        func place(_ value: Double?) -> Double? {
+            guard let value = value, value.isFinite else { return nil }
+            let at = position(value)
+            return at.isFinite ? at : nil
+        }
+        return (place(limits.from), place(limits.to))
+    }
+
+    /// Put the ends of the picture where they were asked for, if that leaves a stretch to draw.
+    private func applyingLimits(from: Double, to: Double) -> (from: Double, to: Double) {
+        let asked = placedLimits
+        let low = asked.from ?? from, high = asked.to ?? to
+        return high > low ? (low, high) : (from, to)
+    }
 
     /// For a real number: the histogram, as densities, and the smoothed density, of all runs
     /// together and of each run. They are of the samples that are not at the fixed value.
@@ -343,8 +375,9 @@ struct ParameterDistribution {
     ///   - logScale: draw a positive parameter by its logarithm.
     static func make(of samples: ParameterTrace, burninFraction: Double, run: Int? = nil, hint: ParameterHint = ParameterHint(),
                      intervalKind: NumberSetSummary.IntervalKind = .highestDensity, intervalLevel: Double = 0.95,
-                     logScale: Bool = false) -> ParameterDistribution {
+                     logScale: Bool = false, limits: ParameterAxisLimits = ParameterAxisLimits()) -> ParameterDistribution {
         var result = ParameterDistribution()
+        result.limits = limits
         result.name = samples.name
         let all = run.map { $0 >= 1 && $0 <= samples.runs.count ? [samples.runs[$0 - 1]] : [] } ?? samples.runs
         let fraction = min(max(burninFraction, 0), 1)
@@ -485,8 +518,11 @@ struct ParameterDistribution {
             let start = from + Double(index * width)
             return (start, start + Double(width) - 1, Double(count) / total)
         }
-        low = from - 0.5
-        high = from + Double(barCount * width) - 0.5
+        fitted = ParameterAxisLimits(from: least, to: most)
+        // (an end that is asked for is put between two bars)
+        let ends = applyingLimits(from: from - 0.5, to: from + Double(barCount * width) - 0.5)
+        low = limits.from == nil ? ends.from : (ends.from + 0.5).rounded(.down) - 0.5
+        high = limits.to == nil ? ends.to : (ends.to - 0.5).rounded(.up) + 0.5
     }
 
     /// The histogram and the smoothed density of the samples that are not at a fixed value.
@@ -522,8 +558,10 @@ struct ParameterDistribution {
         var from = least - 3 * bandwidth, to = most + 3 * bandwidth
         if let floor = floor { from = max(from, floor) }
         if let ceiling = ceiling { to = min(to, ceiling) }
+        fitted = isLog ? ParameterAxisLimits(from: pow(10, from), to: pow(10, to)) : ParameterAxisLimits(from: from, to: to)
         if let mass = pointMass?.value, !isLog { from = min(from, mass); to = max(to, mass) }
         if kind == .probability, !isLog { from = 0; to = 1 }
+        (from, to) = applyingLimits(from: from, to: to)
         low = from
         high = to
 
@@ -997,12 +1035,17 @@ final class ParameterDistributionView: NSView {
             draw("= " + ParameterDistribution.format(mass.value), at: NSPoint(x: box.midX, y: box.minY - 17))
             draw("1", at: NSPoint(x: box.minX - 6, y: box.maxY - 6), align: .right)
         }
-        let top = max(d.bins.map { $0.density }.max() ?? 0, d.curve.map { $0.y }.max() ?? 0, (d.runCurves.flatMap { $0 }.map { $0.y }.max() ?? 0) * 0.999) * 1.08
+        let binsSeen = d.bins.filter { $0.upper > d.low && $0.lower < d.high }
+        let tallestBin: Double = binsSeen.map { $0.density }.max() ?? 0
+        let top = max(tallestBin, d.curve.map { $0.y }.max() ?? 0, (d.runCurves.flatMap { $0 }.map { $0.y }.max() ?? 0) * 0.999) * 1.08
         guard top > 0, d.high > d.low else { return }
         let x: (Double) -> CGFloat = { plot.minX + CGFloat(($0 - d.low) / (d.high - d.low)) * plot.width }
         let y: (Double) -> CGFloat = { plot.minY + CGFloat($0 / top) * plot.height }
         drawAxes(in: plot, low: d.low, high: d.high, top: top, x: x, y: y, isLog: d.isLog)
 
+        // (what is beyond the ends of an axis that was set by hand is not drawn)
+        NSGraphicsContext.saveGraphicsState()
+        NSBezierPath(rect: plot).addClip()
         // the histogram, pale
         NSColor.systemBlue.withAlphaComponent(0.18).setFill()
         for bin in d.bins {
@@ -1037,6 +1080,7 @@ final class ParameterDistributionView: NSView {
             stroke(run, color: ParameterDistributionView.runColors[index % ParameterDistributionView.runColors.count].withAlphaComponent(0.8), width: 1)
         }
         stroke(d.curve, color: d.runCurves.isEmpty ? .systemBlue : .labelColor, width: 2)
+        NSGraphicsContext.restoreGraphicsState()
         // the prior, dashed, and no higher than the picture
         if d.priorCurve.count > 1 {
             NSGraphicsContext.saveGraphicsState()
@@ -1067,7 +1111,7 @@ final class ParameterDistributionView: NSView {
         let x: (Double) -> CGFloat = { rect.minX + CGFloat(($0 - d.low) / (d.high - d.low)) * rect.width }
         let y: (Double) -> CGFloat = { rect.minY + CGFloat($0 / top) * rect.height }
         drawAxes(in: rect, low: d.low, high: d.high, top: top, x: x, y: y, wholeNumbers: true)
-        for bar in d.bars where bar.probability > 0 {
+        for bar in d.bars where bar.probability > 0 && bar.lower - 0.5 >= d.low && bar.upper + 0.5 <= d.high {
             let from = x(bar.lower - 0.5), to = x(bar.upper + 0.5)
             let gap = d.bars.count <= 3 ? (to - from) * 0.22 : min((to - from) * 0.12, 6)
             let box = NSRect(x: from + gap, y: rect.minY, width: max(to - from - 2 * gap, 1), height: y(bar.probability) - rect.minY)
@@ -1162,6 +1206,48 @@ final class ParameterDistributionWindowController: NSWindowController {
     let logBox = NSButton(checkboxWithTitle: "Log scale", target: nil, action: nil)
     /// The kind of number the parameter is drawn as: as the model and the samples say, or as chosen here.
     let kindPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    /// The ends of the horizontal axis, if they are set by hand; and the buttons that set them.
+    let fromField = NSTextField(string: "")
+    let toField = NSTextField(string: "")
+    let fitButton = NSButton(title: "Fit to Samples", target: nil, action: nil)
+    let automaticButton = NSButton(title: "Automatic", target: nil, action: nil)
+    /// The ends that are set for the parameter: they are kept by the tool, and saved with the analysis.
+    var axisLimits: ParameterAxisLimits {
+        get { return tool.axisLimits[parameter] ?? ParameterAxisLimits() }
+        set {
+            guard newValue != axisLimits else { return showLimits() }
+            tool.axisLimits[parameter] = newValue.isEmpty ? nil : newValue
+            showLimits()
+            reload()
+        }
+    }
+
+    private func showLimits() {
+        let limits = axisLimits
+        fromField.stringValue = limits.from.map { ParameterDistribution.format($0, digits: 6) } ?? ""
+        toField.stringValue = limits.to.map { ParameterDistribution.format($0, digits: 6) } ?? ""
+        automaticButton.isEnabled = !limits.isEmpty
+    }
+
+    @objc func limitsTyped(_ sender: Any?) {
+        // (what is not a number leaves that end as the program puts it; ends in the wrong order are put right)
+        var limits = ParameterAxisLimits(from: fromField.typedNumber, to: toField.typedNumber)
+        if let from = limits.from, let to = limits.to {
+            if from == to { limits.to = nil }
+            if from > to { limits = ParameterAxisLimits(from: to, to: from) }
+        }
+        axisLimits = limits
+    }
+
+    @objc func fitToSamples(_ sender: Any?) {
+        guard let fitted = picture.distribution.fitted else { return }
+        axisLimits = fitted
+    }
+
+    @objc func automaticAxis(_ sender: Any?) {
+        axisLimits = ParameterAxisLimits()
+    }
+
     static let kindChoices: [ParameterKind?] = [nil, .real, .positive, .probability, .integer, .natural, .indicator]
     var kindOverride: ParameterKind? {
         didSet {
@@ -1217,12 +1303,31 @@ final class ParameterDistributionWindowController: NSWindowController {
         let controls = NSStackView(views: [modeControl, logBox, kindPopup])
         controls.orientation = .horizontal
         controls.spacing = 12
+        for field in [fromField, toField] {
+            field.alignment = .right
+            field.placeholderString = "auto"
+            field.target = self
+            field.action = #selector(limitsTyped(_:))
+            field.widthAnchor.constraint(equalToConstant: 84).isActive = true
+            field.toolTip = "An end of the horizontal axis of the distribution, as a value of the parameter. Type a number and press Return. Leave it empty for the end the program sets."
+        }
+        fitButton.target = self
+        fitButton.action = #selector(fitToSamples(_:))
+        fitButton.toolTip = "Set the horizontal axis to the range of the samples"
+        automaticButton.target = self
+        automaticButton.action = #selector(automaticAxis(_:))
+        automaticButton.toolTip = "Remove the ends you set, and draw the axis as the program sets it"
+        let axis = NSStackView(views: [NSTextField(labelWithString: "x axis from"), fromField, NSTextField(labelWithString: "to"), toField, fitButton, automaticButton])
+        axis.orientation = .horizontal
+        axis.spacing = 6
+        axis.setCustomSpacing(12, after: toField)
+        showLimits()
         picture.onBurninChange = { [weak self] fraction in
             // the burn-in is that of the Number Set tool: every summary of its samples follows
             self?.tool.source?.burninFraction = fraction
             self?.reload()
         }
-        let stack = NSStackView(views: [controls, picture, captionLabel, buttons])
+        let stack = NSStackView(views: [controls, axis, picture, captionLabel, buttons])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 8
@@ -1268,7 +1373,8 @@ final class ParameterDistributionWindowController: NSWindowController {
         captionLabel.stringValue = distribution.caption
             + (picture.onBurninChange != nil && distribution.count > 0 ? " Drag across the samples below the plot to set the burn-in." : "")
         // (the logarithm is of a positive number that is drawn as a density)
-        logBox.isEnabled = !distribution.kind.isWhole && (distribution.isLog || distribution.low >= 0)
+        logBox.isEnabled = !distribution.kind.isWhole && (distribution.isLog || distribution.low >= 0 || !distribution.limits.isEmpty)
+        fitButton.isEnabled = distribution.fitted != nil
     }
 
     /// What the model says of the parameter, with the kind chosen in the window in place of the model's.
@@ -1288,7 +1394,7 @@ final class ParameterDistributionWindowController: NSWindowController {
             return
         }
         show(ParameterDistribution.make(of: now.samples, burninFraction: now.burnin, run: run, hint: hintInUse, intervalKind: now.kind, intervalLevel: now.level,
-                                        logScale: drawsLogScale))
+                                        logScale: drawsLogScale, limits: axisLimits))
     }
 
     @objc func modeChosen(_ sender: Any?) {
@@ -1325,10 +1431,10 @@ final class ParameterDistributionWindowController: NSWindowController {
         let refresher = BackgroundRefresher()
         refresher.makeJob = { [weak self] in
             guard let self = self, self.window?.isVisible == true, let now = self.snapshot() else { return nil }
-            let run = self.run, hint = self.hintInUse, logScale = self.drawsLogScale
+            let run = self.run, hint = self.hintInUse, logScale = self.drawsLogScale, limits = self.axisLimits
             return {
                 let made = ParameterDistribution.make(of: now.samples, burninFraction: now.burnin, run: run, hint: hint, intervalKind: now.kind, intervalLevel: now.level,
-                                                      logScale: logScale)
+                                                      logScale: logScale, limits: limits)
                 return { [weak self] in self?.show(made) }
             }
         }
