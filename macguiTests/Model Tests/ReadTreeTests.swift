@@ -811,7 +811,7 @@ class ReadTreeTests: XCTestCase {
         XCTAssertTrue(sheet.sitesPane.titles.isEmpty)
         sheet.matrixPopUp.selectItem(at: 1)
         sheet.matrixChosen(sheet.matrixPopUp)
-        XCTAssertEqual(sheet.tabs.tabViewItems.map { $0.label }, ["Taxa", "Sites"])
+        XCTAssertEqual(sheet.tabs.tabViewItems.map { $0.label }, ["Taxa", "Sites", "Alignments"])
         XCTAssertEqual(DataFilterSheet.siteNoun(of: .Standard), "characters")
         let taxa = sheet.taxaPane, sites = sheet.sitesPane
         XCTAssertEqual(taxa.titles, ["A", "B", "C", "D"])
@@ -922,6 +922,95 @@ class ReadTreeTests: XCTestCase {
         XCTAssertEqual(reopened.sitesPane.excludedPlaces, [3, 4])
         XCTAssertEqual(reopened.sitesPane.includedTable.tableColumns.first?.title, "Site")
         XCTAssertEqual(reopened.taxaPane.includedTable.tableColumns.first?.title, "Taxon")
+    }
+
+    func testTheDataFilterToolExcludesWholeAlignments() throws {
+        func made(_ name: String, _ rows: [(String, String)]) throws -> DataMatrix {
+            let matrix = DataMatrix(name: name)
+            for (taxon, text) in rows { try matrix.addTaxonData(taxonData: try TaxonDataDNA(taxonName: taxon, nucleotideString: text)) }
+            return matrix
+        }
+        let one = try made("one", [("A", "ACGT"), ("B", "ACGT"), ("C", "ACGT"), ("D", "ACGT")])
+        let two = try made("two", [("A", "AC??"), ("B", "ACGT"), ("C", "????")])
+        let three = try made("three", [("A", "ACGT"), ("B", "ACGT"), ("C", "ACGT"), ("D", "ACGT"), ("E", "AC--")])
+        let all = [one, two, three]
+
+        // how complete an alignment is: its taxa that have any data, and the share of its characters that are missing
+        XCTAssertEqual(DataFilter.completeness(of: one).taxa, 4)
+        XCTAssertEqual(DataFilter.completeness(of: one).missing, 0, accuracy: 1e-12)
+        XCTAssertEqual(DataFilter.completeness(of: two).taxa, 2, "a taxon with no data is not counted")
+        XCTAssertEqual(DataFilter.completeness(of: two).missing, 0.5, accuracy: 1e-12)
+        XCTAssertEqual(DataFilter.completeness(of: three).taxa, 5)
+        XCTAssertEqual(DataFilter.completeness(of: three).missing, 0.1, accuracy: 1e-12)
+        XCTAssertEqual(DataFilter.places(in: [4, 2, 5], under: 4), [1])
+
+        // an alignment that is excluded is not passed on, and that is no problem
+        // (the tool does not keep its analysis alive)
+        let analysis = Analysis()
+        let filter = DataFilter(frameOnCanvas: .zero, analysis: analysis)
+        analysis.tools = [filter]
+        filter.propagateAlignedData(data: all)
+        XCTAssertEqual(filter.dataMatrices.count, 3)
+        var settings = DataFilter.Settings()
+        settings.deletedMatrices = ["two"]
+        XCTAssertFalse(settings.changesNothing)
+        filter.settings = settings
+        XCTAssertEqual(filter.dataMatrices.map { $0.matrixName }, ["one", "three"])
+        XCTAssertTrue(filter.dataMatrices[0] === one)
+        XCTAssertTrue(filter.filterProblems.isEmpty)
+        XCTAssertEqual(filter.summary.components(separatedBy: "\n")[1], "two: excluded, so the alignment is not passed on.")
+
+        // saved and read again
+        let archived = try NSKeyedArchiver.archivedData(withRootObject: filter, requiringSecureCoding: false)
+        let unarchiver = try NSKeyedUnarchiver(forReadingFrom: archived)
+        unarchiver.requiresSecureCoding = false
+        let copy = try XCTUnwrap(unarchiver.decodeObject(forKey: NSKeyedArchiveRootObjectKey) as? DataFilter)
+        XCTAssertEqual(copy.settings, settings)
+        XCTAssertEqual(copy.dataMatrices.map { $0.matrixName }, ["one", "three"])
+
+        // every alignment excluded: the tool has nothing to pass on
+        settings.deletedMatrices = ["one", "two", "three"]
+        filter.settings = settings
+        XCTAssertTrue(filter.dataMatrices.isEmpty)
+        XCTAssertEqual(filter.filterProblems.count, 1)
+
+        // the window: a third page, when there are several alignments
+        XCTAssertEqual(DataFilterSheet(sources: [one], settings: DataFilter.Settings()).tabs.tabViewItems.map { $0.label }, ["Taxa", "Sites"])
+        let sheet = DataFilterSheet(sources: all, settings: DataFilter.Settings())
+        XCTAssertEqual(sheet.tabs.tabViewItems.map { $0.label }, ["Taxa", "Sites", "Alignments"])
+        let pane = sheet.alignmentsPane
+        XCTAssertEqual(pane.titles, ["one", "two", "three"])
+        XCTAssertEqual(pane.counts, [4, 2, 5])
+        XCTAssertEqual(pane.includedTable.tableColumns.map { $0.title }, ["Alignment", "Taxa", "Missing"])
+        // (choosing one alignment in the menu does not rename the page)
+        sheet.matrixPopUp.selectItem(at: 1)
+        sheet.matrixChosen(sheet.matrixPopUp)
+        XCTAssertEqual(sheet.tabs.tabViewItems.map { $0.label }, ["Taxa", "Sites", "Alignments"])
+
+        // selecting by the number of taxa, and excluding what is selected
+        pane.countField.stringValue = "4"
+        pane.selectByCount(nil)
+        XCTAssertEqual(Array(pane.includedTable.selectedRowIndexes), [1])
+        pane.excludeSelected(nil)
+        XCTAssertEqual(sheet.settings.deletedMatrices, ["two"])
+        XCTAssertEqual(pane.excludedPlaces, [1])
+        sheet.matrixPopUp.selectItem(at: 0)
+        sheet.matrixChosen(sheet.matrixPopUp)
+        XCTAssertEqual(sheet.summaryLabel.stringValue, "2 of 3 alignments are passed on as they came. 1 of the 3 alignments is excluded.")
+        XCTAssertEqual(pane.excludedPlaces, [1], "the page is the same whichever alignment is shown")
+        pane.countField.stringValue = "few"
+        pane.selectByCount(nil)
+        XCTAssertFalse(pane.note.stringValue.isEmpty)
+
+        // selecting by missing data
+        pane.missingField.stringValue = "5"
+        pane.selectByMissingData(nil)
+        XCTAssertEqual(pane.includedTable.selectedRowIndexes.map { pane.titles[pane.includedPlaces[$0]] }, ["three"])
+
+        // Include All brings the alignment back
+        sheet.reset(nil)
+        XCTAssertTrue(sheet.settings.deletedMatrices.isEmpty)
+        XCTAssertTrue(pane.excludedPlaces.isEmpty)
     }
 
     /// The Partition Tool cuts an alignment into subsets of its sites, and passes each subset on

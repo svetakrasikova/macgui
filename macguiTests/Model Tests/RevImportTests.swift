@@ -4110,6 +4110,39 @@ class RevImportTests: XCTestCase {
         XCTAssertEqual(sheet.summaryLabel.stringValue, "word_3: 8 of 9 taxa and 7 of 7 sites are kept.")
     }
 
+    /// A model that was made for a set of words is written over the words that arrive, when a
+    /// Data Filter tool leaves some of them out: the others are not written from what the model kept.
+    func testAModelOfWordsIsWrittenOverTheAlignmentsThatArrive() throws {
+        let document = Document()
+        try document.read(from: try Data(contentsOf: RevImportTests.europe4Document("F81")), ofType: AnalysisArchivingTests.documentType)
+        let tutorial = try XCTUnwrap(document.dataSource?.analyses.first)
+        RevImportTests.keptEurope4.append(tutorial)
+        let model = try XCTUnwrap(tutorial.tools.compactMap { $0 as? Model }.first)
+        let given = model.alignedDataMatrices
+        XCTAssertEqual(given.count, RevImportTests.europe4Words)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("words-left-out-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        func reads(_ text: String) -> Int { return text.components(separatedBy: "readCharacterDataDelimited(").count - 1 }
+        var text = try ModelRevGenerator(model: model, dataDirectory: directory).generate().text
+        XCTAssertTrue(text.contains("1:\(given.count)) {"), text)
+        XCTAssertEqual(reads(text), given.count)
+
+        // three of the words arrive
+        model.alignedDataMatrices = [given[2], given[5], given[8]]
+        text = try ModelRevGenerator(model: model, dataDirectory: directory).generate().text
+        XCTAssertTrue(text.contains("1:3) {"), text)
+        XCTAssertFalse(text.contains("1:\(given.count)) {"), text)
+        XCTAssertEqual(reads(text), 3, "the words that are left out are not read")
+        XCTAssertTrue(AnalysisCheck(analysis: tutorial).canRun, AnalysisCheck(analysis: tutorial).report)
+
+        // all of them again: the model is as it was
+        model.alignedDataMatrices = given
+        text = try ModelRevGenerator(model: model, dataDirectory: directory).generate().text
+        XCTAssertTrue(text.contains("1:\(given.count)) {"), text)
+        XCTAssertEqual(reads(text), given.count)
+    }
+
     func testTheEurope4Tutorials() throws {
         try XCTSkipUnless(Tutorials.coreHas("dnPhyloTKF91"), "The RevBayes this was built with has no dnPhyloTKF91.")
         for substitution in RevImportTests.europe4Models {

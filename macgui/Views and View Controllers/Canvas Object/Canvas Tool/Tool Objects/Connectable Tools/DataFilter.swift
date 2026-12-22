@@ -21,10 +21,12 @@ class DataFilter: DataTool {
         /// The sites that were chosen to be deleted, for each alignment (by its name): their
         /// numbers, counted from 1, in order.
         var deletedSites: [String: [Int]] = [:]
+        /// The alignments that were chosen to be left out, by name: they are not passed on.
+        var deletedMatrices: Set<String> = []
 
         /// Whether nothing is deleted.
         var changesNothing: Bool {
-            return deletedTaxa.isEmpty && deletedSites.values.allSatisfy { $0.isEmpty }
+            return deletedTaxa.isEmpty && deletedMatrices.isEmpty && deletedSites.values.allSatisfy { $0.isEmpty }
         }
     }
 
@@ -42,6 +44,8 @@ class DataFilter: DataTool {
         var keptSites: [Int]
         /// Whether the tool deletes from alignments of this kind of data.
         var isFiltered: Bool
+        /// Whether the whole alignment was chosen to be left out (`matrix` is then nil).
+        var isExcluded = false
 
         var isChanged: Bool { return matrix !== source }
     }
@@ -133,6 +137,7 @@ class DataFilter: DataTool {
         if let sites = aDecoder.decodeObject(forKey: "deletedSites") as? [String: [Int]] {
             read.deletedSites = sites.mapValues { Array(Set($0.filter { $0 >= 1 })).sorted() }.filter { !$0.value.isEmpty }
         }
+        read.deletedMatrices = Set(aDecoder.decodeObject(forKey: "deletedMatrices") as? [String] ?? [])
         settings = read
         // (what is left of the alignments is worked out again: it is not saved apart from what the tool passes on)
         outcomes = sourceMatrices.map { DataFilter.filter($0, settings: settings) }
@@ -143,6 +148,7 @@ class DataFilter: DataTool {
         coder.encode(sourceMatrices, forKey: "sourceMatrices")
         coder.encode(settings.deletedTaxa.sorted(), forKey: "deletedTaxa")
         coder.encode(settings.deletedSites, forKey: "deletedSites")
+        coder.encode(settings.deletedMatrices.sorted(), forKey: "deletedMatrices")
     }
 
     /// Data arriving from the tool before this one.
@@ -208,6 +214,26 @@ class DataFilter: DataTool {
         return (ofTaxa, ofSites)
     }
 
+    /// How complete an alignment is, as it came: the number of its taxa that have any data, and
+    /// the share of all its characters that are missing data.
+    static func completeness(of matrix: DataMatrix) -> (taxa: Int, missing: Double) {
+        let missing: [[Bool]]
+        if deletesTaxaOnly(from: matrix) {
+            missing = counts(of: matrix).rows.map { $0.map { $0.isNaN } }
+        } else {
+            let kind = matrix.dataType
+            missing = rows(of: matrix).rows.map { $0.map { isMissing($0, in: kind) } }
+        }
+        let all = missing.reduce(0) { $0 + $1.count }
+        let none = missing.reduce(0) { $0 + $1.filter { $0 }.count }
+        return (missing.filter { $0.contains(false) }.count, all == 0 ? 0 : Double(none) / Double(all))
+    }
+
+    /// Which of a list of numbers of taxa are fewer than a number.
+    static func places(in counts: [Int], under count: Int) -> [Int] {
+        return counts.indices.filter { counts[$0] < count }
+    }
+
     /// A new alignment of some of the taxa and some of the sites (counted from 0) of an alignment,
     /// whose sequences are given as `rows(of:)` gives them. Nil if a sequence cannot be written again.
     static func cut(_ matrix: DataMatrix, named name: String, taxa: [String], rows: [[Character]], keptTaxa: [Int], keptSites: [Int]) -> DataMatrix? {
@@ -232,6 +258,14 @@ class DataFilter: DataTool {
 
     /// What is left of an alignment when the taxa and the sites that were chosen are deleted.
     static func filter(_ matrix: DataMatrix, settings: Settings) -> Outcome {
+        if settings.deletedMatrices.contains(matrix.matrixName) {
+            var rest = settings
+            rest.deletedMatrices = []
+            var outcome = filter(matrix, settings: rest)
+            outcome.matrix = nil
+            outcome.isExcluded = true
+            return outcome
+        }
         if deletesTaxaOnly(from: matrix) { return filterCounts(matrix, settings: settings) }
         let (taxa, rows, length) = DataFilter.rows(of: matrix)
         var outcome = Outcome(source: matrix, matrix: matrix, taxa: taxa, siteCount: length, keptTaxa: taxa, keptSites: Array(0..<length),
@@ -306,6 +340,7 @@ class DataFilter: DataTool {
     static func line(of outcome: Outcome) -> String {
         let name = outcome.source.matrixName
         if !outcome.isFiltered { return "\(name): passed on as it came (the tool deletes from DNA, RNA and protein alignments, and taxa from tables of counts)." }
+        if outcome.isExcluded { return "\(name): excluded, so the alignment is not passed on." }
         if outcome.matrix == nil {
             return outcome.keptTaxa.isEmpty ? "\(name): no taxon is left, so the alignment is not passed on." : "\(name): no site is left, so the alignment is not passed on."
         }
@@ -321,18 +356,27 @@ class DataFilter: DataTool {
 
     /// What is left of several alignments, in a line: how many of them the taxa that were chosen are deleted from.
     static func line(ofAll outcomes: [Outcome], deleting taxa: Set<String>) -> String {
-        let changed = outcomes.filter { $0.isChanged }.count, emptied = outcomes.filter { $0.matrix == nil }.count
-        if taxa.isEmpty && changed == 0 { return "\(outcomes.count) alignments, passed on as they came. A taxon that is excluded here is deleted from every alignment that has it." }
+        let excluded = outcomes.filter { $0.isExcluded }.count, passed = outcomes.filter { !$0.isExcluded }
+        let changed = passed.filter { $0.isChanged }.count, emptied = passed.filter { $0.matrix == nil }.count
+        // (the alignments that are left out whole)
+        let leftOut = excluded == 0 ? "" : " \(excluded) of the \(outcomes.count) alignments \(excluded == 1 ? "is" : "are") excluded."
+        if taxa.isEmpty && changed == 0 {
+            if excluded > 0 { return "\(passed.count) of \(outcomes.count) alignments are passed on as they came." + leftOut }
+            return "\(outcomes.count) alignments, passed on as they came. A taxon that is excluded here is deleted from every alignment that has it."
+        }
         // (how many are deleted is written in words up to ten, and it begins the sentence)
         let number = ParameterComparison.written(taxa.count)
         var text = "\(number.prefix(1).uppercased() + number.dropFirst()) \(taxa.count == 1 ? "taxon is" : "taxa are") deleted from every alignment that has \(taxa.count == 1 ? "it" : "them"): \(changed) of \(outcomes.count) alignments are changed."
         if emptied > 0 { text += " Nothing is left of \(emptied) of them." }
-        return text
+        return text + leftOut
     }
 
     /// Why the tool cannot pass its data on: an alignment of which nothing is left.
     var filterProblems: [String] {
-        return outcomes.filter { $0.matrix == nil }.map {
+        if !outcomes.isEmpty && outcomes.allSatisfy({ $0.isExcluded }) {
+            return ["Every alignment is excluded, so the tool has nothing to pass on. Click its information button, and include an alignment."]
+        }
+        return outcomes.filter { $0.matrix == nil && !$0.isExcluded }.map {
             "Nothing is left of the alignment \($0.source.matrixName): " + ($0.keptTaxa.isEmpty ? "every taxon is deleted." : "every site is deleted.")
                 + " Click its information button, and delete less."
         }
@@ -364,6 +408,8 @@ final class DataFilterPane: NSObject, NSTableViewDataSource, NSTableViewDelegate
     /// The name of each row (a taxon, or the number of a site) and its share of missing data.
     private(set) var titles: [String] = []
     private(set) var shares: [Double] = []
+    /// The number of taxa of each row (of a page of alignments only).
+    private(set) var counts: [Int] = []
     /// The rows that are deleted, by their places in `titles`.
     private(set) var excluded = Set<Int>()
     /// Whether anything can be deleted (not from an alignment of a kind the tool passes on as it came).
@@ -390,19 +436,23 @@ final class DataFilterPane: NSObject, NSTableViewDataSource, NSTableViewDelegate
     let missingLabel = NSTextField(labelWithString: "")
     let rangeField = NSTextField(string: "")
     let rangeButton = NSButton(title: "Select", target: nil, action: nil)
+    let countField = NSTextField(string: "4")
+    let countButton = NSButton(title: "Select", target: nil, action: nil)
     let note = NSTextField(labelWithString: "")
     private let withRange: Bool
+    private let withCounts: Bool
 
-    init(noun: String, withRange: Bool) {
+    init(noun: String, withRange: Bool, withCounts: Bool = false) {
         self.noun = noun
         self.withRange = withRange
+        self.withCounts = withCounts
         super.init()
         build()
     }
 
     private func build() {
         func list(_ table: NSTableView) -> NSScrollView {
-            for (identifier, title, width) in [("name", "", 96.0), ("missing", "Missing", 58.0)] {
+            for (identifier, title, width) in [("name", "", 96.0)] + (withCounts ? [("count", "Taxa", 44.0)] : []) + [("missing", "Missing", 58.0)] {
                 let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(identifier))
                 column.title = title
                 column.width = CGFloat(width)
@@ -494,6 +544,24 @@ final class DataFilterPane: NSObject, NSTableViewDataSource, NSTableViewDelegate
             rangeItem.view = DataFilterPane.padded(rangeRow, filling: true)
             selectors.addTabViewItem(rangeItem)
         }
+        if withCounts {
+            // picking alignments out by how many taxa they have
+            countField.alignment = .right
+            countField.delegate = self
+            countField.translatesAutoresizingMaskIntoConstraints = false
+            countField.widthAnchor.constraint(equalToConstant: 48).isActive = true
+            countButton.bezelStyle = .rounded
+            countButton.target = self
+            countButton.action = #selector(selectByCount(_:))
+            let countTip = "Select, in the left list, the \(noun) with fewer than this number of taxa. A taxon with no data in an alignment is not counted. Click the arrow to exclude what is selected."
+            for control in [countField, countButton] as [NSControl] { control.toolTip = countTip }
+            let countRow = NSStackView(views: [NSTextField(labelWithString: "Select \(noun) with fewer than"), countField, NSTextField(labelWithString: "taxa"), countButton])
+            let countItem = NSTabViewItem(identifier: "count")
+            countItem.label = "Taxa"
+            countItem.view = DataFilterPane.padded(countRow)
+            selectors.insertTabViewItem(countItem, at: 0)
+            selectors.selectTabViewItem(at: 0)
+        }
         selectors.translatesAutoresizingMaskIntoConstraints = false
         selectors.heightAnchor.constraint(equalToConstant: 84).isActive = true
         note.textColor = .secondaryLabelColor
@@ -535,10 +603,11 @@ final class DataFilterPane: NSObject, NSTableViewDataSource, NSTableViewDelegate
     // MARK: Rows
 
     /// Give the page its rows, and which of them are deleted.
-    func set(noun: String, titles: [String], shares: [Double], excluded: Set<Int>, isUsable: Bool) {
+    func set(noun: String, titles: [String], shares: [Double], counts: [Int] = [], excluded: Set<Int>, isUsable: Bool) {
         self.noun = noun
         self.titles = titles
         self.shares = shares
+        self.counts = counts
         self.excluded = excluded.filter { titles.indices.contains($0) }
         self.isUsable = isUsable
         note.stringValue = ""
@@ -549,13 +618,13 @@ final class DataFilterPane: NSObject, NSTableViewDataSource, NSTableViewDelegate
         includedTable.reloadData()
         excludedTable.reloadData()
         // (the heading of the first column: one of what the rows are)
-        let name = noun == "taxa" ? "Taxon" : (noun == "sites" ? "Site" : "Character")
+        let name = noun == "taxa" ? "Taxon" : (noun == "sites" ? "Site" : (noun == "alignments" ? "Alignment" : "Character"))
         includedTable.tableColumns.first?.title = name
         excludedTable.tableColumns.first?.title = name
         includedHeading.stringValue = "Included (\(includedPlaces.count))"
         excludedHeading.stringValue = "Excluded (\(excludedPlaces.count))"
         missingLabel.stringValue = "Select \(noun) with more than"
-        for control in [includedTable, excludedTable, missingField, missingButton, rangeField, rangeButton] as [NSControl] { control.isEnabled = isUsable }
+        for control in [includedTable, excludedTable, missingField, missingButton, rangeField, rangeButton, countField, countButton] as [NSControl] { control.isEnabled = isUsable }
         showWhatCanBeMoved()
     }
 
@@ -579,7 +648,12 @@ final class DataFilterPane: NSObject, NSTableViewDataSource, NSTableViewDelegate
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard let column = tableColumn, let values = self.row(row, of: tableView) else { return nil }
         let isName = column.identifier.rawValue == "name"
-        let label = NSTextField(labelWithString: isName ? values.title : values.missing)
+        var text = isName ? values.title : values.missing
+        if column.identifier.rawValue == "count" {
+            let places = tableView === includedTable ? includedPlaces : excludedPlaces
+            text = counts.indices.contains(places[row]) ? String(counts[places[row]]) : ""
+        }
+        let label = NSTextField(labelWithString: text)
         label.lineBreakMode = .byTruncatingMiddle
         if !isName {
             label.alignment = .right
@@ -664,6 +738,17 @@ final class DataFilterPane: NSObject, NSTableViewDataSource, NSTableViewDelegate
                none: "None of the included \(noun) has more than \(TypedNumber.percent(typed / 100))% missing data.")
     }
 
+    /// Select the alignments of the left list with fewer taxa than the number that is typed.
+    @objc func selectByCount(_ sender: Any?) {
+        guard let typed = Int(countField.stringValue.trimmingCharacters(in: .whitespaces)), typed >= 0 else {
+            refuse("A number of taxa is a whole number, such as 4.")
+            return
+        }
+        select(places: DataFilter.places(in: counts, under: typed),
+               saying: "@ of the included \(noun) selected. Click the arrow to exclude them.",
+               none: "None of the included \(noun) has fewer than \(typed) taxa.")
+    }
+
     /// Select the rows of the left list whose numbers are typed.
     @objc func selectByRange(_ sender: Any?) {
         guard let sites = DataFilter.sites(in: rangeField.stringValue, of: titles.count) else {
@@ -678,7 +763,7 @@ final class DataFilterPane: NSObject, NSTableViewDataSource, NSTableViewDelegate
     /// (Return in a field does what its button does.)
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         guard commandSelector == #selector(NSResponder.insertNewline(_:)) else { return false }
-        if control === missingField { selectByMissingData(nil) } else { selectByRange(nil) }
+        if control === missingField { selectByMissingData(nil) } else if control === countField { selectByCount(nil) } else { selectByRange(nil) }
         return true
     }
 }
@@ -715,12 +800,16 @@ final class DataFilterSheet: NSObject, NSTabViewDelegate {
         return (names, names.map { sums[$0].map { $0.0 / Double($0.1) } ?? 0 })
     }
     private var shares: [(taxa: [Double], sites: [Double])] = []
+    /// The number of taxa and the share of missing data of each alignment, as it came.
+    private var completeness: [(taxa: Int, missing: Double)] = []
 
     let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 470, height: 640), styleMask: [.titled, .resizable], backing: .buffered, defer: true)
     let matrixPopUp = NSPopUpButton(frame: .zero, pullsDown: false)
     let tabs = NSTabView()
     let taxaPane = DataFilterPane(noun: "taxa", withRange: false)
     let sitesPane = DataFilterPane(noun: "sites", withRange: true)
+    /// The page of the alignments, each a row: it is in the window when there are several.
+    let alignmentsPane = DataFilterPane(noun: "alignments", withRange: false, withCounts: true)
     let summaryLabel = NSTextField(wrappingLabelWithString: "")
     let okButton = NSButton(title: "OK", target: nil, action: nil)
     let resetButton = NSButton(title: "Include All", target: nil, action: nil)
@@ -738,6 +827,7 @@ final class DataFilterSheet: NSObject, NSTabViewDelegate {
         self.settings = settings
         super.init()
         shares = sources.map { DataFilter.missingShares(of: $0) }
+        completeness = sources.map { DataFilter.completeness(of: $0) }
         build()
         show()
     }
@@ -755,7 +845,7 @@ final class DataFilterSheet: NSObject, NSTabViewDelegate {
         let matrixRow = NSStackView(views: [NSTextField(labelWithString: "Alignment:"), matrixPopUp])
         matrixRow.isHidden = sources.count < 2
 
-        for (identifier, label, pane) in [("taxa", "Taxa", taxaPane), ("sites", "Sites", sitesPane)] {
+        for (identifier, label, pane) in [("taxa", "Taxa", taxaPane), ("sites", "Sites", sitesPane)] + (sources.count > 1 ? [("alignments", "Alignments", alignmentsPane)] : []) {
             let item = NSTabViewItem(identifier: identifier)
             item.label = label
             item.view = pane.view
@@ -771,7 +861,7 @@ final class DataFilterSheet: NSObject, NSTabViewDelegate {
         cancel.keyEquivalent = "\u{1b}"
         resetButton.target = self
         resetButton.action = #selector(reset(_:))
-        resetButton.toolTip = "Keep every taxon and every site of every alignment: the tool then passes the data on as it came."
+        resetButton.toolTip = "Keep every alignment, and every taxon and every site of each: the tool then passes the data on as it came."
         let spacer = NSView()
         spacer.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
         let buttons = NSStackView(views: [resetButton, spacer, cancel, okButton])
@@ -806,6 +896,7 @@ final class DataFilterSheet: NSObject, NSTabViewDelegate {
     /// Fill the two pages from the settings, for the alignment that is shown.
     func show() {
         if (0..<matrixPopUp.numberOfItems).contains(shown) { matrixPopUp.selectItem(at: shown) }
+        showAlignments()
         if showsAll {
             let all = allTaxa
             taxaPane.set(noun: "taxa", titles: all.names, shares: all.shares,
@@ -827,7 +918,7 @@ final class DataFilterSheet: NSObject, NSTabViewDelegate {
         else { let rows = DataFilter.rows(of: source); (taxa, length) = (rows.taxa, rows.siteCount) }
         let usable = DataFilter.kinds.contains(source.dataType)
         let noun = DataFilterSheet.siteNoun(of: source.dataType)
-        tabs.tabViewItems.last?.label = noun.prefix(1).uppercased() + noun.dropFirst()
+        tabs.tabViewItems.first { ($0.identifier as? String) == "sites" }?.label = noun.prefix(1).uppercased() + noun.dropFirst()
         taxaPane.set(noun: "taxa", titles: taxa, shares: shares[shownSource].taxa,
                      excluded: Set(taxa.indices.filter { settings.deletedTaxa.contains(taxa[$0]) }), isUsable: usable || taxaOnly)
         let deleted = Set((settings.deletedSites[source.matrixName] ?? []).map { $0 - 1 })
@@ -835,8 +926,23 @@ final class DataFilterSheet: NSObject, NSTabViewDelegate {
         say()
     }
 
+    /// Fill the page of the alignments from the settings: it is the same whichever alignment is shown.
+    private func showAlignments() {
+        let names = sources.map { $0.matrixName }
+        alignmentsPane.set(noun: "alignments", titles: names, shares: completeness.map { $0.missing }, counts: completeness.map { $0.taxa },
+                           excluded: Set(names.indices.filter { settings.deletedMatrices.contains(names[$0]) }), isUsable: sources.count > 1)
+    }
+
     /// Take what the two lists of each page hold into the settings.
     private func takeLists() {
+        // (alignments are left out by name: two of one name go together, whichever of them was moved)
+        let names = alignmentsPane.titles, before = settings.deletedMatrices
+        for (place, name) in names.enumerated() {
+            let isExcluded = alignmentsPane.excluded.contains(place)
+            if isExcluded && !before.contains(name) { settings.deletedMatrices.insert(name) }
+            if !isExcluded && before.contains(name) { settings.deletedMatrices.remove(name) }
+        }
+        if alignmentsPane.excluded != Set(names.indices.filter { settings.deletedMatrices.contains(names[$0]) }) { showAlignments() }
         for (place, taxon) in taxaPane.titles.enumerated() {
             if taxaPane.excluded.contains(place) { settings.deletedTaxa.insert(taxon) } else { settings.deletedTaxa.remove(taxon) }
         }

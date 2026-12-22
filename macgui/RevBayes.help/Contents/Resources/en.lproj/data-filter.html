@@ -12,7 +12,7 @@
 <a name="data-filter"></a>
 <div class="nav"><a href="index.html">RevBayes Help</a> &rsaquo; Data Filter Tool</div>
 <h1 class="tool"><img class="tool" src="images/datafilter.png" alt="">Data Filter Tool</h1>
-<p class="lead">This tool deletes taxa and sites from an alignment and passes on what is left.</p>
+<p class="lead">This tool deletes taxa and sites from an alignment and passes on what is left. When it is given several alignments, it can also exclude whole alignments.</p>
 <p>Connect the green triangle outlet of a tool that has aligned data to the green triangle inlet of this tool. The alignment is passed on through the green triangle outlet. A tool that you have not set deletes nothing: the alignment is passed on as it came.</p>
 <p>Press the <b>i</b> button on the tool to choose what is deleted. The alignment is changed as soon as you press OK, and the tools after this one are given the new alignment. Press the magnifying glass to see the alignment that is passed on.</p>
 <h2>The window</h2>
@@ -27,7 +27,17 @@
 <dd>On the Sites page only. Type the numbers of the sites, as numbers and ranges of numbers, and click <b>Select</b>. For example, <code>1-30 45 100-120</code> selects sites 1 through 30, site 45, and sites 100 through 120. The first site is 1.</dd>
 </dl>
 <p>The percentages of missing data are those of the alignment as it came to the tool. They do not change when you delete taxa or sites.</p>
-<p>The line at the bottom of the window tells you how many taxa and sites are kept. <b>Include All</b> returns the tool to passing the alignment on as it came.</p>
+<p>The line at the bottom of the window tells you how many taxa and sites are kept. <b>Include All</b> includes every alignment again and returns the tool to passing the alignment on as it came.</p>
+<h2>Excluding whole alignments</h2>
+<p>When more than one alignment comes to the tool, the window has a third page: <b>Alignments</b>. Each row is one alignment, with its number of taxa and its percentage of missing data. An alignment that you send to the <b>Excluded</b> list is not passed on. The page is the same whichever alignment is shown in the menu at the top of the window.</p>
+<p>The lower part of the page selects alignments of the left list by how complete they are.</p>
+<dl>
+<dt>Taxa</dt>
+<dd>Type a number and click <b>Select</b>. This selects every alignment that has fewer than that number of taxa. A taxon that has no data in an alignment is not counted for that alignment.</dd>
+<dt>Missing Data</dt>
+<dd>Type a percentage and click <b>Select</b>. This selects every alignment in which more than that percentage of all the characters are missing data. A taxon that is not in the alignment does not add to the percentage.</dd>
+</dl>
+<p>Both numbers are those of the alignment as it came to the tool. They do not change when you delete taxa or sites on the other pages. The alignments are excluded by name. You cannot exclude every alignment: the analysis does not run until one is included.</p>
 <h2>Things to know</h2>
 <ul>
 <li>The tool deletes taxa and sites from DNA, RNA, and amino acid alignments. From a table of counts (the words of an analysis under the TKF91 model or the Poisson Indel Process, for example) it deletes taxa only. A column of such a table in which no remaining taxon has a count is deleted with the taxa. An alignment of another kind is passed on as it came.</li>

@@ -197,6 +197,15 @@ class ModelRevGenerator {
         problems = []
         assignNames()
         let ordered = nodesInDependencyOrder()
+        // a plate of one pass for each alignment the model was made with has fewer passes when
+        // some of those alignments no longer arrive (a Data Filter tool leaves them out, say)
+        shrunkPlates = [:]
+        for node in ordered {
+            guard let expression = node.observedDataExpression, arriving(expression) != nil,
+                  let plate = plates(of: node).last as? Plate, plate.rangeType == Plate.IteratorRange.number.rawValue, plate.lowerRange <= 1,
+                  plate.upperRange == (expression.partIndices.isEmpty ? expression.matrices.count : expression.partIndices.count) else { continue }
+            shrunkPlates[ObjectIdentifier(plate)] = observedMatrices(of: node).count
+        }
         if !model.dataMatrices.isEmpty {
             let withData = Set(model.dataMatrices.flatMap { $0.taxonNames }.map(TreeFileReader.plainName))
             var seen = Set<String>()
@@ -744,6 +753,20 @@ class ModelRevGenerator {
         return model.matrix(named: matrix.matrixName) ?? matrix
     }
 
+    /// The sizes of the plates that have fewer passes than they were made with, because some of
+    /// the alignments of their passes no longer arrive at the model.
+    private var shrunkPlates: [ObjectIdentifier: Int] = [:]
+
+    /// Which of the alignments a variable was made with, one for each pass of its plate, arrive at
+    /// the model now. Nil if all of them do, or none (other data then stand in for them, or
+    /// nothing is connected), or the parts are cut down or put together from several.
+    private func arriving(_ expression: DataExpression) -> [Bool]? {
+        guard expression.isEachPart, !expression.matrices.isEmpty, !model.dataMatrices.isEmpty,
+              expression.partModifiers.isEmpty, expression.partTemplates.isEmpty else { return nil }
+        let flags = expression.matrices.map { model.matrix(named: $0.matrixName) != nil }
+        return flags.contains(true) && flags.contains(false) ? flags : nil
+    }
+
     /// The matrices the data a variable is observed to be is made from, in the
     /// order the way of making it names them: those it was read with, and for
     /// any that were not connected then, the matrix the variable is clamped
@@ -753,10 +776,12 @@ class ModelRevGenerator {
         if expression.isEachPart {
             // one for each pass of the plate: those it was read with, or those connected now, in order
             let distinct = expression.matrices.isEmpty ? model.dataMatrices : expression.matrices.map { current($0) }
-            if expression.partIndices.isEmpty { return distinct }
+            // (an alignment that no longer arrives is left out: the model is of those that do)
+            let flags = arriving(expression)
+            if expression.partIndices.isEmpty { return distinct.indices.filter { flags?[$0] ?? true }.map { distinct[$0] } }
             // (several parts can be of one matrix)
             guard expression.partIndices.allSatisfy({ $0 < distinct.count }) else { return [] }
-            return expression.partIndices.map { distinct[$0] }
+            return expression.partIndices.filter { flags?[$0] ?? true }.map { distinct[$0] }
         }
         var list = expression.matrices.map { current($0) }
         let clamped = ((node.observedValue as? TypeBundle)?.value as? DataMatrix).map { current($0) }
@@ -849,7 +874,9 @@ class ModelRevGenerator {
         var list: [DataMatrix] = []
         // (a variable on a plate over the alignments is observed to be each of them in turn)
         if alignmentsPlate(of: node) != nil { list.append(contentsOf: model.dataMatrices) }
-        if let matrix = (node.observedValue as? TypeBundle)?.value as? DataMatrix, !list.contains(where: { $0 === current(matrix) }) { list.append(current(matrix)) }
+        // (not the alignment the variable was made with, if that one is among those that no longer arrive)
+        let leavesSomeOut = node.observedDataExpression.flatMap { arriving($0) } != nil
+        if !leavesSomeOut, let matrix = (node.observedValue as? TypeBundle)?.value as? DataMatrix, !list.contains(where: { $0 === current(matrix) }) { list.append(current(matrix)) }
         if let matrix = (node.constantValue as? TypeBundle)?.value as? DataMatrix { list.append(current(matrix)) }
         if let matrix = node.startingValue?.value as? DataMatrix, !list.contains(where: { $0 === current(matrix) }) { list.append(current(matrix)) }
         for matrix in observedMatrices(of: node) where !list.contains(where: { $0 === matrix }) { list.append(matrix) }
@@ -1313,6 +1340,7 @@ class ModelRevGenerator {
     /// How many times a plate is repeated. A plate over the branches of a
     /// tree takes its size from its alignment as that is now.
     private func size(of plate: Loop) -> Int {
+        if let size = shrunkPlates[ObjectIdentifier(plate)] { return size }
         guard let plate = plate as? Plate, plate.rangeType == Plate.IteratorRange.numberBranches.rawValue else {
             // a plate over the alignments, the characters or the taxa takes its size from the data as that is now
             if let plate = plate as? Plate, plate.takesSizeFromData {
