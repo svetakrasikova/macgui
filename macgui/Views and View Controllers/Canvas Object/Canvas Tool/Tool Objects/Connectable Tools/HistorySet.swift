@@ -766,10 +766,16 @@ class HistorySet: Connectable {
         NotificationCenter.default.post(name: .historySetDidChange, object: self)
     }
 
+    /// The names of the states as they were when the tool was saved or copied. They are used
+    /// only when no data is upstream of the tool: when it was pasted without the rest of its analysis.
+    private var carriedStateNames: [String]?
+
     /// The names of the states are those of the data upstream as they are now (they can have
     /// been read after the samples were taken, or the document can have been opened since).
     func refreshStateNames() {
-        let found = DataMatrix.stateNames(upstreamOf: self)
+        var found = DataMatrix.stateNames(upstreamOf: self)
+        // (a tool that was copied without the data it came from keeps the names it had)
+        if found.isEmpty, let carried = carriedStateNames, !DataMatrix.tools(upstreamOf: self).contains(where: { $0 is DataTool }) { found = carried }
         let names: [String]? = found.isEmpty ? nil : found
         guard histories.contains(where: { $0.stateNames != names }) else { return }
         // (the names are not saved with the samples: the document is as it was)
@@ -941,6 +947,7 @@ class HistorySet: Connectable {
         if !outlets.contains(where: { $0.type == .historySummary }) { outlets.append(Connector(type: .historySummary)) }
         if aDecoder.containsValue(forKey: "burninFraction") { burninFraction = aDecoder.decodeDouble(forKey: "burninFraction") }
         if aDecoder.containsValue(forKey: "every") { every = max(aDecoder.decodeInteger(forKey: "every"), 1) }
+        carriedStateNames = aDecoder.decodeObject(forKey: "stateNames") as? [String]
         if let frame = aDecoder.decodeObject(forKey: "historiesFrame") as? Data, var saved = try? JSONDecoder().decode(Saved.self, from: frame),
            let pieces = aDecoder.decodeObject(forKey: "historiesPieces") as? [[Data]], pieces.count == saved.textCount {
             let read = pieces.map { PackedText.read($0) }
@@ -980,6 +987,7 @@ class HistorySet: Connectable {
         super.encode(with: coder)
         coder.encode(burninFraction, forKey: "burninFraction")
         coder.encode(every, forKey: "every")
+        if let names = histories.first(where: { $0.stateNames != nil })?.stateNames ?? carriedStateNames { coder.encode(names, forKey: "stateNames") }
         if let saved = savedPieces {
             coder.encode(saved.frame, forKey: "historiesFrame")
             coder.encode(saved.pieces, forKey: "historiesPieces")

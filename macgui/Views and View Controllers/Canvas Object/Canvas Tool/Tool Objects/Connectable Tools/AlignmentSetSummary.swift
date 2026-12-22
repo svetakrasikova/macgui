@@ -10,6 +10,7 @@
 //
 
 import Cocoa
+import UniformTypeIdentifiers
 
 /// The summary of the sampled alignments of one alignment variable.
 struct AlignmentSummary: Equatable {
@@ -773,5 +774,610 @@ final class AlignmentSetSummaryWindowController: NSWindowController, NSTableView
         cell.font = isFirst ? NSFont.systemFont(ofSize: NSFont.systemFontSize) : NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
         cell.stringValue = text(in: tableView, column: column.identifier.rawValue, row: row)
         return cell
+    }
+}
+
+
+// MARK: - Compare Alignments
+//
+// The Compare Alignments tool takes the sampled alignments of any number of Alignment Set tools
+// through its one inlet, and works out the distance between each two of them (see
+// `AlignmentSummary.distance`). The samples of two chains under one model are two runs of one
+// Alignment Set; the samples under two models are those of two Alignment Sets.
+
+extension AlignmentSummary {
+
+    /// The distance between two alignments whose residues have been given their columns already
+    /// (see `places(of:taxa:)`): for many distances of the same alignments.
+    static func distance(_ first: [[Int]], places one: [[Int]], _ second: [[Int]], places two: [[Int]], taxa: Int) -> Int {
+        return differences(first, one, second, two, taxa: taxa)
+    }
+}
+
+/// The distances between sampled alignments.
+struct AlignmentComparison {
+
+    /// An alignment that is compared, as a sample gives it: the taxa in the order of their
+    /// names, and the columns (for each, the number of the residue of each taxon, or -1).
+    struct Alignment: Hashable {
+        var taxa: [String]
+        var columns: [[Int]]
+
+        init(_ sample: SampledAlignments.Sample) {
+            // (two tools may write the taxa in different orders: here they are in one)
+            let order = sample.taxa.indices.sorted { sample.taxa[$0] < sample.taxa[$1] }
+            let rows = order.map { $0 < sample.rows.count ? sample.rows[$0] : [] }
+            taxa = order.map { sample.taxa[$0] }
+            columns = AlignmentSummary.standard(SampledAlignments.Sample(run: sample.run, iteration: sample.iteration, taxa: taxa, rows: rows)).columns
+        }
+
+        /// The number of residues of each taxon.
+        var lengths: [Int] {
+            var lengths = [Int](repeating: 0, count: taxa.count)
+            for column in columns { for taxon in 0..<min(taxa.count, column.count) where column[taxon] >= 0 { lengths[taxon] += 1 } }
+            return lengths
+        }
+
+        /// The number of statements of homology the alignment makes: the largest distance it can be at.
+        var statements: Int { return lengths.reduce(0, +) * max(taxa.count - 1, 0) }
+    }
+
+    /// One sample of a chain: what it is called, the run it is of, and the alignment it has of
+    /// each alignment variable that is compared.
+    struct Entry {
+        var label: String
+        var source: String
+        var alignments: [Alignment]
+    }
+
+    /// The alignment variable the distances are of; empty for all of them together.
+    var variable = ""
+    /// The names of the alignment variables that are compared.
+    var variables: [String] = []
+    /// Whether the distances are given as a share of the largest distance there could be.
+    var isShare = false
+    var labels: [String] = []
+    var sources: [String] = []
+    /// The distance between each two samples: the number of statements of homology on which they
+    /// differ, summed over the variables. Nil where there is none: the two are not of the same sequences.
+    var counts: [[Int?]] = []
+    /// The largest distance two samples could be at, for each sample.
+    var largest: [Int] = []
+    var headline = AlignmentComparison.noSource
+    var lines: [String] = []
+    /// A number that is the same for the same samples and settings.
+    var fingerprint = 0
+
+    static let noSource = "Connect Alignment Set tools to the green square inlet, to compare their alignments."
+
+    /// No more work than this is done for one table, counted in statements of homology that are compared.
+    static var mostWork = 2_000_000_000
+    /// No more samples than this are compared, and no fewer are picked out of many.
+    static var mostSamples = 2000
+    static let fewestSamplesPicked = 50
+
+    init() {}
+
+    /// The distance between two samples as it is shown and plotted.
+    func distance(_ row: Int, _ column: Int) -> Double? {
+        guard let count = counts[row][column] else { return nil }
+        guard isShare else { return Double(count) }
+        let most = max(largest[row], largest[column])
+        return most > 0 ? Double(count) / Double(most) : 0
+    }
+
+    var distances: [[Double?]] {
+        return labels.indices.map { row in labels.indices.map { distance(row, $0) } }
+    }
+
+    func text(_ distance: Double) -> String {
+        return isShare ? String(format: "%.4f", distance) : String(format: "%.0f", distance)
+    }
+
+    /// What is said of two samples: on how many statements they differ, of how many.
+    func tip(_ row: Int, _ column: Int) -> String {
+        guard let count = counts[row][column] else { return "\(labels[row]) and \(labels[column]) are not alignments of the same sequences." }
+        let most = max(largest[row], largest[column])
+        return "\(labels[row]) and \(labels[column]) differ on \(count) of \(most) statements of homology" + (most > 0 ? String(format: " (%.1f%%).", 100 * Double(count) / Double(most)) : ".")
+    }
+
+    var distancesName: String {
+        return isShare ? "alignment distances (as shares of the largest)" : "alignment distances"
+    }
+
+    /// The table as text, with tabs between its columns.
+    var text: String {
+        var out = [headline] + lines + ["", (["sample"] + labels).joined(separator: "\t")]
+        for row in labels.indices {
+            out.append(([labels[row]] + labels.indices.map { distance(row, $0).map { text($0) } ?? "" }).joined(separator: "\t"))
+        }
+        return out.joined(separator: "\n") + "\n"
+    }
+
+    /// - Parameters:
+    ///   - entries: the samples, each with its alignment of each variable, in the order of `variables`.
+    ///   - leftOut: how many samples were left out because there are too many.
+    init(entries all: [Entry], variables: [String], variable: String, isShare: Bool, notes: [String] = []) {
+        self.variable = variable
+        self.variables = variables
+        self.isShare = isShare
+        lines = notes
+        guard !all.isEmpty, !variables.isEmpty else {
+            if !notes.isEmpty { headline = "There are no alignments to compare." }
+            return
+        }
+        // Many samples of a chain have the same alignment of a variable. The distances are
+        // worked out between the alignments that differ, for each variable, and those of the
+        // samples are looked up. If that is still too much work, fewer samples are compared.
+        var entries = all
+        var unique: [[Alignment]] = [], ids: [[Int]] = []
+        func number() {
+            unique = []; ids = []
+            for place in variables.indices {
+                var found: [Alignment: Int] = [:], list: [Alignment] = [], own: [Int] = []
+                for entry in entries {
+                    let alignment = entry.alignments[place]
+                    if let id = found[alignment] { own.append(id) } else { found[alignment] = list.count; own.append(list.count); list.append(alignment) }
+                }
+                unique.append(list); ids.append(own)
+            }
+        }
+        func work() -> Double {
+            return unique.reduce(0.0) { sum, list in
+                sum + Double(list.count) * Double(list.count) / 2 * Double(list.map { $0.statements }.max() ?? 0)
+            }
+        }
+        if entries.count > AlignmentComparison.mostSamples {
+            entries = CompareTrees.kept(of: all.count, atMost: AlignmentComparison.mostSamples).map { all[$0] }
+        }
+        number()
+        while work() > Double(AlignmentComparison.mostWork), entries.count > AlignmentComparison.fewestSamplesPicked {
+            let fewer = max(entries.count * 7 / 10, AlignmentComparison.fewestSamplesPicked)
+            entries = CompareTrees.kept(of: all.count, atMost: fewer).map { all[$0] }
+            number()
+        }
+        if entries.count < all.count {
+            lines.append("There are \(all.count) samples, which is too many to compare. \(entries.count) of them are compared, taken evenly from the first to the last.")
+        }
+
+        // the distances between the alignments of each variable that differ (-1 where there is none)
+        var tables: [[Int32]] = []
+        for list in unique {
+            let size = list.count
+            var table = [Int32](repeating: 0, count: size * size)
+            let places = list.map { AlignmentSummary.places(of: $0.columns, taxa: $0.taxa.count) }
+            let lengths = list.map { $0.lengths }
+            table.withUnsafeMutableBufferPointer { buffer in
+                let cells = UnsafeMutablePointer<Int32>(buffer.baseAddress!)
+                DispatchQueue.concurrentPerform(iterations: size) { row in
+                    for column in 0..<row {
+                        var value: Int32 = -1
+                        if list[row].taxa == list[column].taxa, lengths[row] == lengths[column] {
+                            value = Int32(clamping: AlignmentSummary.distance(list[row].columns, places: places[row], list[column].columns, places: places[column], taxa: list[row].taxa.count))
+                        }
+                        cells[row * size + column] = value
+                        cells[column * size + row] = value
+                    }
+                }
+            }
+            tables.append(table)
+        }
+        let count = entries.count
+        labels = entries.map { $0.label }
+        sources = entries.map { $0.source }
+        largest = entries.map { $0.alignments.reduce(0) { $0 + $1.statements } }
+        var rows = [[Int?]](repeating: [Int?](repeating: nil, count: count), count: count)
+        var missing = 0, different = false
+        for row in 0..<count {
+            rows[row][row] = 0
+            for column in 0..<row {
+                var sum = 0, known = true
+                for place in variables.indices {
+                    let value = tables[place][ids[place][row] * unique[place].count + ids[place][column]]
+                    if value < 0 { known = false; break }
+                    sum += Int(value)
+                }
+                if known {
+                    rows[row][column] = sum; rows[column][row] = sum
+                    if sum > 0 { different = true }
+                } else {
+                    missing += 1
+                }
+            }
+        }
+        counts = rows
+        let what = variable.isEmpty && variables.count > 1 ? "all \(variables.count) alignments together" : variables[0]
+        headline = count == 1 ? "There is 1 sampled alignment (\(what)): nothing to compare it with."
+                              : "Alignment distances between \(count) samples (\(what))"
+        if count > 1, !different, missing == 0 { lines.append("All of the samples have the same alignment.") }
+        if missing > 0 { lines.append("\(missing) of the pairs of samples have no distance (shown as –): they are not alignments of the same sequences.") }
+    }
+}
+
+@objcMembers
+class CompareAlignments: Connectable {
+
+    /// The alignment variable whose samples are compared, by its Rev name; empty for all of them together.
+    var variable = "" { didSet { if variable != oldValue { settingsDidChange() } } }
+    /// Whether the distances are given as a share of the largest distance there could be.
+    var isShare = false { didSet { if isShare != oldValue { settingsDidChange() } } }
+    private var lastComparison: AlignmentComparison?
+
+    func settingsDidChange() {
+        NotificationCenter.default.post(name: .didUpdateDocument, object: self)
+    }
+
+    init(frameOnCanvas: NSRect, analysis: Analysis) {
+        super.init(name: ToolType.alignmentcompare.rawValue, frameOnCanvas: frameOnCanvas, analysis: analysis)
+        self.inlets = [Connector(type: .alignmentSummary)]
+        self.outlets = [Connector(type: .alignmentDistances)]
+    }
+
+    required init?(coder aDecoder: NSCoder) {
+        super.init(coder: aDecoder)
+        if !outlets.contains(where: { $0.type == .alignmentDistances }) { outlets.append(Connector(type: .alignmentDistances)) }
+        variable = aDecoder.decodeObject(forKey: "comparedAlignment") as? String ?? ""
+        isShare = aDecoder.decodeBool(forKey: "distancesAsShares")
+    }
+
+    override func encode(with coder: NSCoder) {
+        super.encode(with: coder)
+        coder.encode(variable as NSString, forKey: "comparedAlignment")
+        coder.encode(isShare, forKey: "distancesAsShares")
+    }
+
+    /// The Alignment Set tools whose samples are compared. (Any number of arrows can come to the inlet.)
+    var alignmentSources: [AlignmentSet] {
+        return analysis.arrows.filter { $0.type == .alignmentSummary && $0.to === self }.compactMap { $0.from as? AlignmentSet }
+    }
+
+    /// The alignment variables of the tools that are connected, each once, in the order they are met:
+    /// the Rev name, and the name as it is listed.
+    var variablesOffered: [(name: String, listedName: String)] {
+        var seen = Set<String>(), offered: [(name: String, listedName: String)] = []
+        for source in alignmentSources {
+            for record in source.alignments where seen.insert(record.name).inserted { offered.append((record.name, record.listedName)) }
+        }
+        return offered
+    }
+
+    var hasAlignments: Bool {
+        return alignmentSources.contains { !$0.alignments.isEmpty }
+    }
+
+    var connectionProblems: [String] {
+        return alignmentSources.isEmpty ? ["No Alignment Set Tool is connected to its inlet."] : []
+    }
+
+    /// The samples that are compared, as they are now, with what else there is to say of them.
+    func entries() -> (entries: [AlignmentComparison.Entry], variables: [String], notes: [String]) {
+        let sources = alignmentSources
+        var names = sources.map { CompareTrees.name(of: $0) }
+        for name in Set(names) where names.filter({ $0 == name }).count > 1 {
+            var count = 0
+            for index in names.indices where names[index] == name { count += 1; names[index] = "\(name) \(count)" }
+        }
+        // the variables that are compared: the one that is chosen, or those every tool has
+        let offered = variablesOffered.map { $0.name }
+        var variables = offered.filter { name in sources.allSatisfy { source in source.alignments.isEmpty || source.alignments.contains { $0.name == name } } }
+        var notes: [String] = []
+        if !variable.isEmpty {
+            if offered.contains(variable) {
+                variables = [variable]
+            } else if !offered.isEmpty {
+                notes.append("The tools that are connected have no alignment named \(variable). Choose the alignment to compare with the information button of the tool.")
+                return ([], [], notes)
+            }
+        } else if variables.count < offered.count, !variables.isEmpty {
+            notes.append("\(offered.count - variables.count) of the \(offered.count) alignments are not sampled by every tool that is connected, and are left out.")
+        }
+        guard !variables.isEmpty else {
+            if !offered.isEmpty { notes.append("The tools that are connected have no alignment in common.") }
+            return ([], [], notes)
+        }
+        var entries: [AlignmentComparison.Entry] = []
+        for (source, name) in zip(sources, names) {
+            // for each variable, the samples of each run after its burn-in
+            var byRun: [[Int: [SampledAlignments.Sample]]] = []
+            for variable in variables {
+                guard let record = source.alignments.first(where: { $0.name == variable }) else { break }
+                let samples = record.samples()
+                let (places, sizes) = HistorySet.places(ofRuns: samples.map { $0.run })
+                var runs: [Int: [SampledAlignments.Sample]] = [:]
+                for (index, sample) in samples.enumerated()
+                where places[index] >= HistorySet.burninCount(of: sizes[sample.run] ?? 0, fraction: source.burninFraction) {
+                    runs[sample.run, default: []].append(sample)
+                }
+                byRun.append(runs)
+            }
+            guard byRun.count == variables.count, let first = byRun.first else { continue }
+            let runs = first.keys.sorted()
+            for run in runs {
+                // (a sample of the chain has an alignment of each variable: as many as the variable with the fewest)
+                let count = byRun.map { $0[run]?.count ?? 0 }.min() ?? 0
+                let from = runs.count > 1 ? "\(name), run \(run)" : name
+                for place in 0..<count {
+                    let iteration = first[run]?[place].iteration ?? 0
+                    entries.append(AlignmentComparison.Entry(label: "\(from), iteration \(iteration)", source: from,
+                                                             alignments: byRun.map { AlignmentComparison.Alignment($0[run]![place]) }))
+                }
+            }
+        }
+        return (entries, variables, notes)
+    }
+
+    /// The comparison of the samples as they are now.
+    func compare() -> AlignmentComparison {
+        let sources = alignmentSources
+        // (the distances take a while: they are not worked out again for the same samples)
+        var hasher = Hasher()
+        hasher.combine(variable); hasher.combine(isShare)
+        hasher.combine(AlignmentComparison.mostWork); hasher.combine(AlignmentComparison.mostSamples)
+        for source in sources {
+            hasher.combine(ObjectIdentifier(source)); hasher.combine(source.version); hasher.combine(source.burninFraction)
+            hasher.combine(source.descriptiveName); hasher.combine(source.alignments.map { $0.name })
+        }
+        let hash = hasher.finalize()
+        let fingerprint = hash == 0 ? 1 : hash
+        if let last = lastComparison, last.fingerprint == fingerprint { return last }
+        guard !sources.isEmpty else { return AlignmentComparison() }
+        let (entries, variables, notes) = self.entries()
+        var comparison = AlignmentComparison(entries: entries, variables: variables, variable: variable, isShare: isShare, notes: notes)
+        if entries.isEmpty, notes.isEmpty { comparison.headline = "The Alignment Set tools have no alignments yet." }
+        comparison.fingerprint = fingerprint
+        lastComparison = comparison
+        return comparison
+    }
+
+    static let allTogether = "All alignments together"
+
+    /// Ask for the settings of the tool (the information button).
+    func editSettings(in window: NSWindow?) {
+        let alert = NSAlert()
+        HelpButton.addHelp(to: alert, anchor: HelpTopics.anchor(of: self))
+        alert.messageText = descriptiveName
+        alert.informativeText = "This tool compares the alignments that were sampled by a chain. Connect one or more Alignment Set tools to its inlet. The distance between two alignments of the same sequences is the number of statements of homology on which they differ (Schwartz, Myers and Pachter 2005): an alignment says, of each residue and each other taxon, which residue of that taxon the residue is homologous to, or that it is homologous to none.\n\nIf the model has several alignments, you can compare the samples of one of them, or of all of them together. For all of them together, the distance between two samples of the chain is the sum of the distances of their alignments.\n\nYou can see the distances by pressing the magnifying glass on the tool. The burn-in is that of each Alignment Set Tool."
+        let offered = variablesOffered
+        let popUp = NSPopUpButton(frame: NSRect(x: 80, y: 30, width: 300, height: 26), pullsDown: false)
+        popUp.addItem(withTitle: CompareAlignments.allTogether)
+        for one in offered { popUp.addItem(withTitle: one.listedName) }
+        // (an alignment that was chosen and is not offered now is kept in the menu)
+        var names = [""] + offered.map { $0.name }
+        if !names.contains(variable) { popUp.addItem(withTitle: variable); names.append(variable) }
+        popUp.selectItem(at: names.firstIndex(of: variable) ?? 0)
+        let label = NSTextField(labelWithString: "Compare:")
+        label.frame = NSRect(x: 0, y: 35, width: 76, height: 17)
+        label.alignment = .right
+        let share = NSButton(checkboxWithTitle: "Give distances as a share of the largest possible distance", target: nil, action: nil)
+        share.frame = NSRect(x: 0, y: 2, width: 400, height: 20)
+        share.state = isShare ? .on : .off
+        share.toolTip = "The largest distance two alignments can be at is the number of statements of homology an alignment of the sequences makes. As a share of it, a distance is from 0 to 1."
+        let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 60))
+        for view in [label, popUp, share] as [NSView] { accessory.addSubview(view) }
+        alert.accessoryView = accessory
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Cancel")
+        let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard response == .alertFirstButtonReturn else { return }
+            let chosen = popUp.indexOfSelectedItem
+            self?.variable = chosen >= 0 && chosen < names.count ? names[chosen] : ""
+            self?.isShare = share.state == .on
+        }
+        if let window = window {
+            alert.beginSheetModal(for: window, completionHandler: finish)
+        } else {
+            finish(alert.runModal())
+        }
+    }
+}
+
+/// The window of a Compare Alignments tool (its magnifying glass): what is compared, and the
+/// table of the distances.
+class CompareAlignmentsWindowController: NSWindowController, NSTableViewDataSource, NSTableViewDelegate {
+
+    let tool: CompareAlignments
+    let headlineLabel = NSTextField(labelWithString: "")
+    let notesLabel = NSTextField(wrappingLabelWithString: "")
+    let table = NSTableView()
+    let pairLabel = NSTextField(wrappingLabelWithString: "")
+    let copyButton = NSButton(title: "Copy", target: nil, action: nil)
+    let exportButton = NSButton(title: "Export…", target: nil, action: nil)
+    private(set) var comparison = AlignmentComparison()
+
+    static let selectTwo = "Select two samples in the table (hold down Command for the second) to see how far apart they are."
+    /// No more samples than this are shown in the table (it has a row and a column for each).
+    static let mostInTable = 2000
+
+    init(tool: CompareAlignments) {
+        self.tool = tool
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 540),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                              backing: .buffered, defer: false)
+        window.title = tool.descriptiveName
+        window.isReleasedWhenClosed = false
+        window.minSize = NSSize(width: 520, height: 380)
+        super.init(window: window)
+
+        headlineLabel.font = NSFont.boldSystemFont(ofSize: 13)
+        headlineLabel.lineBreakMode = .byWordWrapping
+        headlineLabel.maximumNumberOfLines = 2
+        notesLabel.isSelectable = true
+        pairLabel.isSelectable = true
+        pairLabel.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+
+        table.columnAutoresizingStyle = .noColumnAutoresizing
+        table.usesAlternatingRowBackgroundColors = true
+        table.dataSource = self
+        table.delegate = self
+        table.allowsMultipleSelection = true
+        table.setAccessibilityLabel("Distances between the sampled alignments")
+        let scrollView = NSScrollView()
+        scrollView.documentView = table
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = true
+        scrollView.borderType = .bezelBorder
+
+        copyButton.target = self
+        copyButton.action = #selector(copyComparison(_:))
+        copyButton.toolTip = "Copy the table, to paste into a spreadsheet or a document"
+        exportButton.target = self
+        exportButton.action = #selector(exportComparison(_:))
+        exportButton.toolTip = "Save the table as a text file with tabs between its columns"
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        let buttons = NSStackView(views: [HelpButton(anchor: HelpTopics.anchor(of: tool) ?? "compare-alignments"), spacer, copyButton, exportButton])
+        buttons.orientation = .horizontal
+        buttons.spacing = 8
+
+        let rows: [NSView] = [headlineLabel, notesLabel, scrollView, pairLabel, buttons]
+        let stack = NSStackView(views: rows)
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 10
+        stack.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 14, right: 16)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        for view in rows {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            view.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32).isActive = true
+        }
+        scrollView.setContentHuggingPriority(.defaultLow, for: .vertical)
+        scrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: 120).isActive = true
+        let content = NSView()
+        content.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: content.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+        ])
+        window.contentView = content
+        window.center()
+
+        // the alignments belong to other tools: the table follows them
+        NotificationCenter.default.addObserver(self, selector: #selector(samplesMayHaveChanged(_:)), name: .didUpdateDocument, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(samplesMayHaveChanged(_:)), name: .alignmentSetDidChange, object: nil)
+        reload()
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("CompareAlignmentsWindowController is created in code")
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    @objc private func samplesMayHaveChanged(_ notification: Notification) {
+        guard window?.isVisible == true else { return }
+        // (many changes arrive together: the table is made once they have settled)
+        NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(reload), object: nil)
+        perform(#selector(reload), with: nil, afterDelay: 0.3)
+    }
+
+    override func showWindow(_ sender: Any?) {
+        reload()
+        super.showWindow(sender)
+    }
+
+    /// Work the distances out now, and show them.
+    @objc func reload() {
+        show(tool.compare())
+    }
+
+    private var shown: Int { return min(comparison.labels.count, CompareAlignmentsWindowController.mostInTable) }
+
+    private func show(_ comparison: AlignmentComparison) {
+        self.comparison = comparison
+        headlineLabel.stringValue = comparison.headline
+        var notes = comparison.lines
+        if shown < comparison.labels.count {
+            notes.append("There are too many samples to show all pairwise distances between them in a table. Only the distances between the first \(shown) samples are shown. Use the Copy or Export buttons to see all of the distances.")
+        }
+        notesLabel.stringValue = notes.joined(separator: "\n")
+        notesLabel.isHidden = notes.isEmpty
+        let wanted = ["sample"] + (0..<shown).map { String($0) }
+        if table.tableColumns.map({ $0.identifier.rawValue }) != wanted {
+            for tableColumn in table.tableColumns { table.removeTableColumn(tableColumn) }
+            for id in wanted {
+                let tableColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
+                tableColumn.title = id == "sample" ? "Sample" : String((Int(id) ?? 0) + 1)
+                tableColumn.width = id == "sample" ? 260 : 56
+                tableColumn.minWidth = id == "sample" ? 80 : 30
+                if id != "sample" { tableColumn.headerCell.alignment = .right }
+                table.addTableColumn(tableColumn)
+            }
+        }
+        for tableColumn in table.tableColumns {
+            if let index = Int(tableColumn.identifier.rawValue), index < comparison.labels.count {
+                tableColumn.width = comparison.isShare ? 64 : 56
+                tableColumn.headerToolTip = comparison.labels[index]
+            }
+        }
+        table.reloadData()
+        copyButton.isEnabled = comparison.labels.count >= 2
+        exportButton.isEnabled = comparison.labels.count >= 2
+        showPair()
+    }
+
+    /// Under the table: how far apart the two samples that are selected are.
+    private func showPair() {
+        let selected = Array(table.selectedRowIndexes)
+        pairLabel.isHidden = comparison.labels.count < 2
+        if selected.count == 2 {
+            pairLabel.stringValue = comparison.tip(selected[0], selected[1])
+            pairLabel.textColor = .labelColor
+        } else {
+            pairLabel.stringValue = CompareAlignmentsWindowController.selectTwo
+            pairLabel.textColor = .secondaryLabelColor
+        }
+    }
+
+    func numberOfRows(in tableView: NSTableView) -> Int {
+        return shown
+    }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        guard let id = tableColumn?.identifier.rawValue, row < comparison.labels.count else { return nil }
+        guard let column = Int(id) else {
+            let field = NSTextField(labelWithString: "\(row + 1)  \(comparison.labels[row])")
+            field.lineBreakMode = .byTruncatingTail
+            field.toolTip = comparison.labels[row]
+            return field
+        }
+        guard column < comparison.labels.count else { return nil }
+        let distance = comparison.distance(row, column)
+        let field = NSTextField(labelWithString: distance.map { comparison.text($0) } ?? "–")
+        field.alignment = .right
+        // (a sample is at no distance from itself: said faintly)
+        if row == column || distance == nil { field.textColor = .tertiaryLabelColor }
+        field.toolTip = row == column ? comparison.labels[row] : comparison.tip(row, column)
+        return field
+    }
+
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        showPair()
+    }
+
+    @objc func copyComparison(_ sender: Any?) {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(comparison.text, forType: .string)
+    }
+
+    @objc func exportComparison(_ sender: Any?) {
+        guard let window = self.window else { return }
+        let text = comparison.text
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "alignment distances.tsv"
+        panel.allowedContentTypes = [UTType.tabSeparatedText, UTType.plainText]
+        panel.beginSheetModal(for: window) { response in
+            guard response == .OK, let url = panel.url else { return }
+            do {
+                try text.write(to: url, atomically: true, encoding: .utf8)
+            } catch {
+                NSAlert.runInfoAlert(message: "The table could not be saved.", infoText: error.localizedDescription)
+            }
+        }
     }
 }

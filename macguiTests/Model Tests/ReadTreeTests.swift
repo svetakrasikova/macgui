@@ -4042,8 +4042,8 @@ class ReadTreeTests: XCTestCase {
         analysis.tools.append(mds)
         XCTAssertEqual(mds.descriptiveName, "MDS Tool")
         XCTAssertNotNil(NSImage(named: mds.name))
-        XCTAssertEqual(mds.inlets.map { $0.type }, [.treeDistances, .paupDistances])
-        XCTAssertEqual(mds.unresolvedReasons, ["No Compare Trees tool or Distance Matrix tool is connected to an inlet."])
+        XCTAssertEqual(mds.inlets.map { $0.type }, [.treeDistances, .paupDistances, .alignmentDistances])
+        XCTAssertEqual(mds.unresolvedReasons, ["No Compare Trees tool, Compare Alignments tool or Distance Matrix tool is connected to an inlet."])
         XCTAssertFalse(mds.hasDistances)
         let unjoined = MDSWindowController(tool: mds)
         XCTAssertEqual(unjoined.headlineLabel.stringValue, MDSWindowController.noSource)
@@ -4276,7 +4276,7 @@ class ReadTreeTests: XCTestCase {
         let read = try XCTUnwrap(unarchiver.decodeObject(forKey: NSKeyedArchiveRootObjectKey) as? MDSTool)
         keptAnalyses.append(read.analysis)
         XCTAssertEqual(read.scaling, .nonMetric)
-        XCTAssertEqual(read.inlets.map { $0.type }, [.treeDistances, .paupDistances])
+        XCTAssertEqual(read.inlets.map { $0.type }, [.treeDistances, .paupDistances, .alignmentDistances])
     }
 
     /// The MDS Tool also plots the taxa of a Distance Matrix tool of PAUP*, and how its plot looks can be set.

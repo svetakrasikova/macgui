@@ -2458,7 +2458,7 @@ class MCMCToolTests: XCTestCase {
         XCTAssertEqual(keyView.rows.count, Connector.key.count + Connector.shapeKey.count)
         XCTAssertEqual(Array(keyView.rows.map { $0.name }.prefix(3)), ["Green triangle", "Blue triangle", "Green star"])
         XCTAssertEqual(Array(keyView.rows.map { $0.name }.suffix(4)), ["Square", "Circle", "Diamond", "Star"])
-        XCTAssertEqual(Set(Connector.key.map { Connector.mark(of: $0.type) }).count, 19, "each kind once")
+        XCTAssertEqual(Set(Connector.key.map { Connector.mark(of: $0.type) }).count, 20, "each kind once")
         XCTAssertEqual(Array(keyView.rows.map { $0.meaning }.prefix(2)), ["Alignment (character matrix)", "Unaligned sequences"])
         XCTAssertEqual(Array(keyView.rows.map { $0.meaning }.suffix(4)), ["Summarize", "Check convergence", "Distances", "Between PAUP* tools"])
         XCTAssertEqual(keyView.rows[3].mark.shape, .triangle)
@@ -2525,7 +2525,7 @@ class MCMCToolTests: XCTestCase {
         XCTAssertEqual(groups[0].rows, [[.readdata, .readtree, .readtaxa, .readnumbers], [.align, .concatenate, .datafilter, .partition]])
         XCTAssertEqual(groups[1].rows, [[.model], [.simulate]])
         XCTAssertEqual(groups[2].rows, [[.mcmc, .bootstrap], [.parsimony, .loop]])
-        XCTAssertEqual(groups[3].rows, [[.treeset, .treesetsummary, .treesetdiagnose, .root, .mds, .treecompare], [.numberset, .numbersetsummary, .numbersetdiagnose, .historyset, .historysetsummary, .alignmentset, .alignmentsetsummary]])
+        XCTAssertEqual(groups[3].rows, [[.treeset, .treesetsummary, .treesetdiagnose, .root, .mds, .treecompare], [.numberset, .numbersetsummary, .numbersetdiagnose, .historyset, .historysetsummary, .alignmentset, .alignmentsetsummary, .alignmentcompare]])
         // every tool is in one group, once
         XCTAssertEqual(analysisView.tools.count, ToolType.allCases.count)
         XCTAssertEqual(Set(analysisView.tools), Set(ToolType.allCases))

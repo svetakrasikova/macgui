@@ -46,6 +46,8 @@
 <dd>Sample of trees to be checked for convergence</dd>
 <dt><svg class="connector" width="14" height="14" viewBox="0 0 14 14"><polygon points="7,0.5 13.5,7 7,13.5 0.5,7" fill="#D55E00" stroke="#555" stroke-width="0.7"/></svg>Vermilion diamond</dt>
 <dd>Distance matrix of tree-to-tree distances</dd>
+<dt><svg class="connector" width="14" height="14" viewBox="0 0 14 14"><polygon points="7,0.5 13.5,7 7,13.5 0.5,7" fill="#009E73" stroke="#555" stroke-width="0.7"/></svg>Green diamond</dt>
+<dd>Distance matrix of alignment-to-alignment distances</dd>
 <dt><svg class="connector" width="14" height="14" viewBox="0 0 14 14"><polygon points="1,1 1,13 13,7" fill="#CC79A7" stroke="#555" stroke-width="0.7"/></svg>Pink triangle</dt>
 <dd>Model</dd>
 <dt><svg class="connector" width="14" height="14" viewBox="0 0 14 14"><polygon points="7.0,0.5 8.6,4.8 13.2,5.0 9.6,7.8 10.8,12.3 7.0,9.7 3.2,12.3 4.4,7.8 0.8,5.0 5.4,4.8" fill="#CC79A7" stroke="#555" stroke-width="0.7"/></svg>Pink star</dt>
@@ -77,6 +79,19 @@
 <p>You can move a tool by dragging it. If several tools are selected, drag any one of them and all of the selected tools move together. The arrows follow the tools. Press the Delete key to remove whatever is selected. Note that when you delete a tool, the arrows connected to it are deleted too.</p>
 
 <a name="workspace-size"></a>
+<h2>Copying tools</h2>
+<p>You can copy tools and paste them into the same analysis, into another analysis, or into another document. Select the tools and choose <b>Copy</b> from the Edit menu (Command-C). Go to the analysis that is to have them and choose <b>Paste</b> (Command-V). The pasted tools are put in the part of the workspace that you see, and they are selected, so that you can drag them to where you want them.</p>
+<p>A pasted tool has everything the copied tool had: its settings, the data it read, the model you built in it, and the results it holds. If you copy a Tree Set Tool or an Alignment Set Tool after a run, the copy has the samples of that run.</p>
+<ul>
+<li>The arrows between two tools that you copy together are copied with them. An arrow to a tool that you did not copy is not, and the pasted tool has a free inlet or outlet in its place.</li>
+<li><b>Cut</b> (Command-X) copies the selected tools and removes them from the workspace.</li>
+<li><b>Duplicate</b> (Command-D) puts copies of the selected tools beside them, in the same analysis.</li>
+<li>A pasted tool is on its own. It does not change when you run the analysis it was copied from again.</li>
+<li>A copy of a tool that holds many samples makes the document larger by that much.</li>
+<li>You cannot cut, paste, or duplicate while an analysis is running, and you cannot change a locked analysis. You can copy from a locked analysis.</li>
+</ul>
+<p>This is a way to compare the results of two analyses. For example, copy the Alignment Set Tool of each analysis into a third analysis, and connect both copies to one <a href="compare-alignments.html">Compare Alignments Tool</a>.</p>
+
 <h2>The size of the workspace</h2>
 <p>The workspace is much larger than the part of it you see in the window. Its bottom left corner is fixed. You cannot move a tool to the left of the left edge or below the bottom edge. In the other two directions, to the right and up, the workspace keeps going for a long way (about 1000 times the width of a tool), which is more room than any analysis should need.</p>
 <p>To move a tool to a part of the workspace that is not in the window, drag the tool to the edge of the window and keep the mouse button down. The workspace scrolls, and the tool goes with it. You can also scroll the workspace without dragging anything. There is always some empty workspace to scroll into, above and to the right of your tools. If you scroll so far that you lose sight of your analysis, press the Home button (see below).</p>

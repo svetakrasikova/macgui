@@ -47,6 +47,8 @@ extension ToolObject {
             return tool.connectionProblems
         case let tool as CompareTrees:
             return tool.connectionProblems
+        case let tool as CompareAlignments:
+            return tool.connectionProblems
         case let tool as MDSTool:
             return tool.connectionProblems
         case let tool as RootTool:

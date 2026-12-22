@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Compare Alignments Tool</title>
+<meta name="robots" content="index, anchors">
+<meta name="description" content="The Compare Alignments Tool measures how different sampled alignments are from one another.">
+<meta name="keywords" content="compare alignments, alignment distance, homology, Schwartz, Myers, Pachter, alignment metric, sampled alignments, runs, chains, convergence">
+<link rel="stylesheet" href="help.css">
+</head>
+<body>
+<a name="compare-alignments"></a>
+<div class="nav"><a href="index.html">RevBayes Help</a> &rsaquo; Compare Alignments Tool</div>
+<h1 class="tool"><img class="tool" src="images/alignmentcompare.png" alt="">Compare Alignments Tool</h1>
+<p class="lead">This tool tells you how different the alignments sampled by a chain are from one another. For example, you can see whether two runs of a chain sample the same alignments, or how the sampled alignments change when you change the model.</p>
+<p>Connect the green square outlet of an Alignment Set Tool to the green square inlet of this tool. You can connect as many Alignment Set tools as you like to the one inlet. Press the <b>i</b> button on the tool to choose what is compared. Press the magnifying glass to see the distances. The analysis does not have to be run again to see the distances. An Alignment Set Tool can be connected to an Alignment Summary Tool and to this tool at the same time.</p>
+
+<h2>The distance</h2>
+<p>An alignment says, for each residue of each sequence and for each other sequence, which residue of the other sequence it is homologous to, or that it is homologous to no residue of that sequence. The distance between two alignments of the same sequences is the number of these statements on which the two alignments differ. The distance is 0 for two alignments that say the same about homology, also when their columns are written in a different order. (Schwartz, Myers and Pachter, 2005.)</p>
+<p>The largest distance two alignments can have is the number of statements an alignment of the sequences makes: the number of residues times the number of other sequences.</p>
+
+<h2>The settings</h2>
+<dl>
+<dt>Compare</dt>
+<dd>A model can have several alignments (one for each word or each gene, for example). Choose one of them to compare the samples of that alignment. Choose <b>All alignments together</b> to compare whole samples of the chain. The distance between two samples is then the sum of the distances of their alignments. With several Alignment Set tools connected, only the alignments that all of them have are used.</dd>
+<dt>Give distances as a share of the largest possible distance</dt>
+<dd>Divides each distance by the largest distance the two alignments could have. The distances are then from 0 to 1. Use this to compare results for data sets of different sizes.</dd>
+</dl>
+
+<h2>The window</h2>
+<p>The table has one row and one column for each sample. The samples are numbered, and the name next to the number tells you where the sample came from: the Alignment Set Tool, the run of the chain if there were several, and the iteration at which the sample was taken. The burn-in samples of each Alignment Set Tool are left out. The burn-in is set in that tool.</p>
+<p>Select two samples in the table to see on how many statements they differ, and of how many. (Hold down the Command key when you click the second sample.)</p>
+<p>Press <b>Copy</b> to copy the table, or <b>Export</b> to save it as a text file with tabs between the columns.</p>
+
+<h2>Plotting the alignments</h2>
+<p>The tool has a green diamond outlet that carries the distances. Connect it to the green diamond inlet of an <a href="mds.html">MDS Tool</a> to see the samples as points on a plot, in which similar alignments are close together. The points are colored by the Alignment Set Tool and the run they came from. If two runs of a chain have converged, their points lie over one another. You can connect several MDS Tools to the one Compare Alignments tool.</p>
+
+<h2>Comparing the alignments of two analyses</h2>
+<p>The Alignment Set Tools that you connect must be in the same analysis as this tool. To compare the alignments sampled in two analyses (under two models, say), copy the Alignment Set Tool of one analysis and paste it into the other. The copy holds the samples of the tool it was copied from. Connect the copy and the Alignment Set Tool that was already there to this tool. See <a href="workspace.html">Copying tools</a>.</p>
+
+<h2>Things to remember</h2>
+<ul>
+<li>Two alignments can only be compared if they are of the same sequences. A dash is shown instead of a distance for two samples that are not.</li>
+<li>No more than 2000 samples are compared. If there are more, or if the distances would take too long, fewer samples are used. These are taken evenly from the first sample to the last, and the window tells you how many are compared. The table shows the distances of no more than 2000 samples.</li>
+<li>To compare two runs under the same model, run the chain several times in one MCMC Tool. The samples of each run are named by their run.</li>
+<li>To compare two models, connect the Alignment Set Tool of each analysis to this tool.</li>
+</ul>
+</body>
+</html>

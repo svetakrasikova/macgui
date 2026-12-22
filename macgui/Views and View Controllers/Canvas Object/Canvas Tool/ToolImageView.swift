@@ -18,6 +18,17 @@ class ToolImageView: NSImageView {
     override func keyDown(with event: NSEvent) {
         super.keyDown(with: event)
     }
+
+    /// Edit > Cut, Copy, Paste and Delete are not for the picture of the tool. An image view
+    /// answers them itself (Copy puts the picture on the pasteboard), and the picture of a tool
+    /// that was clicked has the keyboard: the commands are passed over here, and go on to the
+    /// window, which copies and pastes the tools that are selected.
+    static let commandsPassedOn: [Selector] = [#selector(NSText.cut(_:)), #selector(NSText.copy(_:)), #selector(NSText.paste(_:)), #selector(NSText.delete(_:))]
+
+    override func responds(to aSelector: Selector!) -> Bool {
+        if let selector = aSelector, ToolImageView.commandsPassedOn.contains(selector) { return false }
+        return super.responds(to: aSelector)
+    }
     
     
 }

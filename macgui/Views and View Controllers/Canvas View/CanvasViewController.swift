@@ -31,6 +31,11 @@ class CanvasViewController: GenericCanvasViewController {
         return indexTable
     }
     
+    /// Where copied tools are put (the tests use one of their own).
+    var toolPasteboard = NSPasteboard.general
+    var pastesOfToolCopy = 0
+    var changeCountOfToolCopy = -1
+
     weak var analysis: Analysis? {
         
         didSet{
@@ -254,6 +259,209 @@ class CanvasViewController: GenericCanvasViewController {
     
 }
 
+
+// MARK: - Copy and paste of tools
+
+/// Copy and paste of the tools of a workspace, with the arrows among them.
+///
+/// What is copied is an archive of the tools themselves, as a document saves them: a pasted
+/// tool has everything the copied one had (its settings, its data, its results). What the
+/// tools refer to outside the copy (the analysis, a tool that was not copied) is not put in
+/// the archive: a mark is put in its place, and when the tools are pasted the mark of the
+/// analysis is replaced by the analysis pasted into.
+class ToolClipboard: NSObject, NSKeyedArchiverDelegate, NSKeyedUnarchiverDelegate {
+
+    /// The kind of thing copied tools are on the pasteboard.
+    static let pasteboardType = NSPasteboard.PasteboardType("ucb.macgui.tools")
+
+    private var copied: [ToolObject] = []
+    private var others: [ToolObject] = []
+    private var target: Analysis?
+
+    /// An archive of the tools, with the arrows that join two of them.
+    static func archive(_ chosen: [ToolObject], of analysis: Analysis) -> Data? {
+        let tools = analysis.tools.filter { tool in chosen.contains { $0 === tool } }
+        guard !tools.isEmpty else { return nil }
+        func place(_ tool: ToolObject?) -> Int { return tool.flatMap { tool in tools.firstIndex { $0 === tool } } ?? -1 }
+        let arrows = analysis.arrows.filter { place($0.to) >= 0 && place($0.from) >= 0 }
+        // a loop: its place, the place of the loop it is in, and the places of the tools in it
+        var loops: [[Int]] = []
+        for (index, tool) in tools.enumerated() {
+            guard let loop = tool as? Loop else { continue }
+            loops.append([index, place(loop.outerLoop)] + loop.embeddedNodes.map { place($0) }.filter { $0 >= 0 })
+        }
+
+        let clipboard = ToolClipboard()
+        clipboard.copied = tools
+        clipboard.others = analysis.tools.filter { tool in !tools.contains { $0 === tool } }
+        let archiver = NSKeyedArchiver(requiringSecureCoding: false)
+        archiver.delegate = clipboard
+        archiver.encode(tools, forKey: "tools")
+        archiver.encode(arrows, forKey: "arrows")
+        archiver.encode(loops, forKey: "loops")
+        // the tools that lose an arrow: one of theirs goes to a tool that is not copied
+        let cut = analysis.arrows.filter { (place($0.to) >= 0) != (place($0.from) >= 0) }
+        archiver.encode(tools.indices.filter { index in cut.contains { $0.to === tools[index] || $0.from === tools[index] } }, forKey: "cut")
+        archiver.finishEncoding()
+        return archiver.encodedData
+    }
+
+    func archiver(_ archiver: NSKeyedArchiver, willEncode object: Any) -> Any? {
+        if object is Analysis { return ModelClipMark(kind: .analysis) }
+        if let tool = object as? ToolObject, others.contains(where: { $0 === tool }) { return ModelClipMark(kind: .other) }
+        return object
+    }
+
+    func unarchiver(_ unarchiver: NSKeyedUnarchiver, didDecode object: Any?) -> Any? {
+        guard let mark = object as? ModelClipMark, mark.kind == .analysis, let target = target else { return object }
+        // (the unarchiver lets go of what it is given in place of what it read: see ModelClipboard.inPlace)
+        _ = Unmanaged.passRetained(target)
+        return target
+    }
+
+    /// Add the tools of an archive to an analysis, and the arrows among them. `offset` is asked
+    /// how far to move them, given the box around all of them.
+    @discardableResult
+    static func paste(_ data: Data, into analysis: Analysis, offset: (NSRect) -> NSPoint = { _ in .zero }) -> [ToolObject] {
+        guard let unarchiver = try? NSKeyedUnarchiver(forReadingFrom: data) else { return [] }
+        unarchiver.requiresSecureCoding = false
+        let clipboard = ToolClipboard()
+        clipboard.target = analysis
+        unarchiver.delegate = clipboard
+        let tools = unarchiver.decodeObject(forKey: "tools") as? [ToolObject] ?? []
+        let arrows = unarchiver.decodeObject(forKey: "arrows") as? [Connection] ?? []
+        let loops = unarchiver.decodeObject(forKey: "loops") as? [[Int]] ?? []
+        let cut = unarchiver.decodeObject(forKey: "cut") as? [Int] ?? []
+        unarchiver.finishDecoding()
+        guard !tools.isEmpty else { return [] }
+
+        // loops: what is in them, of what was copied, and a letter the analysis does not use yet
+        var usedIndices = Set(analysis.tools.compactMap { ($0 as? Loop)?.index })
+        for entry in loops where entry.count >= 2 {
+            guard tools.indices.contains(entry[0]), let loop = tools[entry[0]] as? Loop else { continue }
+            loop.outerLoop = tools.indices.contains(entry[1]) ? tools[entry[1]] as? Loop : nil
+            loop.embeddedNodes = entry.dropFirst(2).compactMap { tools.indices.contains($0) ? tools[$0] as? Connectable : nil }
+            if usedIndices.contains(loop.index), let free = ModelClipboard.plateIndices.first(where: { !usedIndices.contains($0) }) {
+                loop.index = free
+            }
+            usedIndices.insert(loop.index)
+        }
+
+        // inlets and outlets: a tool that lost an arrow has only the arrows that were copied
+        // joined to them (a tool that lost none has them as they were)
+        let lost = cut.compactMap { tools.indices.contains($0) ? tools[$0] as? Connectable : nil }
+        for tool in lost {
+            for connector in tool.inlets + tool.outlets { connector.isConnected = false }
+        }
+        for arrow in arrows {
+            if lost.contains(where: { $0 === arrow.to }) { arrow.to.addNeighbor(connectionType: arrow.type, linkType: .inlet) }
+            if lost.contains(where: { $0 === arrow.from }) { arrow.from.addNeighbor(connectionType: arrow.type, linkType: .outlet) }
+        }
+        for tool in lost {
+            for type in Set(tool.outlets.map { $0.type }) { tool.keepOneFreeOutlet(of: type) }
+            for type in Set(tool.inlets.map { $0.type }) { tool.keepOneFreeInlet(of: type) }
+        }
+
+        let box = tools.dropFirst().reduce(tools[0].frameOnCanvas) { $0.union($1.frameOnCanvas) }
+        let move = offset(box)
+        for tool in tools { tool.frameOnCanvas = tool.frameOnCanvas.offsetBy(dx: move.x, dy: move.y) }
+
+        analysis.tools.append(contentsOf: tools)
+        analysis.arrows.append(contentsOf: arrows)
+        return tools
+    }
+}
+
+extension CanvasViewController {
+
+    /// The tools that are selected.
+    var selectedTools: [ToolObject] {
+        guard let analysis = analysis else { return [] }
+        let selected = canvasObjects.filter { $0.viewSelected }.compactMap { $0.tool }
+        return analysis.tools.filter { tool in selected.contains { $0 === tool } }
+    }
+
+    var canCopyTools: Bool { return !selectedTools.isEmpty }
+
+    var canPasteTools: Bool {
+        return analysis != nil && analysis?.isLocked == false && toolPasteboard.data(forType: ToolClipboard.pasteboardType) != nil
+    }
+
+    /// Edit > Copy: the selected tools, with the arrows among them, are put on the pasteboard.
+    @discardableResult
+    func copySelectedTools() -> Bool {
+        guard let analysis = analysis, let data = ToolClipboard.archive(selectedTools, of: analysis) else { return false }
+        toolPasteboard.clearContents()
+        toolPasteboard.setData(data, forType: ToolClipboard.pasteboardType)
+        return true
+    }
+
+    /// Edit > Cut: the selected tools are copied and then removed.
+    func cutSelectedTools() {
+        guard let analysis = analysis, analysis.allowsChange(), copySelectedTools() else { return }
+        for canvasObject in canvasObjects where canvasObject is ArrowViewController { canvasObject.viewSelected = false }
+        deleteSelectedCanvasObjects()
+        reset()
+    }
+
+    /// Edit > Paste: the tools on the pasteboard are added to the analysis, in the part of the
+    /// workspace that is seen, and selected.
+    @discardableResult
+    func pasteTools() -> [ToolObject] {
+        guard let analysis = analysis, analysis.allowsChange(), let data = toolPasteboard.data(forType: ToolClipboard.pasteboardType) else { return [] }
+        if changeCountOfToolCopy != toolPasteboard.changeCount {
+            changeCountOfToolCopy = toolPasteboard.changeCount
+            pastesOfToolCopy = 0
+        }
+        pastesOfToolCopy += 1
+        let step = CGFloat(20 * (pastesOfToolCopy - 1))
+        let seen = canvasView.visibleRect
+        return add(data, to: analysis) { box in
+            // (in the middle of what is seen; each further paste of the same copy a little off the last)
+            if seen.isEmpty { return NSPoint(x: step + 20, y: -(step + 20)) }
+            return NSPoint(x: seen.midX - box.midX + step, y: seen.midY - box.midY - step)
+        }
+    }
+
+    /// Edit > Duplicate: copies of the selected tools are put beside them, and selected. The
+    /// pasteboard is left as it is.
+    @discardableResult
+    func duplicateSelectedTools() -> [ToolObject] {
+        guard let analysis = analysis, !selectedTools.isEmpty, analysis.allowsChange(),
+              let data = ToolClipboard.archive(selectedTools, of: analysis) else { return [] }
+        return add(data, to: analysis) { _ in NSPoint(x: 20, y: -20) }
+    }
+
+    private func add(_ data: Data, to analysis: Analysis, offset: @escaping (NSRect) -> NSPoint) -> [ToolObject] {
+        let bounds = canvasView.bounds
+        let snaps = canvasView.snapsObjectsToGrid
+        let pasted = ToolClipboard.paste(data, into: analysis) { box in
+            var move = offset(box)
+            if snaps {
+                let corner = GenericCanvasView.snappedToGrid(NSPoint(x: box.minX + move.x, y: box.minY + move.y))
+                move = NSPoint(x: corner.x - box.minX, y: corner.y - box.minY)
+            }
+            // (none of them off the workspace)
+            if !bounds.isEmpty {
+                if box.maxX + move.x > bounds.maxX { move.x = bounds.maxX - box.maxX }
+                if box.minX + move.x < bounds.minX { move.x = bounds.minX - box.minX }
+                if box.maxY + move.y > bounds.maxY { move.y = bounds.maxY - box.maxY }
+                if box.minY + move.y < bounds.minY { move.y = bounds.minY - box.minY }
+            }
+            return move
+        }
+        guard !pasted.isEmpty else { return [] }
+        reset()
+        takenByBox.removeAll()
+        for canvasObject in canvasObjects {
+            let isPasted = pasted.contains { $0 === canvasObject.tool }
+            canvasObject.isPartOfMultipleSelection = isPasted
+            canvasObject.viewSelected = isPasted
+        }
+        if let window = canvasView.window { window.makeFirstResponder(canvasView) }
+        return pasted
+    }
+}
 
 // MARK: - CanvasViewDelegate
 extension CanvasViewController: CanvasViewDelegate {

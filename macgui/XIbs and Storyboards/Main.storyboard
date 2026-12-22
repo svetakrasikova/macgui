@@ -153,6 +153,11 @@
                                                 <action selector="paste:" target="Ady-hI-5gd" id="UvS-8e-Qdg"/>
                                             </connections>
                                         </menuItem>
+                                        <menuItem title="Duplicate" keyEquivalent="d" id="dUp-Li-Cat">
+                                            <connections>
+                                                <action selector="duplicate:" target="Ady-hI-5gd" id="dUp-Ac-Tn1"/>
+                                            </connections>
+                                        </menuItem>
                                         <menuItem title="Paste and Match Style" keyEquivalent="V" id="WeT-3V-zwk">
                                             <modifierMask key="keyEquivalentModifierMask" option="YES" command="YES"/>
                                             <connections>

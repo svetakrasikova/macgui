@@ -317,6 +317,8 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
     }
 
     private var _compareTreesWindowController: CompareTreesWindowController? = nil
+    /// The window of a Compare Alignments tool, once it has been opened.
+    private(set) var compareAlignmentsWindowController: CompareAlignmentsWindowController?
 
     /// The window of a Compare Trees tool: the distances between its trees.
     var compareTreesWindowController: CompareTreesWindowController? {
@@ -722,6 +724,8 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
             return diagnose.hasSamples
         case let compare as CompareTrees:
             return compare.hasTrees
+        case let compare as CompareAlignments:
+            return compare.hasAlignments
         case let mds as MDSTool:
             return mds.hasDistances
         case let taxa as ReadTaxa:
@@ -983,6 +987,8 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
                 case .treecompare?:
                     // the information button sets the kind of distance; the magnifying glass shows the distances
                     (tool as? CompareTrees)?.editSettings(in: view.window)
+                case .alignmentcompare?:
+                    (tool as? CompareAlignments)?.editSettings(in: view.window)
                 case .mds?:
                     // the information button sets how the plot is made; the magnifying glass shows it
                     (tool as? MDSTool)?.editSettings(in: view.window)
@@ -1062,6 +1068,11 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
         }
         if self.tool is CompareTrees {
             compareTreesWindowController?.showWindow(self)
+            return
+        }
+        if let compare = self.tool as? CompareAlignments {
+            if compareAlignmentsWindowController == nil { compareAlignmentsWindowController = CompareAlignmentsWindowController(tool: compare) }
+            compareAlignmentsWindowController?.showWindow(self)
             return
         }
         if self.tool is MDSTool {

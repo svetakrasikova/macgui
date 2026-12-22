@@ -67,6 +67,7 @@ class Connector: NSObject, NSCoding {
         case .treedata: return ("trees", "vermilion", .triangle)
         case .paupDistances: return ("a distance matrix", "green", .star)
         case .treeDistances: return ("the distances between trees", "vermilion", .diamond)
+        case .alignmentDistances: return ("the distances between sampled alignments", "green", .diamond)
         case .paupSession: return ("the trees and the estimates PAUP* holds", "vermilion", .star)
         case .paupCriterion: return ("the criterion and its settings", "pink", .star)
         case .purple: return ("the model", "pink", .triangle)
@@ -96,6 +97,7 @@ class Connector: NSObject, NSCoding {
         (.orange, "Set of trees to be summarized"),
         (.treeDiagnosis, "Sample of trees to be checked for convergence"),
         (.treeDistances, "Distance matrix of tree-to-tree distances"),
+        (.alignmentDistances, "Distance matrix of alignment-to-alignment distances"),
         (.purple, "Model"),
         (.paupCriterion, "Criterion and settings"),
         (.paupSession, "Trees held by PAUP*"),
@@ -221,6 +223,7 @@ enum ConnectorType: String {
     case paupDistances = "distances"
     /// From a Compare Trees tool to an MDS Tool: the distances between the trees.
     case treeDistances
+    case alignmentDistances
     /// From an MCMC Tool to a History Set tool: the histories sampled for the alignments of the model.
     case histories
     /// From an MCMC Tool to an Alignment Set tool: the alignments sampled for the alignment variables of the model.

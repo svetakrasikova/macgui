@@ -283,6 +283,24 @@ class MainWindowController: NSWindowController, NSWindowDelegate, NSUserInterfac
         activeCanvas?.selectAll(sender)
     }
 
+    private var toolCanvas: CanvasViewController? { return activeCanvas as? CanvasViewController }
+
+    /// Edit > Copy, Cut, Paste and Duplicate, when no text is being edited: the selected tools of
+    /// the workspace are copied, with everything they hold, and pasted into this analysis or another.
+    @IBAction func copy(_ sender: Any?) { toolCanvas?.copySelectedTools() }
+    @IBAction func cut(_ sender: Any?) {
+        guard runner?.isRunning != true else { return }
+        toolCanvas?.cutSelectedTools()
+    }
+    @IBAction func paste(_ sender: Any?) {
+        guard runner?.isRunning != true else { return }
+        toolCanvas?.pasteTools()
+    }
+    @IBAction func duplicate(_ sender: Any?) {
+        guard runner?.isRunning != true else { return }
+        toolCanvas?.duplicateSelectedTools()
+    }
+
     /// Stop a running analysis after the step it is on.
     @IBAction func stopAnalysis(_ sender: Any?) {
         runner?.stop()
@@ -299,6 +317,9 @@ class MainWindowController: NSWindowController, NSWindowDelegate, NSUserInterfac
             (item as? NSMenuItem)?.title = isLocked ? "Unlock Analysis\u{2026}" : "Lock Analysis"
             return !isRunning
         case #selector(clearResults(_:)): return !isRunning && !isLocked && !AnalysisCheck.resultsToClear(in: activeAnalysis).isEmpty
+        case #selector(copy(_:)): return toolCanvas?.canCopyTools ?? false
+        case #selector(cut(_:)), #selector(duplicate(_:)): return !isRunning && !isLocked && (toolCanvas?.canCopyTools ?? false)
+        case #selector(paste(_:)): return !isRunning && (toolCanvas?.canPasteTools ?? false)
         case #selector(selectAll(_:)): return !(activeCanvas?.canvasObjects.isEmpty ?? true)
         case #selector(goHome(_:)): return activeCanvas?.graphFrame != nil
         case #selector(neatenWorkspace(_:)): return !isRunning && ((activeCanvas as? CanvasViewController)?.canNeaten ?? false)

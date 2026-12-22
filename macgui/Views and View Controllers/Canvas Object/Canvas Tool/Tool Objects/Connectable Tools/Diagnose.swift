@@ -2837,7 +2837,7 @@ class CompareTreesWindowController: NSWindowController, NSTableViewDataSource, N
 
 /// What an MDS Tool plots: the things by name, and the distances between them.
 struct MDSSubject {
-    enum Kind { case nothing, trees, taxa }
+    enum Kind { case nothing, trees, taxa, alignments }
     var kind = Kind.nothing
     /// What each thing is called, and what it belongs to (the points are colored by it).
     var labels: [String] = []
@@ -2850,11 +2850,19 @@ struct MDSSubject {
     var notes: [String] = []
     /// The comparison of the trees, for saying where two of them differ.
     var comparison: TreeComparison?
+    /// The comparison of the sampled alignments, for saying how far apart two of them are.
+    var alignmentComparison: AlignmentComparison?
     /// What the distances are, in a few words: "Robinson–Foulds distances", "distances (primates)".
     var distancesName = "distances"
 
     /// What one thing is called: "tree" or "taxon".
-    var noun: (one: String, many: String) { return kind == .taxa ? ("taxon", "taxa") : ("tree", "trees") }
+    var noun: (one: String, many: String) {
+        switch kind {
+        case .taxa: return ("taxon", "taxa")
+        case .alignments: return ("sample", "samples")
+        default: return ("tree", "trees")
+        }
+    }
 }
 
 @objcMembers
@@ -2891,7 +2899,7 @@ class MDSTool: Connectable {
 
     init(frameOnCanvas: NSRect, analysis: Analysis) {
         super.init(name: ToolType.mds.rawValue, frameOnCanvas: frameOnCanvas, analysis: analysis)
-        self.inlets = [Connector(type: .treeDistances), Connector(type: .paupDistances)]
+        self.inlets = [Connector(type: .treeDistances), Connector(type: .paupDistances), Connector(type: .alignmentDistances)]
         self.outlets = []
     }
 
@@ -2899,6 +2907,8 @@ class MDSTool: Connectable {
         super.init(coder: aDecoder)
         // (a tool saved before it took the distances between taxa is given the inlet for them)
         if !inlets.contains(where: { $0.type == .paupDistances }) { inlets.append(Connector(type: .paupDistances)) }
+        // (and one saved before it took the distances between sampled alignments, the inlet for those)
+        if !inlets.contains(where: { $0.type == .alignmentDistances }) { inlets.append(Connector(type: .alignmentDistances)) }
         scaling = TreeScaling(rawValue: aDecoder.decodeInteger(forKey: "scalingOfPlot")) ?? .classical
         matrixIndex = aDecoder.decodeInteger(forKey: "matrixOfPlot")
         axisChoice = aDecoder.decodeInteger(forKey: "axesOfPlot")
@@ -2926,6 +2936,11 @@ class MDSTool: Connectable {
         return analysis.arrows.first { $0.type == .treeDistances && $0.to === self }?.from as? CompareTrees
     }
 
+    /// The Compare Alignments tool the distances between sampled alignments come from.
+    var alignmentSource: CompareAlignments? {
+        return analysis.arrows.first { $0.type == .alignmentDistances && $0.to === self }?.from as? CompareAlignments
+    }
+
     /// The Distance Matrix tool of PAUP* the distances between taxa come from.
     var matrixSource: Parsimony? {
         return analysis.arrows.first { $0.type == .paupDistances && $0.to === self }?.from as? Parsimony
@@ -2934,11 +2949,12 @@ class MDSTool: Connectable {
     /// Whether there are distances to plot.
     var hasDistances: Bool {
         if let source = source { return source.hasTrees }
+        if let source = alignmentSource { return source.hasAlignments }
         return !(matrixSource?.distanceMatrices.isEmpty ?? true)
     }
 
     var connectionProblems: [String] {
-        return source == nil && matrixSource == nil ? ["No Compare Trees tool or Distance Matrix tool is connected to an inlet."] : []
+        return source == nil && matrixSource == nil && alignmentSource == nil ? ["No Compare Trees tool, Compare Alignments tool or Distance Matrix tool is connected to an inlet."] : []
     }
 
     /// What is plotted, as it is now: the trees of the Compare Trees tool, if one is joined;
@@ -2957,6 +2973,20 @@ class MDSTool: Connectable {
             subject.comparison = comparison
             subject.distancesName = "\(comparison.measure.title) distances" + (comparison.rooted && comparison.measure.usesRoot ? ", as rooted trees" : "")
             if matrixSource != nil { subject.notes.append("A Distance Matrix tool is connected too. The plot is of the trees; remove the vermilion diamond arrow to plot the taxa.") }
+            return subject
+        }
+        if let source = alignmentSource {
+            let comparison = source.compare()
+            subject.kind = .alignments
+            subject.labels = comparison.labels
+            subject.sources = comparison.sources
+            subject.distances = comparison.distances
+            subject.fingerprint = comparison.fingerprint
+            subject.headline = comparison.labels.count < 2 ? comparison.headline : "There are too few samples to plot."
+            subject.notes = comparison.lines
+            subject.alignmentComparison = comparison
+            subject.distancesName = comparison.distancesName
+            if matrixSource != nil { subject.notes.append("A Distance Matrix tool is connected too. The plot is of the sampled alignments; remove the green diamond arrow to plot the taxa.") }
             return subject
         }
         guard let matrices = matrixSource?.distanceMatrices else { return subject }
@@ -3143,7 +3173,7 @@ class MDSWindowController: NSWindowController {
     static let turnHint = "Drag in the middle of the plot to roll it. Drag near its edge, or hold down Shift, to turn it in its plane. Double-click to start again."
     let turnHintLabel = NSTextField(wrappingLabelWithString: MDSWindowController.turnHint)
 
-    static let noSource = "Connect a Compare Trees tool (vermilion diamond) or a Distance Matrix tool (green star) to an inlet, to plot its distances."
+    static let noSource = "Connect a Compare Trees tool (vermilion diamond), a Compare Alignments tool (green diamond) or a Distance Matrix tool (green star) to an inlet, to plot its distances."
     /// No more tools than this have a color of their own to set.
     static let mostDotWells = 9
 
@@ -3378,6 +3408,8 @@ class MDSWindowController: NSWindowController {
             if let comparison = subject.comparison {
                 let distance = comparison.distances[i][j].map { "Distance \(comparison.measure.text($0)). " } ?? ""
                 differenceLabel.stringValue = distance + comparison.disagreement(i, j)
+            } else if let comparison = subject.alignmentComparison, j < comparison.labels.count {
+                differenceLabel.stringValue = comparison.tip(i, j)
             } else {
                 let distance = subject.distances[i][j].map { String(format: "%.5g", $0) } ?? "not known"
                 differenceLabel.stringValue = "The distance between \(subject.labels[i]) and \(subject.labels[j]) is \(distance)."
@@ -3401,6 +3433,7 @@ class MDSWindowController: NSWindowController {
     /// Where the points are, as text with tabs between its columns.
     var placesText: String {
         let text = space.text(labels: subject.labels, sources: subject.sources)
+        if subject.kind == .alignments { return text.replacingOccurrences(of: "Tree\tTool\t", with: "Sample\tRun\t") }
         return subject.kind == .taxa ? text.replacingOccurrences(of: "Tree\tTool\t", with: "Taxon\tMatrix\t") : text
     }
 
@@ -3455,7 +3488,7 @@ class MDSWindowController: NSWindowController {
         row.orientation = .horizontal
         row.edgeInsets = NSEdgeInsets(top: 8, left: 16, bottom: 8, right: 16)
         panel.accessoryView = row
-        panel.nameFieldStringValue = subject.kind == .taxa ? "taxon plot" : "tree plot"
+        panel.nameFieldStringValue = subject.kind == .taxa ? "taxon plot" : (subject.kind == .alignments ? "alignment plot" : "tree plot")
         panel.allowedContentTypes = [PlotFormat.pdf.type]
         exportPanel = panel
         panel.beginSheetModal(for: window) { [weak self] response in

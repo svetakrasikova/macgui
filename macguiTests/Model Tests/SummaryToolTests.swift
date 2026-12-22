@@ -1649,6 +1649,377 @@ class SummaryToolTests: XCTestCase {
         try picture(of: view, named: "running-indicator")
     }
 
+    /// Tools are copied from one analysis and pasted into another with everything they hold:
+    /// their settings and their results. The arrows among the copied tools come with them, and
+    /// the arrows to tools that were not copied do not.
+    func testToolsAreCopiedAndPastedWithWhatTheyHold() throws {
+        func run(_ rows: [(String, String)]) -> String {
+            return "Iteration\tA\tB\n" + rows.enumerated().map { "\(($0.offset + 1) * 10)\t\($0.element.0)\t\($0.element.1)\n" }.joined()
+        }
+        let x = ("AC", "AC"), y = ("AC-", "-AC"), z = ("AC--", "--AC")
+        let data = ReadData(frameOnCanvas: frame, analysis: analysis)
+        let matrix = DataMatrix(name: "word")
+        matrix.stateNames = ["a", "m", "t"]
+        data.unalignedDataMatrices = [matrix]
+        let set = AlignmentSet(frameOnCanvas: NSRect(x: 100, y: 100, width: 50, height: 50), analysis: analysis)
+        let compare = CompareAlignments(frameOnCanvas: NSRect(x: 200, y: 100, width: 50, height: 50), analysis: analysis)
+        let mds = MDSTool(frameOnCanvas: NSRect(x: 300, y: 100, width: 50, height: 50), analysis: analysis)
+        analysis.tools = [data, set, compare, mds]
+        // (the data are upstream of the samples: here by an arrow of the test's own)
+        analysis.arrows.append(Connection(to: set, from: data, type: .alignedData, checked: true))
+        try connect(set, to: compare, .alignmentSummary)
+        try connect(compare, to: mds, .alignmentDistances)
+        set.burninFraction = 0
+        set.take(alignments: [SampledAlignments(name: "word[1]", label: "", runs: [run([x, y, z, x]), run([z, z, y, x])])])
+        XCTAssertEqual(set.alignments.first?.stateNames, ["a", "m", "t"])
+        compare.isShare = true
+        let counts = compare.compare().counts
+        XCTAssertEqual(counts.count, 8)
+
+        // the three tools of the results, without the data
+        let copy = try XCTUnwrap(ToolClipboard.archive([mds, set, compare], of: analysis))
+        XCTAssertNil(ToolClipboard.archive([], of: analysis))
+        let other = Analysis(name: "another")
+        let pasted = ToolClipboard.paste(copy, into: other) { box in
+            XCTAssertEqual(box, NSRect(x: 100, y: 100, width: 250, height: 50))
+            return NSPoint(x: 10, y: -20)
+        }
+        XCTAssertEqual(pasted.count, 3)
+        XCTAssertEqual(other.tools.count, 3)
+        XCTAssertEqual(analysis.tools.count, 4, "the analysis copied from is as it was")
+        XCTAssertEqual(analysis.arrows.count, 3)
+        let pastedSet = try XCTUnwrap(pasted[0] as? AlignmentSet)
+        let pastedCompare = try XCTUnwrap(pasted[1] as? CompareAlignments)
+        let pastedMDS = try XCTUnwrap(pasted[2] as? MDSTool)
+        XCTAssertFalse(pastedSet === set)
+        for tool in pasted { XCTAssertTrue(tool.analysis === other) }
+        XCTAssertEqual(pasted.map { $0.frameOnCanvas.origin }, [NSPoint(x: 110, y: 80), NSPoint(x: 210, y: 80), NSPoint(x: 310, y: 80)])
+        // the arrows among them
+        XCTAssertEqual(other.arrows.count, 2)
+        XCTAssertTrue(other.arrows.contains { $0.from === pastedSet && $0.to === pastedCompare && $0.type == .alignmentSummary })
+        XCTAssertTrue(other.arrows.contains { $0.from === pastedCompare && $0.to === pastedMDS && $0.type == .alignmentDistances })
+        XCTAssertFalse(pastedSet.inlets.contains { $0.isConnected }, "the arrow from a tool that was not copied is not there")
+        XCTAssertEqual(pastedSet.outlets.filter { $0.type == .alignmentSummary }.map { $0.isConnected }.sorted { $0 && !$1 }, [true, false])
+        XCTAssertEqual(pastedCompare.connectionProblems, [])
+        XCTAssertEqual(pastedMDS.connectionProblems, [])
+        // what they hold
+        XCTAssertEqual(pastedSet.alignments.map { $0.runs }, set.alignments.map { $0.runs })
+        XCTAssertEqual(pastedSet.burninFraction, 0)
+        XCTAssertTrue(pastedCompare.isShare)
+        XCTAssertEqual(pastedCompare.compare().counts, counts)
+        XCTAssertNotNil(pastedMDS.plot())
+        // the names of the states come with the samples, though the data are not upstream now
+        pastedSet.refreshStateNames()
+        XCTAssertEqual(pastedSet.alignments.first?.stateNames, ["a", "m", "t"])
+
+        // one tool, pasted into the analysis it is in: a second one, with no arrows
+        let single = try XCTUnwrap(ToolClipboard.archive([set], of: analysis))
+        let second = try XCTUnwrap(ToolClipboard.paste(single, into: analysis).first as? AlignmentSet)
+        XCTAssertEqual(analysis.tools.count, 5)
+        XCTAssertEqual(analysis.arrows.count, 3)
+        XCTAssertEqual(second.outlets.filter { $0.type == .alignmentSummary }.map { $0.isConnected }, [false])
+        XCTAssertEqual(set.outlets.filter { $0.type == .alignmentSummary }.map { $0.isConnected }.sorted { $0 && !$1 }, [true, false], "the copied tool keeps its arrows")
+        XCTAssertEqual(second.alignments.map { $0.runs }, set.alignments.map { $0.runs })
+        // it can be given to the tool that compares, beside the first
+        try connect(second, to: compare, .alignmentSummary)
+        XCTAssertEqual(compare.compare().counts.count, 16)
+
+        // pasting neither lets go of the analysis nor keeps it
+        weak var gone: Analysis?
+        autoreleasepool {
+            let third = Analysis(name: "a third")
+            ToolClipboard.paste(copy, into: third)
+            ToolClipboard.paste(copy, into: third)
+            XCTAssertEqual(third.tools.count, 6)
+            XCTAssertEqual(third.name, "a third")
+            gone = third
+        }
+        XCTAssertNil(gone)
+    }
+
+    /// Every tool of the tutorial documents can be copied and pasted: all the tools of an
+    /// analysis together, which gives the analysis again, and each tool alone.
+    func testTheToolsOfTheTutorialDocumentsAreCopiedAndPasted() throws {
+        let runs = PartitionToolTests.repository.appendingPathComponent("TutorialDocuments/runs")
+        let documents = try FileManager.default.contentsOfDirectory(at: runs, includingPropertiesForKeys: nil).filter { $0.pathExtension == "revgui" }.sorted { $0.path < $1.path }
+        XCTAssertGreaterThan(documents.count, 100)
+        var kept: [Analysis] = []
+        var kinds = Set<String>()
+        for url in documents {
+            let document = Document()
+            try document.read(from: try Data(contentsOf: url), ofType: AnalysisArchivingTests.documentType)
+            guard let analysis = document.dataSource?.analyses.first, !analysis.tools.isEmpty else { continue }
+            kept.append(analysis)
+            let name = url.lastPathComponent
+            // all of them
+            let all = try XCTUnwrap(ToolClipboard.archive(analysis.tools, of: analysis), name)
+            let whole = Analysis(name: "whole")
+            kept.append(whole)
+            let pasted = ToolClipboard.paste(all, into: whole)
+            XCTAssertEqual(pasted.map { $0.name }, analysis.tools.map { $0.name }, name)
+            XCTAssertEqual(whole.arrows.map { $0.type }, analysis.arrows.map { $0.type }, name)
+            XCTAssertTrue(pasted.allSatisfy { $0.analysis === whole }, name)
+            for (copy, original) in zip(pasted, analysis.tools) {
+                guard let copy = copy as? Connectable, let original = original as? Connectable else { continue }
+                XCTAssertEqual(copy.inlets.map { $0.isConnected }, original.inlets.map { $0.isConnected }, "\(name) \(original.name)")
+                XCTAssertEqual(copy.outlets.map { $0.isConnected }, original.outlets.map { $0.isConnected }, "\(name) \(original.name)")
+            }
+            XCTAssertEqual(AnalysisCheck(analysis: whole).report, AnalysisCheck(analysis: analysis).report, name)
+            XCTAssertEqual((whole.tools.compactMap { $0 as? Model }.first?.nodes.count), (analysis.tools.compactMap { $0 as? Model }.first?.nodes.count), name)
+            // each kind alone, the first time it is met with these arrows
+            for tool in analysis.tools {
+                let arrows = analysis.arrows.filter { $0.to === tool || $0.from === tool }.map { ($0.to === tool ? "<" : ">") + $0.type.rawValue }.sorted()
+                guard kinds.insert(tool.name + arrows.joined()).inserted else { continue }
+                let one = try XCTUnwrap(ToolClipboard.archive([tool], of: analysis), name)
+                let alone = Analysis(name: "alone")
+                kept.append(alone)
+                let single = ToolClipboard.paste(one, into: alone)
+                XCTAssertEqual(single.map { $0.name }, [tool.name], name)
+                XCTAssertTrue(alone.arrows.isEmpty)
+                guard let copy = single.first as? Connectable else { continue }
+                XCTAssertFalse((copy.inlets + copy.outlets).contains { $0.isConnected }, "\(name) \(tool.name)")
+            }
+        }
+        XCTAssertGreaterThan(kinds.count, 20)
+        print("TOOLS COPIED AND PASTED: \(documents.count) documents, \(kinds.count) kinds of tool with their arrows")
+    }
+
+    /// Edit > Copy, Cut, Paste and Duplicate act on the selected tools of the workspace.
+    func testTheEditMenuCopiesCutsPastesAndDuplicatesTheSelectedTools() throws {
+        let windowController = try XCTUnwrap(NSStoryboard(name: "Main", bundle: nil).instantiateController(withIdentifier: "Document Window Controller") as? MainWindowController)
+        windowController.showWindow(nil)
+        defer { windowController.close() }
+        let split = try XCTUnwrap(windowController.contentViewController as? MainSplitViewController)
+        _ = split.detailViewController.view
+        let canvas = try XCTUnwrap(split.detailViewController.canvasViewController)
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("ucb.macgui.tests.tools"))
+        pasteboard.clearContents()
+        defer { pasteboard.releaseGlobally() }
+        canvas.toolPasteboard = pasteboard
+        canvas.analysis = analysis
+        func item(_ action: Selector) -> NSMenuItem { return NSMenuItem(title: "", action: action, keyEquivalent: "") }
+        let copyItem = item(#selector(MainWindowController.copy(_:))), cutItem = item(#selector(MainWindowController.cut(_:)))
+        let pasteItem = item(#selector(MainWindowController.paste(_:))), duplicateItem = item(#selector(MainWindowController.duplicate(_:)))
+        for menuItem in [copyItem, cutItem, pasteItem, duplicateItem] {
+            XCTAssertFalse(windowController.validateUserInterfaceItem(menuItem), "nothing is selected, and nothing was copied")
+        }
+
+        let set = AlignmentSet(frameOnCanvas: NSRect(x: 100, y: 100, width: 50, height: 50), analysis: analysis)
+        let compare = CompareAlignments(frameOnCanvas: NSRect(x: 200, y: 100, width: 50, height: 50), analysis: analysis)
+        analysis.tools = [set, compare]
+        try connect(set, to: compare, .alignmentSummary)
+        canvas.reset()
+        canvas.selectAll(nil)
+        XCTAssertEqual(canvas.selectedTools.count, 2)
+        for menuItem in [copyItem, cutItem, duplicateItem] { XCTAssertTrue(windowController.validateUserInterfaceItem(menuItem)) }
+        XCTAssertFalse(windowController.validateUserInterfaceItem(pasteItem))
+
+        // The commands reach the window from a tool that was clicked. (The picture of the tool
+        // has the keyboard then, and an image view answers Copy and Paste itself if it is let.)
+        let picture = try XCTUnwrap((canvas.canvasObjects.first { $0.tool === set } as? CanvasToolViewController)?.imageView as? ToolImageView)
+        for command in [#selector(MainWindowController.copy(_:)), #selector(MainWindowController.cut(_:)), #selector(MainWindowController.paste(_:)), #selector(MainWindowController.duplicate(_:))] {
+            var responder: NSResponder? = picture
+            while let current = responder, !current.responds(to: command) { responder = current.nextResponder }
+            XCTAssertTrue(responder === windowController, "\(command) is answered by \(String(describing: responder))")
+        }
+
+        windowController.copy(nil)
+        XCTAssertNotNil(pasteboard.data(forType: ToolClipboard.pasteboardType))
+        XCTAssertTrue(windowController.validateUserInterfaceItem(pasteItem))
+        windowController.paste(nil)
+        XCTAssertEqual(analysis.tools.count, 4)
+        XCTAssertEqual(analysis.arrows.count, 2)
+        XCTAssertEqual(canvas.selectedTools.count, 2, "what was pasted is selected")
+        XCTAssertTrue(canvas.selectedTools.allSatisfy { $0 !== set && $0 !== compare })
+        XCTAssertEqual(canvas.canvasObjects.filter { $0 is ArrowViewController }.count, 2, "the arrows are drawn")
+
+        windowController.duplicate(nil)
+        XCTAssertEqual(analysis.tools.count, 6)
+        XCTAssertEqual(analysis.arrows.count, 3)
+        let duplicates = canvas.selectedTools
+        XCTAssertEqual(duplicates.count, 2)
+
+        windowController.cut(nil)
+        XCTAssertEqual(analysis.tools.count, 4)
+        XCTAssertEqual(analysis.arrows.count, 2)
+        XCTAssertFalse(analysis.tools.contains { tool in duplicates.contains { $0 === tool } })
+        XCTAssertTrue(canvas.selectedTools.isEmpty)
+        windowController.paste(nil)
+        XCTAssertEqual(analysis.tools.count, 6, "what was cut is pasted")
+
+        // a locked analysis takes nothing
+        analysis.isLocked = true
+        XCTAssertFalse(windowController.validateUserInterfaceItem(pasteItem))
+        XCTAssertFalse(windowController.validateUserInterfaceItem(cutItem))
+        XCTAssertTrue(windowController.validateUserInterfaceItem(copyItem), "its tools can be copied")
+        windowController.paste(nil)
+        XCTAssertEqual(analysis.tools.count, 6)
+        analysis.isLocked = false
+    }
+
+    func testCompareAlignmentsGivesTheDistancesBetweenSampledAlignments() throws {
+        // three alignments of the sequences AC and AC: both residues aligned (X), one aligned
+        // crosswise (Y), none aligned (Z). X is at 4 from Y and from Z; Y is at 2 from Z.
+        func run(_ rows: [(String, String)], taxa: String = "A\tB", from: Int = 1) -> String {
+            return "Iteration\t\(taxa)\n" + rows.enumerated().map { "\(($0.offset + from) * 10)\t\($0.element.0)\t\($0.element.1)\n" }.joined()
+        }
+        let x = ("AC", "AC"), y = ("AC-", "-AC"), z = ("AC--", "--AC")
+        let set = AlignmentSet(frameOnCanvas: frame, analysis: analysis)
+        let compare = CompareAlignments(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [set, compare]
+        XCTAssertEqual(compare.name, "alignmentcompare")
+        XCTAssertEqual(compare.descriptiveName, "Compare Alignments Tool")
+        XCTAssertEqual(compare.inlets.map { $0.type }, [.alignmentSummary])
+        XCTAssertEqual(compare.connectionProblems, ["No Alignment Set Tool is connected to its inlet."])
+        XCTAssertEqual(compare.compare().headline, AlignmentComparison.noSource)
+        try connect(set, to: compare, .alignmentSummary)
+        XCTAssertEqual(compare.connectionProblems, [])
+        XCTAssertFalse(compare.hasAlignments)
+        XCTAssertEqual(compare.compare().headline, "The Alignment Set tools have no alignments yet.")
+
+        set.burninFraction = 0
+        set.take(alignments: [SampledAlignments(name: "word[1]", label: "", runs: [run([x, y, z, x])])])
+        XCTAssertTrue(compare.hasAlignments)
+        var made = compare.compare()
+        XCTAssertEqual(made.counts, [[0, 4, 4, 0], [4, 0, 2, 4], [4, 2, 0, 4], [0, 4, 4, 0]])
+        XCTAssertEqual(made.largest, [4, 4, 4, 4])
+        XCTAssertEqual(made.labels.map { String($0.suffix(12)) }, ["iteration 10", "iteration 20", "iteration 30", "iteration 40"])
+        XCTAssertEqual(Set(made.sources).count, 1)
+        XCTAssertEqual(made.headline, "Alignment distances between 4 samples (word[1])")
+        XCTAssertEqual(made.distances[1][2], 2)
+        XCTAssertTrue(made.tip(1, 2).hasSuffix("differ on 2 of 4 statements of homology (50.0%)."), made.tip(1, 2))
+        XCTAssertTrue(compare.compare().fingerprint == made.fingerprint)
+        // as shares of the largest distance
+        compare.isShare = true
+        made = compare.compare()
+        XCTAssertEqual(made.distances[0][1], 1)
+        XCTAssertEqual(made.distances[1][2], 0.5)
+        XCTAssertEqual(made.text(0.5), "0.5000")
+        compare.isShare = false
+
+        // two runs, with a burn-in: the samples of each run are a source of their own
+        set.burninFraction = 0.5
+        set.take(alignments: [SampledAlignments(name: "word[1]", label: "", runs: [run([z, z, x, y]), run([z, z, y, y])])])
+        made = compare.compare()
+        XCTAssertEqual(made.counts, [[0, 4, 4, 4], [4, 0, 0, 0], [4, 0, 0, 0], [4, 0, 0, 0]])
+        XCTAssertEqual(made.sources.map { String($0.suffix(5)) }, ["run 1", "run 1", "run 2", "run 2"])
+        XCTAssertTrue(made.labels[2].hasSuffix("run 2, iteration 30"), made.labels[2])
+        set.burninFraction = 0
+
+        // several alignments: one of them, or all together (the distances are added)
+        set.take(alignments: [SampledAlignments(name: "word[1]", label: "", runs: [run([x, y, z])]), SampledAlignments(name: "word[2]", label: "two", runs: [run([x, x, y])])])
+        XCTAssertEqual(compare.variablesOffered.map { $0.name }, ["word[1]", "word[2]"])
+        XCTAssertEqual(compare.variablesOffered.map { $0.listedName }, ["word[1]", "two (word[2])"])
+        made = compare.compare()
+        XCTAssertEqual(made.counts, [[0, 4, 8], [4, 0, 6], [8, 6, 0]])
+        XCTAssertEqual(made.largest, [8, 8, 8])
+        XCTAssertEqual(made.headline, "Alignment distances between 3 samples (all 2 alignments together)")
+        compare.variable = "word[2]"
+        made = compare.compare()
+        XCTAssertEqual(made.counts, [[0, 0, 4], [0, 0, 4], [4, 4, 0]])
+        compare.variable = "word[9]"
+        made = compare.compare()
+        XCTAssertTrue(made.labels.isEmpty)
+        XCTAssertTrue(made.lines.first?.contains("no alignment named word[9]") ?? false, "\(made.lines)")
+        compare.variable = "word[1]"
+
+        // a second Alignment Set (another model): its taxa in another order, and one alignment of other sequences
+        let other = AlignmentSet(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools.append(other)
+        try connect(other, to: compare, .alignmentSummary)
+        other.burninFraction = 0
+        other.take(alignments: [SampledAlignments(name: "word[1]", label: "", runs: [run([y, ("ACC", "AC-")], taxa: "B\tA")])])
+        made = compare.compare()
+        XCTAssertEqual(made.labels.count, 5)
+        XCTAssertEqual(Set(made.sources).count, 2, "\(made.sources)")
+        // (Y with its rows the other way about: A is -AC and B is AC-, which aligns A's first with B's second)
+        XCTAssertEqual(made.counts[3][0], 4)
+        XCTAssertEqual(made.counts[3][2], 2)
+        XCTAssertNil(made.counts[4][0], "the sequences are not the same")
+        XCTAssertNil(made.distances[0][4])
+        XCTAssertTrue(made.lines.contains { $0.hasPrefix("4 of the pairs of samples have no distance") }, "\(made.lines)")
+        XCTAssertTrue(made.text.contains("\t4\t"))
+        // with all together, only the alignments every tool has are compared
+        compare.variable = ""
+        made = compare.compare()
+        XCTAssertEqual(made.variables, ["word[1]"])
+        XCTAssertTrue(made.lines.contains { $0.hasPrefix("1 of the 2 alignments are not sampled by every tool") }, "\(made.lines)")
+
+        // too many samples: some are taken, evenly
+        let most = AlignmentComparison.mostSamples
+        AlignmentComparison.mostSamples = 3
+        defer { AlignmentComparison.mostSamples = most }
+        made = compare.compare()
+        XCTAssertEqual(made.labels.count, 3)
+        XCTAssertTrue(made.lines.contains { $0.hasPrefix("There are 5 samples, which is too many to compare. 3 of them are compared") }, "\(made.lines)")
+        AlignmentComparison.mostSamples = most
+
+        // the settings are saved
+        compare.variable = "word[1]"
+        compare.isShare = true
+        let data = try NSKeyedArchiver.archivedData(withRootObject: analysis, requiringSecureCoding: false)
+        let unarchiver = try NSKeyedUnarchiver(forReadingFrom: data)
+        unarchiver.requiresSecureCoding = false
+        let reopened = try XCTUnwrap(unarchiver.decodeObject(forKey: NSKeyedArchiveRootObjectKey) as? Analysis)
+        let read = try XCTUnwrap(reopened.tools.compactMap { $0 as? CompareAlignments }.first)
+        XCTAssertEqual(read.variable, "word[1]")
+        XCTAssertTrue(read.isShare)
+        XCTAssertEqual(read.alignmentSources.count, 2)
+
+        // the tool on the canvas opens the table of the distances
+        let controller = try XCTUnwrap(NSStoryboard.loadVC(.canvasTool) as? CanvasToolViewController)
+        controller.tool = compare
+        _ = controller.view
+        XCTAssertTrue(controller.hasContentsToInspect)
+        let window = CompareAlignmentsWindowController(tool: compare)
+        window.showWindow(nil)
+        defer { window.close() }
+        XCTAssertEqual(window.table.numberOfRows, 5)
+        XCTAssertEqual(window.table.tableColumns.count, 6)
+        XCTAssertEqual((window.table.view(atColumn: 2, row: 0, makeIfNecessary: true) as? NSTextField)?.stringValue, "1.0000")
+        XCTAssertEqual((window.table.view(atColumn: 5, row: 0, makeIfNecessary: true) as? NSTextField)?.stringValue, "–")
+        window.table.selectRowIndexes(IndexSet([1, 2]), byExtendingSelection: false)
+        XCTAssertTrue(window.pairLabel.stringValue.hasSuffix("differ on 2 of 4 statements of homology (50.0%)."), window.pairLabel.stringValue)
+        XCTAssertNotNil(HelpTopics.ofTools[.alignmentcompare])
+
+        // the samples as points of an MDS Tool: placed by their distances, colored by where they came from
+        XCTAssertEqual(compare.outlets.map { $0.type }, [.alignmentDistances])
+        XCTAssertEqual(Connector.mark(of: .alignmentDistances), "green diamond")
+        let mds = MDSTool(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools.append(mds)
+        XCTAssertFalse(mds.hasDistances)
+        try connect(compare, to: mds, .alignmentDistances)
+        XCTAssertTrue(mds.alignmentSource === compare)
+        XCTAssertEqual(mds.connectionProblems, [])
+        XCTAssertTrue(mds.hasDistances)
+        compare.isShare = false
+        var subject = mds.subject()
+        XCTAssertEqual(subject.noun.many, "samples")
+        XCTAssertEqual(subject.labels.count, 5)
+        XCTAssertEqual(subject.distances[1][2], 2)
+        XCTAssertEqual(subject.distancesName, "alignment distances")
+        XCTAssertEqual(Set(subject.sources).count, 2)
+        let plot = MDSWindowController(tool: mds)
+        defer { plot.close() }
+        // (the sample of other sequences has no distance to the others, and is not in the plot)
+        XCTAssertEqual(plot.space.trees.count, 4)
+        XCTAssertEqual(plot.space.leftOut, 1)
+        XCTAssertTrue(plot.headlineLabel.stringValue.hasPrefix("4 samples, placed by their alignment distances"), plot.headlineLabel.stringValue)
+        XCTAssertTrue(plot.placesText.hasPrefix("Sample\tRun\t"), String(plot.placesText.prefix(40)))
+        // X and the Y of the other tool are 4 apart, and the plot keeps them apart
+        let places = plot.space.points
+        XCTAssertGreaterThan(hypot(places[0].x - places[3].x, places[0].y - places[3].y), 1)
+        // another setting of the Compare Alignments tool is another plot
+        compare.isShare = true
+        subject = mds.subject()
+        XCTAssertEqual(subject.distances[1][2], 0.5)
+        XCTAssertEqual(subject.distancesName, "alignment distances (as shares of the largest)")
+        // an Alignment Set can be joined to an Alignment Summary Tool as well: it keeps a free outlet
+        XCTAssertEqual(set.outlets.filter { !$0.isConnected }.map { $0.type }, [.alignmentSummary])
+        XCTAssertEqual(compare.inlets.filter { !$0.isConnected }.map { $0.type }, [.alignmentSummary], "and the tool a free inlet for another Alignment Set")
+        XCTAssertNotNil(NSImage(named: "alignmentcompare"))
+    }
+
     func testTheHorizontalAxisOfADistributionIsSetByHandAndSaved() throws {
         // a probability whose samples are all close to 0: its axis is from 0 to 1
         let small = bell(4000, mean: 0, sd: 1, seed: 21).map { 0.002 / (1 + exp(-$0)) }
