@@ -14,6 +14,15 @@ class Node: NSObject, NSCoding {
     var branchLength: Double = 0.0
     var name: String = ""
     var depthFromTip: Int = 0
+
+    /// The age of the node (its time before the youngest tip), and the interval that holds most
+    /// of the ages it has in a sample of trees, if the tree sums up trees with times (see
+    /// NodeAges). Not saved: they are worked out when the summary is made.
+    var age: Double?
+    var ageInterval: (lower: Double, upper: Double)?
+    var ageMedian: Double?
+    /// The number of sampled trees the ages are of: those that have the group of the node.
+    var ageCount: Int = 0
     
     var isLeaf: Bool {
         return descendants.isEmpty

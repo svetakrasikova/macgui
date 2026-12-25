@@ -69,6 +69,12 @@ class Tree: NSObject, NSCoding {
         didSet { if drawsBranchLengths != oldValue { isLaidOut = false } }
     }
 
+    /// Whether the nodes of the tree have ages with intervals (see NodeAges), which are drawn as
+    /// bars along a scale of time when the tree is drawn by the lengths of its branches.
+    var hasNodeAges: Bool = false
+    /// The share of the sampled ages the intervals hold.
+    var nodeAgeLevel: Double = 0.95
+
     /// Whether any branch of the tree has a length.
     var hasBranchLengths: Bool {
         return tSequence.contains { $0.ancestor != nil && $0.branchLength > 0 }

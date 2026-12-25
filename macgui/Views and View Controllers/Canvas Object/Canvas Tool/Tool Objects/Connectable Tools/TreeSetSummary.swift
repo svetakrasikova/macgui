@@ -27,6 +27,7 @@ class TreeSetSummary: Connectable {
             threshold = TreeSetSummary.acceptable(aDecoder.decodeDouble(forKey: "threshold"))
         }
         drawsBranchLengths = aDecoder.decodeBool(forKey: "drawsBranchLengths")
+        showsNodeAges = !aDecoder.decodeBool(forKey: "hidesNodeAges")
         kind = (aDecoder.decodeObject(forKey: "kind") as? String).flatMap { Kind(rawValue: $0) } ?? .consensus
         options = aDecoder.decodeObject(forKey: "options") as? String ?? ""
         givenTree = aDecoder.decodeObject(forKey: "givenTree") as? Tree
@@ -154,10 +155,30 @@ class TreeSetSummary: Connectable {
         didSet { if drawsBranchLengths != oldValue { NotificationCenter.default.post(name: .didUpdateDocument, object: self) } }
     }
 
+    /// Whether the nodes of the summary are given their ages, with the interval that holds 95% of
+    /// the ages each has in the sampled trees, if those are trees with times (see NodeAges).
+    var showsNodeAges: Bool = true {
+        didSet { if showsNodeAges != oldValue { cached = nil; NotificationCenter.default.post(name: .didUpdateDocument, object: self) } }
+    }
+
+    /// Whether the trees that are summed up are trees with times, so that their nodes have ages.
+    var treesHaveTimes: Bool {
+        guard !kind.isOfStates, source?.keepsRootOfTrees == true else { return false }
+        return NodeAges.tipAges(of: trees) != nil
+    }
+
+    /// Give the summary tree the ages of its nodes, if that is asked for and the trees have times.
+    private func dated(_ tree: Tree, setsHeights: Bool) -> Tree {
+        tree.hasNodeAges = false
+        if showsNodeAges, source?.keepsRootOfTrees == true { NodeAges.date(tree, from: trees, setsHeights: setsHeights) }
+        return tree
+    }
+
     override func encode(with coder: NSCoder) {
         super.encode(with: coder)
         coder.encode(threshold, forKey: "threshold")
         coder.encode(drawsBranchLengths, forKey: "drawsBranchLengths")
+        coder.encode(!showsNodeAges, forKey: "hidesNodeAges")
         coder.encode(kind.rawValue, forKey: "kind")
         coder.encode(options, forKey: "options")
         coder.encode(givenTree, forKey: "givenTree")
@@ -380,16 +401,20 @@ class TreeSetSummary: Connectable {
         var level: Double
         var treeForStates: TreeForStates
         var runsSeparately: Bool
+        var nodeAges: Bool = true
     }
 
     var choice: Choice {
-        get { return Choice(kind: kind, threshold: threshold, level: level, treeForStates: treeForStates, runsSeparately: runsSeparately) }
+        get { return Choice(kind: kind, threshold: threshold, level: level, treeForStates: treeForStates, runsSeparately: runsSeparately, nodeAges: showsNodeAges) }
         set {
             kind = newValue.kind
             threshold = TreeSetSummary.acceptable(newValue.threshold)
             level = TreeSetSummary.acceptableLevel(newValue.level)
             treeForStates = newValue.treeForStates
             runsSeparately = newValue.runsSeparately
+            // (the bars of the ages are drawn along the tree when it is drawn by its branch lengths)
+            if newValue.nodeAges && !showsNodeAges { drawsBranchLengths = true }
+            showsNodeAges = newValue.nodeAges
         }
     }
 
@@ -577,7 +602,7 @@ class TreeSetSummary: Connectable {
             guard let consensus = consensus() else { throw SummaryError.noTrees }
             let title = threshold == 0.5 ? "Majority-rule consensus of \(consensus.treeCount) trees"
                 : "Consensus of \(consensus.treeCount) trees: \(threshold < 0.5 ? "compatible " : "")groups in more than \(TypedNumber.percent(threshold))% of them"
-            return (consensus.tree, consensus.treeCount, title)
+            return (dated(consensus.tree, setsHeights: true), consensus.treeCount, title)
         }
         if kind.isOfStates { return try stateTree() }
         if kind == .credibleSet {
@@ -592,7 +617,7 @@ class TreeSetSummary: Connectable {
         let rooted = source.keepsRootOfTrees
         let rooting = "\(rooted)|" + source.outgroup.joined(separator: ",")
         if let cached = cached, cached.count == trees.count, cached.last == ObjectIdentifier(last), cached.rooting == rooting {
-            return (cached.tree, cached.treeCount, "\(name) of \(cached.treeCount) trees")
+            return (dated(cached.tree, setsHeights: false), cached.treeCount, "\(name) of \(cached.treeCount) trees")
         }
         var made: Tree?
         var said = ""
@@ -602,7 +627,7 @@ class TreeSetSummary: Connectable {
         }
         guard let tree = made else { throw SummaryError.failed(said) }
         cached = (trees.count, ObjectIdentifier(last), rooting, tree, trees.count)
-        return (tree, trees.count, "\(name) of \(trees.count) trees")
+        return (dated(tree, setsHeights: false), trees.count, "\(name) of \(trees.count) trees")
     }
 
     // MARK: - Ancestral states and character histories, summed up by RevBayes
@@ -875,6 +900,162 @@ class TreeSetSummary: Connectable {
     func consensus() -> MajorityRuleConsensus? {
         guard let source = source else { return nil }
         return MajorityRuleConsensus(trees: trees, threshold: threshold, outgroup: source.outgroup, rooted: source.keepsRootOfTrees)
+    }
+}
+
+/// The ages of the nodes of a tree that sums up sampled trees with times (the trees of a
+/// molecular clock, with or without tips of different ages), and how well those ages are known.
+///
+/// The age of a node is its time before the youngest tip of its tree. A sampled tree has the
+/// ages of its nodes in the lengths of its branches, so nothing else is needed to date the
+/// summary: no clock rate and no root age (the root age is the age of the root of each tree).
+/// For each group of the summary, the ages are those the group has in the sampled trees that
+/// have it; the interval is the shortest that holds the given share of them.
+enum NodeAges {
+
+    /// The depth of each node below the root, and the taxa of each tip and group.
+    private static func measure(_ tree: Tree) -> (depth: [ObjectIdentifier: Double], height: Double, nodes: [Node]) {
+        let nodes = tree.tSequence                       // descendants before ancestors
+        var depth: [ObjectIdentifier: Double] = [:]
+        var height = 0.0
+        for node in nodes.reversed() {
+            let above = node.ancestor.flatMap { depth[ObjectIdentifier($0)] }
+            let own = above.map { $0 + max(node.branchLength, 0) } ?? 0
+            depth[ObjectIdentifier(node)] = own
+            if node.isLeaf { height = max(height, own) }
+        }
+        return (depth, height, nodes)
+    }
+
+    /// The ages of the tips, by name, if the trees are trees with times: each tip has the same
+    /// age in every tree (zero for all of them, if the tips are all of now). Nil otherwise: the
+    /// branches of the trees are not times, and their nodes have no ages.
+    static func tipAges(of trees: [Tree]) -> [String: Double]? {
+        var ages: [String: Double] = [:]
+        var tallest = 0.0
+        var measured = 0
+        for tree in trees {
+            let made = measure(tree)
+            guard made.height > 0 else { return nil }
+            tallest = max(tallest, made.height)
+            measured += 1
+            for node in made.nodes where node.isLeaf {
+                let age = made.height - (made.depth[ObjectIdentifier(node)] ?? 0)
+                if let known = ages[node.name] {
+                    // (the lengths are written with a few digits, and add up along a path)
+                    if abs(known - age) > 1e-3 * tallest + 1e-9 { return nil }
+                } else if measured == 1 {
+                    ages[node.name] = age
+                } else {
+                    return nil          // a tree on other taxa
+                }
+            }
+        }
+        return ages.isEmpty ? nil : ages
+    }
+
+    /// Give the nodes of a summary tree their ages and intervals, from the sampled trees.
+    /// - Parameter setsHeights: the nodes of the tree are put at their mean ages (the consensus,
+    ///   whose branches are otherwise mean lengths, which do not add up to the same time along
+    ///   every path). Without it the tree keeps its branches, and its nodes are where they are.
+    /// - Returns: whether the trees are trees with times, so that the tree was dated.
+    @discardableResult
+    static func date(_ tree: Tree, from trees: [Tree], level: Double = 0.95, setsHeights: Bool) -> Bool {
+        tree.hasNodeAges = false
+        guard !trees.isEmpty, let tipAges = tipAges(of: trees) else { return false }
+        let summaryNodes = tree.tSequence
+        guard Set(summaryNodes.filter { $0.isLeaf }.map { $0.name }) == Set(tipAges.keys) else { return false }
+
+        // the groups of the summary
+        var groupOf: [ObjectIdentifier: Set<String>] = [:]
+        for node in summaryNodes {
+            groupOf[ObjectIdentifier(node)] = node.isLeaf ? [node.name] : node.descendants.reduce(into: Set<String>()) { $0.formUnion(groupOf[ObjectIdentifier($1)] ?? []) }
+        }
+        var sampled: [Set<String>: [Double]] = [:]
+        for node in summaryNodes where !node.isLeaf { sampled[groupOf[ObjectIdentifier(node)] ?? []] = [] }
+
+        // the ages those groups have in the sampled trees
+        for sample in trees {
+            let made = measure(sample)
+            var below: [ObjectIdentifier: Set<String>] = [:]
+            for node in made.nodes {
+                if node.isLeaf { below[ObjectIdentifier(node)] = [node.name]; continue }
+                let group = node.descendants.reduce(into: Set<String>()) { $0.formUnion(below[ObjectIdentifier($1)] ?? []) }
+                below[ObjectIdentifier(node)] = group
+                if sampled[group] != nil { sampled[group]?.append(made.height - (made.depth[ObjectIdentifier(node)] ?? 0)) }
+            }
+        }
+
+        let own = measure(tree)
+        for node in summaryNodes {
+            if node.isLeaf {
+                node.age = tipAges[node.name]
+                node.ageInterval = nil
+                node.ageMedian = nil
+                node.ageCount = 0
+                continue
+            }
+            let ages = (sampled[groupOf[ObjectIdentifier(node)] ?? []] ?? []).sorted()
+            node.ageCount = ages.count
+            guard !ages.isEmpty else {
+                // (a group none of the sampled trees has: the tree was not made of these trees)
+                node.age = own.height - (own.depth[ObjectIdentifier(node)] ?? 0)
+                node.ageInterval = nil
+                node.ageMedian = nil
+                continue
+            }
+            node.ageInterval = shortestInterval(ofSorted: ages, level: level)
+            node.ageMedian = ages.count % 2 == 1 ? ages[ages.count / 2] : (ages[ages.count / 2 - 1] + ages[ages.count / 2]) / 2
+            node.age = setsHeights ? ages.reduce(0, +) / Double(ages.count) : own.height - (own.depth[ObjectIdentifier(node)] ?? 0)
+        }
+        if setsHeights {
+            // (the mean age of a group is taken over the trees that have it, so a group can come
+            // out a little younger than one inside it: no node is younger than what is below it)
+            for node in summaryNodes where !node.isLeaf {
+                let oldestBelow = node.descendants.compactMap { $0.age }.max() ?? 0
+                node.age = max(node.age ?? oldestBelow, oldestBelow)
+            }
+            for node in summaryNodes {
+                guard let ancestor = node.ancestor, let above = ancestor.age, let age = node.age else { continue }
+                node.branchLength = max(above - age, 0)
+            }
+            tree.drawsBranchLengths.toggle()        // (the tree is laid out again)
+            tree.drawsBranchLengths.toggle()
+        }
+        tree.hasNodeAges = true
+        tree.nodeAgeLevel = level
+        return true
+    }
+
+    /// The shortest interval that holds the given share of the values.
+    static func shortestInterval(ofSorted v: [Double], level: Double) -> (lower: Double, upper: Double) {
+        guard let first = v.first, let last = v.last else { return (.nan, .nan) }
+        let inside = max(Int((min(max(level, 0.0), 1.0) * Double(v.count)).rounded(.up)), 1)
+        guard inside < v.count else { return (first, last) }
+        var best = 0
+        for start in 0...(v.count - inside) where v[start + inside - 1] - v[start] < v[best + inside - 1] - v[best] {
+            best = start
+        }
+        return (v[best], v[best + inside - 1])
+    }
+
+    /// The ages of the groups of a dated tree as a table, the oldest first: to copy.
+    static func text(of tree: Tree) -> String {
+        guard tree.hasNodeAges else { return "" }
+        var groupOf: [ObjectIdentifier: [String]] = [:]
+        var rows: [(age: Double, line: String)] = []
+        let percent = String(format: "%g%%", tree.nodeAgeLevel * 100)
+        for node in tree.tSequence {
+            if node.isLeaf { groupOf[ObjectIdentifier(node)] = [node.name]; continue }
+            let group = node.descendants.flatMap { groupOf[ObjectIdentifier($0)] ?? [] }.sorted()
+            groupOf[ObjectIdentifier(node)] = group
+            guard let age = node.age else { continue }
+            func show(_ value: Double?) -> String { return value.map { String(format: "%.5g", $0) } ?? "" }
+            let support = node.isRoot ? "" : node.name
+            rows.append((age, [group.joined(separator: " "), support, show(age), show(node.ageMedian), show(node.ageInterval?.lower), show(node.ageInterval?.upper), String(node.ageCount)].joined(separator: "\t")))
+        }
+        let titles = ["Group", "Support", "Age", "Median age", "\(percent) HPD lower", "\(percent) HPD upper", "Trees"].joined(separator: "\t")
+        return titles + "\n" + rows.sorted { $0.age > $1.age }.map { $0.line }.joined(separator: "\n") + "\n"
     }
 }
 
@@ -1180,6 +1361,10 @@ final class TreeSummaryBar: NSTitlebarAccessoryViewController {
     let drawnLabel = NSTextField(labelWithString: "Drawn on the")
     let drawn = NSPopUpButton(frame: .zero, pullsDown: false)
     let separately = NSButton(checkboxWithTitle: "Each run on its own", target: nil, action: nil)
+    let ages = NSButton(checkboxWithTitle: "Node ages", target: nil, action: nil)
+    let copyAges = NSButton(title: "Copy Ages", target: nil, action: nil)
+    /// The table of the ages of the tree that is shown, to copy (set by what shows the tree).
+    var agesText: (() -> String)?
 
     init(summary: TreeSetSummary) {
         self.summary = summary
@@ -1208,7 +1393,15 @@ final class TreeSummaryBar: NSTitlebarAccessoryViewController {
         separately.target = self
         separately.action = #selector(separatelyToggled(_:))
         separately.toolTip = "Show a tree for each run of the chain after the tree of all the runs, to see whether the runs agree"
-        let stack = NSStackView(views: [NSTextField(labelWithString: "Summary:"), kinds, before, field, after, drawnLabel, drawn, separately])
+        ages.target = self
+        ages.action = #selector(agesToggled(_:))
+        ages.toolTip = "Draw a bar at each node for the 95% credible interval of its age (the shortest interval that holds 95% of the ages the node has in the sampled trees), along a scale of time"
+        copyAges.target = self
+        copyAges.action = #selector(copyAgesPressed(_:))
+        copyAges.bezelStyle = .rounded
+        copyAges.controlSize = .small
+        copyAges.toolTip = "Copy the ages of the nodes and their intervals as a table, to paste into a spreadsheet or a text"
+        let stack = NSStackView(views: [NSTextField(labelWithString: "Summary:"), kinds, before, field, after, drawnLabel, drawn, separately, ages, copyAges])
         stack.orientation = .horizontal
         stack.spacing = 6
         stack.setCustomSpacing(14, after: kinds)
@@ -1254,6 +1447,11 @@ final class TreeSummaryBar: NSTitlebarAccessoryViewController {
         drawn.selectItem(at: S.TreeForStates.allCases.firstIndex(of: choice.treeForStates) ?? 0)
         separately.isHidden = !(S.uses(.runsSeparately, kind: kind) && (summary?.hasSeveralRuns ?? false))
         separately.state = choice.runsSeparately ? .on : .off
+        // the ages of the nodes: for trees with times, on one tree
+        let canDate = !kind.isOfStates && kind != .credibleSet && (summary?.treesHaveTimes ?? false)
+        ages.isHidden = !canDate
+        ages.state = choice.nodeAges ? .on : .off
+        copyAges.isHidden = !(canDate && choice.nodeAges)
     }
 
     /// Take the number that is typed for the kind that is showing. (What is not a number leaves it as it was.)
@@ -1285,6 +1483,17 @@ final class TreeSummaryBar: NSTitlebarAccessoryViewController {
     @objc func treeChosen(_ sender: Any?) {
         choice.treeForStates = TreeSetSummary.TreeForStates.allCases[max(drawn.indexOfSelectedItem, 0)]
         tell()
+    }
+
+    @objc func agesToggled(_ sender: Any?) {
+        choice.nodeAges = ages.state == .on
+        tell()
+    }
+
+    @objc func copyAgesPressed(_ sender: Any?) {
+        guard let text = agesText?(), !text.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
     }
 
     @objc func separatelyToggled(_ sender: Any?) {

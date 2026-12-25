@@ -64,6 +64,9 @@ struct TreePrintStyle: Codable, Equatable {
     /// Branches as long as their lengths say, if the tree has lengths.
     var proportional = true
     var showsScaleBar = true
+    /// Whether a tree that has the ages of its nodes is drawn with a bar at each node for the
+    /// interval of its age, and with a scale of time in place of the scale bar.
+    var showsNodeAges = true
     var lineWidth: Double = 1
     /// The color of the branches: red, green, blue, alpha.
     var lineColor: [Double] = [0, 0, 0, 1]
@@ -102,6 +105,7 @@ struct TreePrintStyle: Codable, Equatable {
         if !values.contains(.root), let old = try? decoder.container(keyedBy: OldKeys.self), (try? old.decodeIfPresent(Bool.self, forKey: .rootAtTop)) == true { root = .top }
         proportional = (try? values.decodeIfPresent(Bool.self, forKey: .proportional)) ?? fresh.proportional
         showsScaleBar = (try? values.decodeIfPresent(Bool.self, forKey: .showsScaleBar)) ?? fresh.showsScaleBar
+        showsNodeAges = (try? values.decodeIfPresent(Bool.self, forKey: .showsNodeAges)) ?? fresh.showsNodeAges
         lineWidth = (try? values.decodeIfPresent(Double.self, forKey: .lineWidth)) ?? fresh.lineWidth
         lineColor = (try? values.decodeIfPresent([Double].self, forKey: .lineColor)) ?? fresh.lineColor
         fontName = (try? values.decodeIfPresent(String.self, forKey: .fontName)) ?? fresh.fontName
@@ -325,6 +329,12 @@ final class TreePrintView: NSView {
 
     // MARK: Names and labels
 
+    /// The color of the bars of the ages of the nodes.
+    static let ageBarColor = NSColor(calibratedRed: 0.35, green: 0.56, blue: 0.95, alpha: 0.4)
+    /// The bars of the ages that were drawn last, on the page, and the ages at the ticks of the scale of time.
+    private(set) var ageBars: [NSRect] = []
+    private(set) var ageTicks: [Double] = []
+
     func name(of node: Node) -> String {
         return style.underscoresAsSpaces ? node.name.replacingOccurrences(of: "_", with: " ") : node.name
     }
@@ -391,10 +401,20 @@ final class TreePrintView: NSView {
         let tips = TreePrintGeometry.tipPlaces(of: tree)
         guard !tips.tips.isEmpty else { return }
         let proportional = style.proportional && tree.hasBranchLengths
-        let hasScaleBar = proportional && style.showsScaleBar
+        // The ages of the nodes: a bar at each node, along a scale of time (in the layouts with a
+        // root; a tree drawn without its root has no direction for time).
+        let agesRootAge = proportional && tree.hasNodeAges && style.showsNodeAges && style.layout != .unrooted
+            ? Double(TreePrintGeometry.depths(of: tree, proportional: true).greatest) : 0
+        let hasAges = agesRootAge > 0
+        /// How much older than the root the oldest end of a bar is: room is left for it before the root.
+        let olderThanRoot = hasAges ? CGFloat(max((TreePrintGeometry.nodes(of: tree).compactMap { $0.ageInterval?.upper }.max() ?? agesRootAge) - agesRootAge, 0)) : 0
+        ageBars = []
+        ageTicks = []
+        let hasTimeScale = hasAges && style.showsScaleBar && style.layout.isInRows
+        let hasScaleBar = proportional && style.showsScaleBar && !hasAges
         // the bar lies as the branches do: across the page, or up it where the tips are in a row
         let barIsUpright = style.layout.isInRows && style.root != .left
-        if hasScaleBar {
+        if hasScaleBar || hasTimeScale {
             if barIsUpright {
                 content.origin.x += 26
                 content.size.width -= 26
@@ -441,10 +461,12 @@ final class TreePrintView: NSView {
             let across = upright ? room.width : room.height
             /// Which way the tips are from the root, up the page (1) or down it (-1), where they are in a row.
             let rise: CGFloat = style.root == .bottom ? 1 : -1
-            pointsPerUnit = along / depths.greatest
+            // (with the ages, the oldest end of a bar is where the root would otherwise be)
+            let span = depths.greatest + olderThanRoot
+            pointsPerUnit = along / span
             let step = count > 1 ? across / (count - 1) : 0
             func point(_ depth: CGFloat, _ place: CGFloat) -> CGPoint {
-                let a = depth / depths.greatest * along
+                let a = (depth + olderThanRoot) / span * along
                 let b = count > 1 ? place * step : across / 2
                 switch style.root {
                 case .top: return CGPoint(x: room.minX + b, y: room.maxY - a)
@@ -455,6 +477,52 @@ final class TreePrintView: NSView {
             func depth(_ node: Node) -> CGFloat { return depths.depth[ObjectIdentifier(node)] ?? 0 }
             func place(_ node: Node) -> CGFloat { return tips.place[ObjectIdentifier(node)] ?? 0 }
             let nodes = TreePrintGeometry.nodes(of: tree)
+            if hasAges {
+                // the bars, under the lines of the tree
+                let thickness = max(min(step * 0.4, 9), CGFloat(style.lineWidth) * 3)
+                for node in nodes where !node.isLeaf {
+                    guard let interval = node.ageInterval else { continue }
+                    let old = point(CGFloat(agesRootAge - interval.upper), place(node)), young = point(CGFloat(agesRootAge - interval.lower), place(node))
+                    let bar = upright ? NSRect(x: old.x - thickness / 2, y: min(old.y, young.y), width: thickness, height: max(abs(young.y - old.y), 1))
+                                      : NSRect(x: min(old.x, young.x), y: old.y - thickness / 2, width: max(abs(young.x - old.x), 1), height: thickness)
+                    ageBars.append(bar)
+                }
+                TreePrintView.ageBarColor.setFill()
+                for bar in ageBars { NSBezierPath(roundedRect: bar, xRadius: 1.5, yRadius: 1.5).fill() }
+                if hasTimeScale {
+                    // the scale of time, beside the tree: zero at the youngest tip, to the oldest end of a bar
+                    let oldest = agesRootAge + Double(olderThanRoot)
+                    let tick = TreeSetView.ageStep(forSpan: oldest)
+                    let attributes: [NSAttributedString.Key: Any] = [.font: NSFont(name: style.fontName, size: 8) ?? NSFont.systemFont(ofSize: 8), .foregroundColor: NSColor.black]
+                    let axis = NSBezierPath()
+                    axis.lineWidth = max(CGFloat(style.lineWidth) * 0.75, 0.5)
+                    func along(_ age: Double) -> CGPoint { return point(CGFloat(agesRootAge - age), 0) }
+                    let first = along(0), last = along(oldest)
+                    let line: CGFloat = upright ? content.minX - 6 : content.minY - 6
+                    axis.move(to: upright ? CGPoint(x: line, y: first.y) : CGPoint(x: first.x, y: line))
+                    axis.line(to: upright ? CGPoint(x: line, y: last.y) : CGPoint(x: last.x, y: line))
+                    var age = 0.0
+                    while tick > 0, age <= oldest * (1 + 1e-9) {
+                        let at = along(age)
+                        let text = String(format: "%g", (age / tick).rounded() * tick)
+                        let size = (text as NSString).size(withAttributes: attributes)
+                        if upright {
+                            axis.move(to: CGPoint(x: line - 3, y: at.y))
+                            axis.line(to: CGPoint(x: line, y: at.y))
+                            (text as NSString).draw(at: CGPoint(x: line - 5 - size.width, y: at.y - size.height / 2), withAttributes: attributes)
+                        } else {
+                            axis.move(to: CGPoint(x: at.x, y: line - 3))
+                            axis.line(to: CGPoint(x: at.x, y: line))
+                            (text as NSString).draw(at: CGPoint(x: at.x - size.width / 2, y: line - 5 - size.height), withAttributes: attributes)
+                        }
+                        ageTicks.append(age)
+                        age += tick
+                    }
+                    NSColor.black.setStroke()
+                    axis.stroke()
+                    style.color.setStroke()
+                }
+            }
             for node in nodes {
                 if let ancestor = node.ancestor {
                     if style.layout == .rectangular {
@@ -516,11 +584,30 @@ final class TreePrintView: NSView {
             let count = CGFloat(tips.tips.count)
             let center = CGPoint(x: content.midX, y: content.midY)
             let radius = max(min(content.width, content.height) / 2 - widestName - gap, min(content.width, content.height) / 6)
-            pointsPerUnit = radius / depths.greatest
+            // (with the ages, the oldest end of a bar is at the middle, and the root a little out from it)
+            let span = depths.greatest + olderThanRoot
+            pointsPerUnit = radius / span
             func angle(_ node: Node) -> CGFloat { return 2 * .pi * (tips.place[ObjectIdentifier(node)] ?? 0) / max(count, 1) }
-            func reach(_ node: Node) -> CGFloat { return (depths.depth[ObjectIdentifier(node)] ?? 0) / depths.greatest * radius }
+            func reach(_ node: Node) -> CGFloat { return ((depths.depth[ObjectIdentifier(node)] ?? 0) + olderThanRoot) / span * radius }
             func point(_ reach: CGFloat, _ angle: CGFloat) -> CGPoint { return CGPoint(x: center.x + reach * cos(angle), y: center.y + reach * sin(angle)) }
             let nodes = TreePrintGeometry.nodes(of: tree)
+            if hasAges {
+                // the bars lie along the radius of their nodes
+                let bars = NSBezierPath()
+                bars.lineWidth = max(min(2 * .pi * radius / max(count, 1) * 0.3, 8), CGFloat(style.lineWidth) * 3)
+                bars.lineCapStyle = .butt
+                for node in nodes where !node.isLeaf {
+                    guard let interval = node.ageInterval else { continue }
+                    let old = point((CGFloat(agesRootAge - interval.upper) + olderThanRoot) / span * radius, angle(node))
+                    let young = point((CGFloat(agesRootAge - interval.lower) + olderThanRoot) / span * radius, angle(node))
+                    bars.move(to: old)
+                    bars.line(to: young)
+                    ageBars.append(NSRect(x: min(old.x, young.x), y: min(old.y, young.y), width: abs(young.x - old.x), height: abs(young.y - old.y)))
+                }
+                TreePrintView.ageBarColor.setStroke()
+                bars.stroke()
+                style.color.setStroke()
+            }
             for node in nodes {
                 if let ancestor = node.ancestor {
                     lines.move(to: point(reach(ancestor), angle(node)))
@@ -645,6 +732,7 @@ final class TreePrintWindowController: NSWindowController, NSWindowDelegate, NSF
     static let rootAtTopRemark = "Rooted as a computer scientist would have it. Next time you pass a tree, have a look at which way its branches point."
     let proportionalBox = NSButton(checkboxWithTitle: "Proportional to their lengths", target: nil, action: nil)
     let scaleBarBox = NSButton(checkboxWithTitle: "Scale bar", target: nil, action: nil)
+    let nodeAgesBox = NSButton(checkboxWithTitle: "Bars for the ages of the nodes", target: nil, action: nil)
     let widthSlider = NSSlider(value: 1, minValue: 0.25, maxValue: 6, target: nil, action: nil)
     let widthLabel = NSTextField(labelWithString: "")
     let colorWell = NSColorWell(frame: NSRect(x: 0, y: 0, width: 44, height: 24))
@@ -704,7 +792,7 @@ final class TreePrintWindowController: NSWindowController, NSWindowDelegate, NSF
             field.alignment = .right
             field.widthAnchor.constraint(equalToConstant: 52).isActive = true
         }
-        for control in [layoutPopUp, rootPopUp, proportionalBox, scaleBarBox, widthSlider, colorWell, sizeField, sizeStepper, italicBox, underscoresBox, alignBox,
+        for control in [layoutPopUp, rootPopUp, proportionalBox, scaleBarBox, nodeAgesBox, widthSlider, colorWell, sizeField, sizeStepper, italicBox, underscoresBox, alignBox,
                         rotateBox, nodeLabelsBox, nodeSizeField, thresholdField, pagePopUp, marginField, titleBox, titleField] as [NSControl] {
             control.target = self
             control.action = #selector(controlChanged(_:))
@@ -740,6 +828,7 @@ final class TreePrintWindowController: NSWindowController, NSWindowDelegate, NSF
             head("Branches"),
             proportionalBox,
             scaleBarBox,
+            nodeAgesBox,
             row([label("Line width:"), widthSlider, widthLabel]),
             row([label("Color:"), colorWell]),
             head("Names of the taxa"),
@@ -838,6 +927,13 @@ final class TreePrintWindowController: NSWindowController, NSWindowDelegate, NSF
         rotateBox.isEnabled = !style.layout.isInRows
         proportionalBox.isEnabled = hasLengths
         scaleBarBox.isEnabled = hasLengths && style.proportional
+        // (only for a tree that has the ages of its nodes; the scale bar is then a scale of time)
+        nodeAgesBox.isHidden = !preview.tree.hasNodeAges
+        nodeAgesBox.state = style.showsNodeAges ? .on : .off
+        nodeAgesBox.isEnabled = hasLengths && style.proportional && style.layout != .unrooted
+        let scaleIsOfTime = preview.tree.hasNodeAges && style.showsNodeAges && style.layout != .unrooted
+        scaleBarBox.title = scaleIsOfTime ? "Scale of time" : "Scale bar"
+        if scaleIsOfTime { scaleBarBox.isEnabled = hasLengths && style.proportional && style.layout.isInRows }
         nodeSizeField.isEnabled = style.showsNodeLabels
         thresholdField.isEnabled = style.showsNodeLabels
         titleField.isEnabled = style.showsTitle
@@ -852,6 +948,7 @@ final class TreePrintWindowController: NSWindowController, NSWindowDelegate, NSF
         style.root = TreePrintStyle.RootSide.allCases[max(rootPopUp.indexOfSelectedItem, 0)]
         style.proportional = proportionalBox.state == .on
         style.showsScaleBar = scaleBarBox.state == .on
+        if !nodeAgesBox.isHidden { style.showsNodeAges = nodeAgesBox.state == .on }
         style.lineWidth = (widthSlider.doubleValue * 4).rounded() / 4
         style.setColor(colorWell.color)
         style.fontSize = (sender as AnyObject?) === sizeStepper ? sizeStepper.doubleValue : (sizeField.doubleValue > 0 ? sizeField.doubleValue : style.fontSize)

@@ -1784,6 +1784,172 @@ class SummaryToolTests: XCTestCase {
         print("TOOLS COPIED AND PASTED: \(documents.count) documents, \(kinds.count) kinds of tool with their arrows")
     }
 
+    /// The summary of trees with times (the trees of a clock, here with a tip that is older than
+    /// the others) has the ages of its nodes, each with the interval that holds 95% of the ages
+    /// the node has in the sampled trees. They are drawn as bars along a scale of time.
+    func testTheSummaryOfTreesWithTimesHasTheAgesOfItsNodes() throws {
+        // D is of one unit of time ago in every tree; the roots are 3, 4, 5 and 4 old
+        let newicks = ["((A:1,B:1):2,(C:2,D:1):1);", "((A:2,B:2):2,(C:3,D:2):1);", "((A:3,B:3):2,(C:2.5,D:1.5):2.5);", "(((A:1,B:1):1,C:2):2,D:3);"]
+        let sampled = try newicks.map { try Tree(newickString: $0) }
+        XCTAssertEqual(NodeAges.tipAges(of: sampled), ["A": 0, "B": 0, "C": 0, "D": 1])
+        let mcmc = MCMC(frameOnCanvas: frame, analysis: analysis)
+        let treeSet = TreeSet(frameOnCanvas: frame, analysis: analysis)
+        let summary = TreeSetSummary(frameOnCanvas: frame, analysis: analysis)
+        analysis.tools = [mcmc, treeSet, summary]
+        try connect(mcmc, to: treeSet, .treedata)
+        try connect(treeSet, to: summary, .treeSummary)
+        treeSet.replaceTrees(from: mcmc, with: sampled, runLengths: [4])
+        treeSet.burninFraction = 0
+        XCTAssertTrue(treeSet.keepsRootOfTrees)
+        XCTAssertTrue(summary.showsNodeAges)
+        XCTAssertTrue(summary.treesHaveTimes)
+
+        let made = try summary.summaryTree().tree
+        XCTAssertTrue(made.hasNodeAges)
+        func node(_ taxa: Set<String>) throws -> Node {
+            var groups: [ObjectIdentifier: Set<String>] = [:]
+            for node in made.tSequence {
+                let group: Set<String> = node.isLeaf ? [node.name] : node.descendants.reduce(into: []) { $0.formUnion(groups[ObjectIdentifier($1)] ?? []) }
+                groups[ObjectIdentifier(node)] = group
+                if group == taxa { return node }
+            }
+            throw XCTSkip("no group \(taxa)")
+        }
+        let root = try node(["A", "B", "C", "D"]), ab = try node(["A", "B"]), cd = try node(["C", "D"])
+        XCTAssertEqual(try XCTUnwrap(root.age), 4, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(ab.age), 1.75, accuracy: 1e-9, "the mean of 1, 2, 3 and 1")
+        XCTAssertEqual(try XCTUnwrap(cd.age), 2.5, accuracy: 1e-9, "the mean over the three trees that have the group")
+        XCTAssertEqual(cd.ageCount, 3)
+        XCTAssertEqual(ab.ageInterval?.lower, 1)
+        XCTAssertEqual(ab.ageInterval?.upper, 3)
+        XCTAssertEqual(root.ageInterval?.lower, 3)
+        XCTAssertEqual(root.ageInterval?.upper, 5)
+        XCTAssertEqual(try XCTUnwrap(cd.ageMedian), 2.5, accuracy: 1e-9)
+        // the branches are the times between the nodes: every path from the root is as long as the root is old, less the age of its tip
+        XCTAssertEqual(try node(["A"]).branchLength, 1.75, accuracy: 1e-9)
+        XCTAssertEqual(ab.branchLength, 2.25, accuracy: 1e-9)
+        XCTAssertEqual(try node(["D"]).branchLength, 1.5, accuracy: 1e-9, "D is one unit old")
+        XCTAssertEqual(try node(["D"]).age, 1)
+        // the shortest interval that holds 95% of many ages leaves out the far ones
+        let interval = NodeAges.shortestInterval(ofSorted: (1...100).map { Double($0 == 100 ? 1000 : $0) }, level: 0.95)
+        XCTAssertEqual(interval.lower, 1)
+        XCTAssertEqual(interval.upper, 95)
+        // the table, the oldest first
+        let lines = NodeAges.text(of: made).split(separator: "\n").map { $0.split(separator: "\t", omittingEmptySubsequences: false).map(String.init) }
+        XCTAssertEqual(lines.first, ["Group", "Support", "Age", "Median age", "95% HPD lower", "95% HPD upper", "Trees"])
+        XCTAssertEqual(lines.dropFirst().map { $0[0] }, ["A B C D", "C D", "A B"])
+        XCTAssertEqual(lines[2], ["C D", "75", "2.5", "2.5", "2", "3", "3"])
+
+        // drawn: a bar at each of the three nodes, and room below the root for the bar of the root
+        let window = TreeCloseUpWindowController(tree: made, title: "ages", options: TreeViewOptions(drawsBranchLengths: true) { _ in })
+        defer { window.close() }
+        let view = try XCTUnwrap(window.treeView)
+        let scale = try XCTUnwrap(view.ageScale)
+        XCTAssertEqual(scale.rootAge, 4, accuracy: 1e-9)
+        XCTAssertEqual(scale.oldest, 5, accuracy: 1e-9)
+        let attributes = view.treeAttributes
+        let area = try XCTUnwrap(attributes[TreeSetView.Attributes.treeArea.rawValue] as? NSRect)
+        let bars = view.ageBars(treeAttributes: attributes)
+        XCTAssertEqual(bars.count, 3)
+        XCTAssertTrue(bars.allSatisfy { view.bounds.contains($0) }, "\(bars) in \(view.bounds)")
+        XCTAssertEqual(view.position(ofAge: 4, in: area), area.minY, accuracy: 0.01, "the root is at the foot of the tree")
+        XCTAssertEqual(view.position(ofAge: 0, in: area), area.maxY, accuracy: 0.01)
+        XCTAssertEqual(bars.map { $0.minY }.min() ?? 0, view.position(ofAge: 5, in: area), accuracy: 0.01)
+        XCTAssertEqual(TreeSetView.ageStep(forSpan: 5), 1)
+        XCTAssertEqual(TreeSetView.ageStep(forSpan: 0.57), 0.1, accuracy: 1e-12)
+        made.drawsBranchLengths = false
+        XCTAssertNil(view.ageScale, "without the lengths of the branches there is no scale of time")
+
+        // the setting is saved, and without it the consensus is as before
+        summary.choice.nodeAges = false
+        XCTAssertFalse(summary.showsNodeAges)
+        XCTAssertFalse(try summary.summaryTree().tree.hasNodeAges)
+        let saved = try NSKeyedArchiver.archivedData(withRootObject: analysis!, requiringSecureCoding: false)
+        let unarchiver = try NSKeyedUnarchiver(forReadingFrom: saved)
+        unarchiver.requiresSecureCoding = false
+        let reopened = try XCTUnwrap(unarchiver.decodeObject(forKey: NSKeyedArchiveRootObjectKey) as? Analysis)
+        XCTAssertEqual(reopened.tools.compactMap { $0 as? TreeSetSummary }.first?.showsNodeAges, false)
+        summary.choice.nodeAges = true
+        XCTAssertTrue(summary.drawsBranchLengths, "the bars are drawn along the tree by its branch lengths")
+
+        // trees whose branches are not times have no ages
+        let others = try ["((A:1,B:2):1,(C:1,D:1):1);", "((A:2,B:1):1,(C:3,D:1):1);"].map { try Tree(newickString: $0) }
+        XCTAssertNil(NodeAges.tipAges(of: others))
+        treeSet.replaceTrees(from: mcmc, with: others, runLengths: [2])
+        XCTAssertFalse(summary.treesHaveTimes)
+        XCTAssertFalse(try summary.summaryTree().tree.hasNodeAges)
+    }
+
+    /// A printed tree has the bars of the ages of its nodes too, and a scale of time in place
+    /// of the scale bar.
+    func testThePrintedTreeHasTheBarsOfTheAges() throws {
+        let newicks = ["((A:1,B:1):2,(C:2,D:1):1);", "((A:2,B:2):2,(C:3,D:2):1);", "((A:3,B:3):2,(C:2.5,D:1.5):2.5);", "(((A:1,B:1):1,C:2):2,D:3);"]
+        let sampled = try newicks.map { try Tree(newickString: $0) }
+        let tree = try XCTUnwrap(MajorityRuleConsensus(trees: sampled, rooted: true)?.tree)
+        XCTAssertTrue(NodeAges.date(tree, from: sampled, setsHeights: true))
+        var style = TreePrintStyle()
+        XCTAssertTrue(style.showsNodeAges)
+        let view = TreePrintView(frame: NSRect(x: 0, y: 0, width: 560, height: 680), tree: tree, style: style, title: "")
+        let page = NSRect(origin: .zero, size: view.pageSize)
+        var ticks: [Double] = []
+        func drawn() -> [NSRect] {
+            // (as the view makes its PDF: a view of the size of the page, without the desk around it)
+            let sheet = TreePrintView(frame: page, tree: tree, style: view.style, title: "")
+            sheet.showsDesk = false
+            XCTAssertTrue(sheet.dataWithPDF(inside: sheet.bounds).starts(with: Array("%PDF".utf8)))
+            ticks = sheet.ageTicks
+            return sheet.ageBars
+        }
+        // the root at the left: the bars lie along the page, the oldest end at the left
+        var bars = drawn()
+        XCTAssertEqual(bars.count, 3)
+        XCTAssertTrue(bars.allSatisfy { page.contains($0) }, "\(bars) on \(page)")
+        XCTAssertTrue(bars.allSatisfy { $0.width > $0.height })
+        // (the root is of 3 to 5 and the group of A and B of 1 to 3: bars as long; that of C and D, of 2 to 3, is half as long)
+        let widths = bars.map { $0.width }.sorted()
+        XCTAssertEqual(widths[1], widths[2], accuracy: 0.5)
+        XCTAssertEqual(widths[0] * 2, widths[2], accuracy: 0.5)
+        XCTAssertEqual(ticks, [0, 1, 2, 3, 4, 5], "the scale of time goes to the oldest end of a bar")
+        // the root at the bottom: the bars stand
+        style.root = .bottom
+        view.style = style
+        bars = drawn()
+        XCTAssertEqual(bars.count, 3)
+        XCTAssertTrue(bars.allSatisfy { $0.height > $0.width && page.contains($0) })
+        // around a circle: bars, and no scale
+        style.layout = .circular
+        view.style = style
+        XCTAssertEqual(drawn().count, 3)
+        XCTAssertEqual(ticks, [])
+        // without a root, or without the bars, or not by the lengths: none
+        for change in [{ (style: inout TreePrintStyle) in style.layout = .unrooted }, { $0.layout = .rectangular; $0.showsNodeAges = false }, { $0.showsNodeAges = true; $0.proportional = false }] {
+            change(&style)
+            view.style = style
+            XCTAssertEqual(drawn().count, 0)
+        }
+        // the setting is kept with the others, and a style kept before it has the bars
+        style = TreePrintStyle()
+        style.showsNodeAges = false
+        XCTAssertEqual(try JSONDecoder().decode(TreePrintStyle.self, from: try JSONEncoder().encode(style)).showsNodeAges, false)
+        XCTAssertEqual(try JSONDecoder().decode(TreePrintStyle.self, from: Data("{}".utf8)).showsNodeAges, true)
+        // the window has the box for a tree with ages only
+        let suite = "ucb.macgui.tests.print-ages"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let controller = TreePrintWindowController(tree: tree, title: "", defaults: defaults)
+        defer { controller.close() }
+        XCTAssertFalse(controller.nodeAgesBox.isHidden)
+        XCTAssertEqual(controller.scaleBarBox.title, "Scale of time")
+        controller.nodeAgesBox.state = .off
+        controller.controlChanged(controller.nodeAgesBox)
+        XCTAssertFalse(controller.preview.style.showsNodeAges)
+        XCTAssertEqual(controller.scaleBarBox.title, "Scale bar")
+        let plain = TreePrintWindowController(tree: try Tree(newickString: "((A:1,B:1):1,C:2);"), title: "", defaults: defaults)
+        defer { plain.close() }
+        XCTAssertTrue(plain.nodeAgesBox.isHidden)
+    }
+
     /// Edit > Copy, Cut, Paste and Duplicate act on the selected tools of the workspace.
     func testTheEditMenuCopiesCutsPastesAndDuplicatesTheSelectedTools() throws {
         let windowController = try XCTUnwrap(NSStoryboard(name: "Main", bundle: nil).instantiateController(withIdentifier: "Document Window Controller") as? MainWindowController)

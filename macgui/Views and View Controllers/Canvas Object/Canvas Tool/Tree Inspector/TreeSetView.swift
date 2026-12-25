@@ -47,7 +47,13 @@ class TreeSetView: NSView {
         let fontSize = chooseFontSize(for: bounds.size.width, numberOfLabels: tree.numberOfTaxa)
         let labelAttributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: fontSize)]
         let biggestNameRect = self.biggestNameRect(attributes: labelAttributes)
-        let treeArea = getPrintableAreaRect(biggestNameRect: biggestNameRect)
+        var treeArea = getPrintableAreaRect(biggestNameRect: biggestNameRect)
+        // (room below the root for the bars of the ages that are older than the root is drawn)
+        if let scale = ageScale, scale.oldest > scale.rootAge, scale.oldest > 0 {
+            let kept = treeArea.size.height * CGFloat(scale.rootAge / scale.oldest)
+            treeArea.origin.y += treeArea.size.height - kept
+            treeArea.size.height = kept
+        }
         let labelArea = getLabelArea(treeArea: treeArea, biggestNameRect: biggestNameRect)
         let lineWidth = chooseLineWidthFor(numberOfTaxa: tree.numberOfTaxa)
         
@@ -92,8 +98,12 @@ class TreeSetView: NSView {
             bounds.fill()
             tree.layOutIfNeeded()
             let attributes = self.treeAttributes
+            if ageScale != nil {
+                drawTimeAxis(treeAttributes: attributes)
+                drawAgeBars(treeAttributes: attributes)
+            }
             drawTree(nodesWithCoordinates: tree.tSequence, treeAttributes: attributes)
-            drawScaleBar(treeAttributes: attributes)
+            if ageScale == nil { drawScaleBar(treeAttributes: attributes) }
             return
         }
         
@@ -206,6 +216,91 @@ extension TreeSetView {
     }
     
     
+    // MARK: - The ages of the nodes
+
+    /// The ages the drawing spans, if the tree has the ages of its nodes and is drawn by the
+    /// lengths of its branches: the age of the root, and the oldest age a bar reaches.
+    var ageScale: (rootAge: Double, oldest: Double)? {
+        guard isCloseUp, tree.hasNodeAges, tree.drawsBranchLengths else { return nil }
+        tree.layOutIfNeeded()
+        let height = tree.drawnHeight
+        guard height > 0 else { return nil }
+        // (the youngest tip is at age zero, so the root is as old as the tree is tall)
+        let oldest = tree.tSequence.compactMap { $0.ageInterval?.upper }.max() ?? height
+        return (height, max(oldest, height))
+    }
+
+    /// Where an age is drawn, in the area of the tree.
+    func position(ofAge age: Double, in area: NSRect) -> CGFloat {
+        guard let scale = ageScale else { return area.minY }
+        return area.minY + area.size.height * CGFloat((scale.rootAge - age) / scale.rootAge)
+    }
+
+    /// A round step for the ticks of a scale that spans the given length: about five of them.
+    class func ageStep(forSpan span: Double) -> Double {
+        guard span > 0, span.isFinite else { return 0 }
+        let rough = span / 5
+        let power = pow(10, floor(log10(rough)))
+        let leading = rough / power
+        return (leading < 1.5 ? 1 : leading < 3.5 ? 2 : leading < 7.5 ? 5 : 10) * power
+    }
+
+    /// The bars of the ages: at each node, from the youngest to the oldest age of its interval.
+    func ageBars(treeAttributes: [String : Any]) -> [NSRect] {
+        guard ageScale != nil, let area = treeAttributes[Attributes.treeArea.rawValue] as? NSRect else { return [] }
+        let lineWidth = treeAttributes[Attributes.lineWidth.rawValue] as? CGFloat ?? 1
+        let width = max(min(area.size.width / CGFloat(max(tree.numberOfTaxa, 1)) * 0.35, 12), lineWidth * 4)
+        var bars: [NSRect] = []
+        for node in tree.tSequence where !node.isLeaf {
+            guard let interval = node.ageInterval else { continue }
+            let x = area.minX + area.size.width * node.x
+            let low = position(ofAge: interval.upper, in: area), high = position(ofAge: interval.lower, in: area)
+            bars.append(NSRect(x: x - width / 2, y: low, width: width, height: max(high - low, 1)))
+        }
+        return bars
+    }
+
+    func drawAgeBars(treeAttributes: [String : Any]) {
+        NSColor.systemBlue.withAlphaComponent(0.35).setFill()
+        for bar in ageBars(treeAttributes: treeAttributes) {
+            NSBezierPath(roundedRect: bar, xRadius: 2, yRadius: 2).fill()
+        }
+    }
+
+    /// A scale of time beside the tree, from the youngest tip (zero) to the oldest age drawn,
+    /// with faint lines across the tree at its ticks.
+    func drawTimeAxis(treeAttributes: [String : Any]) {
+        guard let scale = ageScale, let area = treeAttributes[Attributes.treeArea.rawValue] as? NSRect else { return }
+        let step = TreeSetView.ageStep(forSpan: scale.oldest)
+        guard step > 0 else { return }
+        let x = max(area.minX - area.size.width * 0.03, 30)
+        let font = NSFont.systemFont(ofSize: 10)
+        let axis = NSBezierPath()
+        axis.lineWidth = 1
+        axis.move(to: NSPoint(x: x, y: position(ofAge: 0, in: area)))
+        axis.line(to: NSPoint(x: x, y: position(ofAge: scale.oldest, in: area)))
+        let grid = NSBezierPath()
+        grid.lineWidth = 0.5
+        var age = 0.0
+        while age <= scale.oldest * (1 + 1e-9) {
+            let y = position(ofAge: age, in: area)
+            axis.move(to: NSPoint(x: x - 4, y: y))
+            axis.line(to: NSPoint(x: x, y: y))
+            grid.move(to: NSPoint(x: x, y: y))
+            grid.line(to: NSPoint(x: area.maxX, y: y))
+            let text = NSAttributedString(string: String(format: "%g", (age / step).rounded() * step), attributes: [.font: font, .foregroundColor: NSColor.darkGray])
+            let size = text.size()
+            text.draw(at: NSPoint(x: x - 6 - size.width, y: y - size.height / 2))
+            age += step
+        }
+        NSColor(white: 0.88, alpha: 1).setStroke()
+        grid.stroke()
+        NSColor.darkGray.setStroke()
+        axis.stroke()
+        let title = NSAttributedString(string: "Age", attributes: [.font: font, .foregroundColor: NSColor.darkGray])
+        title.draw(at: NSPoint(x: x - 6 - title.size().width, y: position(ofAge: 0, in: area) + 8))
+    }
+
     /// With branches drawn by their lengths: a bar of a round length beside the tree, to read them by.
     func drawScaleBar(treeAttributes: [String : Any]) {
         let height = tree.drawnHeight

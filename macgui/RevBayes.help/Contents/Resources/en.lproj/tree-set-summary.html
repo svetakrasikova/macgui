@@ -50,6 +50,21 @@
 <dd>Makes a separate summary tree for each run, so that you can compare the runs. The tree of all the runs is shown first. This setting is shown when the chain was run more than once.</dd>
 </dl>
 
+<h2>The ages of the nodes</h2>
+<p>If the sampled trees are trees with times, the summary shows the age of each node and how well that age is known. Trees with times are the trees of a clock model: every tip has the same age in every sampled tree. The tips can all be of the present, or some can be older (an extinct language, a fossil, a virus sampled in an earlier year).</p>
+<p>Check <b>Node ages</b> in the bar of the window. The tree is then drawn by its branch lengths along a scale of time, with age 0 at the youngest tip. A blue bar at each node shows the 95% credible interval of the age of that node. This is the shortest interval that holds 95% of the ages the node has in the sampled trees.</p>
+<ul>
+<li>The ages come from the sampled trees themselves. A tree with times has the age of each node in its branch lengths, and the age of its root is the root age of that sample. You do not connect a Number Set Tool, and you do not say which parameter is the clock rate or the root age.</li>
+<li>The ages of a node are taken from the sampled trees that have the group of that node. A group that is in few of the trees has few ages, and its bar is less reliable.</li>
+<li>In the consensus tree, each node is drawn at the mean of its ages. The MAP and MCC trees are drawn as RevBayes made them, and the bars are added.</li>
+<li><b>Copy Ages</b> copies a table with one line for each node: the taxa of its group, its support, its mean and median age, the two ends of the interval, and the number of trees the ages are from.</li>
+<li>The consensus tree and its bars change while a chain is running, as the other summaries do.</li>
+<li><b>Print</b> draws the bars too, with a scale of time in place of the scale bar. In the window that sets up the page, <b>Bars for the ages of the nodes</b> turns them off. The bars are drawn in the rectangular, slanted, and circular layouts; the scale of time is drawn in the rectangular and slanted layouts.</li>
+<li>The bars are drawn only when the tree is drawn by its branch lengths. If you uncheck the box for branch lengths, the bars and the scale are not drawn.</li>
+<li>The trees that are summarized are those the Tree Set Tool passes on, after its burn-in. If the burn-in of the Tree Set Tool is not the burn-in of the Number Set Tool, the age of the root here is not the same as the root age in the Number Set Summary.</li>
+<li>If the sampled trees are not trees with times, or their roots are set aside in the Tree Set Tool, the checkbox is not shown.</li>
+</ul>
+
 <h2>Settings under the i button</h2>
 <dl>
 <dt>Options for RevBayes</dt>

@@ -358,8 +358,11 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
             let trees = summary.trees
             guard trees.count != self.consensusTreeCount, !trees.isEmpty else { return nil }
             let threshold = summary.threshold, outgroup = source.outgroup, rooted = source.keepsRootOfTrees
+            let dates = summary.showsNodeAges && rooted
             return {
                 let made = MajorityRuleConsensus(trees: trees, threshold: threshold, outgroup: outgroup, rooted: rooted)
+                // (the ages of its nodes, with their intervals, if the trees have times)
+                if dates, let tree = made?.tree { NodeAges.date(tree, from: trees, setsHeights: true) }
                 return { [weak self] in
                     guard let self = self, let made = made, let controller = self.consensusWindowController, controller.window?.isVisible == true else { return }
                     self.consensusTreeCount = made.treeCount
@@ -490,10 +493,13 @@ class CanvasToolViewController: CanvasObjectViewController, CanvasToolViewDelega
             let made = try summary.summaryTree()
             consensusWindowController?.close()
             credibleSetWindowController?.close()
+            // (the bars of the ages are drawn along the tree when it is drawn by its branch lengths)
+            if made.tree.hasNodeAges && !summary.drawsBranchLengths { summary.drawsBranchLengths = true }
             let controller = TreeCloseUpWindowController(tree: made.tree, title: made.title, options: viewerOptions())
             if summary.kind == .consensus && summary.threshold <= 0.5 { controller.window?.title = "Majority-Rule Consensus of \(made.treeCount) Trees" }
             consensusWindowController = controller
             setUpSummaryWindow(controller.window, of: summary, inPlaceOf: place)
+            summaryBar?.agesText = { [weak controller] in controller.map { NodeAges.text(of: $0.tree) } ?? "" }
             controller.showWindow(self)
             controller.fillWindow()
             followTreesForConsensus(of: summary)
